@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import org.json.JSONArray
@@ -76,12 +77,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var containerOrders: LinearLayout
 
     // Products views
+    private lateinit var etKnowledgeParagraph: EditText
+    private lateinit var btnParseKnowledge: Button
+    private lateinit var tvKnowledgeStatus: TextView
     private lateinit var etNewProdName: EditText
     private lateinit var etNewProdPrice: EditText
     private lateinit var etNewProdStock: EditText
     private lateinit var etNewProdDesc: EditText
     private lateinit var tvProductsStatus: TextView
     private lateinit var containerProducts: LinearLayout
+    private var suppressBridgePush: Boolean = false
 
     // Settings views
     private lateinit var etShopName: EditText
@@ -148,6 +153,9 @@ class MainActivity : AppCompatActivity() {
         tvOrdersStatus = findViewById(R.id.tvOrdersStatus)
         containerOrders = findViewById(R.id.containerOrders)
 
+        etKnowledgeParagraph = findViewById(R.id.etKnowledgeParagraph)
+        btnParseKnowledge = findViewById(R.id.btnParseKnowledge)
+        tvKnowledgeStatus = findViewById(R.id.tvKnowledgeStatus)
         etNewProdName = findViewById(R.id.etNewProdName)
         etNewProdPrice = findViewById(R.id.etNewProdPrice)
         etNewProdStock = findViewById(R.id.etNewProdStock)
@@ -188,15 +196,30 @@ class MainActivity : AppCompatActivity() {
             loadSettingsFromServer()
         }
 
-        swEnabled.setOnCheckedChangeListener { _, isChecked -> Prefs.setEnabled(this, isChecked) }
-        cbWhatsapp.setOnCheckedChangeListener { _, isChecked -> Prefs.setAllowWhatsapp(this, isChecked) }
-        cbWhatsappBusiness.setOnCheckedChangeListener { _, isChecked -> Prefs.setAllowWhatsappBusiness(this, isChecked) }
-        cbMessenger.setOnCheckedChangeListener { _, isChecked -> Prefs.setAllowMessenger(this, isChecked) }
-        cbIgnoreGroups.setOnCheckedChangeListener { _, isChecked -> Prefs.setIgnoreGroups(this, isChecked) }
+        swEnabled.setOnCheckedChangeListener { _, isChecked ->
+            Prefs.setEnabled(this, isChecked)
+            if (!suppressBridgePush) pushBridgeToServer(showToast = false)
+        }
+        cbWhatsapp.setOnCheckedChangeListener { _, isChecked ->
+            Prefs.setAllowWhatsapp(this, isChecked)
+            if (!suppressBridgePush) pushBridgeToServer(showToast = false)
+        }
+        cbWhatsappBusiness.setOnCheckedChangeListener { _, isChecked ->
+            Prefs.setAllowWhatsappBusiness(this, isChecked)
+            if (!suppressBridgePush) pushBridgeToServer(showToast = false)
+        }
+        cbMessenger.setOnCheckedChangeListener { _, isChecked ->
+            Prefs.setAllowMessenger(this, isChecked)
+            if (!suppressBridgePush) pushBridgeToServer(showToast = false)
+        }
+        cbIgnoreGroups.setOnCheckedChangeListener { _, isChecked ->
+            Prefs.setIgnoreGroups(this, isChecked)
+            if (!suppressBridgePush) pushBridgeToServer(showToast = false)
+        }
         btnSaveFilters.setOnClickListener {
             Prefs.setAllowedPages(this, etAllowedPages.text.toString())
             Prefs.setIgnoredContacts(this, etIgnoredContacts.text.toString())
-            Toast.makeText(this, "পেইজ ও চ্যাট ফিল্টার সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+            pushBridgeToServer(showToast = true)
         }
 
         findViewById<Button>(R.id.btnOpenPermission).setOnClickListener {
@@ -213,6 +236,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnRefreshOrders).setOnClickListener { loadOrdersFromServer() }
         findViewById<Button>(R.id.btnRefreshProducts).setOnClickListener { loadProductsFromServer() }
+        btnParseKnowledge.setOnClickListener { parseKnowledgeParagraphOnServer() }
         findViewById<Button>(R.id.btnAddProduct).setOnClickListener { addProductOnServer() }
         findViewById<Button>(R.id.btnSaveShopSettings).setOnClickListener { saveSettingsToServer() }
 
@@ -225,6 +249,7 @@ class MainActivity : AppCompatActivity() {
             Prefs.setWebhookUrl(this, url)
             Toast.makeText(this, "লিংক সংরক্ষণ হয়েছে", Toast.LENGTH_SHORT).show()
             checkForAppUpdate(manual = false)
+            syncBridgeFromServer()
             loadSettingsFromServer()
         }
 
@@ -240,6 +265,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         checkForAppUpdate(manual = false)
+        syncBridgeFromServer()
         loadSettingsFromServer()
     }
 
@@ -268,6 +294,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         refreshLastReply()
+        syncBridgeFromServer()
 
         if (waitingForInstallPermission) {
             waitingForInstallPermission = false
@@ -426,9 +453,18 @@ class MainActivity : AppCompatActivity() {
             val details = TextView(this).apply {
                 val totalAmt = o.optInt("totalAmount", 0)
                 val addr = o.optString("address")
+                val courierName = o.optString("courierName")
+                val trackingCode = o.optString("trackingCode")
+                val courierStatus = o.optString("courierStatus")
+                val courierLine = listOf(
+                    courierName,
+                    if (trackingCode.isNotBlank()) "ট্র্যাকিং: $trackingCode" else "",
+                    courierStatus
+                ).filter { it.isNotBlank() }.joinToString(" · ")
                 text = "${o.optString("productName")} × ${o.optInt("quantity", 1)}" +
                     (if (totalAmt > 0) " · ৳$totalAmt" else "") +
-                    (if (addr.isNotBlank()) "\n$addr" else "")
+                    (if (addr.isNotBlank()) "\n$addr" else "") +
+                    (if (courierLine.isNotBlank()) "\nকুরিয়ার: $courierLine" else "")
                 setTextColor(getColor(R.color.text_secondary))
                 textSize = 12f
             }
@@ -443,7 +479,7 @@ class MainActivity : AppCompatActivity() {
 
             val actions = listOf(
                 Pair("কনফার্ম", "confirmed"),
-                Pair("শিপড", "shipped"),
+                Pair("কুরিয়ারে", "shipped"),
                 Pair("ডেলিভার্ড", "delivered"),
                 Pair("বাতিল", "cancelled")
             )
@@ -465,12 +501,93 @@ class MainActivity : AppCompatActivity() {
                 row.addView(btn)
             }
 
+            val btnCourier = Button(this).apply {
+                text = "কুরিয়ার ও ট্র্যাকিং তথ্য সেট করুন"
+                isAllCaps = false
+                textSize = 11f
+                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
+                setTextColor(getColor(R.color.brand_teal))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (36 * dp).toInt()
+                ).apply { topMargin = (6 * dp).toInt() }
+                setOnClickListener {
+                    showCourierDialog(
+                        id,
+                        code,
+                        o.optString("courierName"),
+                        o.optString("trackingCode"),
+                        o.optString("courierStatus")
+                    )
+                }
+            }
+
             card.addView(title)
             card.addView(cust)
             card.addView(details)
             card.addView(row)
+            card.addView(btnCourier)
             containerOrders.addView(card)
         }
+    }
+
+    private fun showCourierDialog(
+        orderId: String,
+        orderCode: String,
+        currentCourier: String,
+        currentTracking: String,
+        currentStatus: String
+    ) {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val etCourier = EditText(this).apply {
+            hint = "কুরিয়ারের নাম (Steadfast / Pathao / RedX)"
+            setText(currentCourier)
+        }
+        val etTrack = EditText(this).apply {
+            hint = "ট্র্যাকিং কোড / কনসাইনমেন্ট আইডি"
+            setText(currentTracking)
+        }
+        val etCStatus = EditText(this).apply {
+            hint = "স্ট্যাটাস (যেমন: ট্রানজিটে আছে)"
+            setText(currentStatus)
+        }
+        box.addView(etCourier)
+        box.addView(etTrack)
+        box.addView(etCStatus)
+
+        AlertDialog.Builder(this)
+            .setTitle("$orderCode — কুরিয়ার তথ্য")
+            .setView(box)
+            .setNegativeButton("বাতিল", null)
+            .setPositiveButton("সেভ করুন") { _, _ ->
+                val payload = JSONObject().apply {
+                    put("status", "shipped")
+                    put("courierName", etCourier.text.toString().trim())
+                    put("trackingCode", etTrack.text.toString().trim())
+                    put("courierStatus", etCStatus.text.toString().trim())
+                }
+                executor.execute {
+                    try {
+                        val (resCode, _) = mobileApiRequest("PUT", "/api/mobile/orders/$orderId", payload)
+                        runOnUiThread {
+                            if (resCode in 200..299) {
+                                Toast.makeText(this, "কুরিয়ার তথ্য সেভ ও ওয়েবসাইটে সিঙ্ক হয়েছে", Toast.LENGTH_SHORT).show()
+                                loadOrdersFromServer()
+                            } else {
+                                Toast.makeText(this, "সেভ হয়নি ($resCode)", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { Toast.makeText(this, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            }
+            .show()
     }
 
     private fun updateOrderStatus(orderId: String, status: String) {
@@ -634,6 +751,142 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun syncBridgeFromServer() {
+        val raw = Prefs.webhookUrl(this)
+        if (!raw.startsWith("https://")) return
+        executor.execute {
+            try {
+                val (code, body) = mobileApiRequest("GET", "/api/mobile/bridge")
+                if (code !in 200..299) return@execute
+                val j = JSONObject(body)
+                runOnUiThread {
+                    suppressBridgePush = true
+                    try {
+                        if (j.has("enabled")) {
+                            val v = j.optBoolean("enabled", true)
+                            Prefs.setEnabled(this, v)
+                            swEnabled.isChecked = v
+                        }
+                        if (j.has("allowWhatsapp")) {
+                            val v = j.optBoolean("allowWhatsapp", true)
+                            Prefs.setAllowWhatsapp(this, v)
+                            cbWhatsapp.isChecked = v
+                        }
+                        if (j.has("allowWhatsappBusiness")) {
+                            val v = j.optBoolean("allowWhatsappBusiness", true)
+                            Prefs.setAllowWhatsappBusiness(this, v)
+                            cbWhatsappBusiness.isChecked = v
+                        }
+                        if (j.has("allowMessenger")) {
+                            val v = j.optBoolean("allowMessenger", true)
+                            Prefs.setAllowMessenger(this, v)
+                            cbMessenger.isChecked = v
+                        }
+                        if (j.has("ignoreGroups")) {
+                            val v = j.optBoolean("ignoreGroups", true)
+                            Prefs.setIgnoreGroups(this, v)
+                            cbIgnoreGroups.isChecked = v
+                        }
+                        if (j.has("allowedPages")) {
+                            val v = j.optString("allowedPages", "")
+                            Prefs.setAllowedPages(this, v)
+                            if (!etAllowedPages.hasFocus()) etAllowedPages.setText(v)
+                        }
+                        if (j.has("ignoredContacts")) {
+                            val v = j.optString("ignoredContacts", "")
+                            Prefs.setIgnoredContacts(this, v)
+                            if (!etIgnoredContacts.hasFocus()) etIgnoredContacts.setText(v)
+                        }
+                    } finally {
+                        suppressBridgePush = false
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun pushBridgeToServer(showToast: Boolean) {
+        val raw = Prefs.webhookUrl(this)
+        if (!raw.startsWith("https://")) {
+            if (showToast) Toast.makeText(this, "আগে সার্ভার লিংক সেভ করুন", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val payload = JSONObject().apply {
+            put("enabled", Prefs.isEnabled(this@MainActivity))
+            put("allowWhatsapp", Prefs.allowWhatsapp(this@MainActivity))
+            put("allowWhatsappBusiness", Prefs.allowWhatsappBusiness(this@MainActivity))
+            put("allowMessenger", Prefs.allowMessenger(this@MainActivity))
+            put("ignoreGroups", Prefs.ignoreGroups(this@MainActivity))
+            put("allowedPages", Prefs.allowedPages(this@MainActivity))
+            put("ignoredContacts", Prefs.ignoredContacts(this@MainActivity))
+        }
+        executor.execute {
+            try {
+                val (code, _) = mobileApiRequest("PUT", "/api/mobile/bridge", payload)
+                if (showToast) {
+                    runOnUiThread {
+                        if (code in 200..299) {
+                            Toast.makeText(this, "ফিল্টার সেভ ও ওয়েবসাইটে সিঙ্ক হয়েছে", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "ফোনে সেভ হয়েছে, সার্ভারে সিঙ্ক হয়নি ($code)", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (showToast) {
+                    runOnUiThread {
+                        Toast.makeText(this, "ফোনে সেভ হয়েছে (ইন্টারনেট/সার্ভার সংযোগ চেক করুন)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parseKnowledgeParagraphOnServer() {
+        val text = etKnowledgeParagraph.text.toString().trim()
+        if (text.length < 10) {
+            tvKnowledgeStatus.visibility = View.VISIBLE
+            tvKnowledgeStatus.setTextColor(getColor(R.color.status_error))
+            tvKnowledgeStatus.text = "কমপক্ষে ১০ অক্ষরের একটি প্যারাগ্রাফ লিখুন।"
+            return
+        }
+        btnParseKnowledge.isEnabled = false
+        tvKnowledgeStatus.visibility = View.VISIBLE
+        tvKnowledgeStatus.setTextColor(getColor(R.color.brand_teal))
+        tvKnowledgeStatus.text = "AI বিশ্লেষণ করে পণ্য ও নিয়ম সাজাচ্ছে..."
+        executor.execute {
+            try {
+                val (code, body) = mobileApiRequest(
+                    "POST",
+                    "/api/mobile/parse-knowledge",
+                    JSONObject().put("text", text)
+                )
+                runOnUiThread {
+                    btnParseKnowledge.isEnabled = true
+                    if (code in 200..299) {
+                        val j = JSONObject(body)
+                        val added = j.optInt("addedCount", 0)
+                        val updated = j.optInt("updatedCount", 0)
+                        tvKnowledgeStatus.setTextColor(getColor(R.color.brand_teal))
+                        tvKnowledgeStatus.text = "সফল! নতুন $addedটি পণ্য যোগ ও $updatedটি আপডেট হয়েছে (ওয়েবসাইটেও সিঙ্ক হয়েছে)।"
+                        loadProductsFromServer()
+                        loadSettingsFromServer()
+                    } else {
+                        tvKnowledgeStatus.setTextColor(getColor(R.color.status_error))
+                        tvKnowledgeStatus.text = "বিশ্লেষণ হয়নি ($code)।"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    btnParseKnowledge.isEnabled = true
+                    tvKnowledgeStatus.setTextColor(getColor(R.color.status_error))
+                    tvKnowledgeStatus.text = "ত্রুটি: ${e.message}"
+                }
+            }
+        }
+    }
+
     private fun loadSettingsFromServer() {
         executor.execute {
             try {
@@ -651,6 +904,10 @@ class MainActivity : AppCompatActivity() {
                     etOrderPhone.setText(json.optString("orderPhone"))
                     etDeliveryTime.setText(json.optString("deliveryTime"))
                     etReplyInstruction.setText(json.optString("fallbackInstruction"))
+                    val para = json.optString("knowledgeParagraph")
+                    if (para.isNotBlank() && !etKnowledgeParagraph.hasFocus()) {
+                        etKnowledgeParagraph.setText(para)
+                    }
                 }
             } catch (_: Exception) {
             }

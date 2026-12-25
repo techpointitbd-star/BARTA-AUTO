@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   BootstrapPayload,
+  CustomerProfile,
   IntegrationReadiness,
   Order,
   PhoneBridgeConfig,
@@ -39,8 +40,8 @@ const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof Messa
   },
   {
     key: 'orders',
-    label: 'অর্ডার ম্যানেজমেন্ট',
-    title: 'অর্ডার ম্যানেজমেন্ট ও ট্র্যাকিং',
+    label: 'অর্ডার ও হিস্ট্রি',
+    title: 'অর্ডার, কুরিয়ার ও কাস্টমার হিস্ট্রি',
     icon: ShoppingBag,
   },
   {
@@ -51,8 +52,8 @@ const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof Messa
   },
   {
     key: 'catalog',
-    label: 'প্রোডাক্ট ক্যাটালগ',
-    title: 'প্রোডাক্ট ক্যাটালগ ও স্টক',
+    label: 'প্রোডাক্ট ও AI সেটআপ',
+    title: 'প্রোডাক্ট ক্যাটালগ ও প্যারাগ্রাফ সেটআপ',
     icon: Package,
   },
   {
@@ -85,10 +86,12 @@ export default function App() {
     orderPhone: '01700-000000',
     replyTone: 'friendly',
     fallbackInstruction: '',
+    knowledgeParagraph: '',
     autoReplyEnabled: true,
   });
   const [logs, setLogs] = useState<ReplyLog[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
     messengerConfigured: false,
@@ -112,7 +115,8 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    async function load() {
+    async function load(isBackground = false) {
+      if (isBackground && typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await fetch('/api/bootstrap');
         if (!res.ok) {
@@ -126,20 +130,27 @@ export default function App() {
         if (Array.isArray(data.orders)) {
           setOrders(data.orders);
         }
+        if (Array.isArray(data.customers)) {
+          setCustomers(data.customers);
+        }
         setReadiness(data.readiness);
         if (data.phoneBridge) {
           setPhoneBridge(data.phoneBridge);
         }
+        if (!isBackground) setError(null);
       } catch (err) {
-        if (!active) return;
+        if (!active || isBackground) return;
         setError(err instanceof Error ? err.message : 'সংযোগে সমস্যা হয়েছে।');
       } finally {
-        if (active) setLoading(false);
+        if (active && !isBackground) setLoading(false);
       }
     }
-    load();
+    load(false);
+    // Real-time two-way sync: pull updates made from the Android app every 6s
+    const timer = setInterval(() => load(true), 6000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -313,6 +324,7 @@ export default function App() {
             <OrdersView
               orders={orders}
               products={products}
+              customers={customers}
               onOrdersChange={setOrders}
             />
           ) : activeTab === 'simulator' ? (
@@ -326,7 +338,15 @@ export default function App() {
               onNavigateCatalog={() => handleSelectTab('catalog')}
             />
           ) : activeTab === 'catalog' ? (
-            <CatalogView products={products} onProductsChange={setProducts} />
+            <CatalogView
+              products={products}
+              knowledgeParagraph={settings.knowledgeParagraph || ''}
+              onProductsChange={setProducts}
+              onKnowledgeImported={(nextProducts, nextSettings) => {
+                setProducts(nextProducts);
+                setSettings(nextSettings);
+              }}
+            />
           ) : activeTab === 'logs' ? (
             <LogsView logs={logs} onClearLogs={handleClearLogs} />
           ) : (

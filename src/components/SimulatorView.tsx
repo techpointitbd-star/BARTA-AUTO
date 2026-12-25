@@ -1,5 +1,17 @@
-import { useState } from 'react';
-import { Send, Copy, Check, ArrowRight, RotateCcw, Code2, AlertCircle } from 'lucide-react';
+import { useRef, useState } from 'react';
+import {
+  Send,
+  Copy,
+  Check,
+  ArrowRight,
+  RotateCcw,
+  Code2,
+  AlertCircle,
+  ImagePlus,
+  Mic,
+  Square,
+  X,
+} from 'lucide-react';
 import type { PhoneBridgeConfig, Platform, Product, ReplyLog, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 
@@ -19,6 +31,8 @@ interface ChatMessage {
   text: string;
   time: string;
   platform: Platform;
+  mediaPreview?: string;
+  mediaKind?: 'image' | 'voice';
 }
 
 const SAMPLE_PROMPTS: { label: string; text: string; platform: Platform }[] = [
@@ -33,8 +47,8 @@ const SAMPLE_PROMPTS: { label: string; text: string; platform: Platform }[] = [
     platform: 'messenger',
   },
   {
-    label: 'ওয়ালেট স্টক',
-    text: 'আপনাদের লেদার ওয়ালেটটা কি এখন স্টকে আছে? আমি অর্ডার করতে চাই।',
+    label: 'আগের অর্ডার স্ট্যাটাস',
+    text: 'আমার আগের অর্ডারটি এখন কোথায়? কুরিয়ার ট্র্যাকিং নম্বর কত?',
     platform: 'whatsapp',
   },
   {
@@ -75,30 +89,123 @@ export function SimulatorView({
   const [showPayload, setShowPayload] = useState(false);
   const [copiedReply, setCopiedReply] = useState(false);
 
+  const [mediaBase64, setMediaBase64] = useState<string>('');
+  const [mediaMimeType, setMediaMimeType] = useState<string>('');
+  const [mediaLabel, setMediaLabel] = useState<string>('');
+  const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string>('');
+  const [recording, setRecording] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+
   const inStockCount = products.filter((p) => p.inStock && p.stock > 0).length;
   const matchedProduct = latestLog?.matchedProductId
     ? products.find((p) => p.id === latestLog.matchedProductId) ?? null
     : null;
 
+  function clearMedia() {
+    setMediaBase64('');
+    setMediaMimeType('');
+    setMediaLabel('');
+    setMediaPreviewUrl('');
+  }
+
+  function handleFilePicked(file: File | undefined, kind: 'image' | 'voice') {
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      setError('ফাইলের সাইজ ৬ MB এর কম হতে হবে।');
+      return;
+    }
+    setError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const commaIdx = dataUrl.indexOf(',');
+      const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+      setMediaBase64(b64);
+      setMediaMimeType(file.type || (kind === 'image' ? 'image/jpeg' : 'audio/webm'));
+      setMediaLabel(file.name || (kind === 'image' ? 'ছবি' : 'ভয়েস মেসেজ'));
+      setMediaPreviewUrl(kind === 'image' ? dataUrl : '');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function toggleVoiceRecording() {
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      setError(null);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const commaIdx = dataUrl.indexOf(',');
+          setMediaBase64(commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '');
+          setMediaMimeType(blob.type || 'audio/webm');
+          setMediaLabel('রেকর্ড করা ভয়েস মেসেজ');
+          setMediaPreviewUrl('');
+        };
+        reader.readAsDataURL(blob);
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setRecording(true);
+    } catch {
+      setError('মাইক্রোফোন অনুমতি পাওয়া যায়নি। চাইলে অডিও ফাইল আপলোড করেও টেস্ট করতে পারেন।');
+    }
+  }
+
   async function sendSimulatedMessage(textToSend?: string, overridePlatform?: Platform) {
     const cleanText = (textToSend ?? inputText).trim();
     const activePlatform = overridePlatform ?? platform;
-    if (!cleanText || loading) return;
+    const hasMedia = Boolean(mediaBase64 && mediaMimeType);
+    if ((!cleanText && !hasMedia) || loading) return;
 
     if (overridePlatform) {
       setPlatform(overridePlatform);
     }
 
+    const sentMediaBase64 = mediaBase64;
+    const sentMediaMimeType = mediaMimeType;
+    const sentMediaKind: 'image' | 'voice' | undefined = sentMediaMimeType.startsWith('image/')
+      ? 'image'
+      : sentMediaMimeType.startsWith('audio/')
+        ? 'voice'
+        : undefined;
+    const sentPreview = mediaPreviewUrl;
+    const sentDisplayText =
+      cleanText ||
+      (sentMediaKind === 'image'
+        ? '[ছবি পাঠানো হয়েছে]'
+        : sentMediaKind === 'voice'
+          ? '[ভয়েস মেসেজ পাঠানো হয়েছে]'
+          : '');
+
     setError(null);
     setLoading(true);
     setInputText('');
+    clearMedia();
 
     const customerMsg: ChatMessage = {
       id: `c-${Date.now()}`,
       role: 'customer',
-      text: cleanText,
+      text: sentDisplayText,
       time: new Date().toISOString(),
       platform: activePlatform,
+      mediaPreview: sentPreview || undefined,
+      mediaKind: sentMediaKind,
     };
     setMessages((prev) => [...prev, customerMsg]);
 
@@ -110,6 +217,8 @@ export function SimulatorView({
           message: cleanText,
           platform: activePlatform,
           senderName: senderName.trim() || 'কাস্টমার',
+          mediaBase64: sentMediaBase64 || undefined,
+          mediaMimeType: sentMediaMimeType || undefined,
         }),
       });
       const data = await response.json();
@@ -151,6 +260,7 @@ export function SimulatorView({
     setLatestLog(null);
     setLatestPayload(null);
     setError(null);
+    clearMedia();
   }
 
   const phoneLogsCount = logs.filter((l) => l.source === 'phone_notification').length;
@@ -316,13 +426,23 @@ export function SimulatorView({
                     <span className="tabular-nums">{formatTime(msg.time)}</span>
                   </div>
                   <div
-                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-line ${
+                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-line space-y-2 ${
                       msg.role === 'customer'
                         ? 'bg-white text-slate-900 border border-slate-200'
                         : 'bg-teal-700 text-white'
                     }`}
                   >
-                    {msg.text}
+                    {msg.mediaPreview && (
+                      <img
+                        src={msg.mediaPreview}
+                        alt="কাস্টমারের ছবি"
+                        className="max-h-44 rounded-lg border border-slate-200 object-cover"
+                      />
+                    )}
+                    {msg.mediaKind === 'voice' && !msg.mediaPreview && (
+                      <p className="text-xs font-medium opacity-80">🎤 ভয়েস মেসেজ সংযুক্ত</p>
+                    )}
+                    {msg.text && <span>{msg.text}</span>}
                   </div>
                 </div>
               ))
@@ -332,7 +452,7 @@ export function SimulatorView({
               <div className="flex flex-col items-end">
                 <span className="text-xs text-slate-500 mb-1 px-1">রিপ্লাই তৈরি হচ্ছে…</span>
                 <div className="bg-slate-200/80 text-slate-600 rounded-xl px-4 py-3 text-sm">
-                  ক্যাটালগ যাচাই করে উত্তর লেখা হচ্ছে...
+                  ক্যাটালগ, ছবি/ভয়েস ও পূর্বের ইতিহাস যাচাই করে উত্তর লেখা হচ্ছে...
                 </div>
               </div>
             )}
@@ -356,31 +476,102 @@ export function SimulatorView({
             }}
             className="p-4 border-t border-slate-200 bg-white rounded-b-xl space-y-2.5"
           >
-            <div className="flex items-center gap-2">
-              <label htmlFor="sender-name" className="text-xs text-slate-500 whitespace-nowrap">
-                প্রেরকের নাম:
-              </label>
-              <input
-                id="sender-name"
-                type="text"
-                value={senderName}
-                onChange={(e) => setSenderName(e.target.value)}
-                className="w-40 text-xs px-2.5 py-1.5 border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-teal-600"
-                placeholder="রাফি আহমেদ"
-              />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <label htmlFor="sender-name" className="text-xs text-slate-500 whitespace-nowrap">
+                  প্রেরকের নাম:
+                </label>
+                <input
+                  id="sender-name"
+                  type="text"
+                  value={senderName}
+                  onChange={(e) => setSenderName(e.target.value)}
+                  className="w-36 text-xs px-2.5 py-1.5 border border-slate-200 rounded-md text-slate-800 focus:outline-none focus:border-teal-600"
+                  placeholder="রাফি আহমেদ"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleFilePicked(e.target.files?.[0], 'image');
+                    e.target.value = '';
+                  }}
+                />
+                <input
+                  ref={audioInputRef}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleFilePicked(e.target.files?.[0], 'voice');
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  className="h-8 px-2.5 text-xs font-medium border border-slate-200 rounded-md text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  ছবি
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleVoiceRecording}
+                  className={`h-8 px-2.5 text-xs font-medium border rounded-md inline-flex items-center gap-1 cursor-pointer ${
+                    recording
+                      ? 'border-red-300 bg-red-50 text-red-700'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {recording ? <Square className="h-3 w-3 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
+                  {recording ? 'থামান' : 'ভয়েস রেকর্ড'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => audioInputRef.current?.click()}
+                  className="h-8 px-2.5 text-xs font-medium border border-slate-200 rounded-md text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  অডিও ফাইল
+                </button>
+              </div>
             </div>
+
+            {mediaBase64 && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-900">
+                <div className="flex items-center gap-2 min-w-0">
+                  {mediaPreviewUrl && (
+                    <img src={mediaPreviewUrl} alt="প্রিভিউ" className="h-8 w-8 rounded object-cover" />
+                  )}
+                  <span className="truncate font-medium">সংযুক্ত: {mediaLabel}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearMedia}
+                  className="p-1 hover:bg-teal-100 rounded cursor-pointer"
+                  aria-label="মুছুন"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center gap-2.5">
               <input
                 type="text"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 disabled={loading}
-                placeholder="কাস্টমারের মেসেজ লিখুন (যেমন: স্মার্টওয়াচের দাম কত?)..."
+                placeholder="কাস্টমারের মেসেজ লিখুন বা ছবি/ভয়েস পাঠান..."
                 className="flex-1 min-w-0 h-11 px-4 text-sm border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
               />
               <button
                 type="submit"
-                disabled={loading || !inputText.trim()}
+                disabled={loading || (!inputText.trim() && !mediaBase64)}
                 className="h-11 px-5 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-sm font-medium rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Send className="h-4 w-4" />

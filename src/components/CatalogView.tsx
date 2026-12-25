@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
-import { Plus, Search, Pencil, Trash2, X, AlertCircle } from 'lucide-react';
-import type { Product } from '../types';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Search, Pencil, Trash2, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
+import type { Product, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 
 interface CatalogViewProps {
   products: Product[];
+  knowledgeParagraph?: string;
   onProductsChange: (next: Product[]) => void;
+  onKnowledgeImported?: (nextProducts: Product[], nextSettings: StoreSettings) => void;
 }
 
 interface ProductFormState {
@@ -30,7 +32,12 @@ const EMPTY_FORM: ProductFormState = {
   shortDescription: '',
 };
 
-export function CatalogView({ products, onProductsChange }: CatalogViewProps) {
+export function CatalogView({
+  products,
+  knowledgeParagraph = '',
+  onProductsChange,
+  onKnowledgeImported,
+}: CatalogViewProps) {
   const [search, setSearch] = useState('');
   const [stockFilter, setStockFilter] = useState<'all' | 'in' | 'out'>('all');
   const [modalOpen, setModalOpen] = useState(false);
@@ -39,6 +46,52 @@ export function CatalogView({ products, onProductsChange }: CatalogViewProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [paragraphText, setParagraphText] = useState(knowledgeParagraph);
+  const [importing, setImporting] = useState(false);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (knowledgeParagraph && !paragraphText) {
+      setParagraphText(knowledgeParagraph);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [knowledgeParagraph]);
+
+  async function handleImportParagraph() {
+    const clean = paragraphText.trim();
+    if (clean.length < 10) {
+      setImportError('কমপক্ষে ১০ অক্ষরের একটি প্যারাগ্রাফ লিখুন।');
+      return;
+    }
+    setImporting(true);
+    setImportError(null);
+    setImportStatus(null);
+    try {
+      const res = await fetch('/api/ai/parse-knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'প্যারাগ্রাফ বিশ্লেষণ করা যায়নি।');
+      }
+      if (onKnowledgeImported && Array.isArray(data.products) && data.settings) {
+        onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
+      } else if (Array.isArray(data.products)) {
+        onProductsChange(data.products as Product[]);
+      }
+      setImportStatus(
+        `সফল! নতুন ${data.addedCount || 0} টি পণ্য যোগ হয়েছে, ${data.updatedCount || 0} টি আপডেট হয়েছে এবং আপনার আচরণবিধি ও ডেলিভারি নিয়ম সেভ হয়ে গেছে (ফোন অ্যাপ ও ওয়েবসাইট উভয় জায়গায়)।`
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setImporting(false);
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,6 +213,51 @@ export function CatalogView({ products, onProductsChange }: CatalogViewProps) {
 
   return (
     <div className="space-y-5">
+      {/* Smart Paragraph Import */}
+      <section className="bg-white border border-teal-200 rounded-xl p-5 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-teal-700" />
+              এক প্যারাগ্রাফে সব পণ্য ও নিয়ম সেটআপ করুন
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              আলাদা করে ফর্ম পূরণের দরকার নেই — আপনার পণ্য, দাম, স্টক, সাইজ/কালার, ডেলিভারি চার্জ ও কাস্টমারের সাথে কথা বলার ধরন সাধারণ বাংলায় লিখে দিন।
+            </p>
+          </div>
+        </div>
+        <textarea
+          rows={4}
+          value={paragraphText}
+          onChange={(e) => setParagraphText(e.target.value)}
+          placeholder="উদাহরণ: আমাদের দোকানের নাম টেকপয়েন্ট। প্রিমিয়াম হুডি দাম ৮৫০ টাকা (সাইজ M, L, XL, স্টক ২০টি)। স্মার্টওয়াচ ২৪৫০ টাকা। ঢাকার ভেতরে ডেলিভারি ৭০ টাকা, বাইরে ১৩০ টাকা। কাস্টমারকে সবসময় আপনি বলে সম্মান দিয়ে কথা বলবে এবং দাম কমবে না জানাবে।"
+          className="w-full p-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y"
+        />
+        {importError && (
+          <div className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{importError}</span>
+          </div>
+        )}
+        {importStatus && (
+          <div className="flex items-start gap-2 p-2.5 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{importStatus}</span>
+          </div>
+        )}
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={importing}
+            onClick={handleImportParagraph}
+            className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {importing ? 'বিশ্লেষণ করা হচ্ছে...' : 'অটোমেটিক সাজিয়ে সেভ করুন'}
+          </button>
+        </div>
+      </section>
+
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 flex-1">

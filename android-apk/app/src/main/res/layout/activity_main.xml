@@ -432,6 +432,65 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/surface"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="এক প্যারাগ্রাফে সব পণ্য ও নিয়ম সেটআপ (AI)"
+                        android:textColor="@color/brand_teal"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="সব পণ্যের দাম, স্টক, ডেলিভারি ও আচরণের নিয়ম একসাথে লিখে দিন — অ্যাপ ও ওয়েবসাইটে অটো আপডেট হবে।"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etKnowledgeParagraph"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@color/bg_canvas"
+                        android:gravity="top|start"
+                        android:hint="যেমন: হুডি দাম ৮৫০, স্মার্টওয়াচ ২৪৫০, ঢাকার ভেতরে ডেলিভারি ৭০, বাইরে ১৩০, আপনি বলে কথা বলবে..."
+                        android:inputType="textMultiLine"
+                        android:minLines="3"
+                        android:padding="10dp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnParseKnowledge"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="8dp"
+                        android:backgroundTint="@color/brand_teal"
+                        android:text="অটোমেটিক সাজিয়ে সেভ করুন"
+                        android:textAllCaps="false"
+                        android:textColor="@color/surface"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvKnowledgeStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textColor="@color/brand_teal"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:background="@color/surface"
                     android:orientation="vertical"
                     android:padding="14dp">

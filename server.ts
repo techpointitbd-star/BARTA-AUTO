@@ -8,6 +8,8 @@ import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { buildAndroidProjectZip } from './server-android-template';
 import type {
+  CustomerHistoryMessage,
+  CustomerProfile,
   IntegrationReadiness,
   Order,
   OrderStatus,
@@ -23,8 +25,10 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 const MAX_LOGS = 200;
 const MAX_ORDERS = 500;
-const CONVERSATION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
-const MAX_CONVERSATION_TURNS = 10;
+const MAX_CUSTOMERS = 400;
+const MAX_CUSTOMER_MESSAGES = 40;
+const CONVERSATION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days persistent memory
+const MAX_CONVERSATION_TURNS = 20;
 
 interface ConversationTurn {
   role: 'customer' | 'assistant';
@@ -36,6 +40,7 @@ interface StoreData {
   settings: StoreSettings;
   logs: ReplyLog[];
   orders: Order[];
+  customers: Record<string, CustomerProfile>;
   orderCounter: number;
   phoneBridge: PhoneBridgeConfig;
 }
@@ -109,10 +114,12 @@ const DEFAULT_STORE: StoreData = {
     replyTone: 'friendly',
     fallbackInstruction:
       'অর্ডার কনফার্ম করতে কাস্টমারের নাম, পূর্ণ ঠিকানা এবং মোবাইল নম্বর চাইতে হবে। কোনো প্রোডাক্ট স্টকে না থাকলে তা নম্রভাবে জানিয়ে প্রি-অর্ডার বা বিকল্প প্রোডাক্টের কথা বলবেন।',
+    knowledgeParagraph: '',
     autoReplyEnabled: true,
   },
   logs: [],
   orders: [],
+  customers: {},
   orderCounter: 1001,
   phoneBridge: createDefaultPhoneBridge(),
 };
@@ -138,9 +145,12 @@ function ensureStoreFile(): StoreData {
     }
     return {
       products: Array.isArray(parsed.products) ? parsed.products : structuredClone(DEFAULT_STORE.products),
-      settings: parsed.settings ? { ...DEFAULT_STORE.settings, ...parsed.settings } : structuredClone(DEFAULT_STORE.settings),
+      settings: parsed.settings
+        ? { ...DEFAULT_STORE.settings, ...parsed.settings, knowledgeParagraph: parsed.settings.knowledgeParagraph || '' }
+        : structuredClone(DEFAULT_STORE.settings),
       logs: Array.isArray(parsed.logs) ? parsed.logs : [],
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+      customers: parsed.customers && typeof parsed.customers === 'object' && !Array.isArray(parsed.customers) ? parsed.customers : {},
       orderCounter: typeof parsed.orderCounter === 'number' && parsed.orderCounter >= 1001 ? parsed.orderCounter : 1001,
       phoneBridge: bridge,
     };
@@ -185,6 +195,31 @@ function safeCompare(a: string, b: string): boolean {
   const bufB = Buffer.from(b);
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getEffectiveWebhookToken(): string {
+  const raw = (process.env.NOTIFICATION_WEBHOOK_SECRET || '').trim();
+  if (raw) {
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        const parsed = new URL(raw);
+        const extracted = parsed.searchParams.get('token')?.trim();
+        if (extracted) return extracted;
+      } catch {
+        // Invalid URL format in env secret; fall back to stored pairing token
+      }
+      return store.phoneBridge.pairingToken;
+    }
+    return raw;
+  }
+  return store.phoneBridge.pairingToken;
+}
+
+function getPublicPhoneBridge() {
+  return {
+    ...store.phoneBridge,
+    pairingToken: getEffectiveWebhookToken(),
+  };
 }
 
 let aiClient: GoogleGenAI | null = null;
@@ -244,7 +279,19 @@ function normalizeProductList(products: Product[]): string {
     .join('\n\n');
 }
 
+function normalizeCustomerKey(key: string): string {
+  return key.trim().toLowerCase().slice(0, 140);
+}
+
 function getConversationTurns(key: string): ConversationTurn[] {
+  const norm = normalizeCustomerKey(key);
+  const profile = store.customers[norm];
+  if (profile && Array.isArray(profile.messages) && profile.messages.length > 0) {
+    return profile.messages.slice(-MAX_CONVERSATION_TURNS).map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+  }
   const entry = conversationMemory.get(key);
   if (!entry) return [];
   if (Date.now() - entry.lastAt > CONVERSATION_TTL_MS) {
@@ -254,19 +301,114 @@ function getConversationTurns(key: string): ConversationTurn[] {
   return entry.turns;
 }
 
-function appendConversationTurn(key: string, customerText: string, assistantText: string): void {
-  const now = Date.now();
-  const prev = getConversationTurns(key);
-  const next: ConversationTurn[] = [
-    ...prev,
-    { role: 'customer' as const, text: customerText.slice(0, 300) },
-    { role: 'assistant' as const, text: assistantText.slice(0, 350) },
-  ].slice(-MAX_CONVERSATION_TURNS);
-  conversationMemory.set(key, { lastAt: now, turns: next });
-  if (conversationMemory.size > 150) {
-    const oldestKey = conversationMemory.keys().next().value;
-    if (oldestKey) conversationMemory.delete(oldestKey);
+function appendConversationTurn(
+  key: string,
+  customerText: string,
+  assistantText: string,
+  meta?: {
+    displayName?: string;
+    platform?: Platform;
+    phone?: string;
+    address?: string;
+    mediaType?: 'text' | 'image' | 'voice' | 'video';
   }
+): void {
+  const nowIso = new Date().toISOString();
+  const norm = normalizeCustomerKey(key);
+  const existing = store.customers[norm];
+  const prevMsgs: CustomerHistoryMessage[] = existing?.messages ?? [];
+  const nextMsgs: CustomerHistoryMessage[] = [
+    ...prevMsgs,
+    {
+      role: 'customer' as const,
+      text: customerText.slice(0, 400),
+      timestamp: nowIso,
+      mediaType: meta?.mediaType || 'text',
+    },
+    {
+      role: 'assistant' as const,
+      text: assistantText.slice(0, 450),
+      timestamp: nowIso,
+      mediaType: 'text' as const,
+    },
+  ].slice(-MAX_CUSTOMER_MESSAGES);
+
+  store.customers[norm] = {
+    key: norm,
+    displayName: (meta?.displayName || existing?.displayName || key).slice(0, 80),
+    platform: meta?.platform || existing?.platform || 'whatsapp',
+    phone: (meta?.phone || existing?.phone || '').slice(0, 30),
+    address: (meta?.address || existing?.address || '').slice(0, 260),
+    firstSeenAt: existing?.firstSeenAt || nowIso,
+    lastSeenAt: nowIso,
+    totalMessages: (existing?.totalMessages || 0) + 1,
+    messages: nextMsgs,
+  };
+
+  // Keep store size bounded
+  const allKeys = Object.keys(store.customers);
+  if (allKeys.length > MAX_CUSTOMERS) {
+    allKeys.sort((a, b) =>
+      String(store.customers[a]?.lastSeenAt || '').localeCompare(String(store.customers[b]?.lastSeenAt || ''))
+    );
+    const toRemove = allKeys.length - MAX_CUSTOMERS;
+    for (let i = 0; i < toRemove; i++) {
+      delete store.customers[allKeys[i]];
+    }
+  }
+
+  conversationMemory.set(key, {
+    lastAt: Date.now(),
+    turns: nextMsgs.slice(-MAX_CONVERSATION_TURNS).map((m) => ({ role: m.role, text: m.text })),
+  });
+  saveStore();
+}
+
+function getCustomerOrdersContext(senderName?: string, convKey?: string): string {
+  const normSender = (senderName || '').trim().toLowerCase();
+  const profile = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
+  const knownPhone = (profile?.phone || '').replace(/\D+/g, '');
+
+  const matchedOrders = store.orders.filter((o) => {
+    const orderSender = (o.senderName || '').trim().toLowerCase();
+    const orderName = (o.customerName || '').trim().toLowerCase();
+    const orderPhone = (o.phone || '').replace(/\D+/g, '');
+    if (knownPhone && orderPhone && orderPhone === knownPhone) return true;
+    if (normSender && normSender.length >= 2) {
+      if (orderSender === normSender || orderName === normSender) return true;
+    }
+    return false;
+  });
+
+  if (matchedOrders.length === 0) return '';
+
+  const statusLabel: Record<OrderStatus, string> = {
+    pending: 'পেন্ডিং (কনফার্মের অপেক্ষায়)',
+    confirmed: 'কনফার্মড',
+    shipped: 'কুরিয়ারে পাঠানো হয়েছে / পথে আছে',
+    delivered: 'ডেলিভারি সম্পন্ন',
+    cancelled: 'বাতিল',
+  };
+
+  return `\n\nএই কাস্টমারের পূর্ববর্তী ও বর্তমান অর্ডারের ইতিহাস (প্রশ্ন করলে সঠিক স্ট্যাটাস ও কুরিয়ার তথ্য দিন):\n${matchedOrders
+    .slice(0, 8)
+    .map((o) => {
+      const courierParts = [
+        o.courierName ? `কুরিয়ার: ${o.courierName}` : '',
+        o.trackingCode ? `ট্র্যাকিং: ${o.trackingCode}` : '',
+        o.courierStatus ? `কুরিয়ার স্ট্যাটাস: ${o.courierStatus}` : '',
+      ].filter(Boolean);
+      return `- ${o.orderCode} | ${o.productName} × ${o.quantity} | মোট ${o.totalAmount} টাকা | স্ট্যাটাস: ${statusLabel[o.status]}${
+        courierParts.length ? ` | ${courierParts.join(', ')}` : ''
+      }${o.phone ? ` | ফোন: ${o.phone}` : ''}${o.address ? ` | ঠিকানা: ${o.address}` : ''}`;
+    })
+    .join('\n')}`;
+}
+
+function getSortedCustomersList(): CustomerProfile[] {
+  return Object.values(store.customers).sort((a, b) =>
+    String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || ''))
+  );
 }
 
 function stripRepeatedGreeting(rawReply: string, alreadyGreeted: boolean): string {
@@ -357,6 +499,9 @@ function createOrderRecord(params: {
     deliveryCharge: unitPrice > 0 ? deliveryCharge : 0,
     totalAmount,
     status: 'pending',
+    courierName: '',
+    trackingCode: '',
+    courierStatus: '',
     notes: (params.notes || '').trim().slice(0, 250),
   };
 
@@ -372,7 +517,15 @@ async function generateProductReply(
   customerMessage: string,
   platform: Platform,
   senderName?: string,
-  options?: { conversationKey?: string; source?: Order['source']; recordMemory?: boolean; autoCreateOrder?: boolean }
+  options?: {
+    conversationKey?: string;
+    source?: Order['source'];
+    recordMemory?: boolean;
+    autoCreateOrder?: boolean;
+    mediaBase64?: string;
+    mediaMimeType?: string;
+    mediaType?: 'text' | 'image' | 'voice' | 'video';
+  }
 ): Promise<GeneratedReplyResult> {
   const { settings, products } = store;
   const convKey = options?.conversationKey || '';
@@ -385,10 +538,15 @@ async function generateProductReply(
 
   const historyText =
     history.length > 0
-      ? `\n\nআগের কথোপকথন (পুনরাবৃত্তি করবেন না):\n${history
+      ? `\n\nআগের কথোপকথন (শুরু থেকে সর্বশেষ পর্যন্ত — পুনরাবৃত্তি করবেন না):\n${history
           .map((t) => `${t.role === 'customer' ? 'কাস্টমার' : 'আপনি'}: ${t.text}`)
           .join('\n')}`
       : '';
+
+  const customerOrdersText = getCustomerOrdersContext(senderName, convKey);
+  const knowledgeBlock = settings.knowledgeParagraph?.trim()
+    ? `\n\nদোকানদারের নিজস্ব প্যারাগ্রাফ ও আচরণবিধি (অবশ্যই অনুসরণ করুন):\n${settings.knowledgeParagraph.trim().slice(0, 4000)}`
+    : '';
 
   const platformLabel =
     platform === 'whatsapp'
@@ -402,6 +560,17 @@ async function generateProductReply(
       ? '১. কঠোর নিয়ম: আগের মেসেজে সালাম বা স্বাগতম দেওয়া হয়ে গেছে। তাই এবার কখনোই "আসসালামু আলাইকুম", "ওয়ালাইকুম আসসালাম", "স্বাগতম" বা দোকানের নাম পুনরায় বলবেন না। সরাসরি মূল প্রশ্নের সংক্ষিপ্ত উত্তর দিন।'
       : '১. এটি প্রথম মেসেজ। কাস্টমার সালাম দিলে শুধু ছোট্ট করে "ওয়ালাইকুম আসসালাম!" বলেই সরাসরি উত্তর দিন; বড় স্বাগতম বাক্য বা অপ্রয়োজনীয় ভূমিকা লিখবেন না।';
 
+  const mediaHint =
+    options?.mediaType === 'image' && !options?.mediaBase64
+      ? '\nবিশেষ নোট: কাস্টমার একটি ছবি পাঠিয়েছেন, কিন্তু নোটিফিকেশন থেকে ছবিটির পূর্ণ ফাইল দেখা যায়নি। নম্রভাবে জানান যে ছবিটি পেয়েছেন, দ্রুত দেখে উত্তর দেবেন অথবা পণ্যের নাম/প্রশ্ন লিখে দিলে এখনই দাম ও তথ্য জানাতে পারবেন।'
+      : options?.mediaType === 'voice' && !options?.mediaBase64
+        ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন, কিন্তু নোটিফিকেশন থেকে অডিওটি শোনা যায়নি। নম্রভাবে জানান যে ভয়েসটি পেয়েছেন, শুনে উত্তর দেবেন অথবা সংক্ষেপে লিখে জানালে এখনই তথ্য ও অর্ডার সম্পন্ন করতে পারবেন।'
+        : options?.mediaBase64 && options?.mediaMimeType?.startsWith('image/')
+          ? '\nবিশেষ নোট: কাস্টমার একটি ছবি পাঠিয়েছেন। ছবিটি মনোযোগ দিয়ে দেখুন — যদি এটি কোনো পণ্যের ছবি হয় তবে ক্যাটালগের সাথে মিলিয়ে দাম/স্টক বলুন; পেমেন্ট স্ক্রিনশট হলে ট্রানজেকশন/টাকার পরিমাণ দেখে কনফার্মেশন দিন।'
+          : options?.mediaBase64 && options?.mediaMimeType?.startsWith('audio/')
+            ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। অডিওটি মনোযোগ দিয়ে শুনে তার প্রশ্নের সঠিক ও সংক্ষিপ্ত বাংলা উত্তর দিন।'
+            : '';
+
   const systemInstruction = `আপনি "${settings.shopName}" এর স্মার্ট সেলস প্রতিনিধি। প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` (প্রেরক: ${senderName})` : ''}।
 
 দোকানের তথ্য:
@@ -409,17 +578,46 @@ async function generateProductReply(
 - পেমেন্ট: ${settings.paymentMethods}
 - ফোন: ${settings.orderPhone}
 - ধরণ: ${TONE_MAP[settings.replyTone]}
-- নির্দেশনা: ${settings.fallbackInstruction}
+- নির্দেশনা: ${settings.fallbackInstruction}${knowledgeBlock}
 
 প্রোডাক্ট ক্যাটালগ:
-${normalizeProductList(products)}${historyText}
+${normalizeProductList(products)}${customerOrdersText}${historyText}${mediaHint}
 
 উত্তরের কঠোর নিয়ম:
 ${greetingRule}
 ২. সব উত্তর সংক্ষিপ্ত (১–৩ লাইন), সরাসরি ও প্রাকৃতিক রাখুন। একই তথ্য বা একই বাক্য বারবার বলবেন না।
-৩. শুধু ক্যাটালগের সঠিক দাম ও স্টক তথ্য দিন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
+৩. শুধু ক্যাটালগের সঠিক দাম ও স্টক তথ্য দিন। কাস্টমার আগের অর্ডার বা কুরিয়ার সম্পর্কে জানতে চাইলে উপরের অর্ডার ইতিহাস থেকে সঠিক অর্ডার কোড, কুরিয়ারের নাম, ট্র্যাকিং কোড ও স্ট্যাটাস বলুন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
 ৪. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
-৫. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের **মোবাইল নম্বর** বা **পূর্ণ ঠিকানা** দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম জানতে চাইলে shouldCreateOrder = false দিন।`;
+৫. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের **মোবাইল নম্বর** বা **পূর্ণ ঠিকানা** দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।`;
+
+  const hasMediaData = Boolean(options?.mediaBase64 && options?.mediaMimeType);
+  const interactionInput = hasMediaData
+    ? options!.mediaMimeType!.startsWith('image/')
+      ? [
+          {
+            type: 'image' as const,
+            mime_type: options!.mediaMimeType!,
+            data: options!.mediaBase64!,
+          },
+          {
+            type: 'text' as const,
+            text: customerMessage || 'কাস্টমার এই ছবিটি পাঠিয়েছেন। ছবিটি দেখে সঠিক উত্তর দিন।',
+          },
+        ]
+      : options!.mediaMimeType!.startsWith('audio/')
+        ? [
+            {
+              type: 'audio' as const,
+              mime_type: options!.mediaMimeType!,
+              data: options!.mediaBase64!,
+            },
+            {
+              type: 'text' as const,
+              text: customerMessage || 'কাস্টমারের এই ভয়েস মেসেজটি শুনে সঠিক উত্তর দিন।',
+            },
+          ]
+        : customerMessage
+    : customerMessage;
 
   let interaction;
   let lastErr: unknown;
@@ -427,7 +625,7 @@ ${greetingRule}
     try {
       interaction = await getAiClient().interactions.create({
         model: 'gemini-3.5-flash-lite',
-        input: customerMessage,
+        input: interactionInput,
         system_instruction: systemInstruction,
         generation_config: { thinking_level: 'minimal' },
         store: false,
@@ -557,7 +755,13 @@ ${greetingRule}
   }
 
   if (convKey && options?.recordMemory !== false) {
-    appendConversationTurn(convKey, customerMessage, cleanReply);
+    appendConversationTurn(convKey, customerMessage, cleanReply, {
+      displayName: senderName || 'কাস্টমার',
+      platform,
+      phone: phoneVal || undefined,
+      address: addressVal || undefined,
+      mediaType: options?.mediaType || 'text',
+    });
   }
 
   return {
@@ -649,7 +853,7 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   // Bootstrap endpoint for dashboard state
   app.get('/api/bootstrap', (_req: Request, res: Response) => {
@@ -658,8 +862,9 @@ async function startServer() {
       settings: store.settings,
       logs: store.logs,
       orders: store.orders,
+      customers: getSortedCustomersList(),
       readiness: getReadiness(),
-      phoneBridge: store.phoneBridge,
+      phoneBridge: getPublicPhoneBridge(),
     });
   });
 
@@ -667,7 +872,7 @@ async function startServer() {
   app.get('/api/phone-bridge/status', (_req: Request, res: Response) => {
     const phoneLogs = store.logs.filter((l) => l.source === 'phone_notification').slice(0, 20);
     res.json({
-      phoneBridge: store.phoneBridge,
+      phoneBridge: getPublicPhoneBridge(),
       recentPhoneLogs: phoneLogs,
     });
   });
@@ -706,7 +911,7 @@ async function startServer() {
           : store.phoneBridge.ignoredContacts,
     };
     saveStore();
-    res.json(store.phoneBridge);
+    res.json(getPublicPhoneBridge());
   });
 
   // Rotate pairing token
@@ -716,7 +921,7 @@ async function startServer() {
       pairingToken: crypto.randomBytes(12).toString('hex'),
     };
     saveStore();
-    res.json(store.phoneBridge);
+    res.json(getPublicPhoneBridge());
   });
 
   // One-click download: Ready MacroDroid setup guide with prefilled live URL
@@ -726,7 +931,7 @@ async function startServer() {
     const baseUrl = process.env.APP_URL?.startsWith('http')
       ? process.env.APP_URL.replace(/\/$/, '')
       : `${proto}://${host}`;
-    const url = `${baseUrl}/api/webhooks/notification?token=${store.phoneBridge.pairingToken}&format=text`;
+    const url = `${baseUrl}/api/webhooks/notification?token=${encodeURIComponent(getEffectiveWebhookToken())}&format=text`;
     const content = [
       'বার্তা অটো — MacroDroid রেডি সেটআপ নির্দেশিকা (Android)',
       '======================================================',
@@ -771,7 +976,7 @@ async function startServer() {
           ? process.env.APP_URL.replace(/\/$/, '')
           : '';
       const baseUrl = validRequestedOrigin || envAppUrl || `${proto}://${host}`;
-      const webhookUrl = `${baseUrl}/api/webhooks/notification?token=${store.phoneBridge.pairingToken}`;
+      const webhookUrl = `${baseUrl}/api/webhooks/notification?token=${encodeURIComponent(getEffectiveWebhookToken())}`;
 
       const zipBuffer = await buildAndroidProjectZip({
         shopName: store.settings.shopName,
@@ -801,7 +1006,7 @@ async function startServer() {
     const baseUrl = process.env.APP_URL?.startsWith('http')
       ? process.env.APP_URL.replace(/\/$/, '')
       : `${proto}://${host}`;
-    const endpoint = `${baseUrl}/api/webhooks/notification?token=${store.phoneBridge.pairingToken}`;
+    const endpoint = `${baseUrl}/api/webhooks/notification?token=${encodeURIComponent(getEffectiveWebhookToken())}`;
 
     const kotlinCode = `package com.bartaauto.bridge
 
@@ -927,18 +1132,39 @@ class BartaNotificationService : NotificationListenerService() {
         ? req.body.senderName.trim().slice(0, 60)
         : 'কাস্টমার (টেস্ট)';
 
-    if (!message || message.length > 1000) {
-      res.status(400).json({ error: 'অনুগ্রহ করে ১–১০০০ অক্ষরের মধ্যে একটি মেসেজ লিখুন।' });
+    const rawMediaBase64 = typeof req.body?.mediaBase64 === 'string' ? req.body.mediaBase64.trim() : '';
+    const rawMediaMimeType = typeof req.body?.mediaMimeType === 'string' ? req.body.mediaMimeType.trim() : '';
+    const mediaType: 'text' | 'image' | 'voice' | 'video' =
+      rawMediaMimeType.startsWith('image/')
+        ? 'image'
+        : rawMediaMimeType.startsWith('audio/')
+          ? 'voice'
+          : req.body?.mediaType === 'image' || req.body?.mediaType === 'voice' || req.body?.mediaType === 'video'
+            ? req.body.mediaType
+            : 'text';
+    const effectiveMessage =
+      message ||
+      (mediaType === 'image'
+        ? '[ছবি পাঠানো হয়েছে]'
+        : mediaType === 'voice'
+          ? '[ভয়েস মেসেজ পাঠানো হয়েছে]'
+          : '');
+
+    if (!effectiveMessage || effectiveMessage.length > 1000) {
+      res.status(400).json({ error: 'অনুগ্রহ করে ১–১০০০ অক্ষরের মধ্যে একটি মেসেজ লিখুন অথবা ছবি/ভয়েস যোগ করুন।' });
       return;
     }
 
     const startedAt = Date.now();
     try {
-      const result = await generateProductReply(message, platform, senderName, {
+      const result = await generateProductReply(effectiveMessage, platform, senderName, {
         conversationKey: `sim|${platform}|${senderName}`,
         source: 'simulator',
         recordMemory: true,
         autoCreateOrder: true,
+        mediaBase64: rawMediaBase64 || undefined,
+        mediaMimeType: rawMediaMimeType || undefined,
+        mediaType,
       });
       const latencyMs = Date.now() - startedAt;
       const logEntry: ReplyLog = {
@@ -947,7 +1173,7 @@ class BartaNotificationService : NotificationListenerService() {
         platform,
         source: 'simulator',
         senderName,
-        customerMessage: message,
+        customerMessage: effectiveMessage,
         replyMessage: result.reply,
         matchedProductId: result.matchedProductId,
         matchedProductName: result.matchedProductName,
@@ -1159,16 +1385,15 @@ class BartaNotificationService : NotificationListenerService() {
     const format = String(req.query.format ?? '').toLowerCase();
 
     // Authenticate via env secret (if set) OR dashboard pairing token
-    const envSecret = process.env.NOTIFICATION_WEBHOOK_SECRET || '';
     const providedToken = String(
       req.query.token ??
         req.headers['x-webhook-secret'] ??
         body?.secret ??
         body?.token ??
         ''
-    );
+    ).trim();
 
-    const expectedToken = envSecret || store.phoneBridge.pairingToken;
+    const expectedToken = getEffectiveWebhookToken();
     if (expectedToken && (!providedToken || !safeCompare(providedToken, expectedToken))) {
       res.status(401).json({ error: 'টোকেনটি সঠিক নয়। ড্যাশবোর্ড থেকে নতুন URL কপি করুন।' });
       return;
@@ -1305,6 +1530,22 @@ class BartaNotificationService : NotificationListenerService() {
       if (senderLastReplyAt.size > 500) senderLastReplyAt.clear();
     }
 
+    const mediaBase64 = typeof body?.mediaBase64 === 'string' ? body.mediaBase64.trim() : '';
+    const mediaMimeType = typeof body?.mediaMimeType === 'string' ? body.mediaMimeType.trim() : '';
+    const lowerMsg = message.toLowerCase();
+    const detectedMediaType: 'text' | 'image' | 'voice' | 'video' =
+      mediaMimeType.startsWith('image/') ||
+      body?.mediaType === 'image' ||
+      /📷|photo|image|sent a photo|একটি ছবি|ছবি পাঠিয়েছেন/.test(lowerMsg)
+        ? 'image'
+        : mediaMimeType.startsWith('audio/') ||
+            body?.mediaType === 'voice' ||
+            /🎤|voice message|audio message|ভয়েস মেসেজ|sent a voice/.test(lowerMsg)
+          ? 'voice'
+          : body?.mediaType === 'video' || /🎥|sent a video|ভিডিও/.test(lowerMsg)
+            ? 'video'
+            : 'text';
+
     const startedAt = Date.now();
     try {
       const generated = await generateProductReply(message, platform, senderName, {
@@ -1312,6 +1553,9 @@ class BartaNotificationService : NotificationListenerService() {
         source: 'phone_notification',
         recordMemory: !isTestPing,
         autoCreateOrder: !isTestPing,
+        mediaBase64: mediaBase64 || undefined,
+        mediaMimeType: mediaMimeType || undefined,
+        mediaType: detectedMediaType,
       });
       if (!isTestPing) {
         const doneAt = Date.now();
@@ -1466,8 +1710,12 @@ class BartaNotificationService : NotificationListenerService() {
       replyTone: tone,
       fallbackInstruction:
         typeof b.fallbackInstruction === 'string'
-          ? b.fallbackInstruction.trim().slice(0, 400)
+          ? b.fallbackInstruction.trim().slice(0, 600)
           : store.settings.fallbackInstruction,
+      knowledgeParagraph:
+        typeof b.knowledgeParagraph === 'string'
+          ? b.knowledgeParagraph.trim().slice(0, 6000)
+          : store.settings.knowledgeParagraph || '',
       autoReplyEnabled:
         b.autoReplyEnabled !== undefined
           ? Boolean(b.autoReplyEnabled)
@@ -1477,6 +1725,173 @@ class BartaNotificationService : NotificationListenerService() {
     saveStore();
     res.json(store.settings);
   });
+
+  // Smart AI paragraph parser: extracts products, pricing, delivery rules & behavior from plain Bengali/English text
+  async function handleParseKnowledge(req: Request, res: Response) {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!rawText || rawText.length < 10) {
+      res.status(400).json({ error: 'কমপক্ষে ১০ অক্ষরের একটি প্যারাগ্রাফ লিখুন।' });
+      return;
+    }
+
+    try {
+      const interaction = await getAiClient().interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: rawText.slice(0, 6000),
+        system_instruction: `আপনি একটি বাংলা ই-কমার্স সেটআপ অ্যাসিস্ট্যান্ট। দোকানদার তার দোকানের পণ্য, দাম, স্টক, সাইজ/কালার, ডেলিভারি চার্জ, পেমেন্ট এবং কাস্টমারের সাথে আচরণের নিয়ম সাধারণ প্যারাগ্রাফ আকারে লিখে দিয়েছেন। এগুলো থেকে নিখুঁত JSON ডাটা বের করুন। যেসব তথ্য প্যারাগ্রাফে নেই সেগুলো null রাখুন; নিজে থেকে দাম বানাবেন না।`,
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              products: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    price: { type: 'number' },
+                    stock: { type: ['number', 'null'] },
+                    category: { type: ['string', 'null'] },
+                    variants: { type: ['string', 'null'] },
+                    shortDescription: { type: ['string', 'null'] },
+                  },
+                  required: ['name', 'price'],
+                },
+              },
+              shopName: { type: ['string', 'null'] },
+              deliveryInsideDhaka: { type: ['number', 'null'] },
+              deliveryOutsideDhaka: { type: ['number', 'null'] },
+              deliveryTime: { type: ['string', 'null'] },
+              paymentMethods: { type: ['string', 'null'] },
+              orderPhone: { type: ['string', 'null'] },
+              behaviorInstruction: { type: ['string', 'null'] },
+            },
+            required: ['products'],
+          },
+        },
+      });
+
+      const parsedText = interaction.output_text?.trim();
+      if (!parsedText) {
+        res.status(502).json({ error: 'AI প্যারাগ্রাফটি বিশ্লেষণ করতে পারেনি।' });
+        return;
+      }
+
+      const parsed = JSON.parse(parsedText) as {
+        products?: Array<{
+          name: string;
+          price: number;
+          stock?: number | null;
+          category?: string | null;
+          variants?: string | null;
+          shortDescription?: string | null;
+        }>;
+        shopName?: string | null;
+        deliveryInsideDhaka?: number | null;
+        deliveryOutsideDhaka?: number | null;
+        deliveryTime?: string | null;
+        paymentMethods?: string | null;
+        orderPhone?: string | null;
+        behaviorInstruction?: string | null;
+      };
+
+      // Upsert extracted products
+      let addedCount = 0;
+      let updatedCount = 0;
+      for (const item of parsed.products || []) {
+        const name = String(item.name || '').trim();
+        const price = Math.max(0, Math.round(Number(item.price) || 0));
+        if (!name || price <= 0) continue;
+        const stockVal =
+          item.stock !== null && item.stock !== undefined && !Number.isNaN(Number(item.stock))
+            ? Math.max(0, Math.round(Number(item.stock)))
+            : 20;
+        const existingIdx = store.products.findIndex(
+          (p) => p.name.trim().toLowerCase() === name.toLowerCase()
+        );
+        if (existingIdx >= 0) {
+          const prev = store.products[existingIdx];
+          store.products[existingIdx] = {
+            ...prev,
+            price,
+            stock: item.stock !== null && item.stock !== undefined ? stockVal : prev.stock,
+            inStock: stockVal > 0,
+            category: item.category ? item.category.trim().slice(0, 60) : prev.category,
+            variants: item.variants ? item.variants.trim().slice(0, 200) : prev.variants,
+            shortDescription: item.shortDescription
+              ? item.shortDescription.trim().slice(0, 500)
+              : prev.shortDescription,
+          };
+          updatedCount++;
+        } else {
+          store.products.unshift({
+            id: `prod-${crypto.randomUUID().slice(0, 8)}`,
+            name: name.slice(0, 120),
+            sku: `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
+            category: (item.category || 'সাধারণ').trim().slice(0, 60),
+            price,
+            stock: stockVal,
+            inStock: stockVal > 0,
+            variants: (item.variants || '').trim().slice(0, 200),
+            shortDescription: (item.shortDescription || '').trim().slice(0, 500),
+          });
+          addedCount++;
+        }
+      }
+
+      // Always keep raw paragraph + merge extracted store settings
+      store.settings = {
+        ...store.settings,
+        shopName:
+          typeof parsed.shopName === 'string' && parsed.shopName.trim()
+            ? parsed.shopName.trim().slice(0, 80)
+            : store.settings.shopName,
+        deliveryInsideDhaka:
+          typeof parsed.deliveryInsideDhaka === 'number' && !Number.isNaN(parsed.deliveryInsideDhaka)
+            ? Math.max(0, Math.round(parsed.deliveryInsideDhaka))
+            : store.settings.deliveryInsideDhaka,
+        deliveryOutsideDhaka:
+          typeof parsed.deliveryOutsideDhaka === 'number' && !Number.isNaN(parsed.deliveryOutsideDhaka)
+            ? Math.max(0, Math.round(parsed.deliveryOutsideDhaka))
+            : store.settings.deliveryOutsideDhaka,
+        deliveryTime:
+          typeof parsed.deliveryTime === 'string' && parsed.deliveryTime.trim()
+            ? parsed.deliveryTime.trim().slice(0, 140)
+            : store.settings.deliveryTime,
+        paymentMethods:
+          typeof parsed.paymentMethods === 'string' && parsed.paymentMethods.trim()
+            ? parsed.paymentMethods.trim().slice(0, 160)
+            : store.settings.paymentMethods,
+        orderPhone:
+          typeof parsed.orderPhone === 'string' && parsed.orderPhone.trim()
+            ? parsed.orderPhone.trim().slice(0, 40)
+            : store.settings.orderPhone,
+        fallbackInstruction:
+          typeof parsed.behaviorInstruction === 'string' && parsed.behaviorInstruction.trim()
+            ? parsed.behaviorInstruction.trim().slice(0, 600)
+            : store.settings.fallbackInstruction,
+        knowledgeParagraph: rawText.slice(0, 6000),
+      };
+
+      saveStore();
+      res.json({
+        addedCount,
+        updatedCount,
+        products: store.products,
+        settings: store.settings,
+      });
+    } catch (err) {
+      console.error('Parse knowledge error:', err);
+      const { status, message: errMsg } = formatGeminiError(err);
+      res.status(status).json({ error: errMsg });
+    }
+  }
+
+  app.post('/api/ai/parse-knowledge', handleParseKnowledge);
 
   // Order Management CRUD
   const VALID_ORDER_STATUSES: OrderStatus[] = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
@@ -1536,6 +1951,7 @@ class BartaNotificationService : NotificationListenerService() {
 
     const updated: Order = {
       ...existing,
+      updatedAt: new Date().toISOString(),
       status,
       customerName: typeof b.customerName === 'string' && b.customerName.trim() ? b.customerName.trim().slice(0, 80) : existing.customerName,
       phone: typeof b.phone === 'string' ? b.phone.trim().slice(0, 30) : existing.phone,
@@ -1545,6 +1961,9 @@ class BartaNotificationService : NotificationListenerService() {
       unitPrice,
       deliveryCharge,
       totalAmount,
+      courierName: typeof b.courierName === 'string' ? b.courierName.trim().slice(0, 80) : existing.courierName || '',
+      trackingCode: typeof b.trackingCode === 'string' ? b.trackingCode.trim().slice(0, 80) : existing.trackingCode || '',
+      courierStatus: typeof b.courierStatus === 'string' ? b.courierStatus.trim().slice(0, 140) : existing.courierStatus || '',
       notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 250) : existing.notes,
     };
     store.orders[idx] = updated;
@@ -1577,9 +1996,8 @@ class BartaNotificationService : NotificationListenerService() {
 
   // Token-authenticated mobile control API (uses the exact same pairing token as webhookUrl)
   function requireMobileToken(req: Request, res: Response, next: express.NextFunction) {
-    const envSecret = process.env.NOTIFICATION_WEBHOOK_SECRET || '';
-    const provided = String(req.query.token ?? req.headers['x-webhook-secret'] ?? '');
-    const expected = envSecret || store.phoneBridge.pairingToken;
+    const provided = String(req.query.token ?? req.headers['x-webhook-secret'] ?? '').trim();
+    const expected = getEffectiveWebhookToken();
     if (expected && (!provided || !safeCompare(provided, expected))) {
       res.status(401).json({ error: 'টোকেনটি সঠিক নয়। ড্যাশবোর্ড থেকে লিংকটি আবার কপি করুন।' });
       return;
@@ -1662,11 +2080,43 @@ class BartaNotificationService : NotificationListenerService() {
       paymentMethods: typeof b.paymentMethods === 'string' ? b.paymentMethods.trim().slice(0, 160) : store.settings.paymentMethods,
       orderPhone: typeof b.orderPhone === 'string' ? b.orderPhone.trim().slice(0, 40) : store.settings.orderPhone,
       replyTone: validTones.includes(b.replyTone) ? b.replyTone : store.settings.replyTone,
-      fallbackInstruction: typeof b.fallbackInstruction === 'string' ? b.fallbackInstruction.trim().slice(0, 400) : store.settings.fallbackInstruction,
+      fallbackInstruction: typeof b.fallbackInstruction === 'string' ? b.fallbackInstruction.trim().slice(0, 600) : store.settings.fallbackInstruction,
+      knowledgeParagraph: typeof b.knowledgeParagraph === 'string' ? b.knowledgeParagraph.trim().slice(0, 6000) : store.settings.knowledgeParagraph || '',
       autoReplyEnabled: b.autoReplyEnabled !== undefined ? Boolean(b.autoReplyEnabled) : store.settings.autoReplyEnabled,
     };
     saveStore();
     res.json(store.settings);
+  });
+
+  // Two-way phone bridge sync & customer history & AI paragraph import for Android app
+  app.get('/api/mobile/bridge', requireMobileToken, (_req: Request, res: Response) => {
+    res.json(getPublicPhoneBridge());
+  });
+  app.put('/api/mobile/bridge', requireMobileToken, (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const cooldownRaw = Number(b.cooldownSeconds ?? store.phoneBridge.cooldownSeconds);
+    store.phoneBridge = {
+      ...store.phoneBridge,
+      enabled: b.enabled !== undefined ? Boolean(b.enabled) : store.phoneBridge.enabled,
+      ignoreGroups: b.ignoreGroups !== undefined ? Boolean(b.ignoreGroups) : store.phoneBridge.ignoreGroups,
+      cooldownSeconds: Number.isNaN(cooldownRaw) ? store.phoneBridge.cooldownSeconds : Math.min(300, Math.max(0, Math.round(cooldownRaw))),
+      allowWhatsapp: b.allowWhatsapp !== undefined ? Boolean(b.allowWhatsapp) : store.phoneBridge.allowWhatsapp,
+      allowWhatsappBusiness: b.allowWhatsappBusiness !== undefined ? Boolean(b.allowWhatsappBusiness) : store.phoneBridge.allowWhatsappBusiness,
+      allowMessenger: b.allowMessenger !== undefined ? Boolean(b.allowMessenger) : store.phoneBridge.allowMessenger,
+      allowedPages: typeof b.allowedPages === 'string' ? b.allowedPages.trim().slice(0, 400) : store.phoneBridge.allowedPages,
+      ignoredContacts: typeof b.ignoredContacts === 'string' ? b.ignoredContacts.trim().slice(0, 400) : store.phoneBridge.ignoredContacts,
+    };
+    saveStore();
+    res.json(getPublicPhoneBridge());
+  });
+
+  app.post('/api/mobile/parse-knowledge', requireMobileToken, handleParseKnowledge);
+
+  app.get('/api/customers', (_req: Request, res: Response) => {
+    res.json({ customers: getSortedCustomersList() });
+  });
+  app.get('/api/mobile/customers', requireMobileToken, (_req: Request, res: Response) => {
+    res.json({ customers: getSortedCustomersList() });
   });
 
   // In-app Android APK update checker & direct downloader (GitHub Releases + optional private GITHUB_TOKEN)

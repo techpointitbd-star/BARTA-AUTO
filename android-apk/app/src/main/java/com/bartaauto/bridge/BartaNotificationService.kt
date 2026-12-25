@@ -4,16 +4,21 @@ import android.app.Notification
 import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Base64
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -26,6 +31,7 @@ class BartaNotificationService : NotificationListenerService() {
     private val recentMessages = ConcurrentHashMap<String, Long>()
     private val senderCooldowns = ConcurrentHashMap<String, Long>()
     private val sentReplies = ConcurrentHashMap<String, Long>()
+    @Volatile private var lastBridgeSyncAt: Long = 0L
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -43,6 +49,7 @@ class BartaNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        maybeSyncBridgeFromServer()
         if (!Prefs.isEnabled(this)) return
 
         val pkg = sbn.packageName ?: return
@@ -145,6 +152,7 @@ class BartaNotificationService : NotificationListenerService() {
             return
         }
 
+        val mediaInfo = extractMediaHint(extras, message)
         recordStatus("মেসেজ পাওয়া গেছে ($sender): $message — উত্তর আনা হচ্ছে...")
 
         executor.execute {
@@ -154,6 +162,13 @@ class BartaNotificationService : NotificationListenerService() {
                 put("context", contextForFilter)
                 put("message", message)
                 put("isGroup", isGroup)
+                if (mediaInfo.first != "text") {
+                    put("mediaType", mediaInfo.first)
+                }
+                if (!mediaInfo.second.isNullOrBlank()) {
+                    put("mediaBase64", mediaInfo.second)
+                    put("mediaMimeType", "image/jpeg")
+                }
             }.toString()
 
             var lastError: Exception? = null
@@ -333,6 +348,90 @@ class BartaNotificationService : NotificationListenerService() {
         }
         RemoteInput.addResultsToIntent(remoteInputs, intent, bundle)
         action.actionIntent.send(this, 0, intent)
+    }
+
+    private fun maybeSyncBridgeFromServer() {
+        val now = System.currentTimeMillis()
+        if (now - lastBridgeSyncAt < 25_000L) return
+        lastBridgeSyncAt = now
+        val raw = Prefs.webhookUrl(this)
+        if (!raw.startsWith("https://")) return
+        executor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                val uri = Uri.parse(raw)
+                val base = "${uri.scheme}://${uri.authority}"
+                val token = URLEncoder.encode(uri.getQueryParameter("token").orEmpty(), "UTF-8")
+                conn = (URL("$base/api/mobile/bridge?token=$token").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Connection", "close")
+                }
+                if (conn.responseCode in 200..299) {
+                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    val j = JSONObject(text)
+                    if (j.has("enabled")) Prefs.setEnabled(this, j.optBoolean("enabled", true))
+                    if (j.has("allowWhatsapp")) Prefs.setAllowWhatsapp(this, j.optBoolean("allowWhatsapp", true))
+                    if (j.has("allowWhatsappBusiness")) Prefs.setAllowWhatsappBusiness(this, j.optBoolean("allowWhatsappBusiness", true))
+                    if (j.has("allowMessenger")) Prefs.setAllowMessenger(this, j.optBoolean("allowMessenger", true))
+                    if (j.has("ignoreGroups")) Prefs.setIgnoreGroups(this, j.optBoolean("ignoreGroups", true))
+                    if (j.has("allowedPages")) Prefs.setAllowedPages(this, j.optString("allowedPages", ""))
+                    if (j.has("ignoredContacts")) Prefs.setIgnoredContacts(this, j.optString("ignoredContacts", ""))
+                }
+            } catch (_: Exception) {
+                // Silent background sync failure; retry on next notification
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun extractMediaHint(extras: Bundle, message: String): Pair<String, String?> {
+        val lower = message.lowercase(Locale.ROOT)
+        val isPhotoText = lower.contains("📷") || lower.contains("photo") || lower.contains("image") ||
+            lower.contains("ছবি")
+        val isVoiceText = lower.contains("🎤") || lower.contains("voice") || lower.contains("audio") ||
+            lower.contains("ভয়েস")
+        val isVideoText = lower.contains("🎥") || lower.contains("video") || lower.contains("ভিডিও")
+
+        var bmp: Bitmap? = null
+        try {
+            @Suppress("DEPRECATION")
+            bmp = extras.getParcelable(Notification.EXTRA_PICTURE) as? Bitmap
+        } catch (_: Exception) {
+        }
+
+        if (bmp != null) {
+            try {
+                val maxSide = 768
+                val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {
+                    val ratio = minOf(maxSide.toFloat() / bmp.width, maxSide.toFloat() / bmp.height)
+                    Bitmap.createScaledBitmap(
+                        bmp,
+                        (bmp.width * ratio).toInt().coerceAtLeast(1),
+                        (bmp.height * ratio).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    bmp
+                }
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                return Pair("image", b64)
+            } catch (_: Exception) {
+            }
+        }
+
+        if (isPhotoText) return Pair("image", null)
+        if (isVoiceText) return Pair("voice", null)
+        if (isVideoText) return Pair("video", null)
+        return Pair("text", null)
     }
 
     private fun recordStatus(text: String) {

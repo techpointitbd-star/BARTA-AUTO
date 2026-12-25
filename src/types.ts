@@ -24,6 +24,7 @@ export interface StoreSettings {
   orderPhone: string;
   replyTone: 'friendly' | 'formal' | 'concise';
   fallbackInstruction: string;
+  knowledgeParagraph?: string;
   autoReplyEnabled: boolean;
 }
 
@@ -71,6 +72,7 @@ export interface Order {
   id: string;
   orderCode: string;
   createdAt: string;
+  updatedAt?: string;
   platform: Platform;
   source: 'phone_notification' | 'simulator' | 'manual';
   senderName: string;
@@ -84,7 +86,29 @@ export interface Order {
   deliveryCharge: number;
   totalAmount: number;
   status: OrderStatus;
+  courierName?: string;
+  trackingCode?: string;
+  courierStatus?: string;
   notes: string;
+}
+
+export interface CustomerHistoryMessage {
+  role: 'customer' | 'assistant';
+  text: string;
+  timestamp: string;
+  mediaType?: 'text' | 'image' | 'voice' | 'video';
+}
+
+export interface CustomerProfile {
+  key: string;
+  displayName: string;
+  platform: Platform;
+  phone: string;
+  address: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  totalMessages: number;
+  messages: CustomerHistoryMessage[];
 }
 
 export interface BootstrapPayload {
@@ -92,6 +116,7 @@ export interface BootstrapPayload {
   settings: StoreSettings;
   logs: ReplyLog[];
   orders: Order[];
+  customers?: CustomerProfile[];
   readiness: IntegrationReadiness;
   phoneBridge: PhoneBridgeConfig;
 }
