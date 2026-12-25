@@ -80,10 +80,10 @@ jobs:
           make_latest: "true"
           body: |
             VERSION_CODE:${{ steps.appver.outputs.code }}
-            - WhatsApp (সাধারণ) ও WhatsApp Business আলাদা কন্ট্রোল
-            - নির্দিষ্ট Facebook পেইজ বা চ্যাটে শুধু রিপ্লাই ও ব্লক লিস্ট ফিল্টার
-            - দ্রুত AI রিপ্লাই (টাইমআউট ও 429 সমস্যা সমাধান)
-            - অ্যাপের ভেতর থেকেই ১-ট্যাপ অটো-আপডেট সিস্টেম
+            - বারবার সালাম/স্বাগতম বন্ধ (কনভারসেশন মেমোরিসহ সংক্ষিপ্ত উত্তর)
+            - অটো অর্ডার ক্যাপচার ও পূর্ণাঙ্গ অর্ডার ম্যানেজমেন্ট
+            - অ্যাপের ভেতরেই ৪-ট্যাব কন্ট্রোল: নিয়ন্ত্রণ, অর্ডার, পণ্য, সেটিংস
+            - নির্দিষ্ট পেইজ/চ্যাট ফিল্টার ও ১-ট্যাপ অটো-আপডেট
           files: |
             android-apk/app/build/outputs/apk/debug/barta-auto-latest.apk
             android-apk/app/build/outputs/apk/debug/app-debug.apk

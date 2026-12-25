@@ -65,10 +65,33 @@ export interface PhoneBridgeConfig {
   lastApp: string | null;
 }
 
+export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+
+export interface Order {
+  id: string;
+  orderCode: string;
+  createdAt: string;
+  platform: Platform;
+  source: 'phone_notification' | 'simulator' | 'manual';
+  senderName: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  productId: string | null;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  deliveryCharge: number;
+  totalAmount: number;
+  status: OrderStatus;
+  notes: string;
+}
+
 export interface BootstrapPayload {
   products: Product[];
   settings: StoreSettings;
   logs: ReplyLog[];
+  orders: Order[];
   readiness: IntegrationReadiness;
   phoneBridge: PhoneBridgeConfig;
 }

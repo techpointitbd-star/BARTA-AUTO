@@ -50,6 +50,48 @@
   },
   "logs": [
     {
+      "id": "log-9a607915",
+      "timestamp": "2026-12-25T13:43:48.707Z",
+      "platform": "notification",
+      "source": "phone_notification",
+      "senderName": "ফোন নোটিফিকেশন",
+      "customerMessage": "অর্ডার করব, নাম রাহিম, ফোন 01711223344, মিরপুর ১০, ঢাকা",
+      "replyMessage": "আপনার অর্ডারটি কনফার্ম করতে স্মার্টওয়াচটির কালার (ম্যাট ব্ল্যাক বা সিলভার) এবং স্ট্র্যাপের ধরন (সিলিকন বা ম্যাগনেটিক) একটু জানিয়ে দিন।\nঅর্ডার নং: ORD-1001 (মোট: 2520 টাকা)।",
+      "matchedProductId": "prod-1",
+      "matchedProductName": "ম্যাট ব্ল্যাক স্মার্টওয়াচ Pro S9",
+      "intent": "অর্ডার কনফার্ম",
+      "latencyMs": 2205,
+      "status": "sent"
+    },
+    {
+      "id": "log-1fefffe4",
+      "timestamp": "2026-12-25T13:43:30.486Z",
+      "platform": "notification",
+      "source": "phone_notification",
+      "senderName": "ফোন নোটিফিকেশন",
+      "customerMessage": "ডেলিভারি চার্জ কত?",
+      "replyMessage": "ঢাকার ভেতরে ডেলিভারি চার্জ ৭০ টাকা এবং ঢাকার বাইরে ১৩০ টাকা। ঢাকার ভেতরে ২৪ ঘণ্টা এবং ঢাকার বাইরে ২–৩ কার্যদিবসের মধ্যে ডেলিভারি পেয়ে যাবেন।",
+      "matchedProductId": null,
+      "matchedProductName": null,
+      "intent": "ডেলিভারি তথ্য",
+      "latencyMs": 887,
+      "status": "sent"
+    },
+    {
+      "id": "log-7e91e74c",
+      "timestamp": "2026-12-25T13:42:21.550Z",
+      "platform": "notification",
+      "source": "phone_notification",
+      "senderName": "ফোন নোটিফিকেশন",
+      "customerMessage": "আসসালামু আলাইকুম, স্মার্টওয়াচের দাম কত?",
+      "replyMessage": "ওয়ালাইকুম আসসালাম! ম্যাট ব্ল্যাক স্মার্টওয়াচ Pro S9 এর দাম ২৪৫০ টাকা। এটি এখন স্টকে আছে।",
+      "matchedProductId": "prod-1",
+      "matchedProductName": "ম্যাট ব্ল্যাক স্মার্টওয়াচ Pro S9",
+      "intent": "দাম জানতে চাওয়া",
+      "latencyMs": 10206,
+      "status": "sent"
+    },
+    {
       "id": "log-481470ca",
       "timestamp": "2026-12-25T13:05:16.730Z",
       "platform": "whatsapp",
@@ -78,6 +120,8 @@
       "status": "sent"
     }
   ],
+  "orders": [],
+  "orderCounter": 1001,
   "phoneBridge": {
     "enabled": true,
     "pairingToken": "ceb78233cbea921025ced044",
@@ -88,8 +132,8 @@
     "allowMessenger": true,
     "allowedPages": "",
     "ignoredContacts": "",
-    "lastPingAt": "2026-12-25T13:05:15.742Z",
-    "lastSender": "Fony Bazar",
-    "lastApp": "WhatsApp"
+    "lastPingAt": "2026-12-25T13:43:46.502Z",
+    "lastSender": "ফোন নোটিফিকেশন",
+    "lastApp": "Notification"
   }
 }

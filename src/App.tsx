@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Smartphone,
+  ShoppingBag,
   MessageSquareText,
   Package,
   History,
@@ -12,12 +13,14 @@ import {
 import type {
   BootstrapPayload,
   IntegrationReadiness,
+  Order,
   PhoneBridgeConfig,
   Product,
   ReplyLog,
   StoreSettings,
 } from './types';
 import { PhoneBridgeView } from './components/PhoneBridgeView';
+import { OrdersView } from './components/OrdersView';
 import { SimulatorView } from './components/SimulatorView';
 import { CatalogView } from './components/CatalogView';
 import { LogsView } from './components/LogsView';
@@ -25,7 +28,7 @@ import { SetupGuideView } from './components/SetupGuideView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-type TabKey = 'phone' | 'simulator' | 'catalog' | 'logs' | 'setup';
+type TabKey = 'phone' | 'orders' | 'simulator' | 'catalog' | 'logs' | 'setup';
 
 const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof MessageSquareText }[] = [
   {
@@ -33,6 +36,12 @@ const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof Messa
     label: 'ফোন কানেক্ট',
     title: 'ফোন নোটিফিকেশন অটো-রিপ্লাই ব্রিজ',
     icon: Smartphone,
+  },
+  {
+    key: 'orders',
+    label: 'অর্ডার ম্যানেজমেন্ট',
+    title: 'অর্ডার ম্যানেজমেন্ট ও ট্র্যাকিং',
+    icon: ShoppingBag,
   },
   {
     key: 'simulator',
@@ -79,6 +88,7 @@ export default function App() {
     autoReplyEnabled: true,
   });
   const [logs, setLogs] = useState<ReplyLog[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
     messengerConfigured: false,
@@ -113,6 +123,9 @@ export default function App() {
         setProducts(data.products);
         setSettings(data.settings);
         setLogs(data.logs);
+        if (Array.isArray(data.orders)) {
+          setOrders(data.orders);
+        }
         setReadiness(data.readiness);
         if (data.phoneBridge) {
           setPhoneBridge(data.phoneBridge);
@@ -295,6 +308,12 @@ export default function App() {
                   prev.some((existing) => existing.id === log.id) ? prev : [log, ...prev]
                 )
               }
+            />
+          ) : activeTab === 'orders' ? (
+            <OrdersView
+              orders={orders}
+              products={products}
+              onOrdersChange={setOrders}
             />
           ) : activeTab === 'simulator' ? (
             <SimulatorView

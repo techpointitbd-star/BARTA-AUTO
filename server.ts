@@ -9,6 +9,8 @@ import { GoogleGenAI } from '@google/genai';
 import { buildAndroidProjectZip } from './server-android-template';
 import type {
   IntegrationReadiness,
+  Order,
+  OrderStatus,
   PhoneBridgeConfig,
   Platform,
   Product,
@@ -20,11 +22,21 @@ const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 const MAX_LOGS = 200;
+const MAX_ORDERS = 500;
+const CONVERSATION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const MAX_CONVERSATION_TURNS = 10;
+
+interface ConversationTurn {
+  role: 'customer' | 'assistant';
+  text: string;
+}
 
 interface StoreData {
   products: Product[];
   settings: StoreSettings;
   logs: ReplyLog[];
+  orders: Order[];
+  orderCounter: number;
   phoneBridge: PhoneBridgeConfig;
 }
 
@@ -100,6 +112,8 @@ const DEFAULT_STORE: StoreData = {
     autoReplyEnabled: true,
   },
   logs: [],
+  orders: [],
+  orderCounter: 1001,
   phoneBridge: createDefaultPhoneBridge(),
 };
 
@@ -126,6 +140,8 @@ function ensureStoreFile(): StoreData {
       products: Array.isArray(parsed.products) ? parsed.products : structuredClone(DEFAULT_STORE.products),
       settings: parsed.settings ? { ...DEFAULT_STORE.settings, ...parsed.settings } : structuredClone(DEFAULT_STORE.settings),
       logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+      orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+      orderCounter: typeof parsed.orderCounter === 'number' && parsed.orderCounter >= 1001 ? parsed.orderCounter : 1001,
       phoneBridge: bridge,
     };
   } catch (err) {
@@ -136,9 +152,11 @@ function ensureStoreFile(): StoreData {
 
 let store: StoreData = ensureStoreFile();
 
-// In-memory dedup & per-sender cooldown guards for noisy Android notifications
+// In-memory dedup, per-sender cooldown & multi-turn conversation memory
 const recentNotificationHashes = new Map<string, number>();
 const senderLastReplyAt = new Map<string, number>();
+const conversationMemory = new Map<string, { lastAt: number; turns: ConversationTurn[] }>();
+const recentAutoOrderKeys = new Map<string, number>();
 
 function saveStore(): void {
   try {
@@ -183,17 +201,28 @@ function getAiClient(): GoogleGenAI {
   return aiClient;
 }
 
+interface GeneratedOrderDraft {
+  shouldCreateOrder?: boolean;
+  customerName?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  quantity?: number | null;
+  deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown' | null;
+}
+
 interface GeneratedReplyResult {
   reply: string;
   matchedProductId: string | null;
   matchedProductName: string | null;
   intent: string;
+  orderDraft?: GeneratedOrderDraft | null;
+  createdOrder?: Order | null;
 }
 
 const TONE_MAP: Record<StoreSettings['replyTone'], string> = {
-  friendly: 'বন্ধুত্বপূর্ণ, আন্তরিক এবং প্রফেশনাল বাংলা (সালাম বা শুভেচ্ছাসহ সংক্ষিপ্ত উত্তর)।',
-  formal: 'মার্জিত, আনুষ্ঠানিক এবং সম্মানজনক বাংলা।',
-  concise: 'সরাসরি, অত্যন্ত সংক্ষিপ্ত ও পয়েন্ট-আকারে উত্তর।',
+  friendly: 'বন্ধুত্বপূর্ণ, সংক্ষিপ্ত ও স্বাভাবিক বাংলা (কথাবার্তার মতো সরাসরি উত্তর)।',
+  formal: 'মার্জিত, সংক্ষিপ্ত ও সম্মানজনক বাংলা।',
+  concise: 'অত্যন্ত সংক্ষিপ্ত (১–২ লাইন), সরাসরি টু-দ্য-পয়েন্ট উত্তর।',
 };
 
 function normalizeProductList(products: Product[]): string {
@@ -215,12 +244,151 @@ function normalizeProductList(products: Product[]): string {
     .join('\n\n');
 }
 
+function getConversationTurns(key: string): ConversationTurn[] {
+  const entry = conversationMemory.get(key);
+  if (!entry) return [];
+  if (Date.now() - entry.lastAt > CONVERSATION_TTL_MS) {
+    conversationMemory.delete(key);
+    return [];
+  }
+  return entry.turns;
+}
+
+function appendConversationTurn(key: string, customerText: string, assistantText: string): void {
+  const now = Date.now();
+  const prev = getConversationTurns(key);
+  const next: ConversationTurn[] = [
+    ...prev,
+    { role: 'customer' as const, text: customerText.slice(0, 300) },
+    { role: 'assistant' as const, text: assistantText.slice(0, 350) },
+  ].slice(-MAX_CONVERSATION_TURNS);
+  conversationMemory.set(key, { lastAt: now, turns: next });
+  if (conversationMemory.size > 150) {
+    const oldestKey = conversationMemory.keys().next().value;
+    if (oldestKey) conversationMemory.delete(oldestKey);
+  }
+}
+
+function stripRepeatedGreeting(rawReply: string, alreadyGreeted: boolean): string {
+  let text = rawReply.replace(/\*\*/g, '').trim();
+  if (!alreadyGreeted) return text;
+
+  const patterns = [
+    /^(আসসালামু\s*আলাইকুম|ওয়ালাইকুম\s*আসসালাম|হ্যালো|হাই|নমস্কার|Assalamu\s*Alaikum|Wa\s*Alaikum\s*Assalam|Hello|Hi)[!,.\s।]*/i,
+    /^[^\n।!?]{0,45}(স্বাগতম|welcome|যোগাযোগ করার জন্য ধন্যবাদ)[!,.\s।]*/i,
+  ];
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const pat of patterns) {
+      const candidate = text.replace(pat, '').trim();
+      if (candidate.length >= 6) {
+        text = candidate;
+      }
+    }
+  }
+  return text.trim();
+}
+
+function computeOrderSummary(orders: Order[]) {
+  return {
+    total: orders.length,
+    pending: orders.filter((o) => o.status === 'pending').length,
+    confirmed: orders.filter((o) => o.status === 'confirmed').length,
+    shipped: orders.filter((o) => o.status === 'shipped').length,
+    delivered: orders.filter((o) => o.status === 'delivered').length,
+    cancelled: orders.filter((o) => o.status === 'cancelled').length,
+    revenue: orders
+      .filter((o) => o.status !== 'cancelled')
+      .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0),
+  };
+}
+
+function createOrderRecord(params: {
+  platform: Platform;
+  source: Order['source'];
+  senderName: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  product: Product | null;
+  productName: string;
+  quantity: number;
+  deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
+  notes?: string;
+}): Order {
+  const qty = Math.max(1, Math.min(99, Math.round(params.quantity || 1)));
+  const unitPrice = params.product ? params.product.price : 0;
+  const addrLower = `${params.address}`.toLowerCase();
+  const inferredInside =
+    params.deliveryArea === 'inside_dhaka' ||
+    addrLower.includes('ঢাকা') ||
+    addrLower.includes('dhaka') ||
+    addrLower.includes('mirpur') ||
+    addrLower.includes('dhanmondi') ||
+    addrLower.includes('uttara') ||
+    addrLower.includes('banani') ||
+    addrLower.includes('gulshan') ||
+    addrLower.includes('mohammadpur') ||
+    addrLower.includes('মিরপুর') ||
+    addrLower.includes('ধানমন্ডি') ||
+    addrLower.includes('উত্তরা');
+  const deliveryCharge = inferredInside
+    ? store.settings.deliveryInsideDhaka
+    : store.settings.deliveryOutsideDhaka;
+  const totalAmount = unitPrice * qty + (unitPrice > 0 ? deliveryCharge : 0);
+
+  const codeNumber = store.orderCounter;
+  store.orderCounter = codeNumber + 1;
+
+  const order: Order = {
+    id: `ord-${crypto.randomUUID().slice(0, 8)}`,
+    orderCode: `ORD-${codeNumber}`,
+    createdAt: new Date().toISOString(),
+    platform: params.platform,
+    source: params.source,
+    senderName: params.senderName.slice(0, 80),
+    customerName: (params.customerName || params.senderName).trim().slice(0, 80),
+    phone: params.phone.trim().slice(0, 30),
+    address: params.address.trim().slice(0, 260),
+    productId: params.product ? params.product.id : null,
+    productName: (params.product ? params.product.name : params.productName || 'পণ্য').trim().slice(0, 120),
+    quantity: qty,
+    unitPrice,
+    deliveryCharge: unitPrice > 0 ? deliveryCharge : 0,
+    totalAmount,
+    status: 'pending',
+    notes: (params.notes || '').trim().slice(0, 250),
+  };
+
+  store.orders.unshift(order);
+  if (store.orders.length > MAX_ORDERS) {
+    store.orders = store.orders.slice(0, MAX_ORDERS);
+  }
+  saveStore();
+  return order;
+}
+
 async function generateProductReply(
   customerMessage: string,
   platform: Platform,
-  senderName?: string
+  senderName?: string,
+  options?: { conversationKey?: string; source?: Order['source']; recordMemory?: boolean; autoCreateOrder?: boolean }
 ): Promise<GeneratedReplyResult> {
   const { settings, products } = store;
+  const convKey = options?.conversationKey || '';
+  const history = convKey ? getConversationTurns(convKey) : [];
+  const alreadyGreeted = history.some(
+    (t) =>
+      t.role === 'assistant' &&
+      /(আসসালামু|ওয়ালাইকুম|স্বাগতম|welcome|hello|hi\b)/i.test(t.text)
+  );
+
+  const historyText =
+    history.length > 0
+      ? `\n\nআগের কথোপকথন (পুনরাবৃত্তি করবেন না):\n${history
+          .map((t) => `${t.role === 'customer' ? 'কাস্টমার' : 'আপনি'}: ${t.text}`)
+          .join('\n')}`
+      : '';
 
   const platformLabel =
     platform === 'whatsapp'
@@ -229,26 +397,29 @@ async function generateProductReply(
         ? 'Facebook Messenger'
         : 'ফোন নোটিফিকেশন (WhatsApp/Messenger)';
 
-  const systemInstruction = `আপনি "${settings.shopName}" এর একজন দক্ষ, নির্ভরযোগ্য কাস্টমার সাপোর্ট ও সেলস রিপ্রেজেন্টেটিভ।
-কাস্টমারের মেসেজটি এসেছে ${platformLabel} থেকে${senderName ? ` (প্রেরক: ${senderName})` : ''}।
+  const greetingRule =
+    history.length > 0 || alreadyGreeted
+      ? '১. কঠোর নিয়ম: আগের মেসেজে সালাম বা স্বাগতম দেওয়া হয়ে গেছে। তাই এবার কখনোই "আসসালামু আলাইকুম", "ওয়ালাইকুম আসসালাম", "স্বাগতম" বা দোকানের নাম পুনরায় বলবেন না। সরাসরি মূল প্রশ্নের সংক্ষিপ্ত উত্তর দিন।'
+      : '১. এটি প্রথম মেসেজ। কাস্টমার সালাম দিলে শুধু ছোট্ট করে "ওয়ালাইকুম আসসালাম!" বলেই সরাসরি উত্তর দিন; বড় স্বাগতম বাক্য বা অপ্রয়োজনীয় ভূমিকা লিখবেন না।';
 
-দোকানের তথ্য ও নীতিমালা:
-- ডেলিভারি চার্জ (ঢাকার ভেতরে): ${settings.deliveryInsideDhaka} টাকা
-- ডেলিভারি চার্জ (ঢাকার বাইরে): ${settings.deliveryOutsideDhaka} টাকা
-- ডেলিভারি সময়: ${settings.deliveryTime}
-- পেমেন্ট পদ্ধতি: ${settings.paymentMethods}
-- সরাসরি যোগাযোগের নম্বর: ${settings.orderPhone}
-- কথাবার্তার ধরণ: ${TONE_MAP[settings.replyTone]}
-- অতিরিক্ত নির্দেশনা: ${settings.fallbackInstruction}
+  const systemInstruction = `আপনি "${settings.shopName}" এর স্মার্ট সেলস প্রতিনিধি। প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` (প্রেরক: ${senderName})` : ''}।
 
-বর্তমান প্রোডাক্ট ক্যাটালগ:
-${normalizeProductList(products)}
+দোকানের তথ্য:
+- ডেলিভারি: ঢাকার ভেতরে ${settings.deliveryInsideDhaka} টাকা, বাইরে ${settings.deliveryOutsideDhaka} টাকা (${settings.deliveryTime})
+- পেমেন্ট: ${settings.paymentMethods}
+- ফোন: ${settings.orderPhone}
+- ধরণ: ${TONE_MAP[settings.replyTone]}
+- নির্দেশনা: ${settings.fallbackInstruction}
 
-কঠোর নিয়ম:
-১. শুধুমাত্র উপরের ক্যাটালগ এবং দোকানের তথ্য ব্যবহার করে উত্তর দিন। কোনো দাম বা তথ্য নিজে বানিয়ে বলবেন না।
-২. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায় (প্রয়োজনে পণ্যের নাম ইংরেজিতে রেখে), এবং ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
-৩. হোয়াটসঅ্যাপ বা মেসেঞ্জারে পড়ার জন্য উত্তরটি পরিষ্কার, সংক্ষিপ্ত (সাধারণত ২–৫ লাইন) ও সরাসরি কাজের রাখুন। অপ্রয়োজনীয় ভূমিকা বা মার্কডাউন স্টার চিহ্ন (**) ব্যবহার করবেন না।
-৪. যদি কোনো নির্দিষ্ট প্রোডাক্টের সাথে মেলে, তার সঠিক id এবং নাম matchedProductId ও matchedProductName এ দিন, নতুবা null দিন।`;
+প্রোডাক্ট ক্যাটালগ:
+${normalizeProductList(products)}${historyText}
+
+উত্তরের কঠোর নিয়ম:
+${greetingRule}
+২. সব উত্তর সংক্ষিপ্ত (১–৩ লাইন), সরাসরি ও প্রাকৃতিক রাখুন। একই তথ্য বা একই বাক্য বারবার বলবেন না।
+৩. শুধু ক্যাটালগের সঠিক দাম ও স্টক তথ্য দিন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
+৪. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
+৫. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের **মোবাইল নম্বর** বা **পূর্ণ ঠিকানা** দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম জানতে চাইলে shouldCreateOrder = false দিন।`;
 
   let interaction;
   let lastErr: unknown;
@@ -268,7 +439,7 @@ ${normalizeProductList(products)}
             properties: {
               reply: {
                 type: 'string',
-                description: 'The exact ready-to-send customer reply message without markdown asterisks.',
+                description: 'Short, direct, natural customer reply (1-3 lines), no repeated greeting or markdown asterisks.',
               },
               matchedProductId: {
                 type: ['string', 'null'],
@@ -280,8 +451,22 @@ ${normalizeProductList(products)}
               },
               intent: {
                 type: 'string',
-                description:
-                  'Short Bengali label for customer intent, e.g., দাম জানতে চাওয়া, স্টক যাচাই, ডেলিভারি তথ্য, অর্ডার আগ্রহ, সাধারণ প্রশ্ন.',
+                description: 'Short Bengali label e.g., দাম জানতে চাওয়া, স্টক যাচাই, ডেলিভারি তথ্য, অর্ডার কনফার্ম, সাধারণ প্রশ্ন.',
+              },
+              orderDraft: {
+                type: ['object', 'null'],
+                properties: {
+                  shouldCreateOrder: { type: 'boolean' },
+                  customerName: { type: ['string', 'null'] },
+                  phone: { type: ['string', 'null'] },
+                  address: { type: ['string', 'null'] },
+                  quantity: { type: ['number', 'null'] },
+                  deliveryArea: {
+                    type: ['string', 'null'],
+                    enum: ['inside_dhaka', 'outside_dhaka', 'unknown', null],
+                  },
+                },
+                required: ['shouldCreateOrder'],
               },
             },
             required: ['reply', 'matchedProductId', 'matchedProductName', 'intent'],
@@ -327,19 +512,61 @@ ${normalizeProductList(products)}
       matchedProductId: null,
       matchedProductName: null,
       intent: 'সাধারণ প্রশ্ন',
+      orderDraft: null,
     };
   }
 
-  // Cross-check matchedProductId against live catalog
   const matched = parsed.matchedProductId
     ? products.find((p) => p.id === parsed.matchedProductId) ?? null
     : null;
 
+  let cleanReply = stripRepeatedGreeting(String(parsed.reply || ''), history.length > 0 || alreadyGreeted);
+  let createdOrder: Order | null = null;
+
+  // Automatic real order capture when customer provides phone or address
+  const draft = parsed.orderDraft;
+  const phoneVal = (draft?.phone || '').trim();
+  const addressVal = (draft?.address || '').trim();
+  if (
+    options?.autoCreateOrder &&
+    draft?.shouldCreateOrder &&
+    (phoneVal.length >= 8 || addressVal.length >= 8)
+  ) {
+    const orderKey = `${senderName || 'cust'}|${phoneVal || addressVal}`;
+    const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+    if (!lastOrderAt || Date.now() - lastOrderAt > 3 * 60 * 1000) {
+      recentAutoOrderKeys.set(orderKey, Date.now());
+      createdOrder = createOrderRecord({
+        platform,
+        source: options.source || 'phone_notification',
+        senderName: senderName || 'কাস্টমার',
+        customerName: (draft.customerName || senderName || 'কাস্টমার').trim(),
+        phone: phoneVal,
+        address: addressVal,
+        product: matched,
+        productName: parsed.matchedProductName || matched?.name || 'অর্ডারকৃত পণ্য',
+        quantity: Number(draft.quantity || 1),
+        deliveryArea: draft.deliveryArea || 'unknown',
+        notes: `চ্যাট থেকে অটো-অর্ডার: ${customerMessage.slice(0, 120)}`,
+      });
+      if (!cleanReply.includes(createdOrder.orderCode)) {
+        const totalNote = createdOrder.totalAmount > 0 ? ` (মোট: ${createdOrder.totalAmount} টাকা)` : '';
+        cleanReply = `${cleanReply}\nঅর্ডার নং: ${createdOrder.orderCode}${totalNote}।`;
+      }
+    }
+  }
+
+  if (convKey && options?.recordMemory !== false) {
+    appendConversationTurn(convKey, customerMessage, cleanReply);
+  }
+
   return {
-    reply: String(parsed.reply || '').trim(),
+    reply: cleanReply,
     matchedProductId: matched ? matched.id : null,
     matchedProductName: matched ? matched.name : null,
     intent: String(parsed.intent || 'সাধারণ প্রশ্ন').trim(),
+    orderDraft: draft || null,
+    createdOrder,
   };
 }
 
@@ -430,6 +657,7 @@ async function startServer() {
       products: store.products,
       settings: store.settings,
       logs: store.logs,
+      orders: store.orders,
       readiness: getReadiness(),
       phoneBridge: store.phoneBridge,
     });
@@ -706,7 +934,12 @@ class BartaNotificationService : NotificationListenerService() {
 
     const startedAt = Date.now();
     try {
-      const result = await generateProductReply(message, platform, senderName);
+      const result = await generateProductReply(message, platform, senderName, {
+        conversationKey: `sim|${platform}|${senderName}`,
+        source: 'simulator',
+        recordMemory: true,
+        autoCreateOrder: true,
+      });
       const latencyMs = Date.now() - startedAt;
       const logEntry: ReplyLog = {
         id: `log-${crypto.randomUUID().slice(0, 8)}`,
@@ -1074,7 +1307,12 @@ class BartaNotificationService : NotificationListenerService() {
 
     const startedAt = Date.now();
     try {
-      const generated = await generateProductReply(message, platform, senderName);
+      const generated = await generateProductReply(message, platform, senderName, {
+        conversationKey: senderKey,
+        source: 'phone_notification',
+        recordMemory: !isTestPing,
+        autoCreateOrder: !isTestPing,
+      });
       if (!isTestPing) {
         const doneAt = Date.now();
         recentNotificationHashes.set(dedupKey, doneAt);
@@ -1100,12 +1338,11 @@ class BartaNotificationService : NotificationListenerService() {
         return;
       }
 
-      // Compatible with AutoResponder WA/Messenger ({ replies: [{ message }] }),
-      // MacroDroid / Tasker / Custom Kotlin APK ({ reply })
       res.json({
         reply: generated.reply,
         matchedProductName: generated.matchedProductName,
         intent: generated.intent,
+        createdOrderCode: generated.createdOrder?.orderCode ?? null,
         replies: [{ message: generated.reply }],
       });
     } catch (err) {
@@ -1241,11 +1478,195 @@ class BartaNotificationService : NotificationListenerService() {
     res.json(store.settings);
   });
 
+  // Order Management CRUD
+  const VALID_ORDER_STATUSES: OrderStatus[] = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
+
+  function handleListOrders(_req: Request, res: Response) {
+    res.json({
+      orders: store.orders,
+      summary: computeOrderSummary(store.orders),
+    });
+  }
+
+  function handleCreateOrder(req: Request, res: Response) {
+    const b = req.body ?? {};
+    const customerName = String(b.customerName || '').trim();
+    const phone = String(b.phone || '').trim();
+    const address = String(b.address || '').trim();
+    const productName = String(b.productName || '').trim();
+    if (!customerName && !phone) {
+      res.status(400).json({ error: 'কাস্টমারের নাম বা মোবাইল নম্বর দিন।' });
+      return;
+    }
+    const product = b.productId
+      ? store.products.find((p) => p.id === b.productId) ?? null
+      : productName
+        ? store.products.find((p) => p.name.toLowerCase().includes(productName.toLowerCase())) ?? null
+        : null;
+
+    const order = createOrderRecord({
+      platform: b.platform === 'messenger' ? 'messenger' : 'whatsapp',
+      source: 'manual',
+      senderName: customerName || phone,
+      customerName: customerName || 'কাস্টমার',
+      phone,
+      address,
+      product,
+      productName: productName || product?.name || 'পণ্য',
+      quantity: Number(b.quantity || 1),
+      deliveryArea: b.deliveryArea === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka',
+      notes: String(b.notes || ''),
+    });
+    res.status(201).json(order);
+  }
+
+  function handleUpdateOrder(req: Request, res: Response) {
+    const idx = store.orders.findIndex((o) => o.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
+      return;
+    }
+    const existing = store.orders[idx];
+    const b = req.body ?? {};
+    const status: OrderStatus = VALID_ORDER_STATUSES.includes(b.status) ? b.status : existing.status;
+    const qty = b.quantity !== undefined ? Math.max(1, Math.min(99, Math.round(Number(b.quantity) || existing.quantity))) : existing.quantity;
+    const unitPrice = b.unitPrice !== undefined ? Math.max(0, Math.round(Number(b.unitPrice) || 0)) : existing.unitPrice;
+    const deliveryCharge = b.deliveryCharge !== undefined ? Math.max(0, Math.round(Number(b.deliveryCharge) || 0)) : existing.deliveryCharge;
+    const totalAmount = unitPrice > 0 ? unitPrice * qty + deliveryCharge : existing.totalAmount;
+
+    const updated: Order = {
+      ...existing,
+      status,
+      customerName: typeof b.customerName === 'string' && b.customerName.trim() ? b.customerName.trim().slice(0, 80) : existing.customerName,
+      phone: typeof b.phone === 'string' ? b.phone.trim().slice(0, 30) : existing.phone,
+      address: typeof b.address === 'string' ? b.address.trim().slice(0, 260) : existing.address,
+      productName: typeof b.productName === 'string' && b.productName.trim() ? b.productName.trim().slice(0, 120) : existing.productName,
+      quantity: qty,
+      unitPrice,
+      deliveryCharge,
+      totalAmount,
+      notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 250) : existing.notes,
+    };
+    store.orders[idx] = updated;
+    saveStore();
+    res.json(updated);
+  }
+
+  function handleDeleteOrder(req: Request, res: Response) {
+    const before = store.orders.length;
+    store.orders = store.orders.filter((o) => o.id !== req.params.id);
+    if (store.orders.length === before) {
+      res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
+      return;
+    }
+    saveStore();
+    res.json({ ok: true });
+  }
+
+  app.get('/api/orders', handleListOrders);
+  app.post('/api/orders', handleCreateOrder);
+  app.put('/api/orders/:id', handleUpdateOrder);
+  app.delete('/api/orders/:id', handleDeleteOrder);
+
   // Clear logs
   app.delete('/api/logs', (_req: Request, res: Response) => {
     store.logs = [];
     saveStore();
     res.json({ ok: true });
+  });
+
+  // Token-authenticated mobile control API (uses the exact same pairing token as webhookUrl)
+  function requireMobileToken(req: Request, res: Response, next: express.NextFunction) {
+    const envSecret = process.env.NOTIFICATION_WEBHOOK_SECRET || '';
+    const provided = String(req.query.token ?? req.headers['x-webhook-secret'] ?? '');
+    const expected = envSecret || store.phoneBridge.pairingToken;
+    if (expected && (!provided || !safeCompare(provided, expected))) {
+      res.status(401).json({ error: 'টোকেনটি সঠিক নয়। ড্যাশবোর্ড থেকে লিংকটি আবার কপি করুন।' });
+      return;
+    }
+    next();
+  }
+
+  app.get('/api/mobile/orders', requireMobileToken, handleListOrders);
+  app.post('/api/mobile/orders', requireMobileToken, handleCreateOrder);
+  app.put('/api/mobile/orders/:id', requireMobileToken, handleUpdateOrder);
+  app.delete('/api/mobile/orders/:id', requireMobileToken, handleDeleteOrder);
+
+  app.get('/api/mobile/products', requireMobileToken, (_req: Request, res: Response) => {
+    res.json({ products: store.products });
+  });
+  app.post('/api/mobile/products', requireMobileToken, (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    const price = Number(b.price);
+    const stock = Number(b.stock ?? 0);
+    if (!name || Number.isNaN(price) || price < 0) {
+      res.status(400).json({ error: 'পণ্যের নাম ও সঠিক মূল্য দিন।' });
+      return;
+    }
+    const created: Product = {
+      id: `prod-${crypto.randomUUID().slice(0, 8)}`,
+      name: name.slice(0, 120),
+      sku: String(b.sku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`).trim().slice(0, 40),
+      category: String(b.category || 'সাধারণ').trim().slice(0, 60),
+      price: Math.round(price),
+      stock: Math.max(0, Math.round(Number.isNaN(stock) ? 0 : stock)),
+      inStock: b.inStock !== undefined ? Boolean(b.inStock) : stock > 0,
+      shortDescription: String(b.shortDescription || '').trim().slice(0, 500),
+      variants: String(b.variants || '').trim().slice(0, 200),
+    };
+    store.products.unshift(created);
+    saveStore();
+    res.status(201).json(created);
+  });
+  app.put('/api/mobile/products/:id', requireMobileToken, (req: Request, res: Response) => {
+    const idx = store.products.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'পণ্য পাওয়া যায়নি।' });
+      return;
+    }
+    const existing = store.products[idx];
+    const b = req.body ?? {};
+    const price = b.price !== undefined ? Number(b.price) : existing.price;
+    const stock = b.stock !== undefined ? Number(b.stock) : existing.stock;
+    const updated: Product = {
+      ...existing,
+      name: typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : existing.name,
+      price: Math.max(0, Math.round(Number.isNaN(price) ? existing.price : price)),
+      stock: Math.max(0, Math.round(Number.isNaN(stock) ? existing.stock : stock)),
+      inStock: b.inStock !== undefined ? Boolean(b.inStock) : existing.inStock,
+      shortDescription: typeof b.shortDescription === 'string' ? b.shortDescription.trim().slice(0, 500) : existing.shortDescription,
+    };
+    store.products[idx] = updated;
+    saveStore();
+    res.json(updated);
+  });
+  app.delete('/api/mobile/products/:id', requireMobileToken, (req: Request, res: Response) => {
+    store.products = store.products.filter((p) => p.id !== req.params.id);
+    saveStore();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/mobile/settings', requireMobileToken, (_req: Request, res: Response) => {
+    res.json(store.settings);
+  });
+  app.put('/api/mobile/settings', requireMobileToken, (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const validTones: StoreSettings['replyTone'][] = ['friendly', 'formal', 'concise'];
+    store.settings = {
+      ...store.settings,
+      shopName: typeof b.shopName === 'string' && b.shopName.trim() ? b.shopName.trim().slice(0, 80) : store.settings.shopName,
+      deliveryInsideDhaka: b.deliveryInsideDhaka !== undefined ? Math.max(0, Math.round(Number(b.deliveryInsideDhaka) || 0)) : store.settings.deliveryInsideDhaka,
+      deliveryOutsideDhaka: b.deliveryOutsideDhaka !== undefined ? Math.max(0, Math.round(Number(b.deliveryOutsideDhaka) || 0)) : store.settings.deliveryOutsideDhaka,
+      deliveryTime: typeof b.deliveryTime === 'string' ? b.deliveryTime.trim().slice(0, 140) : store.settings.deliveryTime,
+      paymentMethods: typeof b.paymentMethods === 'string' ? b.paymentMethods.trim().slice(0, 160) : store.settings.paymentMethods,
+      orderPhone: typeof b.orderPhone === 'string' ? b.orderPhone.trim().slice(0, 40) : store.settings.orderPhone,
+      replyTone: validTones.includes(b.replyTone) ? b.replyTone : store.settings.replyTone,
+      fallbackInstruction: typeof b.fallbackInstruction === 'string' ? b.fallbackInstruction.trim().slice(0, 400) : store.settings.fallbackInstruction,
+      autoReplyEnabled: b.autoReplyEnabled !== undefined ? Boolean(b.autoReplyEnabled) : store.settings.autoReplyEnabled,
+    };
+    saveStore();
+    res.json(store.settings);
   });
 
   // In-app Android APK update checker & direct downloader (GitHub Releases + optional private GITHUB_TOKEN)

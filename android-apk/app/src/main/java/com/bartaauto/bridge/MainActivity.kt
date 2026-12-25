@@ -20,6 +20,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -28,13 +29,26 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private val executor = Executors.newFixedThreadPool(2)
+    private val executor = Executors.newFixedThreadPool(3)
 
+    private lateinit var tvShopName: TextView
     private lateinit var tvAppVersion: TextView
+
+    private lateinit var tabControl: Button
+    private lateinit var tabOrders: Button
+    private lateinit var tabProducts: Button
+    private lateinit var tabSettings: Button
+
+    private lateinit var sectionControl: LinearLayout
+    private lateinit var sectionOrders: LinearLayout
+    private lateinit var sectionProducts: LinearLayout
+    private lateinit var sectionSettings: LinearLayout
+
     private lateinit var layoutUpdateBanner: LinearLayout
     private lateinit var tvUpdateTitle: TextView
     private lateinit var tvUpdateNotes: TextView
@@ -56,6 +70,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etIgnoredContacts: EditText
     private lateinit var btnSaveFilters: Button
 
+    // Orders views
+    private lateinit var tvOrdersSummary: TextView
+    private lateinit var tvOrdersStatus: TextView
+    private lateinit var containerOrders: LinearLayout
+
+    // Products views
+    private lateinit var etNewProdName: EditText
+    private lateinit var etNewProdPrice: EditText
+    private lateinit var etNewProdStock: EditText
+    private lateinit var etNewProdDesc: EditText
+    private lateinit var tvProductsStatus: TextView
+    private lateinit var containerProducts: LinearLayout
+
+    // Settings views
+    private lateinit var etShopName: EditText
+    private lateinit var etDeliveryInside: EditText
+    private lateinit var etDeliveryOutside: EditText
+    private lateinit var etOrderPhone: EditText
+    private lateinit var etDeliveryTime: EditText
+    private lateinit var etReplyInstruction: EditText
+    private lateinit var tvSettingsStatus: TextView
+
     private var pendingDownloadUrl: String? = null
     private var pendingGithubUrl: String? = null
     private var pendingCanDirectDownload: Boolean = false
@@ -74,7 +110,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        tvShopName = findViewById(R.id.tvShopName)
         tvAppVersion = findViewById(R.id.tvAppVersion)
+
+        tabControl = findViewById(R.id.tabControl)
+        tabOrders = findViewById(R.id.tabOrders)
+        tabProducts = findViewById(R.id.tabProducts)
+        tabSettings = findViewById(R.id.tabSettings)
+
+        sectionControl = findViewById(R.id.sectionControl)
+        sectionOrders = findViewById(R.id.sectionOrders)
+        sectionProducts = findViewById(R.id.sectionProducts)
+        sectionSettings = findViewById(R.id.sectionSettings)
+
         layoutUpdateBanner = findViewById(R.id.layoutUpdateBanner)
         tvUpdateTitle = findViewById(R.id.tvUpdateTitle)
         tvUpdateNotes = findViewById(R.id.tvUpdateNotes)
@@ -96,6 +144,25 @@ class MainActivity : AppCompatActivity() {
         etIgnoredContacts = findViewById(R.id.etIgnoredContacts)
         btnSaveFilters = findViewById(R.id.btnSaveFilters)
 
+        tvOrdersSummary = findViewById(R.id.tvOrdersSummary)
+        tvOrdersStatus = findViewById(R.id.tvOrdersStatus)
+        containerOrders = findViewById(R.id.containerOrders)
+
+        etNewProdName = findViewById(R.id.etNewProdName)
+        etNewProdPrice = findViewById(R.id.etNewProdPrice)
+        etNewProdStock = findViewById(R.id.etNewProdStock)
+        etNewProdDesc = findViewById(R.id.etNewProdDesc)
+        tvProductsStatus = findViewById(R.id.tvProductsStatus)
+        containerProducts = findViewById(R.id.containerProducts)
+
+        etShopName = findViewById(R.id.etShopName)
+        etDeliveryInside = findViewById(R.id.etDeliveryInside)
+        etDeliveryOutside = findViewById(R.id.etDeliveryOutside)
+        etOrderPhone = findViewById(R.id.etOrderPhone)
+        etDeliveryTime = findViewById(R.id.etDeliveryTime)
+        etReplyInstruction = findViewById(R.id.etReplyInstruction)
+        tvSettingsStatus = findViewById(R.id.tvSettingsStatus)
+
         tvAppVersion.text = "v${getCurrentVersionName()}"
 
         swEnabled.isChecked = Prefs.isEnabled(this)
@@ -106,6 +173,20 @@ class MainActivity : AppCompatActivity() {
         etAllowedPages.setText(Prefs.allowedPages(this))
         etIgnoredContacts.setText(Prefs.ignoredContacts(this))
         etWebhookUrl.setText(Prefs.webhookUrl(this))
+
+        tabControl.setOnClickListener { selectTab(0) }
+        tabOrders.setOnClickListener {
+            selectTab(1)
+            loadOrdersFromServer()
+        }
+        tabProducts.setOnClickListener {
+            selectTab(2)
+            loadProductsFromServer()
+        }
+        tabSettings.setOnClickListener {
+            selectTab(3)
+            loadSettingsFromServer()
+        }
 
         swEnabled.setOnCheckedChangeListener { _, isChecked -> Prefs.setEnabled(this, isChecked) }
         cbWhatsapp.setOnCheckedChangeListener { _, isChecked -> Prefs.setAllowWhatsapp(this, isChecked) }
@@ -130,6 +211,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        findViewById<Button>(R.id.btnRefreshOrders).setOnClickListener { loadOrdersFromServer() }
+        findViewById<Button>(R.id.btnRefreshProducts).setOnClickListener { loadProductsFromServer() }
+        findViewById<Button>(R.id.btnAddProduct).setOnClickListener { addProductOnServer() }
+        findViewById<Button>(R.id.btnSaveShopSettings).setOnClickListener { saveSettingsToServer() }
+
         findViewById<Button>(R.id.btnSaveUrl).setOnClickListener {
             val url = etWebhookUrl.text.toString().trim()
             if (!url.startsWith("https://")) {
@@ -139,19 +225,12 @@ class MainActivity : AppCompatActivity() {
             Prefs.setWebhookUrl(this, url)
             Toast.makeText(this, "লিংক সংরক্ষণ হয়েছে", Toast.LENGTH_SHORT).show()
             checkForAppUpdate(manual = false)
+            loadSettingsFromServer()
         }
 
-        findViewById<Button>(R.id.btnTestConnection).setOnClickListener {
-            runConnectionTest()
-        }
-
-        btnCheckUpdate.setOnClickListener {
-            checkForAppUpdate(manual = true)
-        }
-
-        btnInstallUpdate.setOnClickListener {
-            startInAppUpdateFlow()
-        }
+        findViewById<Button>(R.id.btnTestConnection).setOnClickListener { runConnectionTest() }
+        btnCheckUpdate.setOnClickListener { checkForAppUpdate(manual = true) }
+        btnInstallUpdate.setOnClickListener { startInAppUpdateFlow() }
 
         val filter = IntentFilter(Prefs.ACTION_REPLY_LOGGED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -161,6 +240,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         checkForAppUpdate(manual = false)
+        loadSettingsFromServer()
+    }
+
+    private fun selectTab(index: Int) {
+        val sections = listOf(sectionControl, sectionOrders, sectionProducts, sectionSettings)
+        val buttons = listOf(tabControl, tabOrders, tabProducts, tabSettings)
+        for (i in sections.indices) {
+            sections[i].visibility = if (i == index) View.VISIBLE else View.GONE
+            val active = i == index
+            buttons[i].backgroundTintList = android.content.res.ColorStateList.valueOf(
+                getColor(if (active) R.color.brand_teal else R.color.bg_canvas)
+            )
+            buttons[i].setTextColor(getColor(if (active) R.color.surface else R.color.text_primary))
+        }
     }
 
     override fun onResume() {
@@ -194,12 +287,8 @@ class MainActivity : AppCompatActivity() {
     private fun getCurrentVersionCode(): Long {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                info.longVersionCode
-            } else {
-                @Suppress("DEPRECATION")
-                info.versionCode.toLong()
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
+            else @Suppress("DEPRECATION") info.versionCode.toLong()
         } catch (_: Exception) {
             1L
         }
@@ -213,16 +302,392 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun deriveBaseUrl(): String? {
+    private fun deriveBaseAndToken(): Pair<String, String>? {
         val raw = etWebhookUrl.text.toString().trim().ifEmpty { Prefs.webhookUrl(this) }
         if (!raw.startsWith("https://")) return null
         return try {
             val uri = Uri.parse(raw)
             val scheme = uri.scheme ?: return null
             val authority = uri.authority ?: return null
-            "$scheme://$authority"
+            val token = uri.getQueryParameter("token").orEmpty()
+            Pair("$scheme://$authority", token)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun mobileApiRequest(
+        method: String,
+        path: String,
+        bodyJson: JSONObject? = null
+    ): Pair<Int, String> {
+        val pair = deriveBaseAndToken() ?: throw IOException("সঠিক https:// সার্ভার লিংক সেট করা নেই")
+        val sep = if (path.contains("?")) "&" else "?"
+        val tokenEnc = URLEncoder.encode(pair.second, "UTF-8")
+        val url = "${pair.first}$path${sep}token=$tokenEnc"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 30000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
+            if (bodyJson != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+        }
+        try {
+            if (bodyJson != null) {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
+                    w.write(bodyJson.toString())
+                    w.flush()
+                }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+            return Pair(code, text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun loadOrdersFromServer() {
+        tvOrdersStatus.text = "অর্ডার লোড হচ্ছে..."
+        executor.execute {
+            try {
+                val (code, body) = mobileApiRequest("GET", "/api/mobile/orders")
+                runOnUiThread {
+                    if (code !in 200..299) {
+                        tvOrdersStatus.text = "অর্ডার লোড হয়নি ($code): সার্ভার লিংক ও টোকেন চেক করুন।"
+                        return@runOnUiThread
+                    }
+                    val json = JSONObject(body)
+                    val orders = json.optJSONArray("orders") ?: JSONArray()
+                    val summary = json.optJSONObject("summary")
+                    val total = summary?.optInt("total", orders.length()) ?: orders.length()
+                    val pending = summary?.optInt("pending", 0) ?: 0
+                    val rev = summary?.optInt("revenue", 0) ?: 0
+                    tvOrdersSummary.text = "মোট $total · পেন্ডিং $pending · ৳$rev"
+                    tvOrdersStatus.text = if (orders.length() == 0) {
+                        "এখনো কোনো অর্ডার নেই। চ্যাটে ফোন ও ঠিকানা দিলেই অটো-অর্ডার আসবে।"
+                    } else {
+                        "মোট ${orders.length()}টি অর্ডার দেখাচ্ছে।"
+                    }
+                    renderOrderCards(orders)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { tvOrdersStatus.text = "ত্রুটি: ${e.message ?: "নেটওয়ার্ক সমস্যা"}" }
+            }
+        }
+    }
+
+    private fun renderOrderCards(orders: JSONArray) {
+        containerOrders.removeAllViews()
+        val dp = resources.displayMetrics.density
+        val pad = (12 * dp).toInt()
+        val gap = (10 * dp).toInt()
+
+        for (i in 0 until orders.length()) {
+            val o = orders.getJSONObject(i)
+            val id = o.optString("id")
+            val code = o.optString("orderCode")
+            val status = o.optString("status", "pending")
+            val statusBn = when (status) {
+                "confirmed" -> "কনফার্মড"
+                "shipped" -> "শিপড / পথে"
+                "delivered" -> "ডেলিভার্ড"
+                "cancelled" -> "বাতিল"
+                else -> "নতুন / পেন্ডিং"
+            }
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(getColor(R.color.surface))
+                setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap }
+            }
+
+            val title = TextView(this).apply {
+                text = "$code · $statusBn"
+                setTextColor(getColor(R.color.brand_teal))
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val cust = TextView(this).apply {
+                val phone = o.optString("phone")
+                text = "${o.optString("customerName")}${if (phone.isNotBlank()) " · $phone" else ""}"
+                setTextColor(getColor(R.color.text_primary))
+                textSize = 14f
+            }
+            val details = TextView(this).apply {
+                val totalAmt = o.optInt("totalAmount", 0)
+                val addr = o.optString("address")
+                text = "${o.optString("productName")} × ${o.optInt("quantity", 1)}" +
+                    (if (totalAmt > 0) " · ৳$totalAmt" else "") +
+                    (if (addr.isNotBlank()) "\n$addr" else "")
+                setTextColor(getColor(R.color.text_secondary))
+                textSize = 12f
+            }
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (8 * dp).toInt() }
+            }
+
+            val actions = listOf(
+                Pair("কনফার্ম", "confirmed"),
+                Pair("শিপড", "shipped"),
+                Pair("ডেলিভার্ড", "delivered"),
+                Pair("বাতিল", "cancelled")
+            )
+            for ((label, nextStatus) in actions) {
+                val btn = Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    textSize = 10f
+                    setPadding(0, 0, 0, 0)
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(
+                        getColor(if (status == nextStatus) R.color.brand_teal else R.color.bg_canvas)
+                    )
+                    setTextColor(getColor(if (status == nextStatus) R.color.surface else R.color.text_primary))
+                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {
+                        marginEnd = (4 * dp).toInt()
+                    }
+                    setOnClickListener { updateOrderStatus(id, nextStatus) }
+                }
+                row.addView(btn)
+            }
+
+            card.addView(title)
+            card.addView(cust)
+            card.addView(details)
+            card.addView(row)
+            containerOrders.addView(card)
+        }
+    }
+
+    private fun updateOrderStatus(orderId: String, status: String) {
+        executor.execute {
+            try {
+                val (code, _) = mobileApiRequest(
+                    "PUT",
+                    "/api/mobile/orders/$orderId",
+                    JSONObject().put("status", status)
+                )
+                runOnUiThread {
+                    if (code in 200..299) {
+                        Toast.makeText(this, "অর্ডার স্ট্যাটাস আপডেট হয়েছে", Toast.LENGTH_SHORT).show()
+                        loadOrdersFromServer()
+                    } else {
+                        Toast.makeText(this, "আপডেট হয়নি ($code)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    private fun loadProductsFromServer() {
+        tvProductsStatus.visibility = View.VISIBLE
+        tvProductsStatus.text = "পণ্য লোড হচ্ছে..."
+        executor.execute {
+            try {
+                val (code, body) = mobileApiRequest("GET", "/api/mobile/products")
+                runOnUiThread {
+                    if (code !in 200..299) {
+                        tvProductsStatus.text = "পণ্য লোড হয়নি ($code)।"
+                        return@runOnUiThread
+                    }
+                    val products = JSONObject(body).optJSONArray("products") ?: JSONArray()
+                    tvProductsStatus.text = "মোট ${products.length()}টি পণ্য।"
+                    renderProductCards(products)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { tvProductsStatus.text = "ত্রুটি: ${e.message}" }
+            }
+        }
+    }
+
+    private fun renderProductCards(products: JSONArray) {
+        containerProducts.removeAllViews()
+        val dp = resources.displayMetrics.density
+        val pad = (12 * dp).toInt()
+        val gap = (10 * dp).toInt()
+
+        for (i in 0 until products.length()) {
+            val p = products.getJSONObject(i)
+            val id = p.optString("id")
+            val inStock = p.optBoolean("inStock", true)
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(getColor(R.color.surface))
+                setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap }
+            }
+
+            val nameView = TextView(this).apply {
+                text = p.optString("name")
+                setTextColor(getColor(R.color.text_primary))
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val metaView = TextView(this).apply {
+                val stockLabel = if (inStock) "স্টক আছে (${p.optInt("stock", 0)})" else "স্টক শেষ"
+                text = "৳${p.optInt("price", 0)} · $stockLabel"
+                setTextColor(getColor(if (inStock) R.color.brand_teal else R.color.status_error))
+                textSize = 12f
+            }
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (8 * dp).toInt() }
+            }
+
+            val btnToggle = Button(this).apply {
+                text = if (inStock) "স্টক শেষ করুন" else "স্টক চালু করুন"
+                isAllCaps = false
+                textSize = 11f
+                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
+                setTextColor(getColor(R.color.text_primary))
+                layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f).apply {
+                    marginEnd = (6 * dp).toInt()
+                }
+                setOnClickListener {
+                    executor.execute {
+                        mobileApiRequest("PUT", "/api/mobile/products/$id", JSONObject().put("inStock", !inStock))
+                        runOnUiThread { loadProductsFromServer() }
+                    }
+                }
+            }
+            val btnDel = Button(this).apply {
+                text = "মুছুন"
+                isAllCaps = false
+                textSize = 11f
+                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
+                setTextColor(getColor(R.color.status_error))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (36 * dp).toInt())
+                setOnClickListener {
+                    executor.execute {
+                        mobileApiRequest("DELETE", "/api/mobile/products/$id")
+                        runOnUiThread { loadProductsFromServer() }
+                    }
+                }
+            }
+            row.addView(btnToggle)
+            row.addView(btnDel)
+            card.addView(nameView)
+            card.addView(metaView)
+            card.addView(row)
+            containerProducts.addView(card)
+        }
+    }
+
+    private fun addProductOnServer() {
+        val name = etNewProdName.text.toString().trim()
+        val price = etNewProdPrice.text.toString().trim().toIntOrNull() ?: -1
+        val stock = etNewProdStock.text.toString().trim().toIntOrNull() ?: 10
+        val desc = etNewProdDesc.text.toString().trim()
+        if (name.isEmpty() || price < 0) {
+            Toast.makeText(this, "পণ্যের নাম ও সঠিক দাম দিন", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val payload = JSONObject().apply {
+            put("name", name)
+            put("price", price)
+            put("stock", stock)
+            put("inStock", stock > 0)
+            put("shortDescription", desc)
+        }
+        executor.execute {
+            try {
+                val (code, _) = mobileApiRequest("POST", "/api/mobile/products", payload)
+                runOnUiThread {
+                    if (code in 200..299) {
+                        etNewProdName.setText("")
+                        etNewProdPrice.setText("")
+                        etNewProdStock.setText("")
+                        etNewProdDesc.setText("")
+                        Toast.makeText(this, "পণ্য যোগ হয়েছে", Toast.LENGTH_SHORT).show()
+                        loadProductsFromServer()
+                    } else {
+                        Toast.makeText(this, "পণ্য যোগ হয়নি ($code)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    private fun loadSettingsFromServer() {
+        executor.execute {
+            try {
+                val (code, body) = mobileApiRequest("GET", "/api/mobile/settings")
+                if (code !in 200..299) return@execute
+                val json = JSONObject(body)
+                runOnUiThread {
+                    val shop = json.optString("shopName")
+                    if (shop.isNotBlank()) {
+                        tvShopName.text = shop
+                        etShopName.setText(shop)
+                    }
+                    etDeliveryInside.setText(json.optInt("deliveryInsideDhaka", 70).toString())
+                    etDeliveryOutside.setText(json.optInt("deliveryOutsideDhaka", 130).toString())
+                    etOrderPhone.setText(json.optString("orderPhone"))
+                    etDeliveryTime.setText(json.optString("deliveryTime"))
+                    etReplyInstruction.setText(json.optString("fallbackInstruction"))
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun saveSettingsToServer() {
+        val payload = JSONObject().apply {
+            put("shopName", etShopName.text.toString().trim())
+            put("deliveryInsideDhaka", etDeliveryInside.text.toString().trim().toIntOrNull() ?: 70)
+            put("deliveryOutsideDhaka", etDeliveryOutside.text.toString().trim().toIntOrNull() ?: 130)
+            put("orderPhone", etOrderPhone.text.toString().trim())
+            put("deliveryTime", etDeliveryTime.text.toString().trim())
+            put("fallbackInstruction", etReplyInstruction.text.toString().trim())
+        }
+        tvSettingsStatus.visibility = View.VISIBLE
+        tvSettingsStatus.text = "সেভ হচ্ছে..."
+        executor.execute {
+            try {
+                val (code, _) = mobileApiRequest("PUT", "/api/mobile/settings", payload)
+                runOnUiThread {
+                    if (code in 200..299) {
+                        val s = etShopName.text.toString().trim()
+                        if (s.isNotEmpty()) tvShopName.text = s
+                        tvSettingsStatus.text = "দোকানের তথ্য সার্ভারে সেভ হয়েছে।"
+                        tvSettingsStatus.setTextColor(getColor(R.color.brand_teal))
+                    } else {
+                        tvSettingsStatus.text = "সেভ হয়নি ($code)।"
+                        tvSettingsStatus.setTextColor(getColor(R.color.status_error))
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    tvSettingsStatus.text = "ত্রুটি: ${e.message}"
+                    tvSettingsStatus.setTextColor(getColor(R.color.status_error))
+                }
+            }
         }
     }
 
@@ -244,30 +709,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshLastReply() {
         val last = Prefs.lastReply(this)
-        if (last.isNotBlank()) {
-            tvLastReply.text = last
-        }
+        if (last.isNotBlank()) tvLastReply.text = last
     }
 
     private fun checkForAppUpdate(manual: Boolean) {
-        val baseUrl = deriveBaseUrl()
-        if (baseUrl == null) {
-            if (manual) {
-                showCheckUpdateStatus("প্রথমে সঠিক https:// সার্ভার লিংক সেভ করুন", isError = true)
-            }
+        val pair = deriveBaseAndToken()
+        if (pair == null) {
+            if (manual) showCheckUpdateStatus("প্রথমে সঠিক https:// সার্ভার লিংক সেভ করুন", isError = true)
             return
         }
+        val baseUrl = pair.first
 
         if (manual) {
             btnCheckUpdate.isEnabled = false
             showCheckUpdateStatus("নতুন আপডেট যাচাই করা হচ্ছে...", isError = false)
         }
 
-        val checkUrl = if (manual) {
-            "$baseUrl/api/app-update/latest?refresh=1"
-        } else {
-            "$baseUrl/api/app-update/latest"
-        }
+        val checkUrl = if (manual) "$baseUrl/api/app-update/latest?refresh=1" else "$baseUrl/api/app-update/latest"
 
         executor.execute {
             var conn: HttpURLConnection? = null
@@ -291,7 +749,7 @@ class MainActivity : AppCompatActivity() {
                     if (manual) {
                         runOnUiThread {
                             btnCheckUpdate.isEnabled = true
-                            showCheckUpdateStatus("আপডেট তথ্য পাওয়া যায়নি (সার্ভার লিংক চেক করুন)", isError = true)
+                            showCheckUpdateStatus("আপডেট তথ্য পাওয়া যায়নি", isError = true)
                         }
                     }
                     return@execute
@@ -318,21 +776,17 @@ class MainActivity : AppCompatActivity() {
                         tvUpdateNotes.text = notes.ifEmpty { "নতুন উন্নতি ও বাগ ফিক্সসহ আপডেট প্রস্তুত।" }
                         btnInstallUpdate.text = if (canDirect) "এখনই আপডেট করুন" else "রিলিজ পেজ থেকে আপডেট করুন"
                         layoutUpdateBanner.visibility = View.VISIBLE
-                        if (manual) {
-                            showCheckUpdateStatus("নতুন ভার্সন v$remoteName পাওয়া গেছে — উপরে আপডেট বাটনে চাপ দিন।", isError = false)
-                        }
+                        if (manual) showCheckUpdateStatus("নতুন ভার্সন v$remoteName পাওয়া গেছে — উপরে চাপ দিন।", isError = false)
                     } else {
                         layoutUpdateBanner.visibility = View.GONE
-                        if (manual) {
-                            showCheckUpdateStatus("আপনার অ্যাপটি সর্বশেষ ভার্সনেই (v${getCurrentVersionName()}) আছে।", isError = false)
-                        }
+                        if (manual) showCheckUpdateStatus("আপনার অ্যাপটি সর্বশেষ ভার্সনেই (v${getCurrentVersionName()}) আছে।", isError = false)
                     }
                 }
             } catch (_: Exception) {
                 if (manual) {
                     runOnUiThread {
                         btnCheckUpdate.isEnabled = true
-                        showCheckUpdateStatus("এই মুহূর্তে আপডেট চেক করা যায়নি, একটু পরে আবার চেষ্টা করুন।", isError = true)
+                        showCheckUpdateStatus("এই মুহূর্তে আপডেট চেক করা যায়নি।", isError = true)
                     }
                 }
             } finally {
@@ -360,7 +814,7 @@ class MainActivity : AppCompatActivity() {
         val dlUrl = pendingDownloadUrl
         val ghUrl = pendingGithubUrl
         if (!pendingCanDirectDownload || dlUrl.isNullOrBlank()) {
-            openGithubFallback(ghUrl, "সরাসরি ডাউনলোড লিংক এখনো চালু হয়নি। ব্রাউজার থেকে রিলিজ পেজ খোলা হচ্ছে...")
+            openGithubFallback(ghUrl, "ব্রাউজার থেকে রিলিজ পেজ খোলা হচ্ছে...")
             return
         }
 
@@ -385,21 +839,12 @@ class MainActivity : AppCompatActivity() {
 
                 val code = conn.responseCode
                 if (code !in 200..299) {
-                    val errText = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
                     conn.disconnect()
                     conn = null
                     runOnUiThread {
                         isDownloadingUpdate = false
                         btnInstallUpdate.isEnabled = true
-                        val fallbackMsg = try {
-                            JSONObject(errText).optString("error").ifEmpty { "সরাসরি ডাউনলোড করা যায়নি ($code)।" }
-                        } catch (_: Exception) {
-                            "সরাসরি ডাউনলোড করা যায়নি ($code)।"
-                        }
-                        showUpdateProgress(fallbackMsg)
-                        if (!ghUrl.isNullOrBlank()) {
-                            openGithubFallback(ghUrl, fallbackMsg)
-                        }
+                        openGithubFallback(ghUrl, "সরাসরি ডাউনলোড করা যায়নি ($code)। রিলিজ পেজ খোলা হচ্ছে...")
                     }
                     return@execute
                 }
@@ -422,9 +867,6 @@ class MainActivity : AppCompatActivity() {
                                     lastPct = pct
                                     runOnUiThread { showUpdateProgress("ডাউনলোড হচ্ছে... $pct%") }
                                 }
-                            } else if (downloaded % (256 * 1024) < buffer.size) {
-                                val mb = String.format("%.1f", downloaded / (1024.0 * 1024.0))
-                                runOnUiThread { showUpdateProgress("ডাউনলোড হচ্ছে... $mb MB") }
                             }
                         }
                         output.flush()
@@ -433,7 +875,6 @@ class MainActivity : AppCompatActivity() {
                 conn.disconnect()
                 conn = null
 
-                // Verify APK header ("PK") and reasonable file size
                 val isZipApk = targetFile.length() > 500_000L && targetFile.inputStream().use { s ->
                     s.read() == 0x50 && s.read() == 0x4B
                 }
@@ -442,7 +883,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         isDownloadingUpdate = false
                         btnInstallUpdate.isEnabled = true
-                        showUpdateProgress("সঠিক APK ফাইল পাওয়া যায়নি। একটু পরে আবার চেষ্টা করুন।")
+                        showUpdateProgress("সঠিক APK ফাইল পাওয়া যায়নি।")
                     }
                     return@execute
                 }
@@ -453,17 +894,14 @@ class MainActivity : AppCompatActivity() {
                     btnInstallUpdate.isEnabled = true
                     btnInstallUpdate.text = "ইনস্টল করুন"
                     showUpdateProgress("ডাউনলোড সম্পন্ন! ইনস্টলার খোলা হচ্ছে...")
-                    if (!canInstallUnknownApps()) {
-                        requestUnknownAppsPermission()
-                    } else {
-                        launchApkInstaller(targetFile)
-                    }
+                    if (!canInstallUnknownApps()) requestUnknownAppsPermission()
+                    else launchApkInstaller(targetFile)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     isDownloadingUpdate = false
                     btnInstallUpdate.isEnabled = true
-                    showUpdateProgress("ডাউনলোডে সমস্যা হয়েছে: ${e.message ?: "নেটওয়ার্ক ত্রুটি"}")
+                    showUpdateProgress("ডাউনলোডে সমস্যা: ${e.message ?: "নেটওয়ার্ক ত্রুটি"}")
                 }
             } finally {
                 try {
@@ -475,22 +913,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun canInstallUnknownApps(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            packageManager.canRequestPackageInstalls()
-        } else {
-            true
-        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) packageManager.canRequestPackageInstalls() else true
     }
 
     private fun requestUnknownAppsPermission() {
         waitingForInstallPermission = true
-        showUpdateProgress("আপডেট ইনস্টল করতে পরের স্ক্রিনে 'Allow from this source' চালু করুন।")
+        showUpdateProgress("ইনস্টল করতে পরের স্ক্রিনে 'Allow from this source' চালু করুন।")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
         }
     }
 
@@ -551,12 +981,9 @@ class MainActivity : AppCompatActivity() {
                 var conn: HttpURLConnection? = null
                 try {
                     if (attempt == 1) {
-                        runOnUiThread {
-                            showTestMessage("সার্ভার চালু হতে একটু সময় নিচ্ছে, আবার চেষ্টা করা হচ্ছে...", isError = false)
-                        }
+                        runOnUiThread { showTestMessage("সার্ভার চালু হচ্ছে, আবার চেষ্টা করা হচ্ছে...", isError = false) }
                         Thread.sleep(1500L)
                     }
-
                     conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         connectTimeout = 15000
@@ -565,12 +992,10 @@ class MainActivity : AppCompatActivity() {
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                         setRequestProperty("Connection", "close")
                     }
-
                     OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                         writer.write(payload)
                         writer.flush()
                     }
-
                     val code = conn.responseCode
                     val contentType = (conn.contentType ?: "").lowercase()
                     val finalUrl = conn.url?.toString() ?: ""
@@ -586,26 +1011,17 @@ class MainActivity : AppCompatActivity() {
 
                     runOnUiThread {
                         if (finalUrl.contains("accounts.google.com") || contentType.contains("text/html") || body.trimStart().startsWith("<")) {
-                            showTestMessage(
-                                "সার্ভার লগইন পেজ ফেরত দিয়েছে — এটি প্রিভিউ লিংক। অ্যাপটি Publish করে সেই পাবলিক লিংকটি কপি করে বসান।",
-                                isError = true
-                            )
+                            showTestMessage("এটি প্রিভিউ লিংক — Publish করা পাবলিক লিংক বসান।", isError = true)
                             return@runOnUiThread
                         }
                         if (code in 200..299) {
                             try {
                                 val json = JSONObject(body)
-                                val skipped = json.optBoolean("skipped", false)
                                 val reply = json.optString("reply", "").trim()
-                                if (skipped) {
-                                    showTestMessage("সার্ভার মেসেজ স্কিপ করেছে: ${json.optString("reason")}", isError = true)
-                                } else if (reply.isNotEmpty()) {
-                                    showTestMessage("সংযোগ সফল!\n$reply", isError = false)
-                                } else {
-                                    showTestMessage("সার্ভার থেকে কোনো রিপ্লাই টেক্সট আসেনি: $body", isError = true)
-                                }
+                                if (reply.isNotEmpty()) showTestMessage("সংযোগ সফল!\n$reply", isError = false)
+                                else showTestMessage("রিপ্লাই খালি এসেছে।", isError = true)
                             } catch (_: Exception) {
-                                showTestMessage("সার্ভার থেকে সঠিক JSON আসেনি ($code): ${body.take(120)}", isError = true)
+                                showTestMessage("JSON ত্রুটি ($code)", isError = true)
                             }
                         } else {
                             showTestMessage("ত্রুটি ($code): ${body.take(160)}", isError = true)
@@ -616,11 +1032,6 @@ class MainActivity : AppCompatActivity() {
                     lastError = e
                 } catch (e: IOException) {
                     lastError = e
-                } catch (e: Exception) {
-                    runOnUiThread {
-                        showTestMessage("সংযোগ করা যায়নি: ${e.message}", isError = true)
-                    }
-                    return@execute
                 } finally {
                     try {
                         conn?.disconnect()
@@ -628,14 +1039,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-
             runOnUiThread {
-                val msg = if (lastError is SocketTimeoutException) {
-                    "সার্ভার সাড়া দিতে দেরি করেছে (timeout)। ফোনের ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।"
-                } else {
-                    "সংযোগ করা যায়নি: ${lastError?.message ?: "নেটওয়ার্ক সমস্যা"}"
-                }
-                showTestMessage(msg, isError = true)
+                showTestMessage("সংযোগ করা যায়নি: ${lastError?.message ?: "timeout"}", isError = true)
             }
         }
     }
