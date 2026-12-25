@@ -869,7 +869,7 @@ class MainActivity : AppCompatActivity() {
                         val added = j.optInt("addedCount", 0)
                         val updated = j.optInt("updatedCount", 0)
                         tvKnowledgeStatus.setTextColor(getColor(R.color.brand_teal))
-                        tvKnowledgeStatus.text = "সফল! নতুন $addedটি পণ্য যোগ ও $updatedটি আপডেট হয়েছে (ওয়েবসাইটেও সিঙ্ক হয়েছে)।"
+                        tvKnowledgeStatus.text = "সফল! নতুন ${added}টি পণ্য যোগ ও ${updated}টি আপডেট হয়েছে (ওয়েবসাইটেও সিঙ্ক হয়েছে)।"
                         loadProductsFromServer()
                         loadSettingsFromServer()
                     } else {

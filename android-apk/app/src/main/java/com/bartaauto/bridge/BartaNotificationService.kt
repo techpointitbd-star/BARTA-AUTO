@@ -362,15 +362,16 @@ class BartaNotificationService : NotificationListenerService() {
                 val uri = Uri.parse(raw)
                 val base = "${uri.scheme}://${uri.authority}"
                 val token = URLEncoder.encode(uri.getQueryParameter("token").orEmpty(), "UTF-8")
-                conn = (URL("$base/api/mobile/bridge?token=$token").openConnection() as HttpURLConnection).apply {
+                val connection = (URL("$base/api/mobile/bridge?token=$token").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 10000
                     setRequestProperty("Accept", "application/json")
                     setRequestProperty("Connection", "close")
                 }
-                if (conn.responseCode in 200..299) {
-                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                conn = connection
+                if (connection.responseCode in 200..299) {
+                    val text = connection.inputStream.bufferedReader(Charsets.UTF_8).readText()
                     val j = JSONObject(text)
                     if (j.has("enabled")) Prefs.setEnabled(this, j.optBoolean("enabled", true))
                     if (j.has("allowWhatsapp")) Prefs.setAllowWhatsapp(this, j.optBoolean("allowWhatsapp", true))
@@ -399,11 +400,15 @@ class BartaNotificationService : NotificationListenerService() {
             lower.contains("ভয়েস")
         val isVideoText = lower.contains("🎥") || lower.contains("video") || lower.contains("ভিডিও")
 
-        var bmp: Bitmap? = null
-        try {
-            @Suppress("DEPRECATION")
-            bmp = extras.getParcelable(Notification.EXTRA_PICTURE) as? Bitmap
+        val bmp: Bitmap? = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)
+            }
         } catch (_: Exception) {
+            null
         }
 
         if (bmp != null) {
