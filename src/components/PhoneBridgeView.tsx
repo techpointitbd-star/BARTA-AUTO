@@ -85,6 +85,8 @@ export function PhoneBridgeView({
   }, [onPhoneBridgeChange]);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const isPreviewUrl = hostname.startsWith('ais-dev-') || hostname.startsWith('ais-pre-');
   const autoResponderUrl = `${origin}/api/webhooks/notification?token=${localBridge.pairingToken}`;
   const macroDroidUrl = `${origin}/api/webhooks/notification?token=${localBridge.pairingToken}&format=text`;
   const macroDroidBody =
@@ -185,6 +187,20 @@ export function PhoneBridgeView({
 
   return (
     <div className="space-y-6">
+      {isPreviewUrl && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-900"
+        >
+          <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-amber-600" />
+          <p className="leading-relaxed">
+            আপনি এখন <strong>AI Studio প্রিভিউ লিংকে</strong> আছেন — এই লিংকটি ফোনের APK-তে কাজ
+            করবে না (Google লগইন পেজ দেখাবে)। ফোনে বসানোর আগে অ্যাপটি <strong>Publish</strong> করে
+            সেই আসল পাবলিক লিংকটি খুলে সেখান থেকে Webhook লিংকটি কপি করুন।
+          </p>
+        </div>
+      )}
+
       {/* Honest clarity banner + summary */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

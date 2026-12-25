@@ -166,20 +166,37 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val code = conn.responseCode
+                val contentType = (conn.contentType ?: "").lowercase()
+                val finalUrl = conn.url?.toString() ?: ""
                 val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                     ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
                 conn.disconnect()
 
                 runOnUiThread {
+                    if (finalUrl.contains("accounts.google.com") || contentType.contains("text/html") || body.trimStart().startsWith("<")) {
+                        showTestMessage(
+                            "সার্ভার লগইন পেজ ফেরত দিয়েছে — এটি প্রিভিউ লিংক। অ্যাপটি Publish করে সেই পাবলিক লিংকটি কপি করে বসান।",
+                            isError = true
+                        )
+                        return@runOnUiThread
+                    }
                     if (code in 200..299) {
-                        val reply = try {
-                            JSONObject(body).optString("reply", "").ifBlank { "সফলভাবে সংযুক্ত হয়েছে!" }
+                        try {
+                            val json = JSONObject(body)
+                            val skipped = json.optBoolean("skipped", false)
+                            val reply = json.optString("reply", "").trim()
+                            if (skipped) {
+                                showTestMessage("সার্ভার মেসেজ স্কিপ করেছে: ${json.optString("reason")}", isError = true)
+                            } else if (reply.isNotEmpty()) {
+                                showTestMessage("সংযোগ সফল!\n$reply", isError = false)
+                            } else {
+                                showTestMessage("সার্ভার থেকে কোনো রিপ্লাই টেক্সট আসেনি: $body", isError = true)
+                            }
                         } catch (_: Exception) {
-                            "সফলভাবে সংযুক্ত হয়েছে!"
+                            showTestMessage("সার্ভার থেকে সঠিক JSON আসেনি ($code): ${body.take(120)}", isError = true)
                         }
-                        showTestMessage("সংযোগ সফল!\n$reply", isError = false)
                     } else {
-                        showTestMessage("ত্রুটি ($code): $body", isError = true)
+                        showTestMessage("ত্রুটি ($code): ${body.take(160)}", isError = true)
                     }
                 }
             } catch (e: Exception) {

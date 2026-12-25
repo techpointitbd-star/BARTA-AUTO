@@ -3,6 +3,7 @@ package com.bartaauto.bridge
 import android.app.Notification
 import android.app.RemoteInput
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -21,33 +22,63 @@ class BartaNotificationService : NotificationListenerService() {
     private val executor = Executors.newSingleThreadExecutor()
     private val recentMessages = ConcurrentHashMap<String, Long>()
     private val senderCooldowns = ConcurrentHashMap<String, Long>()
+    private val sentReplies = ConcurrentHashMap<String, Long>()
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        if (Prefs.lastReply(this).isBlank()) {
+            recordStatus("লিসেনার চালু হয়েছে — নতুন মেসেজের অপেক্ষায়")
+        }
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (!Prefs.isEnabled(this)) return
 
         val pkg = sbn.packageName ?: return
         val isWhatsapp = pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
-        val isMessenger = pkg == "com.facebook.orca"
+        val isMessenger = pkg == "com.facebook.orca" || pkg == "com.facebook.mlite"
         if (!isWhatsapp && !isMessenger) return
         if (isWhatsapp && !Prefs.allowWhatsapp(this)) return
         if (isMessenger && !Prefs.allowMessenger(this)) return
 
         val notification = sbn.notification ?: return
-        // Ignore bundled summary notifications
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val extras = notification.extras ?: return
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
-        val message = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
-        if (sender.isEmpty() || message.isEmpty()) return
+        val extracted = extractSenderAndMessage(extras)
+        if (extracted == null) {
+            recordStatus("স্কিপ ($pkg): নোটিফিকেশনে মেসেজ টেক্সট পাওয়া যায়নি (লক স্ক্রিনে প্রিভিউ অন আছে কি না দেখুন)")
+            return
+        }
 
-        val isGroup = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
-        if (isGroup && Prefs.ignoreGroups(this)) return
+        val sender = extracted.first
+        val message = extracted.second
 
-        val replyAction = findReplyAction(notification) ?: return
+        // Skip generic system placeholder notifications
+        if (isSystemPlaceholder(message)) return
+
+        val isGroup = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        } else {
+            false
+        }
+        if (isGroup && Prefs.ignoreGroups(this)) {
+            recordStatus("স্কিপ ($sender): গ্রুপ চ্যাটের মেসেজ বাদ দেওয়া হয়েছে")
+            return
+        }
+
+        // Prevent replying to our own echoed reply notification
+        val now = System.currentTimeMillis()
+        val lastSent = sentReplies[message]
+        if (lastSent != null && now - lastSent < 30_000L) return
+
+        val replyAction = findReplyAction(notification)
+        if (replyAction == null) {
+            recordStatus("স্কিপ ($sender · $pkg): এই নোটিফিকেশনে Direct Reply বাটন নেই")
+            return
+        }
 
         // Avoid duplicate notifications fired by Android within 10s
-        val now = System.currentTimeMillis()
         val dedupKey = "$pkg|$sender|$message"
         val lastSame = recentMessages[dedupKey]
         if (lastSame != null && now - lastSame < 10_000L) return
@@ -57,14 +88,23 @@ class BartaNotificationService : NotificationListenerService() {
         val cooldownMs = Prefs.cooldownMs(this)
         val senderKey = "$pkg|$sender"
         val lastReplyAt = senderCooldowns[senderKey]
-        if (cooldownMs > 0L && lastReplyAt != null && now - lastReplyAt < cooldownMs) return
+        if (cooldownMs > 0L && lastReplyAt != null && now - lastReplyAt < cooldownMs) {
+            recordStatus("বিরতি ($sender): কিছুক্ষণ আগেই রিপ্লাই পাঠানো হয়েছে")
+            return
+        }
         senderCooldowns[senderKey] = now
 
         if (recentMessages.size > 300) recentMessages.clear()
         if (senderCooldowns.size > 300) senderCooldowns.clear()
+        if (sentReplies.size > 300) sentReplies.clear()
 
         val targetUrl = Prefs.webhookUrl(this)
-        if (!targetUrl.startsWith("https://")) return
+        if (!targetUrl.startsWith("https://")) {
+            recordStatus("ত্রুটি: সঠিক https:// সার্ভার লিংক সেট করা নেই")
+            return
+        }
+
+        recordStatus("মেসেজ পাওয়া গেছে ($sender): $message — উত্তর আনা হচ্ছে...")
 
         executor.execute {
             try {
@@ -89,37 +129,107 @@ class BartaNotificationService : NotificationListenerService() {
                 }
 
                 val code = conn.responseCode
-                if (code in 200..299) {
-                    val responseText = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                    val json = JSONObject(responseText)
-                    val skipped = json.optBoolean("skipped", false)
-                    val replyText = json.optString("reply", "").trim()
-                    if (!skipped && replyText.isNotEmpty()) {
-                        sendDirectReply(replyAction, replyText)
-                        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                        val summary = "$time · $sender\nমেসেজ: $message\nরিপ্লাই: $replyText"
-                        Prefs.setLastReply(this, summary)
-                        sendBroadcast(Intent(Prefs.ACTION_REPLY_LOGGED).setPackage(packageName))
-                    }
-                }
+                val bodyStream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val responseText = bodyStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
                 conn.disconnect()
+
+                if (code !in 200..299) {
+                    recordStatus("সার্ভার ত্রুটি ($code): ${responseText.take(120)}")
+                    return@execute
+                }
+
+                val json = JSONObject(responseText)
+                val skipped = json.optBoolean("skipped", false)
+                val replyText = json.optString("reply", "").trim()
+
+                if (skipped) {
+                    recordStatus("সার্ভার স্কিপ করেছে ($sender): ${json.optString("reason")}")
+                    return@execute
+                }
+
+                if (replyText.isNotEmpty()) {
+                    sentReplies[replyText] = System.currentTimeMillis()
+                    sendDirectReply(replyAction, replyText)
+                    recordStatus("সফল ($sender)\nমেসেজ: $message\nরিপ্লাই: $replyText")
+                } else {
+                    recordStatus("সার্ভার থেকে খালি রিপ্লাই এসেছে ($sender)")
+                }
             } catch (e: Exception) {
-                e.printStackTrace()
+                recordStatus("ত্রুটি ($sender): ${e.message ?: "অজানা সমস্যা"}")
             }
         }
     }
 
+    private fun extractSenderAndMessage(extras: Bundle): Pair<String, String>? {
+        val defaultTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
+
+        // 1. Prefer MessagingStyle EXTRA_MESSAGES (latest incoming text on modern WhatsApp/Messenger)
+        @Suppress("DEPRECATION")
+        val rawMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (!rawMessages.isNullOrEmpty()) {
+            val lastBundle = rawMessages.lastOrNull() as? Bundle
+            if (lastBundle != null) {
+                val msgText = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+                val msgSender = lastBundle.getCharSequence("sender")?.toString()?.trim().orEmpty()
+                val finalSender = msgSender.ifEmpty { convTitle.ifEmpty { defaultTitle } }
+                if (finalSender.isNotEmpty() && msgText.isNotEmpty()) {
+                    return Pair(finalSender, msgText)
+                }
+            }
+        }
+
+        // 2. Fallback to EXTRA_BIG_TEXT / EXTRA_TEXT
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val text = plainText.ifEmpty { bigText }
+        val sender = defaultTitle.ifEmpty { convTitle }
+        if (sender.isNotEmpty() && text.isNotEmpty()) {
+            return Pair(sender, text)
+        }
+
+        // 3. Fallback to EXTRA_TEXT_LINES
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        if (!lines.isNullOrEmpty() && sender.isNotEmpty()) {
+            val lastLine = lines.lastOrNull()?.toString()?.trim().orEmpty()
+            if (lastLine.isNotEmpty()) return Pair(sender, lastLine)
+        }
+
+        return null
+    }
+
+    private fun isSystemPlaceholder(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        return lower == "contents hidden" ||
+            lower == "checking for new messages" ||
+            lower.endsWith("new messages") ||
+            lower == "incoming voice call" ||
+            lower == "incoming video call" ||
+            lower == "ongoing call"
+    }
+
     private fun findReplyAction(notification: Notification): Notification.Action? {
-        notification.actions?.firstOrNull { action ->
+        val directActions = notification.actions ?: emptyArray()
+        val wearableActions = Notification.WearableExtender(notification).actions.toTypedArray()
+        val allActions = directActions + wearableActions
+
+        // First preference: semantic REPLY action with free-form RemoteInput
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            allActions.firstOrNull { action ->
+                action.semanticAction == Notification.Action.SEMANTIC_ACTION_REPLY &&
+                    !action.remoteInputs.isNullOrEmpty()
+            }?.let { return it }
+        }
+
+        // Second preference: any RemoteInput allowing free-form text
+        allActions.firstOrNull { action ->
             val inputs = action.remoteInputs
             inputs != null && inputs.any { it.allowFreeFormInput }
         }?.let { return it }
 
-        // Fallback for WearableExtender actions used by some WhatsApp/Messenger versions
-        val wearableActions = Notification.WearableExtender(notification).actions
-        return wearableActions.firstOrNull { action ->
-            val inputs = action.remoteInputs
-            inputs != null && inputs.any { it.allowFreeFormInput }
+        // Third preference: any action carrying RemoteInput
+        return allActions.firstOrNull { action ->
+            !action.remoteInputs.isNullOrEmpty()
         }
     }
 
@@ -132,6 +242,12 @@ class BartaNotificationService : NotificationListenerService() {
         }
         RemoteInput.addResultsToIntent(remoteInputs, intent, bundle)
         action.actionIntent.send(this, 0, intent)
+    }
+
+    private fun recordStatus(text: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        Prefs.setLastReply(this, "$time · $text")
+        sendBroadcast(Intent(Prefs.ACTION_REPLY_LOGGED).setPackage(packageName))
     }
 
     override fun onDestroy() {
