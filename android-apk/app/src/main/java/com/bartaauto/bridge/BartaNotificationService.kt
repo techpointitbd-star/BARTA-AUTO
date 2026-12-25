@@ -2,14 +2,17 @@ package com.bartaauto.bridge
 
 import android.app.Notification
 import android.app.RemoteInput
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.json.JSONObject
+import java.io.IOException
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -19,7 +22,7 @@ import java.util.concurrent.Executors
 
 class BartaNotificationService : NotificationListenerService() {
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(3)
     private val recentMessages = ConcurrentHashMap<String, Long>()
     private val senderCooldowns = ConcurrentHashMap<String, Long>()
     private val sentReplies = ConcurrentHashMap<String, Long>()
@@ -28,6 +31,14 @@ class BartaNotificationService : NotificationListenerService() {
         super.onListenerConnected()
         if (Prefs.lastReply(this).isBlank()) {
             recordStatus("লিসেনার চালু হয়েছে — নতুন মেসেজের অপেক্ষায়")
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        try {
+            requestRebind(ComponentName(this, BartaNotificationService::class.java))
+        } catch (_: Exception) {
         }
     }
 
@@ -51,7 +62,7 @@ class BartaNotificationService : NotificationListenerService() {
             return
         }
 
-        val sender = extracted.first
+        val sender = cleanSenderName(extracted.first)
         val message = extracted.second
 
         // Skip generic system placeholder notifications
@@ -84,7 +95,7 @@ class BartaNotificationService : NotificationListenerService() {
         if (lastSame != null && now - lastSame < 10_000L) return
         recentMessages[dedupKey] = now
 
-        // Avoid spam loops per sender
+        // Respect per-sender cooldown (only updated after a reply actually succeeds)
         val cooldownMs = Prefs.cooldownMs(this)
         val senderKey = "$pkg|$sender"
         val lastReplyAt = senderCooldowns[senderKey]
@@ -92,7 +103,6 @@ class BartaNotificationService : NotificationListenerService() {
             recordStatus("বিরতি ($sender): কিছুক্ষণ আগেই রিপ্লাই পাঠানো হয়েছে")
             return
         }
-        senderCooldowns[senderKey] = now
 
         if (recentMessages.size > 300) recentMessages.clear()
         if (senderCooldowns.size > 300) senderCooldowns.clear()
@@ -100,6 +110,7 @@ class BartaNotificationService : NotificationListenerService() {
 
         val targetUrl = Prefs.webhookUrl(this)
         if (!targetUrl.startsWith("https://")) {
+            recentMessages.remove(dedupKey)
             recordStatus("ত্রুটি: সঠিক https:// সার্ভার লিংক সেট করা নেই")
             return
         }
@@ -107,57 +118,109 @@ class BartaNotificationService : NotificationListenerService() {
         recordStatus("মেসেজ পাওয়া গেছে ($sender): $message — উত্তর আনা হচ্ছে...")
 
         executor.execute {
-            try {
-                val payload = JSONObject().apply {
-                    put("app", pkg)
-                    put("sender", sender)
-                    put("message", message)
-                    put("isGroup", isGroup)
-                }
+            val payload = JSONObject().apply {
+                put("app", pkg)
+                put("sender", sender)
+                put("message", message)
+                put("isGroup", isGroup)
+            }.toString()
 
-                val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 8000
-                    readTimeout = 20000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                }
+            var lastError: Exception? = null
+            for (attempt in 0..1) {
+                var conn: HttpURLConnection? = null
+                try {
+                    if (attempt == 1) {
+                        recordStatus("পুনরায় চেষ্টা করা হচ্ছে ($sender) — সার্ভার চালু হচ্ছে...")
+                        Thread.sleep(1500L)
+                    }
 
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(payload.toString())
-                    writer.flush()
-                }
+                    conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 15000
+                        readTimeout = 45000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("Connection", "close")
+                    }
 
-                val code = conn.responseCode
-                val bodyStream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val responseText = bodyStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-                conn.disconnect()
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                        writer.write(payload)
+                        writer.flush()
+                    }
 
-                if (code !in 200..299) {
-                    recordStatus("সার্ভার ত্রুটি ($code): ${responseText.take(120)}")
+                    val code = conn.responseCode
+                    val bodyStream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val responseText = bodyStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+                    conn.disconnect()
+                    conn = null
+
+                    if (code !in 200..299) {
+                        if (code in 502..504 && attempt == 0) {
+                            lastError = IOException("HTTP $code")
+                            continue
+                        }
+                        recentMessages.remove(dedupKey)
+                        recordStatus("সার্ভার ত্রুটি ($code): ${responseText.take(120)}")
+                        return@execute
+                    }
+
+                    val json = JSONObject(responseText)
+                    val skipped = json.optBoolean("skipped", false)
+                    val replyText = json.optString("reply", "").trim()
+
+                    if (skipped) {
+                        recordStatus("সার্ভার স্কিপ করেছে ($sender): ${json.optString("reason")}")
+                        return@execute
+                    }
+
+                    if (replyText.isNotEmpty()) {
+                        sentReplies[replyText] = System.currentTimeMillis()
+                        senderCooldowns[senderKey] = System.currentTimeMillis()
+                        sendDirectReply(replyAction, replyText)
+                        recordStatus("সফল ($sender)\nমেসেজ: $message\nরিপ্লাই: $replyText")
+                    } else {
+                        recentMessages.remove(dedupKey)
+                        recordStatus("সার্ভার থেকে খালি রিপ্লাই এসেছে ($sender)")
+                    }
                     return@execute
-                }
-
-                val json = JSONObject(responseText)
-                val skipped = json.optBoolean("skipped", false)
-                val replyText = json.optString("reply", "").trim()
-
-                if (skipped) {
-                    recordStatus("সার্ভার স্কিপ করেছে ($sender): ${json.optString("reason")}")
+                } catch (e: SocketTimeoutException) {
+                    lastError = e
+                } catch (e: IOException) {
+                    lastError = e
+                } catch (e: Exception) {
+                    recentMessages.remove(dedupKey)
+                    recordStatus("ত্রুটি ($sender): ${e.message ?: "অজানা সমস্যা"}")
                     return@execute
+                } finally {
+                    try {
+                        conn?.disconnect()
+                    } catch (_: Exception) {
+                    }
                 }
+            }
 
-                if (replyText.isNotEmpty()) {
-                    sentReplies[replyText] = System.currentTimeMillis()
-                    sendDirectReply(replyAction, replyText)
-                    recordStatus("সফল ($sender)\nমেসেজ: $message\nরিপ্লাই: $replyText")
-                } else {
-                    recordStatus("সার্ভার থেকে খালি রিপ্লাই এসেছে ($sender)")
-                }
-            } catch (e: Exception) {
-                recordStatus("ত্রুটি ($sender): ${e.message ?: "অজানা সমস্যা"}")
+            recentMessages.remove(dedupKey)
+            val errDetail = if (lastError is SocketTimeoutException) {
+                "সার্ভার সাড়া দিতে দেরি করেছে (timeout)"
+            } else {
+                lastError?.message ?: "নেটওয়ার্ক সমস্যা"
+            }
+            recordStatus("ত্রুটি ($sender): $errDetail")
+        }
+    }
+
+    private fun cleanSenderName(raw: String): String {
+        val trimmed = raw.trim()
+        val parts = trimmed.split(": ").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size >= 2 && parts.size % 2 == 0) {
+            val half = parts.size / 2
+            val firstHalf = parts.subList(0, half).joinToString(": ")
+            val secondHalf = parts.subList(half, parts.size).joinToString(": ")
+            if (firstHalf.equals(secondHalf, ignoreCase = true)) {
+                return firstHalf
             }
         }
+        return trimmed
     }
 
     private fun extractSenderAndMessage(extras: Bundle): Pair<String, String>? {
@@ -213,7 +276,6 @@ class BartaNotificationService : NotificationListenerService() {
         val wearableActions = Notification.WearableExtender(notification).actions.toTypedArray()
         val allActions = directActions + wearableActions
 
-        // First preference: semantic REPLY action with free-form RemoteInput
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             allActions.firstOrNull { action ->
                 action.semanticAction == Notification.Action.SEMANTIC_ACTION_REPLY &&
@@ -221,13 +283,11 @@ class BartaNotificationService : NotificationListenerService() {
             }?.let { return it }
         }
 
-        // Second preference: any RemoteInput allowing free-form text
         allActions.firstOrNull { action ->
             val inputs = action.remoteInputs
             inputs != null && inputs.any { it.allowFreeFormInput }
         }?.let { return it }
 
-        // Third preference: any action carrying RemoteInput
         return allActions.firstOrNull { action ->
             !action.remoteInputs.isNullOrEmpty()
         }

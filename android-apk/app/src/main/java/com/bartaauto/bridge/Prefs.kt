@@ -32,7 +32,8 @@ object Prefs {
 
     fun webhookUrl(ctx: Context): String {
         val saved = prefs(ctx).getString(KEY_WEBHOOK_URL, null)
-        return if (!saved.isNullOrBlank()) saved else ""
+        if (!saved.isNullOrBlank()) return saved
+        return ctx.getString(R.string.default_webhook_url).trim()
     }
 
     fun setWebhookUrl(ctx: Context, value: String) {

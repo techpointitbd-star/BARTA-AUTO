@@ -2,6 +2,8 @@ import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { Readable } from 'stream';
+import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { buildAndroidProjectZip } from './server-android-template';
@@ -242,40 +244,68 @@ ${normalizeProductList(products)}
 ৩. হোয়াটসঅ্যাপ বা মেসেঞ্জারে পড়ার জন্য উত্তরটি পরিষ্কার, সংক্ষিপ্ত (সাধারণত ২–৫ লাইন) ও সরাসরি কাজের রাখুন। অপ্রয়োজনীয় ভূমিকা বা মার্কডাউন স্টার চিহ্ন (**) ব্যবহার করবেন না।
 ৪. যদি কোনো নির্দিষ্ট প্রোডাক্টের সাথে মেলে, তার সঠিক id এবং নাম matchedProductId ও matchedProductName এ দিন, নতুবা null দিন।`;
 
-  const interaction = await getAiClient().interactions.create({
-    model: 'gemini-helium',
-    input: customerMessage,
-    system_instruction: systemInstruction,
-    generation_config: { thinking_level: 'low' },
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          reply: {
-            type: 'string',
-            description: 'The exact ready-to-send customer reply message without markdown asterisks.',
-          },
-          matchedProductId: {
-            type: ['string', 'null'],
-            description: 'Exact ID of the matching product from the catalog, or null if none matched.',
-          },
-          matchedProductName: {
-            type: ['string', 'null'],
-            description: 'Name of the matched product from the catalog, or null if none matched.',
-          },
-          intent: {
-            type: 'string',
-            description:
-              'Short Bengali label for customer intent, e.g., দাম জানতে চাওয়া, স্টক যাচাই, ডেলিভারি তথ্য, অর্ডার আগ্রহ, সাধারণ প্রশ্ন.',
+  let interaction;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      interaction = await getAiClient().interactions.create({
+        model: 'gemini-helium',
+        input: customerMessage,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              reply: {
+                type: 'string',
+                description: 'The exact ready-to-send customer reply message without markdown asterisks.',
+              },
+              matchedProductId: {
+                type: ['string', 'null'],
+                description: 'Exact ID of the matching product from the catalog, or null if none matched.',
+              },
+              matchedProductName: {
+                type: ['string', 'null'],
+                description: 'Name of the matched product from the catalog, or null if none matched.',
+              },
+              intent: {
+                type: 'string',
+                description:
+                  'Short Bengali label for customer intent, e.g., দাম জানতে চাওয়া, স্টক যাচাই, ডেলিভারি তথ্য, অর্ডার আগ্রহ, সাধারণ প্রশ্ন.',
+              },
+            },
+            required: ['reply', 'matchedProductId', 'matchedProductName', 'intent'],
           },
         },
-        required: ['reply', 'matchedProductId', 'matchedProductName', 'intent'],
-      },
-    },
-  });
+      });
+      break;
+    } catch (err) {
+      lastErr = err;
+      const errMsg = err instanceof Error ? err.message.toLowerCase() : '';
+      const isTransient =
+        errMsg.includes('timeout') ||
+        errMsg.includes('timed out') ||
+        errMsg.includes('503') ||
+        errMsg.includes('504') ||
+        errMsg.includes('500') ||
+        errMsg.includes('unavailable') ||
+        errMsg.includes('fetch failed') ||
+        errMsg.includes('econnreset');
+      if (attempt === 0 && isTransient) {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!interaction) {
+    throw lastErr ?? new Error('Gemini API returned no response.');
+  }
 
   const rawText = interaction.output_text?.trim();
   if (!rawText) {
@@ -1155,6 +1185,239 @@ class BartaNotificationService : NotificationListenerService() {
     store.logs = [];
     saveStore();
     res.json({ ok: true });
+  });
+
+  // In-app Android APK update checker & direct downloader (GitHub Releases + optional private GITHUB_TOKEN)
+  interface CachedUpdateMeta {
+    fetchedAt: number;
+    versionCode: number;
+    versionName: string;
+    tagName: string;
+    releaseNotes: string;
+    githubReleaseUrl: string;
+    assetApiUrl: string | null;
+    browserDownloadUrl: string | null;
+    sizeBytes: number;
+    publishedAt: string | null;
+    canDirectDownload: boolean;
+  }
+
+  let cachedUpdateMeta: CachedUpdateMeta | null = null;
+  const UPDATE_CACHE_MS = 120_000;
+
+  function getLocalGradleVersion(): { versionCode: number; versionName: string } {
+    try {
+      const gradlePath = path.resolve(process.cwd(), 'android-apk/app/build.gradle.kts');
+      const raw = fs.readFileSync(gradlePath, 'utf8');
+      const codeMatch = raw.match(/versionCode\s*=\s*(\d+)/);
+      const nameMatch = raw.match(/versionName\s*=\s*"([^"]+)"/);
+      return {
+        versionCode: codeMatch ? Number(codeMatch[1]) : 1,
+        versionName: nameMatch ? nameMatch[1] : '1.0.0',
+      };
+    } catch {
+      return { versionCode: 1, versionName: '1.0.0' };
+    }
+  }
+
+  async function fetchLatestReleaseMeta(forceRefresh = false): Promise<CachedUpdateMeta> {
+    if (!forceRefresh && cachedUpdateMeta && Date.now() - cachedUpdateMeta.fetchedAt < UPDATE_CACHE_MS) {
+      return cachedUpdateMeta;
+    }
+
+    const repo = (process.env.GITHUB_REPO || 'techpointitbd-star/BARTA-AUTO').trim();
+    const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+    const directOverrideUrl = (process.env.APP_UPDATE_APK_URL || '').trim();
+    const validDirectOverride = directOverrideUrl.startsWith('https://') ? directOverrideUrl : '';
+
+    const localVer = getLocalGradleVersion();
+    const envCode = Number(process.env.APP_LATEST_VERSION_CODE || 0);
+    const envName = (process.env.APP_LATEST_VERSION_NAME || '').trim();
+    const fallbackReleaseUrl = `https://github.com/${repo}/releases/latest`;
+
+    let meta: CachedUpdateMeta = {
+      fetchedAt: Date.now(),
+      versionCode: envCode > 0 ? envCode : localVer.versionCode,
+      versionName: envName || localVer.versionName,
+      tagName: `v${envName || localVer.versionName}`,
+      releaseNotes: 'নতুন আপডেট পাওয়া যাচ্ছে। টাইমআউট সমাধান ও ইন-অ্যাপ আপডেট সিস্টেম যুক্ত হয়েছে।',
+      githubReleaseUrl: fallbackReleaseUrl,
+      assetApiUrl: null,
+      browserDownloadUrl: validDirectOverride || null,
+      sizeBytes: 0,
+      publishedAt: null,
+      canDirectDownload: Boolean(validDirectOverride),
+    };
+
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'barta-auto-server',
+      };
+      if (ghToken) {
+        headers.Authorization = `Bearer ${ghToken}`;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (ghRes.ok) {
+        const rel = (await ghRes.json()) as {
+          tag_name?: string;
+          name?: string;
+          body?: string;
+          html_url?: string;
+          published_at?: string;
+          assets?: Array<{
+            name?: string;
+            size?: number;
+            url?: string;
+            browser_download_url?: string;
+          }>;
+        };
+
+        const bodyText = rel.body || '';
+        const codeInBody = bodyText.match(/VERSION_CODE\s*[:=]\s*(\d+)/i);
+        const codeInTag = (rel.tag_name || '').match(/[-_]b(\d+)$/i);
+        const parsedCode = codeInBody
+          ? Number(codeInBody[1])
+          : codeInTag
+            ? Number(codeInTag[1])
+            : envCode > 0
+              ? envCode
+              : localVer.versionCode;
+
+        const cleanTagName = (rel.tag_name || '')
+          .replace(/^v/i, '')
+          .replace(/[-_]b\d+$/i, '')
+          .trim();
+
+        const apkAsset = (rel.assets || []).find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
+        const cleanNotes = bodyText
+          .replace(/VERSION_CODE\s*[:=]\s*\d+/gi, '')
+          .trim()
+          .slice(0, 500);
+
+        meta = {
+          fetchedAt: Date.now(),
+          versionCode: parsedCode > 0 ? parsedCode : localVer.versionCode,
+          versionName: cleanTagName || envName || localVer.versionName,
+          tagName: rel.tag_name || `v${localVer.versionName}`,
+          releaseNotes: cleanNotes || meta.releaseNotes,
+          githubReleaseUrl: rel.html_url || fallbackReleaseUrl,
+          assetApiUrl: apkAsset?.url || null,
+          browserDownloadUrl: validDirectOverride || apkAsset?.browser_download_url || null,
+          sizeBytes: apkAsset?.size || 0,
+          publishedAt: rel.published_at || null,
+          canDirectDownload: Boolean(validDirectOverride || (apkAsset && (ghToken || apkAsset.browser_download_url))),
+        };
+      }
+    } catch {
+      // Keep fallback metadata silently when GitHub API is unreachable or repo is private without token
+    }
+
+    cachedUpdateMeta = meta;
+    return meta;
+  }
+
+  app.get('/api/app-update/latest', async (req: Request, res: Response) => {
+    const force = req.query.refresh === '1';
+    const meta = await fetchLatestReleaseMeta(force);
+
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const host = req.headers.host || `localhost:${PORT}`;
+    const envAppUrl =
+      process.env.APP_URL && /^https?:\/\//.test(process.env.APP_URL)
+        ? process.env.APP_URL.replace(/\/$/, '')
+        : '';
+    const baseUrl = envAppUrl || `${proto}://${host}`;
+
+    res.json({
+      versionCode: meta.versionCode,
+      versionName: meta.versionName,
+      tagName: meta.tagName,
+      releaseNotes: meta.releaseNotes,
+      downloadUrl: `${baseUrl}/api/app-update/apk`,
+      githubReleaseUrl: meta.githubReleaseUrl,
+      canDirectDownload: meta.canDirectDownload,
+      sizeBytes: meta.sizeBytes,
+      publishedAt: meta.publishedAt,
+    });
+  });
+
+  app.get('/api/app-update/apk', async (_req: Request, res: Response) => {
+    const meta = await fetchLatestReleaseMeta(false);
+    const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+    const directOverrideUrl = (process.env.APP_UPDATE_APK_URL || '').trim();
+
+    try {
+      const targetUrl = directOverrideUrl.startsWith('https://')
+        ? directOverrideUrl
+        : ghToken && meta.assetApiUrl
+          ? meta.assetApiUrl
+          : meta.browserDownloadUrl;
+
+      if (!targetUrl) {
+        res.status(404).json({
+          error:
+            'এখনো সরাসরি ডাউনলোডের APK রিলিজ পাওয়া যায়নি। GitHub রিপোজিটরিটি Private হলে সার্ভারে GITHUB_TOKEN দিন অথবা Releases থেকে একবার ডাউনলোড করুন।',
+          githubReleaseUrl: meta.githubReleaseUrl,
+        });
+        return;
+      }
+
+      const headers: Record<string, string> = {
+        'User-Agent': 'barta-auto-server',
+      };
+      if (ghToken && targetUrl === meta.assetApiUrl) {
+        headers.Authorization = `Bearer ${ghToken}`;
+        headers.Accept = 'application/octet-stream';
+      } else {
+        headers.Accept = 'application/vnd.android.package-archive, application/octet-stream, */*';
+      }
+
+      const upstream = await fetch(targetUrl, {
+        headers,
+        redirect: 'follow',
+      });
+
+      if (!upstream.ok || !upstream.body) {
+        res.status(upstream.status === 404 ? 404 : 502).json({
+          error:
+            'GitHub থেকে APK ডাউনলোড করা যায়নি। রিপোজিটরি Private হলে GitHub Token সেট করুন অথবা নিচের লিংক থেকে রিলিজ পেজ খুলুন।',
+          githubReleaseUrl: meta.githubReleaseUrl,
+        });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="barta-auto-v${meta.versionName}.apk"`
+      );
+      const contentLen = upstream.headers.get('content-length');
+      if (contentLen) {
+        res.setHeader('Content-Length', contentLen);
+      }
+
+      const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeReadableStream<Uint8Array>);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      nodeStream.pipe(res);
+    } catch (err) {
+      console.error('APK update proxy error:', err);
+      res.status(502).json({
+        error: 'APK আপডেট সার্ভারের সাথে সংযোগ করা যায়নি।',
+        githubReleaseUrl: meta.githubReleaseUrl,
+      });
+    }
   });
 
   // Fast health check route for Cloud Run
