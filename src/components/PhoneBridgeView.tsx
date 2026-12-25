@@ -508,8 +508,8 @@ export function PhoneBridgeView({
           )}
 
           {/* Smart phone safety filters */}
-          <div className="pt-5 border-t border-slate-200 space-y-3">
-            <h4 className="text-sm font-semibold text-slate-900">নিরাপত্তা ও স্প্যাম প্রতিরোধ ফিল্টার</h4>
+          <div className="pt-5 border-t border-slate-200 space-y-4">
+            <h4 className="text-sm font-semibold text-slate-900">অ্যাপ, পেইজ ও নিরাপত্তা ফিল্টার</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
                 <input
@@ -518,7 +518,17 @@ export function PhoneBridgeView({
                   onChange={(e) => updateBridge({ allowWhatsapp: e.target.checked })}
                   className="h-4 w-4 accent-teal-700 rounded"
                 />
-                <span>WhatsApp নোটিফিকেশনে রিপ্লাই</span>
+                <span>WhatsApp (সাধারণ)</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={localBridge.allowWhatsappBusiness}
+                  onChange={(e) => updateBridge({ allowWhatsappBusiness: e.target.checked })}
+                  className="h-4 w-4 accent-teal-700 rounded"
+                />
+                <span>WhatsApp Business</span>
               </label>
 
               <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
@@ -528,7 +538,7 @@ export function PhoneBridgeView({
                   onChange={(e) => updateBridge({ allowMessenger: e.target.checked })}
                   className="h-4 w-4 accent-teal-700 rounded"
                 />
-                <span>Messenger নোটিফিকেশনে রিপ্লাই</span>
+                <span>Messenger ও Facebook পেইজ</span>
               </label>
 
               <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
@@ -541,7 +551,7 @@ export function PhoneBridgeView({
                 <span>গ্রুপ চ্যাটের মেসেজ বাদ দিন</span>
               </label>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 sm:col-span-2">
                 <label htmlFor="cooldown-input" className="text-xs text-slate-600 whitespace-nowrap">
                   একই জনের বিরতি (সেকেন্ড):
                 </label>
@@ -557,6 +567,48 @@ export function PhoneBridgeView({
                   onBlur={() => updateBridge({ cooldownSeconds: localBridge.cooldownSeconds })}
                   className="w-20 h-8 px-2 text-xs tabular-nums border border-slate-200 rounded-md focus:outline-none focus:border-teal-600"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <div className="space-y-1">
+                <label htmlFor="allowed-pages-input" className="text-xs font-medium text-slate-700">
+                  শুধু নির্দিষ্ট পেইজ বা চ্যাটে রিপ্লাই (ঐচ্ছিক)
+                </label>
+                <input
+                  id="allowed-pages-input"
+                  type="text"
+                  value={localBridge.allowedPages || ''}
+                  onChange={(e) =>
+                    setLocalBridge({ ...localBridge, allowedPages: e.target.value })
+                  }
+                  onBlur={() => updateBridge({ allowedPages: localBridge.allowedPages || '' })}
+                  placeholder="যেমন: চাষীপণ্য, Fony Bazar"
+                  className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                />
+                <p className="text-[11px] text-slate-500">
+                  কমা (,) দিয়ে নাম লিখুন। খালি রাখলে সব পেইজ ও চ্যাটে উত্তর দেবে।
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="ignored-contacts-input" className="text-xs font-medium text-slate-700">
+                  যাদের মেসেজে রিপ্লাই দেবে না (ঐচ্ছিক)
+                </label>
+                <input
+                  id="ignored-contacts-input"
+                  type="text"
+                  value={localBridge.ignoredContacts || ''}
+                  onChange={(e) =>
+                    setLocalBridge({ ...localBridge, ignoredContacts: e.target.value })
+                  }
+                  onBlur={() => updateBridge({ ignoredContacts: localBridge.ignoredContacts || '' })}
+                  placeholder="যেমন: আম্মু, পার্সোনাল"
+                  className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                />
+                <p className="text-[11px] text-slate-500">
+                  এখানে লেখা নামগুলোর কোনো মেসেজে অটো-রিপ্লাই যাবে না।
+                </p>
               </div>
             </div>
           </div>

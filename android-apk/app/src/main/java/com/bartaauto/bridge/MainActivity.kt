@@ -49,8 +49,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etWebhookUrl: EditText
     private lateinit var swEnabled: Switch
     private lateinit var cbWhatsapp: CheckBox
+    private lateinit var cbWhatsappBusiness: CheckBox
     private lateinit var cbMessenger: CheckBox
     private lateinit var cbIgnoreGroups: CheckBox
+    private lateinit var etAllowedPages: EditText
+    private lateinit var etIgnoredContacts: EditText
+    private lateinit var btnSaveFilters: Button
 
     private var pendingDownloadUrl: String? = null
     private var pendingGithubUrl: String? = null
@@ -85,21 +89,34 @@ class MainActivity : AppCompatActivity() {
         etWebhookUrl = findViewById(R.id.etWebhookUrl)
         swEnabled = findViewById(R.id.swEnabled)
         cbWhatsapp = findViewById(R.id.cbWhatsapp)
+        cbWhatsappBusiness = findViewById(R.id.cbWhatsappBusiness)
         cbMessenger = findViewById(R.id.cbMessenger)
         cbIgnoreGroups = findViewById(R.id.cbIgnoreGroups)
+        etAllowedPages = findViewById(R.id.etAllowedPages)
+        etIgnoredContacts = findViewById(R.id.etIgnoredContacts)
+        btnSaveFilters = findViewById(R.id.btnSaveFilters)
 
         tvAppVersion.text = "v${getCurrentVersionName()}"
 
         swEnabled.isChecked = Prefs.isEnabled(this)
         cbWhatsapp.isChecked = Prefs.allowWhatsapp(this)
+        cbWhatsappBusiness.isChecked = Prefs.allowWhatsappBusiness(this)
         cbMessenger.isChecked = Prefs.allowMessenger(this)
         cbIgnoreGroups.isChecked = Prefs.ignoreGroups(this)
+        etAllowedPages.setText(Prefs.allowedPages(this))
+        etIgnoredContacts.setText(Prefs.ignoredContacts(this))
         etWebhookUrl.setText(Prefs.webhookUrl(this))
 
         swEnabled.setOnCheckedChangeListener { _, isChecked -> Prefs.setEnabled(this, isChecked) }
         cbWhatsapp.setOnCheckedChangeListener { _, isChecked -> Prefs.setAllowWhatsapp(this, isChecked) }
+        cbWhatsappBusiness.setOnCheckedChangeListener { _, isChecked -> Prefs.setAllowWhatsappBusiness(this, isChecked) }
         cbMessenger.setOnCheckedChangeListener { _, isChecked -> Prefs.setAllowMessenger(this, isChecked) }
         cbIgnoreGroups.setOnCheckedChangeListener { _, isChecked -> Prefs.setIgnoreGroups(this, isChecked) }
+        btnSaveFilters.setOnClickListener {
+            Prefs.setAllowedPages(this, etAllowedPages.text.toString())
+            Prefs.setIgnoredContacts(this, etIgnoredContacts.text.toString())
+            Toast.makeText(this, "পেইজ ও চ্যাট ফিল্টার সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+        }
 
         findViewById<Button>(R.id.btnOpenPermission).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

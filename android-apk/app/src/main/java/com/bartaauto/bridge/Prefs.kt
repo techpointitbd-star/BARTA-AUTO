@@ -8,8 +8,11 @@ object Prefs {
 
     private const val KEY_ENABLED = "enabled"
     private const val KEY_WHATSAPP = "allow_whatsapp"
+    private const val KEY_WHATSAPP_BUSINESS = "allow_whatsapp_business"
     private const val KEY_MESSENGER = "allow_messenger"
     private const val KEY_IGNORE_GROUPS = "ignore_groups"
+    private const val KEY_ALLOWED_PAGES = "allowed_pages"
+    private const val KEY_IGNORED_CONTACTS = "ignored_contacts"
     private const val KEY_WEBHOOK_URL = "webhook_url"
     private const val KEY_LAST_REPLY = "last_reply"
     private const val KEY_COOLDOWN_MS = "cooldown_ms"
@@ -22,11 +25,20 @@ object Prefs {
     fun allowWhatsapp(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WHATSAPP, true)
     fun setAllowWhatsapp(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_WHATSAPP, value).apply()
 
+    fun allowWhatsappBusiness(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WHATSAPP_BUSINESS, true)
+    fun setAllowWhatsappBusiness(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_WHATSAPP_BUSINESS, value).apply()
+
     fun allowMessenger(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_MESSENGER, true)
     fun setAllowMessenger(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_MESSENGER, value).apply()
 
     fun ignoreGroups(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_IGNORE_GROUPS, true)
     fun setIgnoreGroups(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_IGNORE_GROUPS, value).apply()
+
+    fun allowedPages(ctx: Context): String = prefs(ctx).getString(KEY_ALLOWED_PAGES, "") ?: ""
+    fun setAllowedPages(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_ALLOWED_PAGES, value.trim()).apply()
+
+    fun ignoredContacts(ctx: Context): String = prefs(ctx).getString(KEY_IGNORED_CONTACTS, "") ?: ""
+    fun setIgnoredContacts(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_IGNORED_CONTACTS, value.trim()).apply()
 
     fun cooldownMs(ctx: Context): Long = prefs(ctx).getLong(KEY_COOLDOWN_MS, 15000L)
 

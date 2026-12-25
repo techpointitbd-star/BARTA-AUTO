@@ -80,9 +80,10 @@ jobs:
           make_latest: "true"
           body: |
             VERSION_CODE:${{ steps.appver.outputs.code }}
-            - টাইমআউট সমস্যা সমাধান (দীর্ঘ টাইমআউট + অটো-রিট্রাই)
+            - WhatsApp (সাধারণ) ও WhatsApp Business আলাদা কন্ট্রোল
+            - নির্দিষ্ট Facebook পেইজ বা চ্যাটে শুধু রিপ্লাই ও ব্লক লিস্ট ফিল্টার
+            - দ্রুত AI রিপ্লাই (টাইমআউট ও 429 সমস্যা সমাধান)
             - অ্যাপের ভেতর থেকেই ১-ট্যাপ অটো-আপডেট সিস্টেম
-            - দ্রুত ও স্থিতিশীল নোটিফিকেশন অটো-রিপ্লাই
           files: |
             android-apk/app/build/outputs/apk/debug/barta-auto-latest.apk
             android-apk/app/build/outputs/apk/debug/app-debug.apk

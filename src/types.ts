@@ -56,7 +56,10 @@ export interface PhoneBridgeConfig {
   ignoreGroups: boolean;
   cooldownSeconds: number;
   allowWhatsapp: boolean;
+  allowWhatsappBusiness: boolean;
   allowMessenger: boolean;
+  allowedPages: string;
+  ignoredContacts: string;
   lastPingAt: string | null;
   lastSender: string | null;
   lastApp: string | null;

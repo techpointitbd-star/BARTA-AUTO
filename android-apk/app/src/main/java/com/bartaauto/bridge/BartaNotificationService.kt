@@ -46,10 +46,12 @@ class BartaNotificationService : NotificationListenerService() {
         if (!Prefs.isEnabled(this)) return
 
         val pkg = sbn.packageName ?: return
-        val isWhatsapp = pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
+        val isWhatsappNormal = pkg == "com.whatsapp"
+        val isWhatsappBusiness = pkg == "com.whatsapp.w4b"
         val isMessenger = pkg == "com.facebook.orca" || pkg == "com.facebook.mlite"
-        if (!isWhatsapp && !isMessenger) return
-        if (isWhatsapp && !Prefs.allowWhatsapp(this)) return
+        if (!isWhatsappNormal && !isWhatsappBusiness && !isMessenger) return
+        if (isWhatsappNormal && !Prefs.allowWhatsapp(this)) return
+        if (isWhatsappBusiness && !Prefs.allowWhatsappBusiness(this)) return
         if (isMessenger && !Prefs.allowMessenger(this)) return
 
         val notification = sbn.notification ?: return
@@ -75,6 +77,34 @@ class BartaNotificationService : NotificationListenerService() {
         }
         if (isGroup && Prefs.ignoreGroups(this)) {
             recordStatus("স্কিপ ($sender): গ্রুপ চ্যাটের মেসেজ বাদ দেওয়া হয়েছে")
+            return
+        }
+
+        // Build full searchable context so Messenger Page notifications like "sender to PageName" match cleanly
+        val extraTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val extraConv = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
+        val extraSub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val extraText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val contextForFilter = listOf(sender, extraTitle, extraConv, extraSub, extraText)
+            .filter { it.isNotEmpty() }
+            .joinToString(" | ")
+        val contextLower = contextForFilter.lowercase(Locale.ROOT)
+
+        val allowTokens = Prefs.allowedPages(this)
+            .split(",")
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+        if (allowTokens.isNotEmpty() && allowTokens.none { contextLower.contains(it) }) {
+            recordStatus("স্কিপ ($sender): নির্দিষ্ট পেইজ/চ্যাট তালিকার বাইরে")
+            return
+        }
+
+        val blockTokens = Prefs.ignoredContacts(this)
+            .split(",")
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+        if (blockTokens.isNotEmpty() && blockTokens.any { contextLower.contains(it) }) {
+            recordStatus("স্কিপ ($sender): ব্লক করা তালিকাভুক্ত চ্যাট")
             return
         }
 
@@ -121,6 +151,7 @@ class BartaNotificationService : NotificationListenerService() {
             val payload = JSONObject().apply {
                 put("app", pkg)
                 put("sender", sender)
+                put("context", contextForFilter)
                 put("message", message)
                 put("isGroup", isGroup)
             }.toString()

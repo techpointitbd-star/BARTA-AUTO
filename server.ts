@@ -35,7 +35,10 @@ function createDefaultPhoneBridge(): PhoneBridgeConfig {
     ignoreGroups: true,
     cooldownSeconds: 15,
     allowWhatsapp: true,
+    allowWhatsappBusiness: true,
     allowMessenger: true,
+    allowedPages: '',
+    ignoredContacts: '',
     lastPingAt: null,
     lastSender: null,
     lastApp: null,
@@ -171,8 +174,11 @@ function getAiClient(): GoogleGenAI {
   if (!aiClient) {
     aiClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        retryOptions: { attempts: 1 },
+      },
+    } as ConstructorParameters<typeof GoogleGenAI>[0]);
   }
   return aiClient;
 }
@@ -249,10 +255,10 @@ ${normalizeProductList(products)}
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       interaction = await getAiClient().interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         input: customerMessage,
         system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'minimal' },
         store: false,
         response_format: {
           type: 'text',
@@ -454,10 +460,22 @@ async function startServer() {
       cooldownSeconds,
       allowWhatsapp:
         b.allowWhatsapp !== undefined ? Boolean(b.allowWhatsapp) : store.phoneBridge.allowWhatsapp,
+      allowWhatsappBusiness:
+        b.allowWhatsappBusiness !== undefined
+          ? Boolean(b.allowWhatsappBusiness)
+          : store.phoneBridge.allowWhatsappBusiness,
       allowMessenger:
         b.allowMessenger !== undefined
           ? Boolean(b.allowMessenger)
           : store.phoneBridge.allowMessenger,
+      allowedPages:
+        typeof b.allowedPages === 'string'
+          ? b.allowedPages.trim().slice(0, 400)
+          : store.phoneBridge.allowedPages,
+      ignoredContacts:
+        typeof b.ignoredContacts === 'string'
+          ? b.ignoredContacts.trim().slice(0, 400)
+          : store.phoneBridge.ignoredContacts,
     };
     saveStore();
     res.json(store.phoneBridge);
@@ -531,8 +549,11 @@ async function startServer() {
         shopName: store.settings.shopName,
         webhookUrl,
         allowWhatsapp: store.phoneBridge.allowWhatsapp,
+        allowWhatsappBusiness: store.phoneBridge.allowWhatsappBusiness,
         allowMessenger: store.phoneBridge.allowMessenger,
         ignoreGroups: store.phoneBridge.ignoreGroups,
+        allowedPages: store.phoneBridge.allowedPages,
+        ignoredContacts: store.phoneBridge.ignoredContacts,
         cooldownSeconds: store.phoneBridge.cooldownSeconds,
       });
 
@@ -969,36 +990,73 @@ class BartaNotificationService : NotificationListenerService() {
       return;
     }
 
-    // Respect app filters
-    if (platform === 'whatsapp' && !store.phoneBridge.allowWhatsapp) {
-      res.status(200).json({ skipped: true, reason: 'WhatsApp replies disabled.', reply: '', replies: [] });
-      return;
-    }
-    if (platform === 'messenger' && !store.phoneBridge.allowMessenger) {
-      res.status(200).json({ skipped: true, reason: 'Messenger replies disabled.', reply: '', replies: [] });
-      return;
-    }
-
-    // Respect group ignore filter
-    if (isGroup && store.phoneBridge.ignoreGroups) {
-      res.status(200).json({ skipped: true, reason: 'Group notifications ignored.', reply: '', replies: [] });
-      return;
-    }
-
-    // Bypass dedup/cooldown when running explicit test ping from dashboard
+    // Bypass app/page/dedup/cooldown filters when running explicit test ping
     const isTestPing = Boolean(body?.isTest);
-    const now = Date.now();
+    const isWhatsappBusiness = rawApp.includes('w4b');
+
     if (!isTestPing) {
-      const dedupKey = `${platform}|${senderName}|${message}`;
+      // Respect app filters (WhatsApp vs WhatsApp Business vs Messenger)
+      if (isWhatsappBusiness && !store.phoneBridge.allowWhatsappBusiness) {
+        res.status(200).json({ skipped: true, reason: 'WhatsApp Business replies disabled.', reply: '', replies: [] });
+        return;
+      }
+      if (platform === 'whatsapp' && !isWhatsappBusiness && !store.phoneBridge.allowWhatsapp) {
+        res.status(200).json({ skipped: true, reason: 'WhatsApp replies disabled.', reply: '', replies: [] });
+        return;
+      }
+      if (platform === 'messenger' && !store.phoneBridge.allowMessenger) {
+        res.status(200).json({ skipped: true, reason: 'Messenger replies disabled.', reply: '', replies: [] });
+        return;
+      }
+
+      // Respect group ignore filter
+      if (isGroup && store.phoneBridge.ignoreGroups) {
+        res.status(200).json({ skipped: true, reason: 'Group notifications ignored.', reply: '', replies: [] });
+        return;
+      }
+
+      // Respect specific Page/account allowlist & contact blocklist
+      const contextText = `${senderName} ${String(body?.context ?? body?.title ?? '')}`.toLowerCase();
+      const allowList = (store.phoneBridge.allowedPages || '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      if (allowList.length > 0 && !allowList.some((token) => contextText.includes(token))) {
+        res.status(200).json({
+          skipped: true,
+          reason: `নির্দিষ্ট পেইজ/চ্যাট তালিকার বাইরে (${senderName}).`,
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
+
+      const blockList = (store.phoneBridge.ignoredContacts || '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      if (blockList.length > 0 && blockList.some((token) => contextText.includes(token))) {
+        res.status(200).json({
+          skipped: true,
+          reason: `ব্লক করা তালিকাভুক্ত চ্যাট (${senderName}).`,
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
+    }
+
+    const now = Date.now();
+    const senderKey = `${platform}|${senderName}`;
+    const dedupKey = `${platform}|${senderName}|${message}`;
+    if (!isTestPing) {
       const lastSameMsg = recentNotificationHashes.get(dedupKey);
       if (lastSameMsg && now - lastSameMsg < 10_000) {
         res.status(200).json({ skipped: true, reason: 'Duplicate notification ignored.', reply: '', replies: [] });
         return;
       }
-      recentNotificationHashes.set(dedupKey, now);
 
       const cooldownMs = Math.max(0, store.phoneBridge.cooldownSeconds) * 1000;
-      const senderKey = `${platform}|${senderName}`;
       const lastReplyTime = senderLastReplyAt.get(senderKey);
       if (cooldownMs > 0 && lastReplyTime && now - lastReplyTime < cooldownMs) {
         res.status(200).json({
@@ -1009,9 +1067,7 @@ class BartaNotificationService : NotificationListenerService() {
         });
         return;
       }
-      senderLastReplyAt.set(senderKey, now);
 
-      // Keep maps bounded
       if (recentNotificationHashes.size > 500) recentNotificationHashes.clear();
       if (senderLastReplyAt.size > 500) senderLastReplyAt.clear();
     }
@@ -1019,6 +1075,11 @@ class BartaNotificationService : NotificationListenerService() {
     const startedAt = Date.now();
     try {
       const generated = await generateProductReply(message, platform, senderName);
+      if (!isTestPing) {
+        const doneAt = Date.now();
+        recentNotificationHashes.set(dedupKey, doneAt);
+        senderLastReplyAt.set(senderKey, doneAt);
+      }
       appendLog({
         id: `log-${crypto.randomUUID().slice(0, 8)}`,
         timestamp: new Date().toISOString(),
