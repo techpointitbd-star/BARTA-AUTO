@@ -1,0 +1,6 @@
+{
+  "name": "বার্তা অটো",
+  "description": "হোয়াটসঅ্যাপ ও মেসেঞ্জারে আপনার প্রোডাক্টের তাৎক্ষণিক অটো রিপ্লাই সিস্টেম, লাইভ সিমুলেটর এবং সেটআপ গাইড।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

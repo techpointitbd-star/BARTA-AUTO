@@ -1,0 +1,48 @@
+name: Build Barta Auto APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'android-apk/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-apk
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inject optional webhook URL from GitHub Secret
+        env:
+          BARTA_WEBHOOK_URL: ${{ secrets.BARTA_WEBHOOK_URL }}
+        run: |
+          if [ -n "$BARTA_WEBHOOK_URL" ]; then
+            python3 -c 'import os, xml.etree.ElementTree as ET; p="app/src/main/res/values/strings.xml"; t=ET.parse(p); [setattr(n,"text",os.environ["BARTA_WEBHOOK_URL"].strip()) for n in t.getroot().findall("string") if n.attrib.get("name")=="default_webhook_url"]; t.write(p, encoding="utf-8", xml_declaration=True)'
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: barta-auto-apk
+          path: android-apk/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

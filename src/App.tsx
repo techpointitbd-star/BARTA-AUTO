@@ -1,0 +1,322 @@
+import { useEffect, useState } from 'react';
+import {
+  Smartphone,
+  MessageSquareText,
+  Package,
+  History,
+  BookOpen,
+  Menu,
+  X,
+  AlertCircle,
+} from 'lucide-react';
+import type {
+  BootstrapPayload,
+  IntegrationReadiness,
+  PhoneBridgeConfig,
+  Product,
+  ReplyLog,
+  StoreSettings,
+} from './types';
+import { PhoneBridgeView } from './components/PhoneBridgeView';
+import { SimulatorView } from './components/SimulatorView';
+import { CatalogView } from './components/CatalogView';
+import { LogsView } from './components/LogsView';
+import { SetupGuideView } from './components/SetupGuideView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+
+type TabKey = 'phone' | 'simulator' | 'catalog' | 'logs' | 'setup';
+
+const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof MessageSquareText }[] = [
+  {
+    key: 'phone',
+    label: 'ফোন কানেক্ট',
+    title: 'ফোন নোটিফিকেশন অটো-রিপ্লাই ব্রিজ',
+    icon: Smartphone,
+  },
+  {
+    key: 'simulator',
+    label: 'লাইভ সিমুলেটর',
+    title: 'হোয়াটসঅ্যাপ ও মেসেঞ্জার টেস্ট সিমুলেটর',
+    icon: MessageSquareText,
+  },
+  {
+    key: 'catalog',
+    label: 'প্রোডাক্ট ক্যাটালগ',
+    title: 'প্রোডাক্ট ক্যাটালগ ও স্টক',
+    icon: Package,
+  },
+  {
+    key: 'logs',
+    label: 'রিপ্লাই লগ',
+    title: 'অটো-রিপ্লাই ইতিহাস',
+    icon: History,
+  },
+  {
+    key: 'setup',
+    label: 'দোকানের তথ্য',
+    title: 'দোকানের তথ্য ও রিপ্লাই নীতিমালা',
+    icon: BookOpen,
+  },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabKey>('phone');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [settings, setSettings] = useState<StoreSettings>({
+    shopName: 'টেকপয়েন্ট শপ বিডি',
+    deliveryInsideDhaka: 70,
+    deliveryOutsideDhaka: 130,
+    deliveryTime: 'ঢাকার ভেতরে ২৪ ঘণ্টা এবং ঢাকার বাইরে ২–৩ কার্যদিবস',
+    paymentMethods: 'ক্যাশ অন ডেলিভারি, বিকাশ এবং নগদ',
+    orderPhone: '01700-000000',
+    replyTone: 'friendly',
+    fallbackInstruction: '',
+    autoReplyEnabled: true,
+  });
+  const [logs, setLogs] = useState<ReplyLog[]>([]);
+  const [readiness, setReadiness] = useState<IntegrationReadiness>({
+    whatsappConfigured: false,
+    messengerConfigured: false,
+    verifyTokenConfigured: false,
+    notificationSecretConfigured: false,
+  });
+  const [phoneBridge, setPhoneBridge] = useState<PhoneBridgeConfig>({
+    enabled: true,
+    pairingToken: '',
+    ignoreGroups: true,
+    cooldownSeconds: 15,
+    allowWhatsapp: true,
+    allowMessenger: true,
+    lastPingAt: null,
+    lastSender: null,
+    lastApp: null,
+  });
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const res = await fetch('/api/bootstrap');
+        if (!res.ok) {
+          throw new Error('সার্ভার থেকে তথ্য লোড করা যায়নি।');
+        }
+        const data = (await res.json()) as BootstrapPayload;
+        if (!active) return;
+        setProducts(data.products);
+        setSettings(data.settings);
+        setLogs(data.logs);
+        setReadiness(data.readiness);
+        if (data.phoneBridge) {
+          setPhoneBridge(data.phoneBridge);
+        }
+      } catch (err) {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'সংযোগে সমস্যা হয়েছে।');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleClearLogs() {
+    const res = await fetch('/api/logs', { method: 'DELETE' });
+    if (res.ok) {
+      setLogs([]);
+    }
+  }
+
+  function handleSelectTab(tab: TabKey) {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  }
+
+  const activeNav = NAV_ITEMS.find((item) => item.key === activeTab) ?? NAV_ITEMS[0];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen">
+        <div className="h-16 px-6 border-b border-slate-200 flex items-center">
+          <button
+            type="button"
+            onClick={() => handleSelectTab('simulator')}
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            বার্তা অটো
+          </button>
+        </div>
+
+        <nav className="flex-1 p-4 space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleSelectTab(item.key)}
+                className={`w-full h-10 px-3 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-slate-100 text-slate-900'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="h-4.5 w-4.5 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-200 space-y-3">
+          <PWAInstallButton />
+          <div className="text-xs text-slate-500 space-y-0.5 px-1">
+            <p className="font-medium text-slate-800 truncate">{settings.shopName}</p>
+            <p>
+              {settings.autoReplyEnabled ? 'অটো-রিপ্লাই চালু' : 'অটো-রিপ্লাই বিরতিতে'}
+            </p>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-64 max-w-[80vw] bg-white h-full border-r border-slate-200 flex flex-col">
+            <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between">
+              <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                বার্তা অটো
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
+                aria-label="মেনু বন্ধ করুন"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <nav className="flex-1 p-4 space-y-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSelectTab(item.key)}
+                    className={`w-full h-11 px-3 rounded-lg flex items-center gap-3 text-sm font-medium whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-slate-100 text-slate-900'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="h-4.5 w-4.5 shrink-0" strokeWidth={1.75} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="p-4 border-t border-slate-200">
+              <PWAInstallButton />
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="h-16 px-4 sm:px-6 lg:px-8 bg-white border-b border-slate-200 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer"
+              aria-label="মেনু খুলুন"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
+              {activeNav.title}
+            </h1>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              handleSelectTab(activeTab === 'phone' ? 'simulator' : 'phone')
+            }
+            className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {activeTab === 'phone' ? 'লাইভ সিমুলেটর' : 'ফোন কানেক্ট'}
+          </button>
+        </header>
+
+        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+          {error && (
+            <div className="mb-6 flex items-start gap-2.5 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">
+              <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-red-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+                <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+                <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              </div>
+              <div className="h-96 bg-white border border-slate-200 rounded-xl animate-pulse" />
+            </div>
+          ) : activeTab === 'phone' ? (
+            <PhoneBridgeView
+              phoneBridge={phoneBridge}
+              logs={logs}
+              onPhoneBridgeChange={setPhoneBridge}
+              onLogAdded={(log) =>
+                setLogs((prev) =>
+                  prev.some((existing) => existing.id === log.id) ? prev : [log, ...prev]
+                )
+              }
+            />
+          ) : activeTab === 'simulator' ? (
+            <SimulatorView
+              products={products}
+              settings={settings}
+              logs={logs}
+              phoneBridge={phoneBridge}
+              onLogAdded={(log) => setLogs((prev) => [log, ...prev])}
+              onNavigatePhone={() => handleSelectTab('phone')}
+              onNavigateCatalog={() => handleSelectTab('catalog')}
+            />
+          ) : activeTab === 'catalog' ? (
+            <CatalogView products={products} onProductsChange={setProducts} />
+          ) : activeTab === 'logs' ? (
+            <LogsView logs={logs} onClearLogs={handleClearLogs} />
+          ) : (
+            <SetupGuideView
+              settings={settings}
+              readiness={readiness}
+              onSettingsSaved={setSettings}
+            />
+          )}
+        </main>
+      </div>
+      <OfflineIndicator />
+    </div>
+  );
+}

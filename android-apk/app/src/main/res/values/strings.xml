@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">বার্তা অটো</string>
+    <string name="service_label">বার্তা অটো নোটিফিকেশন রিপ্লাই</string>
+    <string name="default_shop_name">বার্তা অটো</string>
+    <string name="default_webhook_url"></string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_canvas">#F8FAFC</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="border_subtle">#E2E8F0</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#64748B</color>
+    <color name="brand_teal">#0F766E</color>
+    <color name="brand_teal_soft">#F0FDFA</color>
+    <color name="status_warn">#B45309</color>
+    <color name="status_error">#B91C1C</color>
+</resources>
