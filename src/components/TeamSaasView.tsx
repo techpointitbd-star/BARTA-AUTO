@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   Users,
-  Building2,
   Zap,
   Cpu,
   Plus,
@@ -13,6 +12,7 @@ import {
   AlertCircle,
   ShieldCheck,
 } from 'lucide-react';
+import { SaasShopManager } from './SaasShopManager';
 import type {
   AiProviderId,
   AiProviderStatus,
@@ -34,7 +34,7 @@ interface TeamSaasViewProps {
   currentRole: UserRole;
   onSettingsSaved: (next: StoreSettings) => void;
   onTeamMembersChange: (next: TeamMember[]) => void;
-  onWorkspacesChange: (next: WorkspaceSummary[]) => void;
+  onWorkspacesChange: (next: WorkspaceSummary[], nextTeam?: TeamMember[]) => void;
 }
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -77,13 +77,6 @@ export function TeamSaasView({
   const [teamBusy, setTeamBusy] = useState(false);
   const [teamNotice, setTeamNotice] = useState<string | null>(null);
   const [teamError, setTeamError] = useState<string | null>(null);
-
-  // SaaS workspace state
-  const [wsName, setWsName] = useState('');
-  const [wsOwnerEmail, setWsOwnerEmail] = useState('');
-  const [wsBusy, setWsBusy] = useState(false);
-  const [wsNotice, setWsNotice] = useState<string | null>(null);
-  const [wsError, setWsError] = useState<string | null>(null);
 
   // Zero-token FAQ + AI order state
   const [zeroTokenEnabled, setZeroTokenEnabled] = useState(settings.zeroTokenEnabled !== false);
@@ -164,36 +157,6 @@ export function TeamSaasView({
       setTeamError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
     } finally {
       setTeamBusy(false);
-    }
-  }
-
-  async function handleCreateWorkspace(e: React.FormEvent) {
-    e.preventDefault();
-    if (!wsName.trim() || !wsOwnerEmail.trim()) return;
-    setWsBusy(true);
-    setWsNotice(null);
-    setWsError(null);
-    try {
-      const res = await apiFetch('/api/workspaces', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: wsName.trim(),
-          ownerEmail: wsOwnerEmail.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'নতুন SaaS শপ তৈরি করা যায়নি।');
-      }
-      onWorkspacesChange(data.workspaces || []);
-      setWsName('');
-      setWsOwnerEmail('');
-      setWsNotice(`নতুন কাস্টমার শপ "${data.workspace?.name}" সফলভাবে নিবন্ধিত হয়েছে।`);
-    } catch (err) {
-      setWsError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
-    } finally {
-      setWsBusy(false);
     }
   }
 
@@ -306,6 +269,13 @@ export function TeamSaasView({
           <p className="mt-1 text-[11px] text-slate-500">সুরক্ষিত Google লগইন</p>
         </div>
       </section>
+
+      {/* Express SaaS Shop Management, Expiry Reminders, Balance & Access Controls */}
+      <SaasShopManager
+        workspaces={workspaces}
+        canManage={canManage}
+        onWorkspacesChange={onWorkspacesChange}
+      />
 
       {/* Card 1: Zero-Token Smart FAQ + Auto-Reply Saver */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
@@ -599,77 +569,6 @@ export function TeamSaasView({
                   </button>
                 )}
               </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Card 4: SaaS Multi-Tenant Customer Shops */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
-        <div className="border-b border-slate-200 pb-4">
-          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <Building2 className="h-4.5 w-4.5 text-teal-700" />
-            SaaS কাস্টমার শপ রেজিস্ট্রি
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            ভবিষ্যতে অন্য ব্যবসায়ীদের কাছে এই সেবা বিক্রি করলে তাদের আলাদা শপ ও মালিকের ইমেইল এখানে নিবন্ধন করতে পারবেন।
-          </p>
-        </div>
-
-        <form onSubmit={handleCreateWorkspace} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <input
-            type="text"
-            required
-            value={wsName}
-            onChange={(e) => setWsName(e.target.value)}
-            placeholder="নতুন দোকানের নাম"
-            className="sm:col-span-5 h-10 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-          />
-          <input
-            type="email"
-            required
-            value={wsOwnerEmail}
-            onChange={(e) => setWsOwnerEmail(e.target.value)}
-            placeholder="দোকান মালিকের Google ইমেইল"
-            className="sm:col-span-5 h-10 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-          />
-          <button
-            type="submit"
-            disabled={wsBusy || !canManage}
-            className="sm:col-span-2 h-10 px-3 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            শপ তৈরি
-          </button>
-        </form>
-
-        {wsError && (
-          <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{wsError}</span>
-          </div>
-        )}
-        {wsNotice && (
-          <div className="flex items-start gap-2 p-3 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{wsNotice}</span>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {workspaces.map((ws) => (
-            <div
-              key={ws.id}
-              className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-1.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-slate-900 truncate">{ws.name}</p>
-                <span className="px-2 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-md shrink-0">
-                  {ws.active ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-600 font-mono truncate">{ws.ownerEmail}</p>
-              <p className="text-[11px] text-slate-400 font-mono">আইডি: {ws.id}</p>
             </div>
           ))}
         </div>

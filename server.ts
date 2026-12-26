@@ -36,6 +36,7 @@ import type {
   StoreSettings,
   TeamMember,
   UserRole,
+  WorkspaceStatus,
   WorkspaceSummary,
 } from './src/types';
 
@@ -96,15 +97,74 @@ function createDefaultTeamMembers(): TeamMember[] {
   ];
 }
 
+function todayIsoDate(): string {
+  // Use Asia/Dhaka date so expiry reminders match Bangladesh shop calendar dates
+  const nowDhaka = new Date(Date.now() + 6 * 60 * 60 * 1000);
+  return nowDhaka.toISOString().slice(0, 10);
+}
+
+function addDaysToIsoDate(baseIso: string, days: number): string {
+  const safeBase = /^\d{4}-\d{2}-\d{2}$/.test(baseIso) ? baseIso : todayIsoDate();
+  const [y, m, d] = safeBase.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + Math.round(days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function normalizeIsoDate(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : '';
+}
+
+function normalizeWorkspaceStatus(raw: unknown, active: boolean): WorkspaceStatus {
+  if (raw === 'active' || raw === 'paused' || raw === 'suspended') return raw;
+  return active ? 'active' : 'paused';
+}
+
+function normalizeWorkspace(raw: Partial<WorkspaceSummary>): WorkspaceSummary {
+  const active = raw.status ? raw.status === 'active' : raw.active !== false;
+  const status = normalizeWorkspaceStatus(raw.status, active);
+  return {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `shop-${crypto.randomBytes(4).toString('hex')}`,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 80) : 'নতুন শপ',
+    ownerEmail: typeof raw.ownerEmail === 'string' ? raw.ownerEmail.trim().toLowerCase() : '',
+    createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : new Date().toISOString(),
+    active: status === 'active',
+    phone: typeof raw.phone === 'string' ? raw.phone.trim().slice(0, 30) : '',
+    planName: typeof raw.planName === 'string' && raw.planName.trim() ? raw.planName.trim().slice(0, 40) : 'মাসিক প্রো',
+    monthlyFee: Math.max(0, Math.round(Number(raw.monthlyFee) || 0)),
+    balanceDue: Math.max(0, Math.round(Number(raw.balanceDue) || 0)),
+    totalPaid: Math.max(0, Math.round(Number(raw.totalPaid) || 0)),
+    ...(typeof raw.lastPaymentAt === 'string' && raw.lastPaymentAt ? { lastPaymentAt: raw.lastPaymentAt } : {}),
+    ...(typeof raw.lastPaymentNote === 'string' && raw.lastPaymentNote ? { lastPaymentNote: raw.lastPaymentNote.slice(0, 160) } : {}),
+    expiresAt: normalizeIsoDate(raw.expiresAt),
+    reminderDaysBefore: Math.min(60, Math.max(0, Math.round(Number(raw.reminderDaysBefore ?? 7)))),
+    autoSuspendOnExpiry: raw.autoSuspendOnExpiry !== false,
+    status,
+    notes: typeof raw.notes === 'string' ? raw.notes.trim().slice(0, 400) : '',
+    ...(typeof raw.lastReminderSentAt === 'string' && raw.lastReminderSentAt ? { lastReminderSentAt: raw.lastReminderSentAt } : {}),
+    updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
 function createDefaultWorkspaces(): WorkspaceSummary[] {
   return [
-    {
+    normalizeWorkspace({
       id: DEFAULT_WORKSPACE_ID,
       name: 'টেকপয়েন্ট শপ বিডি',
       ownerEmail: PRIMARY_OWNER_EMAIL,
       createdAt: new Date().toISOString(),
       active: true,
-    },
+      planName: 'মূল মালিক (লাইফটাইম)',
+      monthlyFee: 0,
+      balanceDue: 0,
+      totalPaid: 0,
+      expiresAt: '',
+      reminderDaysBefore: 7,
+      autoSuspendOnExpiry: false,
+      status: 'active',
+    }),
   ];
 }
 
@@ -244,7 +304,7 @@ function ensureStoreFile(): StoreData {
       teamMembers,
       workspaces:
         Array.isArray(parsed.workspaces) && parsed.workspaces.length > 0
-          ? parsed.workspaces
+          ? parsed.workspaces.map((w) => normalizeWorkspace(w))
           : createDefaultWorkspaces(),
       replyStats: parsed.replyStats
         ? { ...createDefaultReplyStats(), ...parsed.replyStats }
@@ -1480,13 +1540,48 @@ const ROLE_RANK: Record<UserRole, number> = {
   owner: 4,
 };
 
-function resolveUserRole(user: VerifiedFirebaseUser): UserRole | null {
-  if (!user.emailVerified) return null;
-  if (user.email === PRIMARY_OWNER_EMAIL) return 'owner';
-  const member = store.teamMembers.find(
-    (m) => m.active && m.email.toLowerCase() === user.email.toLowerCase()
+function resolveUserAccess(user: VerifiedFirebaseUser): { role: UserRole | null; reason?: string } {
+  if (!user.emailVerified) {
+    return { role: null, reason: 'অনুগ্রহ করে ভেরিফাইড Google ইমেইল দিয়ে সাইন ইন করুন।' };
+  }
+  const emailLower = user.email.toLowerCase();
+  if (emailLower === PRIMARY_OWNER_EMAIL) return { role: 'owner' };
+
+  // Enforce SaaS shop expiry & manual pause/suspend BEFORE falling back to teamMembers
+  const wsOwner = store.workspaces.find(
+    (w) => w.id !== DEFAULT_WORKSPACE_ID && w.ownerEmail.toLowerCase() === emailLower
   );
-  return member ? member.role : null;
+  if (wsOwner) {
+    const status = normalizeWorkspaceStatus(wsOwner.status, wsOwner.active);
+    if (!wsOwner.active || status === 'paused' || status === 'suspended') {
+      const label = status === 'suspended' ? 'সাসপেন্ড' : 'সাময়িকভাবে বন্ধ';
+      return {
+        role: null,
+        reason: `"${wsOwner.name}" শপের অ্যাক্সেস বর্তমানে ${label} আছে। পুনরায় চালু করতে অ্যাডমিনের সাথে যোগাযোগ করুন।`,
+      };
+    }
+    if (
+      wsOwner.autoSuspendOnExpiry !== false &&
+      wsOwner.expiresAt &&
+      /^\d{4}-\d{2}-\d{2}$/.test(wsOwner.expiresAt) &&
+      wsOwner.expiresAt < todayIsoDate()
+    ) {
+      return {
+        role: null,
+        reason: `"${wsOwner.name}" শপের মেয়াদ শেষ হয়ে গেছে (${wsOwner.expiresAt})। অ্যাক্সেস চালু রাখতে অনুগ্রহ করে রিনিউ করুন।`,
+      };
+    }
+    return { role: 'admin' };
+  }
+
+  const member = store.teamMembers.find(
+    (m) => m.active && m.email.toLowerCase() === emailLower
+  );
+  if (member) return { role: member.role };
+  return {
+    role: null,
+    reason: `আপনার অ্যাকাউন্ট (${user.email}) এই দোকানে অনুমোদিত নয়। অ্যাডমিনের কাছে পারমিশন চান।`,
+  };
 }
 
 interface AuthedRequest extends Request {
@@ -1507,13 +1602,16 @@ function requireDashboardAuth(minRole: UserRole = 'staff') {
       res.status(401).json({ error: 'সেশন বৈধ নয় — পুনরায় সাইন ইন করুন।' });
       return;
     }
-    const role = resolveUserRole(verified);
-    if (!role) {
+    const access = resolveUserAccess(verified);
+    if (!access.role) {
       res.status(403).json({
-        error: `আপনার অ্যাকাউন্ট (${verified.email}) এই দোকানে অনুমোদিত নয়। অ্যাডমিনের কাছে পারমিশন চান।`,
+        error:
+          access.reason ||
+          `আপনার অ্যাকাউন্ট (${verified.email}) এই দোকানে অনুমোদিত নয়। অ্যাডমিনের কাছে পারমিশন চান।`,
       });
       return;
     }
+    const role = access.role;
     if (ROLE_RANK[role] < ROLE_RANK[minRole]) {
       res.status(403).json({ error: 'এই কাজটি করার অনুমতি আপনার রোলে নেই।' });
       return;
@@ -1637,7 +1735,7 @@ async function startServer() {
     res.json({ workspaces: store.workspaces, activeWorkspaceId: DEFAULT_WORKSPACE_ID });
   });
 
-  app.post('/api/workspaces', (req: Request, res: Response) => {
+  app.post('/api/workspaces', (req: AuthedRequest, res: Response) => {
     const b = req.body ?? {};
     const name = typeof b.name === 'string' ? b.name.trim().slice(0, 80) : '';
     const ownerEmail = typeof b.ownerEmail === 'string' ? b.ownerEmail.trim().toLowerCase() : '';
@@ -1645,17 +1743,262 @@ async function startServer() {
       res.status(400).json({ error: 'দোকানের নাম ও কাস্টমারের সঠিক Google ইমেইল দিন।' });
       return;
     }
-    const slug = `shop-${crypto.randomBytes(4).toString('hex')}`;
-    const ws: WorkspaceSummary = {
-      id: slug,
+    const existingWs = store.workspaces.find((w) => w.ownerEmail.toLowerCase() === ownerEmail);
+    if (existingWs) {
+      res.status(400).json({ error: 'এই Google ইমেইলে ইতিমধ্যেই একটি শপ নিবন্ধিত আছে।' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const ws = normalizeWorkspace({
+      id: `shop-${crypto.randomBytes(4).toString('hex')}`,
       name,
       ownerEmail,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       active: true,
-    };
+      status: 'active',
+      phone: typeof b.phone === 'string' ? b.phone : '',
+      planName: typeof b.planName === 'string' && b.planName.trim() ? b.planName : 'মাসিক প্রো',
+      monthlyFee: Number(b.monthlyFee) || 0,
+      balanceDue: Number(b.balanceDue) || 0,
+      totalPaid: Number(b.totalPaid) || 0,
+      expiresAt: normalizeIsoDate(b.expiresAt) || addDaysToIsoDate(todayIsoDate(), 30),
+      reminderDaysBefore: b.reminderDaysBefore !== undefined ? Number(b.reminderDaysBefore) : 7,
+      autoSuspendOnExpiry: b.autoSuspendOnExpiry !== false,
+      notes: typeof b.notes === 'string' ? b.notes : '',
+    });
     store.workspaces.push(ws);
+    if (ownerEmail !== PRIMARY_OWNER_EMAIL) {
+      const mIdx = store.teamMembers.findIndex((m) => m.email.toLowerCase() === ownerEmail);
+      if (mIdx >= 0) {
+        store.teamMembers[mIdx] = { ...store.teamMembers[mIdx], active: true, displayName: name };
+      } else {
+        store.teamMembers.push({
+          email: ownerEmail,
+          displayName: name,
+          role: 'admin',
+          active: true,
+          addedBy: req.authUser?.email || PRIMARY_OWNER_EMAIL,
+          createdAt: nowIso,
+        });
+      }
+    }
     saveStore();
-    res.status(201).json({ workspace: ws, workspaces: store.workspaces });
+    res.status(201).json({
+      workspace: ws,
+      workspaces: store.workspaces,
+      teamMembers: store.teamMembers,
+    });
+  });
+
+  app.put('/api/workspaces/:id', (req: AuthedRequest, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    const idx = store.workspaces.findIndex((w) => w.id === id);
+    if (idx < 0) {
+      res.status(404).json({ error: 'শপটি খুঁজে পাওয়া যায়নি।' });
+      return;
+    }
+    const current = store.workspaces[idx];
+    const b = req.body ?? {};
+    const isPrimary = current.id === DEFAULT_WORKSPACE_ID;
+
+    const nextName =
+      typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 80) : current.name;
+    const rawEmail =
+      typeof b.ownerEmail === 'string' ? b.ownerEmail.trim().toLowerCase() : current.ownerEmail;
+    const nextEmail = isPrimary ? PRIMARY_OWNER_EMAIL : rawEmail;
+    if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+      res.status(400).json({ error: 'সঠিক Google ইমেইল দিন।' });
+      return;
+    }
+    const duplicate = store.workspaces.find(
+      (w) => w.id !== id && w.ownerEmail.toLowerCase() === nextEmail
+    );
+    if (duplicate) {
+      res.status(400).json({ error: 'এই ইমেইলটি অন্য একটি শপে ইতিমধ্যেই ব্যবহৃত হচ্ছে।' });
+      return;
+    }
+
+    const nextStatus: WorkspaceStatus = isPrimary
+      ? 'active'
+      : b.status === 'active' || b.status === 'paused' || b.status === 'suspended'
+        ? b.status
+        : b.active === false
+          ? 'paused'
+          : b.active === true
+            ? 'active'
+            : current.status || (current.active ? 'active' : 'paused');
+
+    const updated = normalizeWorkspace({
+      ...current,
+      name: nextName,
+      ownerEmail: nextEmail,
+      phone: b.phone !== undefined ? String(b.phone || '') : current.phone,
+      planName: b.planName !== undefined ? String(b.planName || 'মাসিক প্রো') : current.planName,
+      monthlyFee: b.monthlyFee !== undefined ? Math.max(0, Math.round(Number(b.monthlyFee) || 0)) : current.monthlyFee,
+      balanceDue: b.balanceDue !== undefined ? Math.max(0, Math.round(Number(b.balanceDue) || 0)) : current.balanceDue,
+      totalPaid: b.totalPaid !== undefined ? Math.max(0, Math.round(Number(b.totalPaid) || 0)) : current.totalPaid,
+      expiresAt: b.expiresAt !== undefined ? normalizeIsoDate(b.expiresAt) : current.expiresAt,
+      reminderDaysBefore:
+        b.reminderDaysBefore !== undefined
+          ? Math.min(60, Math.max(0, Math.round(Number(b.reminderDaysBefore) || 0)))
+          : current.reminderDaysBefore,
+      autoSuspendOnExpiry: isPrimary
+        ? false
+        : b.autoSuspendOnExpiry !== undefined
+          ? Boolean(b.autoSuspendOnExpiry)
+          : current.autoSuspendOnExpiry,
+      status: nextStatus,
+      active: nextStatus === 'active',
+      notes: b.notes !== undefined ? String(b.notes || '') : current.notes,
+      updatedAt: new Date().toISOString(),
+    });
+    store.workspaces[idx] = updated;
+
+    // Sync teamMembers entry for non-primary workspace owner
+    if (!isPrimary) {
+      const oldEmail = current.ownerEmail.toLowerCase();
+      if (oldEmail !== nextEmail) {
+        store.teamMembers = store.teamMembers.filter((m) => m.email.toLowerCase() !== oldEmail);
+      }
+      if (nextEmail !== PRIMARY_OWNER_EMAIL) {
+        const mIdx = store.teamMembers.findIndex((m) => m.email.toLowerCase() === nextEmail);
+        if (mIdx >= 0) {
+          store.teamMembers[mIdx] = {
+            ...store.teamMembers[mIdx],
+            displayName: updated.name,
+            active: updated.active,
+          };
+        } else {
+          store.teamMembers.push({
+            email: nextEmail,
+            displayName: updated.name,
+            role: 'admin',
+            active: updated.active,
+            addedBy: req.authUser?.email || PRIMARY_OWNER_EMAIL,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
+    saveStore();
+    res.json({
+      workspace: updated,
+      workspaces: store.workspaces,
+      teamMembers: store.teamMembers,
+    });
+  });
+
+  app.post('/api/workspaces/:id/action', (req: AuthedRequest, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    const idx = store.workspaces.findIndex((w) => w.id === id);
+    if (idx < 0) {
+      res.status(404).json({ error: 'শপটি খুঁজে পাওয়া যায়নি।' });
+      return;
+    }
+    const current = store.workspaces[idx];
+    const isPrimary = current.id === DEFAULT_WORKSPACE_ID;
+    const b = req.body ?? {};
+    const action = String(b.action || '');
+    const nowIso = new Date().toISOString();
+    const next: WorkspaceSummary = { ...current, updatedAt: nowIso };
+
+    if (action === 'extend') {
+      const days = Math.min(3650, Math.max(1, Math.round(Number(b.days) || 30)));
+      const today = todayIsoDate();
+      const base =
+        current.expiresAt && current.expiresAt > today ? current.expiresAt : today;
+      next.expiresAt = addDaysToIsoDate(base, days);
+      next.status = 'active';
+      next.active = true;
+      if (b.chargeFee && (current.monthlyFee || 0) > 0) {
+        next.balanceDue = (current.balanceDue || 0) + (current.monthlyFee || 0);
+      }
+    } else if (action === 'toggle_status') {
+      if (isPrimary) {
+        res.status(400).json({ error: 'মূল মালিকের শপটি বন্ধ করা যাবে না।' });
+        return;
+      }
+      const requestedStatus: WorkspaceStatus =
+        b.status === 'active' || b.status === 'paused' || b.status === 'suspended'
+          ? b.status
+          : current.active
+            ? 'paused'
+            : 'active';
+      next.status = requestedStatus;
+      next.active = requestedStatus === 'active';
+    } else if (action === 'record_payment') {
+      const amount = Math.round(Number(b.amount) || 0);
+      if (amount <= 0) {
+        res.status(400).json({ error: 'সঠিক টাকার পরিমাণ লিখুন।' });
+        return;
+      }
+      next.totalPaid = (current.totalPaid || 0) + amount;
+      next.balanceDue = Math.max(0, (current.balanceDue || 0) - amount);
+      next.lastPaymentAt = nowIso;
+      next.lastPaymentNote =
+        typeof b.note === 'string' && b.note.trim()
+          ? b.note.trim().slice(0, 160)
+          : `৳${amount} পেমেন্ট গৃহীত`;
+      if (b.extendDays && Number(b.extendDays) > 0) {
+        const today = todayIsoDate();
+        const base =
+          current.expiresAt && current.expiresAt > today ? current.expiresAt : today;
+        next.expiresAt = addDaysToIsoDate(base, Math.round(Number(b.extendDays)));
+        next.status = 'active';
+        next.active = true;
+      }
+    } else if (action === 'adjust_balance') {
+      const due = Math.max(0, Math.round(Number(b.balanceDue) || 0));
+      next.balanceDue = due;
+      if (typeof b.note === 'string' && b.note.trim()) {
+        next.lastPaymentNote = b.note.trim().slice(0, 160);
+      }
+    } else if (action === 'mark_reminded') {
+      next.lastReminderSentAt = nowIso;
+    } else {
+      res.status(400).json({ error: 'অবৈধ অ্যাকশন।' });
+      return;
+    }
+
+    const normalized = normalizeWorkspace(next);
+    store.workspaces[idx] = normalized;
+    if (!isPrimary) {
+      const mIdx = store.teamMembers.findIndex(
+        (m) => m.email.toLowerCase() === normalized.ownerEmail.toLowerCase()
+      );
+      if (mIdx >= 0) {
+        store.teamMembers[mIdx] = { ...store.teamMembers[mIdx], active: normalized.active };
+      }
+    }
+    saveStore();
+    res.json({
+      workspace: normalized,
+      workspaces: store.workspaces,
+      teamMembers: store.teamMembers,
+    });
+  });
+
+  app.delete('/api/workspaces/:id', (req: Request, res: Response) => {
+    const id = String(req.params.id || '').trim();
+    if (id === DEFAULT_WORKSPACE_ID) {
+      res.status(400).json({ error: 'মূল মালিকের শপটি মুছে ফেলা যাবে না।' });
+      return;
+    }
+    const target = store.workspaces.find((w) => w.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'শপটি খুঁজে পাওয়া যায়নি।' });
+      return;
+    }
+    store.workspaces = store.workspaces.filter((w) => w.id !== id);
+    if (target.ownerEmail.toLowerCase() !== PRIMARY_OWNER_EMAIL) {
+      store.teamMembers = store.teamMembers.filter(
+        (m) => m.email.toLowerCase() !== target.ownerEmail.toLowerCase()
+      );
+    }
+    saveStore();
+    res.json({ workspaces: store.workspaces, teamMembers: store.teamMembers });
   });
 
   // Bootstrap endpoint for dashboard state
@@ -1663,52 +2006,213 @@ async function startServer() {
     res.json(buildBootstrapResponse(req.authRole));
   });
 
-  // Hydrate server store from verified Firebase Firestore backup after container restart/redeploy
+  // Hydrate server store from verified Firebase Firestore backup (supports non-destructive merge & explicit restore)
   app.post('/api/sync/hydrate', (req: AuthedRequest, res: Response) => {
     const b = req.body ?? {};
     if (!b || typeof b !== 'object') {
       res.status(400).json({ error: 'Invalid sync payload.' });
       return;
     }
+    const mode: 'restore' | 'merge' = b.mode === 'restore' ? 'restore' : 'merge';
+    const DEFAULT_PRODUCT_IDS = new Set(['prod-1', 'prod-2', 'prod-3']);
+    const localOnlyDefaultProducts =
+      store.products.length <= 3 && store.products.every((p) => DEFAULT_PRODUCT_IDS.has(p.id));
 
     if (Array.isArray(b.products) && b.products.length > 0) {
-      store.products = b.products.slice(0, 200);
-    }
-    if (b.settings && typeof b.settings === 'object') {
-      store.settings = {
-        ...store.settings,
-        ...b.settings,
-        knowledgeParagraph:
-          typeof b.settings.knowledgeParagraph === 'string'
-            ? b.settings.knowledgeParagraph
-            : store.settings.knowledgeParagraph || '',
-        quickReplies: Array.isArray(b.settings.quickReplies)
-          ? b.settings.quickReplies
-          : store.settings.quickReplies || [],
-        preferredAiOrder: Array.isArray(b.settings.preferredAiOrder)
-          ? b.settings.preferredAiOrder
-          : store.settings.preferredAiOrder || ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'],
-      };
-    }
-    if (Array.isArray(b.orders)) {
-      store.orders = b.orders.slice(0, MAX_ORDERS);
-    }
-    if (Array.isArray(b.escalations)) {
-      store.escalations = b.escalations.slice(0, MAX_ESCALATIONS);
-    }
-    if (Array.isArray(b.logs)) {
-      store.logs = b.logs.slice(0, MAX_LOGS);
-    }
-    if (Array.isArray(b.customers)) {
-      const nextCustomers: Record<string, CustomerProfile> = {};
-      for (const c of b.customers.slice(0, MAX_CUSTOMERS)) {
-        if (c && typeof c === 'object' && typeof c.key === 'string' && c.key.trim()) {
-          nextCustomers[normalizeCustomerKey(c.key)] = c as CustomerProfile;
+      if (mode === 'restore' || localOnlyDefaultProducts) {
+        store.products = b.products.slice(0, 200);
+      } else {
+        const mergedMap = new Map<string, Product>();
+        for (const p of b.products.slice(0, 200)) {
+          if (p && typeof p.id === 'string') mergedMap.set(p.id, p);
         }
+        for (const p of store.products) {
+          if (!mergedMap.has(p.id) && !DEFAULT_PRODUCT_IDS.has(p.id)) {
+            mergedMap.set(p.id, p);
+          }
+        }
+        store.products = Array.from(mergedMap.values()).slice(0, 200);
+      }
+    }
+
+    if (b.settings && typeof b.settings === 'object') {
+      const incomingSettings = b.settings as Partial<StoreSettings>;
+      const localKnowledge = (store.settings.knowledgeParagraph || '').trim();
+      const cloudKnowledge =
+        typeof incomingSettings.knowledgeParagraph === 'string'
+          ? incomingSettings.knowledgeParagraph.trim()
+          : '';
+      const localQuickCount = Array.isArray(store.settings.quickReplies)
+        ? store.settings.quickReplies.length
+        : 0;
+      const cloudQuickCount = Array.isArray(incomingSettings.quickReplies)
+        ? incomingSettings.quickReplies.length
+        : 0;
+
+      const useCloudSettings =
+        mode === 'restore' ||
+        (!localKnowledge && Boolean(cloudKnowledge)) ||
+        (localOnlyDefaultProducts && store.orders.length === 0);
+
+      if (useCloudSettings) {
+        store.settings = {
+          ...store.settings,
+          ...incomingSettings,
+          knowledgeParagraph: cloudKnowledge || localKnowledge,
+          quickReplies:
+            cloudQuickCount > 0
+              ? (incomingSettings.quickReplies as QuickReplyRule[])
+              : store.settings.quickReplies || [],
+          preferredAiOrder:
+            Array.isArray(incomingSettings.preferredAiOrder) &&
+            incomingSettings.preferredAiOrder.length > 0
+              ? (incomingSettings.preferredAiOrder as AiProviderId[])
+              : store.settings.preferredAiOrder || [
+                  'gemini',
+                  'openrouter',
+                  'groq',
+                  'openai',
+                  'deepseek',
+                ],
+        };
+      } else {
+        // Keep active local edits while rescuing any cloud knowledge/FAQs if missing locally
+        store.settings = {
+          ...store.settings,
+          knowledgeParagraph: localKnowledge || cloudKnowledge,
+          quickReplies:
+            localQuickCount > 0
+              ? store.settings.quickReplies
+              : Array.isArray(incomingSettings.quickReplies)
+                ? (incomingSettings.quickReplies as QuickReplyRule[])
+                : [],
+        };
+      }
+    }
+
+    if (Array.isArray(b.orders)) {
+      if (mode === 'restore') {
+        store.orders = b.orders.slice(0, MAX_ORDERS);
+      } else {
+        const map = new Map<string, Order>();
+        for (const o of b.orders as Order[]) {
+          if (o && typeof o.id === 'string') map.set(o.id, o);
+        }
+        for (const o of store.orders) {
+          const prev = map.get(o.id);
+          if (!prev) {
+            map.set(o.id, o);
+          } else {
+            const localTs = String(o.updatedAt || o.createdAt || '');
+            const cloudTs = String(prev.updatedAt || prev.createdAt || '');
+            if (localTs > cloudTs) map.set(o.id, o);
+          }
+        }
+        store.orders = Array.from(map.values())
+          .sort((a, z) => String(z.createdAt || '').localeCompare(String(a.createdAt || '')))
+          .slice(0, MAX_ORDERS);
+      }
+    }
+
+    if (Array.isArray(b.escalations)) {
+      if (mode === 'restore') {
+        store.escalations = b.escalations.slice(0, MAX_ESCALATIONS);
+      } else {
+        const map = new Map<string, Escalation>();
+        for (const e of b.escalations as Escalation[]) {
+          if (e && typeof e.id === 'string') map.set(e.id, e);
+        }
+        for (const e of store.escalations) {
+          const prev = map.get(e.id);
+          if (!prev) {
+            map.set(e.id, e);
+          } else {
+            const localTs = String(e.updatedAt || e.createdAt || '');
+            const cloudTs = String(prev.updatedAt || prev.createdAt || '');
+            if (localTs > cloudTs) map.set(e.id, e);
+          }
+        }
+        store.escalations = Array.from(map.values())
+          .sort((a, z) => String(z.createdAt || '').localeCompare(String(a.createdAt || '')))
+          .slice(0, MAX_ESCALATIONS);
+      }
+    }
+
+    if (Array.isArray(b.logs)) {
+      if (mode === 'restore') {
+        store.logs = b.logs.slice(0, MAX_LOGS);
+      } else {
+        const map = new Map<string, ReplyLog>();
+        for (const l of b.logs as ReplyLog[]) {
+          if (l && typeof l.id === 'string') map.set(l.id, l);
+        }
+        for (const l of store.logs) {
+          if (l && typeof l.id === 'string' && !map.has(l.id)) {
+            map.set(l.id, l);
+          }
+        }
+        store.logs = Array.from(map.values())
+          .sort((a, z) => String(z.timestamp || '').localeCompare(String(a.timestamp || '')))
+          .slice(0, MAX_LOGS);
+      }
+    }
+
+    if (Array.isArray(b.customers)) {
+      const nextCustomers: Record<string, CustomerProfile> =
+        mode === 'restore' ? {} : { ...store.customers };
+      for (const c of b.customers.slice(0, MAX_CUSTOMERS)) {
+        if (!c || typeof c !== 'object' || typeof c.key !== 'string' || !c.key.trim()) continue;
+        const normKey = normalizeCustomerKey(c.key);
+        const cloudProfile = c as CustomerProfile;
+        const existingLocal = nextCustomers[normKey];
+        if (!existingLocal || mode === 'restore') {
+          nextCustomers[normKey] = cloudProfile;
+          continue;
+        }
+        // Merge conversation messages without dropping any history
+        const msgMap = new Map<string, CustomerHistoryMessage>();
+        for (const m of Array.isArray(cloudProfile.messages) ? cloudProfile.messages : []) {
+          msgMap.set(`${m.role}|${m.timestamp}|${m.text}`, m);
+        }
+        for (const m of Array.isArray(existingLocal.messages) ? existingLocal.messages : []) {
+          msgMap.set(`${m.role}|${m.timestamp}|${m.text}`, m);
+        }
+        const mergedMessages = Array.from(msgMap.values())
+          .sort((a, z) => String(a.timestamp || '').localeCompare(String(z.timestamp || '')))
+          .slice(-40);
+        const cloudNewer =
+          String(cloudProfile.lastSeenAt || '') >= String(existingLocal.lastSeenAt || '');
+        nextCustomers[normKey] = {
+          ...existingLocal,
+          ...cloudProfile,
+          phone: cloudProfile.phone || existingLocal.phone || '',
+          address: cloudProfile.address || existingLocal.address || '',
+          displayName: cloudNewer
+            ? cloudProfile.displayName || existingLocal.displayName
+            : existingLocal.displayName || cloudProfile.displayName,
+          firstSeenAt:
+            existingLocal.firstSeenAt && existingLocal.firstSeenAt < cloudProfile.firstSeenAt
+              ? existingLocal.firstSeenAt
+              : cloudProfile.firstSeenAt || existingLocal.firstSeenAt,
+          lastSeenAt: cloudNewer
+            ? cloudProfile.lastSeenAt || existingLocal.lastSeenAt
+            : existingLocal.lastSeenAt || cloudProfile.lastSeenAt,
+          totalMessages: Math.max(
+            Number(existingLocal.totalMessages) || 0,
+            Number(cloudProfile.totalMessages) || 0,
+            mergedMessages.length
+          ),
+          messages: mergedMessages,
+        };
       }
       store.customers = nextCustomers;
     }
-    if (typeof b.orderCounter === 'number' && Number.isFinite(b.orderCounter) && b.orderCounter >= 1001) {
+
+    if (
+      typeof b.orderCounter === 'number' &&
+      Number.isFinite(b.orderCounter) &&
+      b.orderCounter >= 1001
+    ) {
       store.orderCounter = Math.max(store.orderCounter, Math.round(b.orderCounter));
     }
     if (Array.isArray(b.teamMembers) && b.teamMembers.length > 0) {
@@ -1718,21 +2222,53 @@ async function startServer() {
       }
     }
     if (Array.isArray(b.workspaces) && b.workspaces.length > 0) {
-      store.workspaces = b.workspaces;
+      if (mode === 'restore') {
+        store.workspaces = b.workspaces.slice(0, 100).map((w: Partial<WorkspaceSummary>) => normalizeWorkspace(w));
+      } else {
+        const wsMap = new Map<string, WorkspaceSummary>();
+        for (const w of store.workspaces) wsMap.set(w.id, normalizeWorkspace(w));
+        for (const rawW of b.workspaces.slice(0, 100) as Partial<WorkspaceSummary>[]) {
+          const cloudW = normalizeWorkspace(rawW);
+          const localW = wsMap.get(cloudW.id);
+          if (!localW || String(cloudW.updatedAt || '') >= String(localW.updatedAt || '')) {
+            wsMap.set(cloudW.id, cloudW);
+          }
+        }
+        store.workspaces = Array.from(wsMap.values());
+      }
+      if (!store.workspaces.some((w) => w.id === DEFAULT_WORKSPACE_ID)) {
+        store.workspaces.unshift(createDefaultWorkspaces()[0]);
+      }
     }
     if (b.phoneBridge && typeof b.phoneBridge === 'object') {
-      store.phoneBridge = {
-        ...store.phoneBridge,
-        ...b.phoneBridge,
-        pairingToken:
-          typeof b.phoneBridge.pairingToken === 'string' && b.phoneBridge.pairingToken.trim()
-            ? b.phoneBridge.pairingToken.trim()
-            : store.phoneBridge.pairingToken,
-      };
+      const localPing = String(store.phoneBridge.lastPingAt || '');
+      const cloudPing = String(b.phoneBridge.lastPingAt || '');
+      const preferCloudBridge = mode === 'restore' || cloudPing >= localPing;
+      if (preferCloudBridge) {
+        store.phoneBridge = {
+          ...store.phoneBridge,
+          ...b.phoneBridge,
+          pairingToken:
+            typeof b.phoneBridge.pairingToken === 'string' && b.phoneBridge.pairingToken.trim()
+              ? b.phoneBridge.pairingToken.trim()
+              : store.phoneBridge.pairingToken,
+        };
+      } else {
+        store.phoneBridge = {
+          ...store.phoneBridge,
+          allowedPages: store.phoneBridge.allowedPages || b.phoneBridge.allowedPages || '',
+          ignoredContacts: store.phoneBridge.ignoredContacts || b.phoneBridge.ignoredContacts || '',
+          pairingToken:
+            store.phoneBridge.pairingToken ||
+            (typeof b.phoneBridge.pairingToken === 'string'
+              ? b.phoneBridge.pairingToken.trim()
+              : ''),
+        };
+      }
     }
 
     saveStore();
-    res.json({ ok: true, ...buildBootstrapResponse(req.authRole) });
+    res.json({ ok: true, mode, ...buildBootstrapResponse(req.authRole) });
   });
 
   // Phone bridge live status & polling endpoint

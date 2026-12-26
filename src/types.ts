@@ -49,12 +49,28 @@ export interface TeamMember {
   createdAt: string;
 }
 
+export type WorkspaceStatus = 'active' | 'paused' | 'suspended';
+
 export interface WorkspaceSummary {
   id: string;
   name: string;
   ownerEmail: string;
   createdAt: string;
   active: boolean;
+  phone?: string;
+  planName?: string;
+  monthlyFee?: number;
+  balanceDue?: number;
+  totalPaid?: number;
+  lastPaymentAt?: string;
+  lastPaymentNote?: string;
+  expiresAt?: string;
+  reminderDaysBefore?: number;
+  autoSuspendOnExpiry?: boolean;
+  status?: WorkspaceStatus;
+  notes?: string;
+  lastReminderSentAt?: string;
+  updatedAt?: string;
 }
 
 export interface StoreSettings {

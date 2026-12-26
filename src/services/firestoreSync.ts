@@ -22,6 +22,8 @@ import type {
   QuickReplyRule,
   ReplyLog,
   StoreSettings,
+  WorkspaceStatus,
+  WorkspaceSummary,
 } from '../types';
 
 export interface ShopSnapshot {
@@ -33,6 +35,7 @@ export interface ShopSnapshot {
   logs: ReplyLog[];
   phoneBridge: PhoneBridgeConfig;
   orderCounter: number;
+  workspaces?: WorkspaceSummary[];
 }
 
 export interface FirestoreSyncResult {
@@ -145,6 +148,40 @@ function sanitizePhoneBridge(pb: PhoneBridgeConfig): Record<string, unknown> {
   return out;
 }
 
+function safeWorkspaceStatus(val: unknown, active: boolean): WorkspaceStatus {
+  if (val === 'active' || val === 'paused' || val === 'suspended') return val;
+  return active ? 'active' : 'paused';
+}
+
+function sanitizeWorkspaces(list: WorkspaceSummary[] | undefined): Record<string, unknown>[] {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 100).map((w) => {
+    const active = Boolean(w.active);
+    const out: Record<string, unknown> = {
+      id: trimStr(w.id, 64),
+      name: trimStr(w.name || 'নতুন শপ', 80),
+      ownerEmail: trimStr(w.ownerEmail, 120),
+      createdAt: trimStr(w.createdAt || new Date().toISOString(), 60),
+      active,
+      phone: trimStr(w.phone, 30),
+      planName: trimStr(w.planName || 'মাসিক প্রো', 40),
+      monthlyFee: Math.round(nonNeg(w.monthlyFee)),
+      balanceDue: Math.round(nonNeg(w.balanceDue)),
+      totalPaid: Math.round(nonNeg(w.totalPaid)),
+      expiresAt: trimStr(w.expiresAt, 20),
+      reminderDaysBefore: Math.min(60, Math.round(nonNeg(w.reminderDaysBefore ?? 7))),
+      autoSuspendOnExpiry: w.autoSuspendOnExpiry !== false,
+      status: safeWorkspaceStatus(w.status, active),
+      notes: trimStr(w.notes, 400),
+      updatedAt: trimStr(w.updatedAt || new Date().toISOString(), 60),
+    };
+    if (w.lastPaymentAt) out.lastPaymentAt = trimStr(w.lastPaymentAt, 60);
+    if (w.lastPaymentNote) out.lastPaymentNote = trimStr(w.lastPaymentNote, 160);
+    if (w.lastReminderSentAt) out.lastReminderSentAt = trimStr(w.lastReminderSentAt, 60);
+    return out;
+  });
+}
+
 function sanitizeShopDoc(
   ownerId: string,
   snap: ShopSnapshot,
@@ -175,6 +212,7 @@ function sanitizeShopDoc(
     preferredAiOrder: Array.isArray(s.preferredAiOrder)
       ? s.preferredAiOrder.filter((id): id is AiProviderId => VALID_AI_PROVIDERS.includes(id)).slice(0, 10)
       : [...VALID_AI_PROVIDERS],
+    workspaces: sanitizeWorkspaces(snap.workspaces),
     orderCounter: Math.max(1001, Math.round(nonNeg(snap.orderCounter || 1001))),
     phoneBridge: sanitizePhoneBridge(snap.phoneBridge),
     updatedAt: serverTimestamp(),
@@ -490,6 +528,10 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
       lastApp: pbRaw.lastApp ?? null,
     };
 
+    const workspaces: WorkspaceSummary[] = Array.isArray(shopData.workspaces)
+      ? (shopData.workspaces as WorkspaceSummary[]).slice(0, 100)
+      : [];
+
     return {
       exists: true,
       snapshot: {
@@ -501,6 +543,7 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         logs,
         phoneBridge,
         orderCounter: Math.max(1001, Number(shopData.orderCounter) || 1001),
+        ...(workspaces.length > 0 ? { workspaces } : {}),
       },
     };
   } catch (err) {
@@ -544,6 +587,7 @@ export function computeHashesFromSnapshot(snap: ShopSnapshot): SyncHashes {
       settings: snap.settings,
       phoneBridge: snap.phoneBridge,
       orderCounter: snap.orderCounter,
+      workspaces: snap.workspaces || [],
     }),
     products: new Map(),
     orders: new Map(),
@@ -591,6 +635,7 @@ export async function pushSnapshotDiffToFirestore(
     settings: snap.settings,
     phoneBridge: snap.phoneBridge,
     orderCounter: snap.orderCounter,
+    workspaces: snap.workspaces || [],
   });
   const isShopCreate = !prev.shopExists;
   if (isShopCreate || shopHash !== prev.shop) {

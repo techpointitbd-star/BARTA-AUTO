@@ -72,6 +72,10 @@
           "type": "array",
           "description": "Priority order of server-side AI providers for automatic failover."
         },
+        "workspaces": {
+          "type": "array",
+          "description": "Managed SaaS customer shops with expiry dates, reminders, balance dues, and access controls."
+        },
         "orderCounter": {
           "type": "number",
           "description": "Next sequential order number."

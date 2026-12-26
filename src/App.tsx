@@ -16,7 +16,14 @@ import {
   LogOut,
   Lock,
 } from 'lucide-react';
-import { auth, logOutFirebase, signInWithGoogle } from './firebase';
+import {
+  auth,
+  clearDriveAccessToken,
+  connectGoogleDrive,
+  getDriveAccessToken,
+  logOutFirebase,
+  signInWithGoogle,
+} from './firebase';
 import { apiFetch } from './utils/api';
 import {
   computeHashesFromSnapshot,
@@ -26,6 +33,11 @@ import {
   type ShopSnapshot,
   type SyncHashes,
 } from './services/firestoreSync';
+import {
+  DriveAuthError,
+  loadShopFromGoogleDrive,
+  saveShopToGoogleDrive,
+} from './services/googleDriveSync';
 import type {
   AiProviderStatus,
   BootstrapPayload,
@@ -205,12 +217,18 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
   const [lastSyncedLabel, setLastSyncedLabel] = useState<string | null>(null);
+  const [driveConnected, setDriveConnected] = useState<boolean>(false);
+  const driveFileIdRef = useRef<string | null>(null);
   const hydratedForUidRef = useRef<string | null>(null);
+  const cloudVerifiedRef = useRef<boolean>(false);
   const syncHashesRef = useRef<SyncHashes>(createEmptyHashes());
   const latestSnapshotRef = useRef<ShopSnapshot | null>(null);
   const lastPushedRevRef = useRef<number>(-1);
   const pushInFlightRef = useRef<boolean>(false);
+
+  const cloudMode: 'drive' | 'firebase' = userRole === 'owner' ? 'firebase' : 'drive';
 
   // Track Firebase Auth readiness first
   useEffect(() => {
@@ -219,12 +237,18 @@ export default function App() {
       setAuthReady(true);
       setAccessDeniedMessage(null);
       if (!user) {
+        clearDriveAccessToken();
+        setDriveConnected(false);
+        driveFileIdRef.current = null;
         hydratedForUidRef.current = null;
+        cloudVerifiedRef.current = false;
         syncHashesRef.current = createEmptyHashes();
         lastPushedRevRef.current = -1;
         setLastSyncedLabel(null);
+        setCloudNotice(null);
         setLoading(false);
       } else {
+        setDriveConnected(Boolean(getDriveAccessToken()));
         setLoading(true);
       }
     });
@@ -305,6 +329,7 @@ export default function App() {
           logs: data.logs,
           phoneBridge: data.phoneBridge,
           orderCounter: nextCounter,
+          workspaces: Array.isArray(data.workspaces) ? data.workspaces : [],
         };
         if (!isBackground) setError(null);
       } catch (err) {
@@ -326,6 +351,43 @@ export default function App() {
   const runCloudPush = useCallback(async (uid: string, force = false) => {
     const snap = latestSnapshotRef.current;
     if (!snap || pushInFlightRef.current) return;
+    if (!cloudVerifiedRef.current) return;
+
+    // Client shops automatically save to their OWN personal Google Drive (zero load on owner's Firebase!)
+    if (cloudMode === 'drive') {
+      const token = getDriveAccessToken();
+      if (!token) {
+        setDriveConnected(false);
+        return;
+      }
+      if (!force && lastPushedRevRef.current === serverRevision && driveFileIdRef.current) {
+        return;
+      }
+      pushInFlightRef.current = true;
+      setCloudSyncing(true);
+      setCloudError(null);
+      try {
+        const res = await saveShopToGoogleDrive(token, snap, driveFileIdRef.current);
+        driveFileIdRef.current = res.fileId;
+        lastPushedRevRef.current = serverRevision;
+        setLastSyncedLabel(
+          new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+        );
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          clearDriveAccessToken();
+          setDriveConnected(false);
+          setCloudError(err.message);
+        } else {
+          setCloudError('Google Drive-এ সেভ করতে সমস্যা হয়েছে।');
+        }
+      } finally {
+        pushInFlightRef.current = false;
+        setCloudSyncing(false);
+      }
+      return;
+    }
+
     if (!force && lastPushedRevRef.current === serverRevision && syncHashesRef.current.shopExists) {
       return;
     }
@@ -355,94 +417,195 @@ export default function App() {
       pushInFlightRef.current = false;
       setCloudSyncing(false);
     }
-  }, [serverRevision, lastSyncedLabel]);
+  }, [cloudMode, serverRevision, lastSyncedLabel]);
 
-  // Initial hydrate (after redeploy) or first backup on Google Sign-In (owner/admin only)
-  useEffect(() => {
-    if (!authReady || !authUser || loading || accessDeniedMessage) return;
-    if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
-    if (hydratedForUidRef.current === authUser.uid) return;
-    hydratedForUidRef.current = authUser.uid;
-
-    let cancelled = false;
-    (async () => {
+  const hydrateFromCloud = useCallback(
+    async (uid: string, mode: 'merge' | 'restore', showSuccessNotice = false) => {
       setCloudSyncing(true);
       setCloudError(null);
+      if (showSuccessNotice) setCloudNotice(null);
+
+      // Client shops restore/merge directly from their OWN personal Google Drive
+      if (cloudMode === 'drive') {
+        const token = getDriveAccessToken();
+        if (!token) {
+          setDriveConnected(false);
+          setCloudSyncing(false);
+          return;
+        }
+        try {
+          const res = await loadShopFromGoogleDrive(token);
+          driveFileIdRef.current = res.fileId;
+          if (res.exists && res.snapshot) {
+            const hydrateRes = await apiFetch('/api/sync/hydrate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...res.snapshot, mode }),
+            });
+            if (!hydrateRes.ok) {
+              throw new Error('Google Drive ডাটা সার্ভারে রিস্টোর করা যায়নি।');
+            }
+            const hydrated = (await hydrateRes.json()) as BootstrapPayload;
+            setProducts(hydrated.products);
+            setSettings(hydrated.settings);
+            setLogs(hydrated.logs);
+            if (Array.isArray(hydrated.orders)) setOrders(hydrated.orders);
+            if (Array.isArray(hydrated.escalations)) setEscalations(hydrated.escalations);
+            if (Array.isArray(hydrated.customers)) setCustomers(hydrated.customers);
+            if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
+            const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
+            setOrderCounter(nextC);
+            const nextR = typeof hydrated.revision === 'number' ? hydrated.revision : 0;
+            setServerRevision(nextR);
+            latestSnapshotRef.current = {
+              products: hydrated.products,
+              settings: hydrated.settings,
+              orders: Array.isArray(hydrated.orders) ? hydrated.orders : [],
+              escalations: Array.isArray(hydrated.escalations) ? hydrated.escalations : [],
+              customers: Array.isArray(hydrated.customers) ? hydrated.customers : [],
+              logs: hydrated.logs,
+              phoneBridge: hydrated.phoneBridge,
+              orderCounter: nextC,
+            };
+            cloudVerifiedRef.current = true;
+            lastPushedRevRef.current = nextR;
+            setDriveConnected(true);
+            setLastSyncedLabel(
+              new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+            );
+            if (showSuccessNotice) {
+              setCloudNotice('আপনার Google Drive থেকে সব ডাটা ফিরিয়ে আনা হয়েছে!');
+            }
+          } else {
+            cloudVerifiedRef.current = true;
+            setDriveConnected(true);
+            if (latestSnapshotRef.current) {
+              await runCloudPush(uid, true);
+            }
+            if (showSuccessNotice) {
+              setCloudNotice('আপনার Google Drive-এ প্রথম ব্যাকআপ তৈরি হয়েছে!');
+            }
+          }
+        } catch (err) {
+          if (err instanceof DriveAuthError) {
+            clearDriveAccessToken();
+            setDriveConnected(false);
+            setCloudError(err.message);
+          } else {
+            setCloudError('Google Drive থেকে ডাটা লোড করা যায়নি — আবার চেষ্টা করুন।');
+          }
+        } finally {
+          setCloudSyncing(false);
+        }
+        return;
+      }
+
       try {
-        const res = await loadShopFromFirestore(authUser.uid);
-        if (cancelled) return;
-        const local = latestSnapshotRef.current;
-        const localLooksFresh =
-          !local ||
-          (local.orders.length === 0 &&
-            local.escalations.length === 0 &&
-            local.customers.length === 0 &&
-            local.logs.length === 0);
-        const cloudHasRichData =
+        const res = await loadShopFromFirestore(uid);
+        const cloudHasData =
           res.exists &&
           res.snapshot &&
           (res.snapshot.orders.length > 0 ||
             res.snapshot.escalations.length > 0 ||
             res.snapshot.customers.length > 0 ||
             res.snapshot.products.length > 0 ||
-            Boolean(res.snapshot.settings.knowledgeParagraph?.trim()));
+            res.snapshot.logs.length > 0 ||
+            Boolean(res.snapshot.workspaces?.length) ||
+            Boolean(res.snapshot.settings.knowledgeParagraph?.trim()) ||
+            Boolean(res.snapshot.settings.quickReplies?.length));
 
-        if (cloudHasRichData && res.snapshot && localLooksFresh) {
+        if (cloudHasData && res.snapshot) {
+          // ALWAYS restore/merge cloud data first — even if local has sample products or test logs!
           const hydrateRes = await apiFetch('/api/sync/hydrate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(res.snapshot),
+            body: JSON.stringify({ ...res.snapshot, mode }),
           });
-          if (hydrateRes.ok) {
-            const hydrated = (await hydrateRes.json()) as BootstrapPayload;
-            if (!cancelled) {
-              setProducts(hydrated.products);
-              setSettings(hydrated.settings);
-              setLogs(hydrated.logs);
-              if (Array.isArray(hydrated.orders)) setOrders(hydrated.orders);
-              if (Array.isArray(hydrated.escalations)) setEscalations(hydrated.escalations);
-              if (Array.isArray(hydrated.customers)) setCustomers(hydrated.customers);
-              if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
-              const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
-              setOrderCounter(nextC);
-              const nextR = typeof hydrated.revision === 'number' ? hydrated.revision : 0;
-              setServerRevision(nextR);
-              latestSnapshotRef.current = {
-                products: hydrated.products,
-                settings: hydrated.settings,
-                orders: Array.isArray(hydrated.orders) ? hydrated.orders : [],
-                escalations: Array.isArray(hydrated.escalations) ? hydrated.escalations : [],
-                customers: Array.isArray(hydrated.customers) ? hydrated.customers : [],
-                logs: hydrated.logs,
-                phoneBridge: hydrated.phoneBridge,
-                orderCounter: nextC,
-              };
-              lastPushedRevRef.current = nextR;
-            }
+          if (!hydrateRes.ok) {
+            throw new Error('ক্লাউড ডাটা সার্ভারে রিস্টোর করা যায়নি।');
           }
-          // Populate diff hashes purely in memory (zero redundant Firestore writes)
+          const hydrated = (await hydrateRes.json()) as BootstrapPayload;
+          setProducts(hydrated.products);
+          setSettings(hydrated.settings);
+          setLogs(hydrated.logs);
+          if (Array.isArray(hydrated.orders)) setOrders(hydrated.orders);
+          if (Array.isArray(hydrated.escalations)) setEscalations(hydrated.escalations);
+          if (Array.isArray(hydrated.customers)) setCustomers(hydrated.customers);
+          if (Array.isArray(hydrated.workspaces)) setWorkspaces(hydrated.workspaces);
+          if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
+          const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
+          setOrderCounter(nextC);
+          const nextR = typeof hydrated.revision === 'number' ? hydrated.revision : 0;
+          setServerRevision(nextR);
+          const mergedSnap: ShopSnapshot = {
+            products: hydrated.products,
+            settings: hydrated.settings,
+            orders: Array.isArray(hydrated.orders) ? hydrated.orders : [],
+            escalations: Array.isArray(hydrated.escalations) ? hydrated.escalations : [],
+            customers: Array.isArray(hydrated.customers) ? hydrated.customers : [],
+            logs: hydrated.logs,
+            phoneBridge: hydrated.phoneBridge,
+            orderCounter: nextC,
+            workspaces: Array.isArray(hydrated.workspaces) ? hydrated.workspaces : [],
+          };
+          latestSnapshotRef.current = mergedSnap;
+          // Seed diff hashes from the verified cloud snapshot so we NEVER accidentally delete cloud docs
           syncHashesRef.current = computeHashesFromSnapshot(res.snapshot);
+          cloudVerifiedRef.current = true;
+          lastPushedRevRef.current = nextR;
           setLastSyncedLabel(
             new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
           );
-        } else if (local) {
-          // Local server has active data — ensure cloud backup is up to date
+          if (showSuccessNotice) {
+            setCloudNotice(
+              `ফিরিয়ে আনা হয়েছে: ${hydrated.products.length} টি পণ্য, ${(hydrated.orders || []).length} টি অর্ডার, ${(hydrated.customers || []).length} টি চ্যাট`
+            );
+          }
+        } else {
+          // Brand-new Firestore account — safe to initialize backup from local state
+          cloudVerifiedRef.current = true;
           syncHashesRef.current.shopExists = res.exists;
-          await runCloudPush(authUser.uid, true);
+          if (latestSnapshotRef.current) {
+            await runCloudPush(uid, true);
+          }
+          if (showSuccessNotice) {
+            setCloudNotice('ক্লাউডে এখনো কোনো পুরোনো ব্যাকআপ পাওয়া যায়নি — বর্তমান ডাটা সেভ করা হয়েছে।');
+          }
         }
-      } catch {
-        if (!cancelled) {
-          setCloudError('ক্লাউড ডাটা লোড করা যায়নি।');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
+          setCloudError('ক্লাউড অনুমতি পাওয়া যায়নি — অনুগ্রহ করে সঠিক Google ইমেইল দিয়ে লগইন করুন।');
+        } else {
+          setCloudError('ক্লাউড ডাটা লোড করা যায়নি — ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।');
         }
       } finally {
-        if (!cancelled) setCloudSyncing(false);
+        setCloudSyncing(false);
       }
-    })();
+    },
+    [cloudMode, runCloudPush]
+  );
 
-    return () => {
-      cancelled = true;
+  // Initial safe cloud restore/merge on every Google Sign-In (owner/admin only)
+  useEffect(() => {
+    if (!authReady || !authUser || loading || accessDeniedMessage) return;
+    if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    if (cloudMode === 'drive' && !getDriveAccessToken()) return;
+    if (hydratedForUidRef.current === authUser.uid) return;
+    hydratedForUidRef.current = authUser.uid;
+    void hydrateFromCloud(authUser.uid, 'merge', false);
+  }, [authReady, authUser, loading, accessDeniedMessage, userRole, cloudMode, driveConnected, hydrateFromCloud]);
+
+  // Automatic background re-sync whenever internet reconnects (zero manual clicks)
+  useEffect(() => {
+    if (!authReady || !authUser || ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    const onOnline = () => {
+      if (cloudMode === 'drive' && !getDriveAccessToken()) return;
+      void hydrateFromCloud(authUser.uid, 'merge', false);
     };
-  }, [authReady, authUser, loading, accessDeniedMessage, userRole, runCloudPush]);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [authReady, authUser, userRole, cloudMode, hydrateFromCloud]);
 
   // Keep latestSnapshotRef synced with immediate local UI mutations too
   useEffect(() => {
@@ -456,13 +619,15 @@ export default function App() {
       logs,
       phoneBridge,
       orderCounter,
+      workspaces,
     };
-  }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter]);
+  }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter, workspaces]);
 
-  // Debounced auto-push whenever serverRevision changes (owner/admin only)
+  // Debounced auto-push whenever serverRevision changes (ONLY after cloudVerifiedRef is true!)
   useEffect(() => {
     if (!authReady || !authUser || loading || accessDeniedMessage) return;
     if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    if (!cloudVerifiedRef.current) return;
     if (hydratedForUidRef.current !== authUser.uid) return;
     if (lastPushedRevRef.current === serverRevision) return;
     const timer = setTimeout(() => {
@@ -489,8 +654,30 @@ export default function App() {
     setError(null);
     try {
       await signInWithGoogle();
+      setDriveConnected(Boolean(getDriveAccessToken()));
     } catch {
       setCloudError('Google সাইন-ইন বাতিল হয়েছে বা ব্যর্থ হয়েছে।');
+    }
+  }
+
+  async function handleConnectDrive() {
+    if (!authUser) {
+      await handleCloudSignIn();
+      return;
+    }
+    setCloudError(null);
+    setCloudNotice(null);
+    setCloudSyncing(true);
+    try {
+      await connectGoogleDrive();
+      setDriveConnected(true);
+      hydratedForUidRef.current = authUser.uid;
+      await hydrateFromCloud(authUser.uid, 'merge', true);
+    } catch (err) {
+      setCloudError(
+        err instanceof Error ? err.message : 'Google Drive সংযোগ ব্যর্থ হয়েছে। পুনরায় চেষ্টা করুন।'
+      );
+      setCloudSyncing(false);
     }
   }
 
@@ -561,11 +748,19 @@ export default function App() {
           <button
             type="button"
             onClick={() => void handleCloudSignIn()}
-            className="w-full h-11 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+            className="w-full h-11 px-4 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-sm font-medium rounded-xl inline-flex items-center justify-center gap-3 transition-colors shadow-xs cursor-pointer"
           >
-            <ShieldCheck className="h-4 w-4" />
-            Google দিয়ে লগইন করুন
+            <svg className="h-5 w-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+            </svg>
+            Google দিয়ে লগইন ও ক্লাউড কানেক্ট
           </button>
+          <p className="text-[11px] text-center text-slate-500">
+            আপনার অনুমতিসাপেক্ষে প্রতিটি শপের ডাটা তার নিজের Google Drive ক্লাউডে নিরাপদে সংরক্ষিত থাকবে।
+          </p>
         </div>
       </div>
     );
@@ -641,6 +836,26 @@ export default function App() {
                     {escalations.filter((e) => e.status === 'open').length}
                   </span>
                 )}
+                {item.key === 'team' && (() => {
+                  const todayDhaka = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+                  const [ty, tm, td] = todayDhaka.split('-').map(Number);
+                  const todayMs = Date.UTC(ty, tm - 1, td);
+                  const count = workspaces.filter((ws) => {
+                    if (ws.id === 'main-shop') return false;
+                    if ((ws.balanceDue || 0) > 0) return true;
+                    if (ws.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(ws.expiresAt)) {
+                      const [ey, em, ed] = ws.expiresAt.split('-').map(Number);
+                      const daysLeft = Math.round((Date.UTC(ey, em - 1, ed) - todayMs) / 86400000);
+                      return daysLeft <= (ws.reminderDaysBefore ?? 7);
+                    }
+                    return false;
+                  }).length;
+                  return count > 0 ? (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-500 text-white rounded-full tabular-nums">
+                      {count}
+                    </span>
+                  ) : null;
+                })()}
               </button>
             );
           })}
@@ -653,11 +868,18 @@ export default function App() {
               authReady={authReady}
               syncing={cloudSyncing}
               syncError={cloudError}
+              syncNotice={cloudNotice}
               lastSyncedLabel={lastSyncedLabel}
+              cloudMode={cloudMode}
+              driveConnected={driveConnected}
+              onConnectDrive={() => void handleConnectDrive()}
               onSignIn={() => void handleCloudSignIn()}
               onSignOut={() => void handleCloudSignOut()}
               onManualSync={() => {
                 if (authUser) void runCloudPush(authUser.uid, true);
+              }}
+              onRestoreFromCloud={() => {
+                if (authUser) void hydrateFromCloud(authUser.uid, 'restore', true);
               }}
             />
           )}
@@ -731,11 +953,18 @@ export default function App() {
                   authReady={authReady}
                   syncing={cloudSyncing}
                   syncError={cloudError}
+                  syncNotice={cloudNotice}
                   lastSyncedLabel={lastSyncedLabel}
+                  cloudMode={cloudMode}
+                  driveConnected={driveConnected}
+                  onConnectDrive={() => void handleConnectDrive()}
                   onSignIn={() => void handleCloudSignIn()}
                   onSignOut={() => void handleCloudSignOut()}
                   onManualSync={() => {
                     if (authUser) void runCloudPush(authUser.uid, true);
+                  }}
+                  onRestoreFromCloud={() => {
+                    if (authUser) void hydrateFromCloud(authUser.uid, 'restore', true);
                   }}
                 />
               )}
@@ -855,7 +1084,11 @@ export default function App() {
               currentRole={userRole}
               onSettingsSaved={setSettings}
               onTeamMembersChange={setTeamMembers}
-              onWorkspacesChange={setWorkspaces}
+              onWorkspacesChange={(nextWs, nextTeam) => {
+                setWorkspaces(nextWs);
+                if (Array.isArray(nextTeam)) setTeamMembers(nextTeam);
+                setServerRevision((r) => r + 1);
+              }}
             />
           ) : activeTab === 'logs' ? (
             <LogsView logs={logs} onClearLogs={handleClearLogs} />

@@ -91,6 +91,14 @@ service cloud.firestore {
       );
     }
 
+    function isValidWorkspaces(data) {
+      return !('workspaces' in data) || (
+        data.workspaces is list &&
+        data.workspaces.size() <= 100 &&
+        (data.workspaces.size() == 0 || data.workspaces[0] is map)
+      );
+    }
+
     function isValidShopState(data, ownerId) {
       return data.keys().hasAll([
           'ownerId', 'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
@@ -102,7 +110,7 @@ service cloud.firestore {
           'ownerId', 'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
           'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
           'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
-          'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder',
+          'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder', 'workspaces',
           'orderCounter', 'phoneBridge', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
@@ -120,6 +128,7 @@ service cloud.firestore {
         (!('zeroTokenEnabled' in data) || data.zeroTokenEnabled is bool) &&
         isValidQuickReplies(data) &&
         isValidAiOrder(data) &&
+        isValidWorkspaces(data) &&
         isNonNegNumber(data.orderCounter) && data.orderCounter >= 1 &&
         isValidPhoneBridge(data.phoneBridge) &&
         data.createdAt is timestamp &&
@@ -316,7 +325,7 @@ service cloud.firestore {
           'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
           'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
           'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
-          'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder',
+          'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder', 'workspaces',
           'orderCounter', 'phoneBridge', 'updatedAt'
         ]);
 

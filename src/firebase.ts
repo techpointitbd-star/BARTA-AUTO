@@ -76,10 +76,42 @@ if (typeof window !== 'undefined') {
   void testConnection();
 }
 
+export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
+for (const scope of GOOGLE_DRIVE_SCOPES) {
+  googleProvider.addScope(scope);
+}
+
+// Keep Google Drive OAuth access token strictly in memory (never in localStorage/sessionStorage)
+let cachedDriveAccessToken: string | null = null;
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function clearDriveAccessToken(): void {
+  cachedDriveAccessToken = null;
+}
+
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    cachedDriveAccessToken = credential.accessToken;
+  }
+  return result;
+}
+
+export async function connectGoogleDrive(): Promise<{ accessToken: string; email: string | null }> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Google Drive অনুমতি পাওয়া যায়নি। অনুগ্রহ করে পুনরায় চেষ্টা করুন।');
+  }
+  cachedDriveAccessToken = credential.accessToken;
+  return { accessToken: credential.accessToken, email: result.user.email };
 }
 
 export async function logOutFirebase() {
+  cachedDriveAccessToken = null;
   return signOut(auth);
 }

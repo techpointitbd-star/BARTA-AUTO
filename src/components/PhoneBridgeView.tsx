@@ -54,10 +54,38 @@ export function PhoneBridgeView({
     logs.filter((l) => l.source === 'phone_notification').slice(0, 12)
   );
   const [localBridge, setLocalBridge] = useState<PhoneBridgeConfig>(phoneBridge);
+  const [latestApk, setLatestApk] = useState<{
+    versionName: string;
+    downloadUrl: string;
+    canDirectDownload: boolean;
+    publishedAt?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     setLocalBridge(phoneBridge);
   }, [phoneBridge]);
+
+  // Automatically fetch latest published Android APK release from our server
+  useEffect(() => {
+    let active = true;
+    fetch('/api/app-update/latest')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d) return;
+        setLatestApk({
+          versionName: String(d.versionName || ''),
+          downloadUrl: String(d.downloadUrl || '/api/app-update/apk'),
+          canDirectDownload: Boolean(d.canDirectDownload),
+          publishedAt: d.publishedAt || null,
+        });
+      })
+      .catch(() => {
+        // ignore transient update check failure
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Live poll every 5 seconds so real notifications from the phone appear automatically
   useEffect(() => {
@@ -202,17 +230,78 @@ export function PhoneBridgeView({
         </div>
       )}
 
-      {/* Honest clarity banner + summary */}
+      {/* One-Tap Ready APK Download & Instant Store Setup */}
+      <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 text-white rounded-xl p-6 space-y-5 shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-teal-200">
+              <Smartphone className="h-4 w-4" />
+              <span>
+                রেডি Android অ্যাপ{latestApk?.versionName ? ` · v${latestApk.versionName}` : ''}
+              </span>
+            </div>
+            <h2 className="text-lg sm:text-xl font-bold">
+              এক ক্লিকে অ্যাপ ডাউনলোড করে অটো-রিপ্লাই চালু করুন
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed">
+              GitHub বা কোডিংয়ে যাওয়ার কোনো দরকার নেই। এখান থেকেই সর্বশেষ APK ডাউনলোড করুন, ফোনে
+              ইনস্টল করুন এবং নিচের প্রস্তুত লিংকটি বসিয়ে দিলেই সবকিছু অটো-সিঙ্ক হয়ে যাবে।
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <a
+              href="/api/app-update/apk"
+              download="barta-auto-latest.apk"
+              className="h-11 px-5 bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Download className="h-4 w-4" />
+              অ্যাপ ডাউনলোড করুন (.apk)
+            </a>
+            <button
+              type="button"
+              onClick={() => copyText('hero-url', autoResponderUrl)}
+              className="h-11 px-4 bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              {copiedKey === 'hero-url' ? (
+                <>
+                  <Check className="h-4 w-4 text-teal-300" />
+                  লিংক কপি হয়েছে
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" />
+                  স্টোরের লিংক কপি
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-3 border-t border-white/15">
+          <div className="bg-white/10 rounded-lg p-3 space-y-1">
+            <p className="font-semibold text-teal-200">১. অ্যাপ ইনস্টল করুন</p>
+            <p className="text-slate-200/90">উপরের বাটন থেকে সরাসরি APK ডাউনলোড করে ইনস্টল করুন।</p>
+          </div>
+          <div className="bg-white/10 rounded-lg p-3 space-y-1">
+            <p className="font-semibold text-teal-200">২. অনুমতি ও লিংক দিন</p>
+            <p className="text-slate-200/90">Notification Access চালু করে কপি করা লিংকটি বসিয়ে দিন।</p>
+          </div>
+          <div className="bg-white/10 rounded-lg p-3 space-y-1">
+            <p className="font-semibold text-teal-200">৩. ১০০% অটোমেটিক</p>
+            <p className="text-slate-200/90">অর্ডার, চ্যাট, পণ্য ও অ্যাপ আপডেট — সব নিজে থেকেই চলবে।</p>
+          </div>
+        </div>
+      </section>
+
+      {/* Status summary */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="max-w-3xl">
-            <h2 className="text-lg font-semibold text-slate-900">
-              ফোনের নোটিফিকেশন থেকেই সরাসরি অটো-রিপ্লাই
+            <h2 className="text-base font-semibold text-slate-900">
+              ফোন সংযোগ ও লাইভ অবস্থা
             </h2>
-            <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-              সার্ভারের দিকের সব কাজ আমরা পুরোপুরি রেডি করে দিয়েছি। Android নিরাপত্তার কারণে কোনো
-              ওয়েবসাইট নিজে থেকে WhatsApp বা Messenger-এর নোটিফিকেশন পড়তে পারে না—তাই শুধু আপনার
-              ফোনে নিচের একটি ছোট অ্যাপে প্রস্তুত লিংকটি বসিয়ে দিলেই স্বয়ংক্রিয়ভাবে রিপ্লাই চালু হয়ে যাবে।
+            <p className="text-xs text-slate-500 mt-0.5">
+              অ্যাপের নতুন আপডেট এলে সেটি স্বয়ংক্রিয়ভাবে আপনার ফোনেই চলে যাবে।
             </p>
           </div>
           <button
