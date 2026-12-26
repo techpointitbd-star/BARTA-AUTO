@@ -3247,6 +3247,8 @@ class BartaNotificationService : NotificationListenerService() {
 
   app.post('/api/meta-cloud/connect-token', async (req: Request, res: Response) => {
     const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const manualPageId = typeof req.body?.pageId === 'string' ? req.body.pageId.replace(/\D/g, '').trim() : '';
+    const manualPageName = typeof req.body?.pageName === 'string' ? req.body.pageName.trim().slice(0, 80) : '';
     if (rawToken.length < 20) {
       res.status(400).json({ error: 'সঠিক Meta Page Access Token অথবা User Access Token পেস্ট করুন।' });
       return;
@@ -3276,7 +3278,7 @@ class BartaNotificationService : NotificationListenerService() {
         }
       }
 
-      // 2. Fallback: Single Page Access Token -> /me
+      // 2. Fallback: Single Page Access Token -> /me?fields=id,name
       if (discovered.length === 0) {
         const meResp = await fetch(
           `https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(rawToken)}`
@@ -3284,19 +3286,51 @@ class BartaNotificationService : NotificationListenerService() {
         const meData = (await meResp.json().catch(() => ({}))) as {
           id?: string;
           name?: string;
-          error?: { message?: string };
+          error?: { code?: number; message?: string };
         };
-        if (!meResp.ok || !meData.id || !meData.name) {
-          res.status(400).json({
-            error: meData.error?.message || 'টোকেনটি যাচাই করা যায়নি। দয়া করে মেয়াদযুক্ত সঠিক Meta Access Token দিন।',
+        if (meResp.ok && meData.id) {
+          discovered.push({
+            id: String(meData.id).trim(),
+            name: (meData.name || manualPageName || `Facebook Page ${String(meData.id).slice(-4)}`).trim(),
+            accessToken: rawToken,
           });
-          return;
+        } else {
+          // 3. Fallback for pages_messaging-only tokens (missing pages_read_engagement causes Error #100)
+          const idOnlyResp = await fetch(
+            `https://graph.facebook.com/v21.0/me?fields=id&access_token=${encodeURIComponent(rawToken)}`
+          );
+          const idOnlyData = (await idOnlyResp.json().catch(() => ({}))) as {
+            id?: string;
+            error?: { code?: number; message?: string };
+          };
+          if (idOnlyResp.ok && idOnlyData.id) {
+            discovered.push({
+              id: String(idOnlyData.id).trim(),
+              name: manualPageName || store.settings.shopName || `Facebook Page ${String(idOnlyData.id).slice(-4)}`,
+              accessToken: rawToken,
+            });
+          } else if (manualPageId.length >= 5) {
+            // 4. Direct save when user provided Page ID + pages_messaging-only token
+            discovered.push({
+              id: manualPageId,
+              name: manualPageName || store.settings.shopName || `Facebook Page ${manualPageId.slice(-4)}`,
+              accessToken: rawToken,
+            });
+          } else {
+            const rawErr = meData.error?.message || idOnlyData.error?.message || '';
+            const isMissingReadPerm =
+              meData.error?.code === 100 ||
+              idOnlyData.error?.code === 100 ||
+              rawErr.includes('pages_read_engagement');
+            res.status(400).json({
+              needsManualPageId: isMissingReadPerm,
+              error: isMissingReadPerm
+                ? 'এই টোকেনটিতে pages_read_engagement পারমিশন না থাকায় পেইজের নাম ও ID অটো পড়া যায়নি। নিচে আপনার পেইজের Page ID ও নাম বসিয়ে আবার চাপুন (অথবা Token নেওয়ার সময় pages_read_engagement টিক দিন)।'
+                : rawErr || 'টোকেনটি যাচাই করা যায়নি। দয়া করে মেয়াদযুক্ত সঠিক Meta Access Token দিন।',
+            });
+            return;
+          }
         }
-        discovered.push({
-          id: String(meData.id).trim(),
-          name: String(meData.name).trim(),
-          accessToken: rawToken,
-        });
       }
 
       let subscribedCount = 0;

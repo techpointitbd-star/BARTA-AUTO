@@ -93,10 +93,9 @@ jobs:
           body: |
             VERSION_CODE:${{ steps.appver.outputs.code }}
             SIGNING_SHA256:${{ steps.ks.outputs.sha256 }}
-            - ক্লাউড API সংযুক্ত পেইজে ডাবল রিপ্লাই অটো বন্ধ (২৪/৭ ফোন লক ছাড়াই ক্লাউড থেকে উত্তর যাবে)
-            - ফোন আনলক করলেই কিউতে থাকা Meta Business Suite রিপ্লাই অটো চলে যাবে
-            - স্ক্রিন বন্ধ কিন্তু আনলকড থাকলে স্বয়ংক্রিয়ভাবে স্ক্রিন চালু করে উত্তর পাঠাবে
-            - শুধুমাত্র WhatsApp Business ও Meta Business Suite (মাল্টি-পেইজ ফিল্টারসহ) চালু
+            - সম্পূর্ণ নিরাপদ: ফোন থেকে কোনো অ্যাপ অটো খোলা হয় না এবং Accessibility পারমিশনের প্রয়োজন নেই
+            - WhatsApp Business ব্যাকগ্রাউন্ডে সরাসরি Direct Reply-তে ২৪/৭ কাজ করবে
+            - Meta Business Suite পেইজের জন্য অফিসিয়াল Cloud API (Meta Access Token) সমর্থন ও ডাবল-রিপ্লাই সুরক্ষা
           files: |
             android-apk/app/build/outputs/apk/debug/barta-auto-latest.apk
             android-apk/app/build/outputs/apk/debug/app-debug.apk

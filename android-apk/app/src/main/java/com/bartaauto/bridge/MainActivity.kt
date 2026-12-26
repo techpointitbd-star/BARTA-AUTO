@@ -69,7 +69,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCheckUpdateStatus: TextView
 
     private lateinit var tvPermissionStatus: TextView
-    private lateinit var tvAccessibilityStatus: TextView
     private lateinit var tvLastReply: TextView
     private lateinit var tvTestResult: TextView
     private lateinit var etWebhookUrl: EditText
@@ -157,7 +156,6 @@ class MainActivity : AppCompatActivity() {
         tvCheckUpdateStatus = findViewById(R.id.tvCheckUpdateStatus)
 
         tvPermissionStatus = findViewById(R.id.tvPermissionStatus)
-        tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
         tvLastReply = findViewById(R.id.tvLastReply)
         tvTestResult = findViewById(R.id.tvTestResult)
         etWebhookUrl = findViewById(R.id.etWebhookUrl)
@@ -247,19 +245,6 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnOpenPermission).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-
-        findViewById<Button>(R.id.btnOpenAccessibility).setOnClickListener {
-            Toast.makeText(
-                this,
-                "তালিকা থেকে 'বার্তা অটো (Meta Business Suite রিপ্লাই)' চালু করুন",
-                Toast.LENGTH_LONG
-            ).show()
-            try {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
         }
 
         findViewById<Button>(R.id.btnBatterySettings).setOnClickListener {
@@ -1587,13 +1572,6 @@ class MainActivity : AppCompatActivity() {
         } else {
             tvPermissionStatus.text = "বন্ধ আছে — নিচের বাটনে চাপ দিয়ে চালু করুন"
             tvPermissionStatus.setTextColor(getColor(R.color.status_warn))
-        }
-        if (MetaReplyBridge.isAccessibilityEnabled(this)) {
-            tvAccessibilityStatus.text = "চালু আছে — Meta Business Suite অটো-রিপ্লাই প্রস্তুত"
-            tvAccessibilityStatus.setTextColor(getColor(R.color.brand_teal))
-        } else {
-            tvAccessibilityStatus.text = "বন্ধ আছে — Meta Business Suite রিপ্লাইয়ের জন্য চালু করুন"
-            tvAccessibilityStatus.setTextColor(getColor(R.color.status_warn))
         }
     }
 

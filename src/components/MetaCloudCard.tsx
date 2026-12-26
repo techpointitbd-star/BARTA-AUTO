@@ -16,6 +16,9 @@ import { apiFetch } from '../utils/api';
 export function MetaCloudCard() {
   const [status, setStatus] = useState<MetaCloudStatusPayload | null>(null);
   const [tokenInput, setTokenInput] = useState('');
+  const [manualPageId, setManualPageId] = useState('');
+  const [manualPageName, setManualPageName] = useState('');
+  const [showManualPageFields, setShowManualPageFields] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [busyPageId, setBusyPageId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +35,9 @@ export function MetaCloudCard() {
       if (!res.ok) return;
       const data = (await res.json()) as MetaCloudStatusPayload;
       setStatus(data);
+      if (data.pages.length === 0) {
+        setShowWebhookDetails(true);
+      }
     } catch {
       // ignore transient load failure
     }
@@ -58,16 +64,28 @@ export function MetaCloudCard() {
       const res = await apiFetch('/api/meta-cloud/connect-token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: trimmed }),
+        body: JSON.stringify({
+          token: trimmed,
+          pageId: manualPageId.trim() || undefined,
+          pageName: manualPageName.trim() || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data?.needsManualPageId) {
+          setShowManualPageFields(true);
+        }
         throw new Error(data?.error || 'টোকেন সংযুক্ত করা যায়নি।');
       }
       setStatus(data.status as MetaCloudStatusPayload);
       setTokenInput('');
+      setManualPageId('');
+      setManualPageName('');
+      setShowManualPageFields(false);
       setNotice(
-        `সফল! ${data.connectedCount}টি পেইজ যুক্ত হয়েছে (${data.subscribedCount}টি অটো-সাবস্ক্রাইব সম্পন্ন)। এখন ফোন লক বা বন্ধ থাকলেও এই পেইজগুলোতে ২৪/৭ রিপ্লাই যাবে।`
+        data.subscribedCount > 0
+          ? `সফল! ${data.connectedCount}টি পেইজ যুক্ত হয়েছে (${data.subscribedCount}টি অটো-সাবস্ক্রাইব সম্পন্ন)। এখন ফোন লক বা বন্ধ থাকলেও ২৪/৭ রিপ্লাই যাবে।`
+          : `সফল! ${data.connectedCount}টি পেইজ যুক্ত হয়েছে। এখন শুধু Meta App Dashboard → Messenger → Webhooks-এ নিচের Callback URL ও Verify Token বসিয়ে messages চালু করে দিন।`
       );
       if (data.subscribedCount < data.connectedCount) {
         setShowWebhookDetails(true);
@@ -153,9 +171,8 @@ export function MetaCloudCard() {
             Meta Business Suite / Facebook পেইজ অটো-কানেক্ট
           </h2>
           <p className="text-xs text-slate-600 leading-relaxed">
-            একটি Meta Access Token পেস্ট করলেই আপনার সব পেইজ অটো-যুক্ত ও সাবস্ক্রাইব হয়ে যাবে।
-            একবার যুক্ত করলে <strong>ফোন লক, স্ক্রিন বন্ধ বা নেট না থাকলেও</strong> ২৪ ঘণ্টা সার্ভার থেকেই
-            তাৎক্ষণিক অটো-রিপ্লাই, অর্ডার তৈরি ও কাস্টমার লগ চলবে। (Android অ্যাপে ডাবল রিপ্লাই অটো বন্ধ থাকবে।)
+            আপনার ফোনে কোনো অ্যাপ নিজে থেকে খোলা হবে না এবং কোনো Accessibility পারমিশন লাগবে না।
+            শুধু অফিসিয়াল <strong>Meta Access Token</strong> যুক্ত করলেই <strong>ফোন লক বা বন্ধ থাকলেও</strong> ২৪ ঘণ্টা সার্ভার থেকেই নিরাপদ অটো-রিপ্লাই ও অর্ডার তৈরি চলবে।
           </p>
         </div>
 
@@ -163,6 +180,37 @@ export function MetaCloudCard() {
           <p className="text-[11px] text-slate-500">ক্লাউড সংযুক্ত পেইজ</p>
           <p className="text-xl font-bold text-slate-900 tabular-nums">{activeCloudCount}টি</p>
         </div>
+      </div>
+
+      {/* Clear 4-step guide (no Business Verification needed for own pages) */}
+      <div className="p-4 bg-teal-50/70 border border-teal-200/80 rounded-lg space-y-2.5 text-xs text-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold text-teal-900">
+            নিজের পেইজের জন্য Token নেওয়ার ৪ ধাপ (Business Verification ছাড়াই!)
+          </p>
+          <a
+            href="https://developers.facebook.com/apps"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-teal-800 font-semibold underline hover:text-teal-950"
+          >
+            Meta Developers খুলুন
+          </a>
+        </div>
+        <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
+          <li>
+            <strong>My Apps</strong> থেকে আপনার আগে তৈরি করা অ্যাপটি খুলুন (<strong>Development Mode</strong>-এ থাকলেও নিজের পেইজে কাজ করবে)।
+          </li>
+          <li>
+            বাম মেনু থেকে <strong>Messenger → API Setup</strong> (বা <strong>Messenger Settings</strong>)-এ যান।
+          </li>
+          <li>
+            <strong>Access Tokens</strong> অংশে <strong>Add or Remove Pages</strong> দিয়ে আপনার পেইজ সিলেক্ট করে <strong>Generate Token</strong> চাপুন এবং <code>EAA...</code> টোকেনটি কপি করুন।
+          </li>
+          <li>
+            নিচের বক্সে টোকেন পেস্ট করে <strong>পেইজ অটো-কানেক্ট ও সাবস্ক্রাইব</strong> চাপুন এবং নিচের Callback URL ও Verify Token Meta-এর <strong>Webhooks</strong> অংশে বসিয়ে <strong>messages</strong> চালু করুন।
+          </li>
+        </ol>
       </div>
 
       {/* Single-input 1-click auto-connect form */}
@@ -188,6 +236,46 @@ export function MetaCloudCard() {
             {connecting ? 'অটো-কানেক্ট হচ্ছে...' : 'পেইজ অটো-কানেক্ট ও সাবস্ক্রাইব'}
           </button>
         </div>
+
+        {showManualPageFields ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            <div className="space-y-1">
+              <label htmlFor="meta-manual-page-id" className="block text-[11px] font-medium text-slate-700">
+                Page ID (Meta → Messenger → Access Tokens-এ পেইজের নামের নিচেই থাকে)
+              </label>
+              <input
+                id="meta-manual-page-id"
+                type="text"
+                inputMode="numeric"
+                value={manualPageId}
+                onChange={(e) => setManualPageId(e.target.value)}
+                placeholder="যেমন: 102938475612345"
+                className="w-full h-9 px-3 text-xs font-mono border border-amber-300 bg-amber-50/40 rounded-lg focus:outline-none focus:border-teal-600"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="meta-manual-page-name" className="block text-[11px] font-medium text-slate-700">
+                পেইজের নাম (ঐচ্ছিক)
+              </label>
+              <input
+                id="meta-manual-page-name"
+                type="text"
+                value={manualPageName}
+                onChange={(e) => setManualPageName(e.target.value)}
+                placeholder="আপনার Facebook পেইজের নাম"
+                className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+              />
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowManualPageFields(true)}
+            className="text-[11px] text-teal-700 hover:underline cursor-pointer"
+          >
+            Error #100 এলে নিজে থেকে Page ID ও নাম দিতে এখানে চাপুন
+          </button>
+        )}
       </form>
 
       {error && (
