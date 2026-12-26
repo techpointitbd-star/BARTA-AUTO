@@ -10,13 +10,31 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Pencil,
+  Phone,
+  MessageCircle,
+  RotateCcw,
 } from 'lucide-react';
-import type { CustomerProfile, Order, OrderStatus, Product } from '../types';
+import type {
+  CustomerProfile,
+  Order,
+  OrderItem,
+  OrderStatus,
+  Product,
+  StoreSettings,
+} from '../types';
+import {
+  buildTelUrl,
+  buildWhatsAppOrderUrl,
+  getEffectiveOrderItems,
+  normalizeBdPhone,
+} from '../utils/contact';
 
 interface OrdersViewProps {
   orders: Order[];
   products: Product[];
   customers?: CustomerProfile[];
+  settings?: StoreSettings;
   onOrdersChange: (next: Order[]) => void;
 }
 
@@ -37,12 +55,29 @@ const FILTER_OPTIONS: { key: 'all' | OrderStatus; label: string }[] = [
   { key: 'cancelled', label: 'বাতিল' },
 ];
 
+interface OrderEditDraft {
+  customerName: string;
+  phone: string;
+  address: string;
+  deliveryArea: 'inside_dhaka' | 'outside_dhaka';
+  status: OrderStatus;
+  customerProblem: string;
+  notes: string;
+  items: OrderItem[];
+  selectedProductToAdd: string;
+}
+
 export function OrdersView({
   orders,
   products,
   customers = [],
+  settings,
   onOrdersChange,
 }: OrdersViewProps) {
+  const insideCharge = settings?.deliveryInsideDhaka ?? 70;
+  const outsideCharge = settings?.deliveryOutsideDhaka ?? 130;
+  const shopName = settings?.shopName;
+
   const [subTab, setSubTab] = useState<'orders' | 'customers'>('orders');
   const [filter, setFilter] = useState<'all' | OrderStatus>('all');
   const [refreshing, setRefreshing] = useState(false);
@@ -54,6 +89,9 @@ export function OrdersView({
     trackingCode: '',
     courierStatus: '',
   });
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<OrderEditDraft | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [savedOrderId, setSavedOrderId] = useState<string | null>(null);
   const [expandedCustomerKey, setExpandedCustomerKey] = useState<string | null>(null);
 
@@ -65,6 +103,7 @@ export function OrdersView({
     productName: '',
     quantity: 1,
     deliveryArea: 'inside_dhaka' as 'inside_dhaka' | 'outside_dhaka',
+    customerProblem: '',
     notes: '',
   });
 
@@ -95,9 +134,13 @@ export function OrdersView({
     if (!res.ok) return;
     const updated = (await res.json()) as Order;
     onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+    setSavedOrderId(updated.id);
+    setTimeout(() => setSavedOrderId(null), 1800);
   }
 
   function openCourierEditor(order: Order) {
+    setEditingOrderId(null);
+    setEditDraft(null);
     if (editingCourierId === order.id) {
       setEditingCourierId(null);
       return;
@@ -108,6 +151,113 @@ export function OrdersView({
       trackingCode: order.trackingCode || '',
       courierStatus: order.courierStatus || '',
     });
+  }
+
+  function openFullOrderEditor(order: Order) {
+    setEditingCourierId(null);
+    if (editingOrderId === order.id) {
+      setEditingOrderId(null);
+      setEditDraft(null);
+      return;
+    }
+    setEditingOrderId(order.id);
+    setEditDraft({
+      customerName: order.customerName,
+      phone: order.phone,
+      address: order.address,
+      deliveryArea: order.deliveryArea || 'outside_dhaka',
+      status: order.status,
+      customerProblem: order.customerProblem || '',
+      notes: order.notes || '',
+      items: getEffectiveOrderItems(order).map((it) => ({ ...it })),
+      selectedProductToAdd: products[0]?.id || '',
+    });
+  }
+
+  function handleAddProductToDraft() {
+    if (!editDraft) return;
+    const prod = products.find((p) => p.id === editDraft.selectedProductToAdd);
+    if (!prod) return;
+    const existingIdx = editDraft.items.findIndex((it) => it.productId === prod.id);
+    let nextItems: OrderItem[];
+    if (existingIdx >= 0) {
+      nextItems = editDraft.items.map((it, i) =>
+        i === existingIdx ? { ...it, quantity: Math.min(99, it.quantity + 1) } : it
+      );
+    } else {
+      nextItems = [
+        ...editDraft.items,
+        {
+          productId: prod.id,
+          productName: prod.name,
+          quantity: 1,
+          unitPrice: prod.price,
+        },
+      ];
+    }
+    setEditDraft({ ...editDraft, items: nextItems });
+  }
+
+  function updateDraftItem(index: number, patch: Partial<OrderItem>) {
+    if (!editDraft) return;
+    setEditDraft({
+      ...editDraft,
+      items: editDraft.items.map((it, idx) => (idx === index ? { ...it, ...patch } : it)),
+    });
+  }
+
+  function removeDraftItem(index: number) {
+    if (!editDraft) return;
+    setEditDraft({
+      ...editDraft,
+      items: editDraft.items.filter((_, idx) => idx !== index),
+    });
+  }
+
+  async function handleSaveFullEdit(order: Order) {
+    if (!editDraft) return;
+    setSavingEdit(true);
+    try {
+      const safeItems =
+        editDraft.items.length > 0
+          ? editDraft.items.filter((it) => it.productName.trim())
+          : getEffectiveOrderItems(order);
+      const subtotal = safeItems.reduce(
+        (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
+        0
+      );
+      const deliveryCharge =
+        subtotal > 0
+          ? editDraft.deliveryArea === 'inside_dhaka'
+            ? insideCharge
+            : outsideCharge
+          : 0;
+
+      const res = await fetch(`/api/orders/${order.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: editDraft.customerName.trim() || order.customerName,
+          phone: editDraft.phone.trim(),
+          address: editDraft.address.trim(),
+          deliveryArea: editDraft.deliveryArea,
+          deliveryCharge,
+          status: editDraft.status,
+          customerProblem: editDraft.customerProblem.trim(),
+          notes: editDraft.notes.trim(),
+          items: safeItems,
+        }),
+      });
+      if (!res.ok) return;
+      const updated = (await res.json()) as Order;
+      onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+      setEditingOrderId(null);
+      setEditDraft(null);
+      setSavedOrderId(updated.id);
+      setTimeout(() => setSavedOrderId(null), 2000);
+    } finally {
+      setSavingEdit(false);
+    }
   }
 
   async function handleSaveCourier(order: Order) {
@@ -158,6 +308,7 @@ export function OrdersView({
           productName: form.productName.trim() || chosenProduct?.name || 'পণ্য',
           quantity: Number(form.quantity) || 1,
           deliveryArea: form.deliveryArea,
+          customerProblem: form.customerProblem.trim(),
           notes: form.notes.trim(),
         }),
       });
@@ -173,6 +324,7 @@ export function OrdersView({
         productName: '',
         quantity: 1,
         deliveryArea: 'inside_dhaka',
+        customerProblem: '',
         notes: '',
       });
     } finally {
@@ -332,15 +484,15 @@ export function OrdersView({
                   }
                   className="flex-1 h-9 px-2 border border-slate-200 rounded-lg text-xs bg-white"
                 >
-                  <option value="inside_dhaka">ঢাকার ভেতরে</option>
-                  <option value="outside_dhaka">ঢাকার বাইরে</option>
+                  <option value="inside_dhaka">ঢাকার ভেতরে (৳{insideCharge})</option>
+                  <option value="outside_dhaka">ঢাকার বাইরে (৳{outsideCharge})</option>
                 </select>
               </div>
               <input
                 type="text"
-                placeholder="নোট (ঐচ্ছিক)"
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                placeholder="কাস্টমারের সমস্যা / বিশেষ নোট (ঐচ্ছিক)"
+                value={form.customerProblem}
+                onChange={(e) => setForm({ ...form, customerProblem: e.target.value })}
                 className="h-9 px-3 border border-slate-200 rounded-lg text-xs sm:col-span-2"
               />
               <button
@@ -366,10 +518,33 @@ export function OrdersView({
               {filtered.map((order) => {
                 const meta = STATUS_META[order.status];
                 const isCourierOpen = editingCourierId === order.id;
+                const isEditOpen = editingOrderId === order.id && editDraft !== null;
+                const items = getEffectiveOrderItems(order);
+                const telUrl = buildTelUrl(order.phone);
+                const waUrl = buildWhatsAppOrderUrl(order, shopName);
+
+                const draftSubtotal = isEditOpen
+                  ? editDraft.items.reduce(
+                      (s, it) =>
+                        s +
+                        Math.max(0, Number(it.unitPrice) || 0) *
+                          Math.max(1, Number(it.quantity) || 1),
+                      0
+                    )
+                  : 0;
+                const draftDelivery = isEditOpen
+                  ? draftSubtotal > 0
+                    ? editDraft.deliveryArea === 'inside_dhaka'
+                      ? insideCharge
+                      : outsideCharge
+                    : 0
+                  : 0;
+                const draftTotal = draftSubtotal + draftDelivery;
+
                 return (
                   <div key={order.id} className="py-4 space-y-3">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div className="space-y-1 min-w-0">
+                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                      <div className="space-y-1.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-bold text-slate-900 tabular-nums">
                             {order.orderCode}
@@ -392,18 +567,68 @@ export function OrdersView({
                             </span>
                           )}
                         </div>
-                        <p className="text-sm font-semibold text-slate-900">
-                          {order.customerName}
-                          {order.phone ? ` · ${order.phone}` : ''}
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          {order.productName} × {order.quantity}
-                          {order.totalAmount > 0
-                            ? ` · মোট ৳${order.totalAmount} (ডেলিভারি ৳${order.deliveryCharge})`
-                            : ''}
-                        </p>
+
+                        {/* Customer name, phone & instant Call / WhatsApp buttons */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-slate-900">
+                            {order.customerName}
+                            {order.phone ? ` · ${order.phone}` : ''}
+                          </p>
+                          {telUrl && (
+                            <a
+                              href={telUrl}
+                              title="সরাসরি কল করুন"
+                              className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1 text-[11px] font-medium"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              কল
+                            </a>
+                          )}
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="WhatsApp-এ অর্ডারের ডিটেইলস পাঠান"
+                              className="h-7 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 inline-flex items-center gap-1 text-[11px] font-medium"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              WhatsApp
+                            </a>
+                          )}
+                        </div>
+
+                        {/* Line items list */}
+                        <div className="space-y-0.5 text-xs text-slate-700">
+                          {items.map((it, idx) => (
+                            <p key={idx}>
+                              • {it.productName} × {it.quantity}
+                              {it.unitPrice > 0 ? ` (৳${it.unitPrice * it.quantity})` : ''}
+                            </p>
+                          ))}
+                          {order.totalAmount > 0 && (
+                            <p className="font-semibold text-slate-900 pt-0.5 tabular-nums">
+                              মোট: ৳{order.totalAmount}{' '}
+                              <span className="font-normal text-slate-500">
+                                (ডেলিভারি ৳{order.deliveryCharge}
+                                {order.deliveryArea === 'inside_dhaka'
+                                  ? ' · ঢাকার ভেতরে'
+                                  : order.deliveryArea === 'outside_dhaka'
+                                    ? ' · ঢাকার বাইরে'
+                                    : ''}
+                                )
+                              </span>
+                            </p>
+                          )}
+                        </div>
+
                         {order.address && (
-                          <p className="text-xs text-slate-500">{order.address}</p>
+                          <p className="text-xs text-slate-500">ঠিকানা: {order.address}</p>
+                        )}
+                        {order.customerProblem && (
+                          <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 inline-block">
+                            সমস্যা / নোট: {order.customerProblem}
+                          </p>
                         )}
                         {(order.courierName || order.trackingCode || order.courierStatus) && (
                           <p className="text-xs text-blue-700 font-medium flex flex-wrap items-center gap-1.5">
@@ -423,6 +648,24 @@ export function OrdersView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {order.status === 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => handleStatusChange(order.id, 'pending')}
+                            className="h-8 px-2.5 text-xs font-medium border border-amber-300 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            ফিরিয়ে আনুন
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openFullOrderEditor(order)}
+                          className="h-8 px-2.5 text-xs font-medium border border-teal-200 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          এডিট
+                        </button>
                         <button
                           type="button"
                           onClick={() => openCourierEditor(order)}
@@ -454,6 +697,213 @@ export function OrdersView({
                         </button>
                       </div>
                     </div>
+
+                    {/* Full Order Editor (customer details + multi-product dropdown + auto delivery/total + problem notes) */}
+                    {isEditOpen && (
+                      <div className="p-4 bg-slate-50 border border-teal-200 rounded-xl space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-semibold text-slate-900">
+                            {order.orderCode} — সম্পূর্ণ অর্ডার এডিট করুন
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingOrderId(null);
+                              setEditDraft(null);
+                            }}
+                            className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                          >
+                            বন্ধ করুন
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <input
+                            type="text"
+                            placeholder="কাস্টমারের নাম"
+                            value={editDraft.customerName}
+                            onChange={(e) =>
+                              setEditDraft({ ...editDraft, customerName: e.target.value })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                          />
+                          <input
+                            type="text"
+                            placeholder="মোবাইল নম্বর"
+                            value={editDraft.phone}
+                            onChange={(e) =>
+                              setEditDraft({ ...editDraft, phone: e.target.value })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                          />
+                          <select
+                            value={editDraft.status}
+                            onChange={(e) =>
+                              setEditDraft({
+                                ...editDraft,
+                                status: e.target.value as OrderStatus,
+                              })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                          >
+                            <option value="pending">নতুন / পেন্ডিং (ফিরিয়ে আনুন)</option>
+                            <option value="confirmed">কনফার্মড</option>
+                            <option value="shipped">কুরিয়ারে / পথে</option>
+                            <option value="delivered">ডেলিভার্ড</option>
+                            <option value="cancelled">বাতিল</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="পূর্ণ ঠিকানা"
+                            value={editDraft.address}
+                            onChange={(e) =>
+                              setEditDraft({ ...editDraft, address: e.target.value })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs sm:col-span-2"
+                          />
+                          <select
+                            value={editDraft.deliveryArea}
+                            onChange={(e) =>
+                              setEditDraft({
+                                ...editDraft,
+                                deliveryArea: e.target.value as 'inside_dhaka' | 'outside_dhaka',
+                              })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                          >
+                            <option value="inside_dhaka">ঢাকার ভেতরে (৳{insideCharge})</option>
+                            <option value="outside_dhaka">ঢাকার বাইরে (৳{outsideCharge})</option>
+                          </select>
+                        </div>
+
+                        {/* Product items editor */}
+                        <div className="space-y-2 pt-2 border-t border-slate-200">
+                          <p className="text-xs font-semibold text-slate-800">
+                            অর্ডারের পণ্যসমূহ (নতুন পণ্য যোগ করলে অটো চার্জ ও মোট হিসাব হবে)
+                          </p>
+                          <div className="space-y-2">
+                            {editDraft.items.map((it, idx) => (
+                              <div
+                                key={idx}
+                                className="grid grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2"
+                              >
+                                <input
+                                  type="text"
+                                  value={it.productName}
+                                  onChange={(e) =>
+                                    updateDraftItem(idx, { productName: e.target.value })
+                                  }
+                                  className="col-span-5 h-8 px-2 text-xs border border-slate-200 rounded"
+                                  placeholder="পণ্যের নাম"
+                                />
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={99}
+                                  value={it.quantity}
+                                  onChange={(e) =>
+                                    updateDraftItem(idx, {
+                                      quantity: Math.max(1, Number(e.target.value) || 1),
+                                    })
+                                  }
+                                  className="col-span-2 h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
+                                  placeholder="সংখ্যা"
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={it.unitPrice}
+                                  onChange={(e) =>
+                                    updateDraftItem(idx, {
+                                      unitPrice: Math.max(0, Number(e.target.value) || 0),
+                                    })
+                                  }
+                                  className="col-span-3 h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
+                                  placeholder="দাম (৳)"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => removeDraftItem(idx)}
+                                  className="col-span-2 h-8 text-xs text-red-600 hover:bg-red-50 rounded inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  বাদ দিন
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Add another product from catalog dropdown */}
+                          {products.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <select
+                                value={editDraft.selectedProductToAdd}
+                                onChange={(e) =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    selectedProductToAdd: e.target.value,
+                                  })
+                                }
+                                className="flex-1 min-w-[200px] h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                              >
+                                {products.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} — ৳{p.price}
+                                    {!p.inStock ? ' (স্টক আউট)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={handleAddProductToDraft}
+                                className="h-9 px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                পণ্য যোগ করুন
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
+                          <textarea
+                            rows={2}
+                            placeholder="কাস্টমারের সমস্যার বিস্তারিত / বিশেষ অনুরোধ (যেমন: সাইজ পরিবর্তন, ডেলিভারি সময়)"
+                            value={editDraft.customerProblem}
+                            onChange={(e) =>
+                              setEditDraft({ ...editDraft, customerProblem: e.target.value })
+                            }
+                            className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                          />
+                          <textarea
+                            rows={2}
+                            placeholder="অভ্যন্তরীণ নোট"
+                            value={editDraft.notes}
+                            onChange={(e) =>
+                              setEditDraft({ ...editDraft, notes: e.target.value })
+                            }
+                            className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                          <div className="text-xs text-slate-700 tabular-nums">
+                            সাবটোটাল: <strong>৳{draftSubtotal}</strong> + ডেলিভারি:{' '}
+                            <strong>৳{draftDelivery}</strong> ={' '}
+                            <span className="text-sm font-bold text-teal-800">
+                              মোট ৳{draftTotal}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={savingEdit}
+                            onClick={() => handleSaveFullEdit(order)}
+                            className="h-9 px-4 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg cursor-pointer"
+                          >
+                            {savingEdit ? 'সেভ হচ্ছে...' : 'পরিবর্তন সেভ করুন'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {isCourierOpen && (
                       <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-1 sm:grid-cols-4 gap-2.5">
@@ -519,52 +969,89 @@ export function OrdersView({
                 const expanded = expandedCustomerKey === cust.key;
                 const custOrders = orders.filter(
                   (o) =>
-                    (cust.phone && o.phone && o.phone.replace(/\D+/g, '') === cust.phone.replace(/\D+/g, '')) ||
+                    (cust.phone &&
+                      o.phone &&
+                      o.phone.replace(/\D+/g, '') === cust.phone.replace(/\D+/g, '')) ||
                     o.senderName.trim().toLowerCase() === cust.displayName.trim().toLowerCase() ||
                     o.customerName.trim().toLowerCase() === cust.displayName.trim().toLowerCase()
                 );
+                const telUrl = buildTelUrl(cust.phone);
+                const waPhone = normalizeBdPhone(cust.phone);
                 return (
                   <div key={cust.key} className="py-3.5 space-y-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedCustomerKey(expanded ? null : cust.key)}
-                      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
-                          {cust.displayName}
-                          {cust.phone ? ` · ${cust.phone}` : ''}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {cust.totalMessages} টি মেসেজ · {custOrders.length} টি অর্ডার
-                          {cust.address ? ` · ${cust.address}` : ''}
-                        </p>
-                      </div>
-                      {expanded ? (
-                        <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCustomerKey(expanded ? null : cust.key)}
+                        className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
+                            {cust.displayName}
+                            {cust.phone ? ` · ${cust.phone}` : ''}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {cust.totalMessages} টি মেসেজ · {custOrders.length} টি অর্ডার
+                            {cust.address ? ` · ${cust.address}` : ''}
+                          </p>
+                        </div>
+                        {expanded ? (
+                          <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                        )}
+                      </button>
+
+                      {cust.phone && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {telUrl && (
+                            <a
+                              href={telUrl}
+                              className="h-7 w-7 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center justify-center"
+                              title="কল করুন"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                          {waPhone && (
+                            <a
+                              href={`https://wa.me/${waPhone}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="h-7 w-7 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center"
+                              title="WhatsApp-এ মেসেজ দিন"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
                       )}
-                    </button>
+                    </div>
 
                     {expanded && (
                       <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
                         {custOrders.length > 0 && (
                           <div className="space-y-1.5">
-                            <p className="text-[11px] font-semibold text-slate-700">অর্ডার ও কুরিয়ার:</p>
+                            <p className="text-[11px] font-semibold text-slate-700">
+                              অর্ডার ও কুরিয়ার:
+                            </p>
                             {custOrders.map((o) => (
                               <p key={o.id} className="text-xs text-slate-700">
-                                <span className="font-bold">{o.orderCode}</span> — {o.productName} × {o.quantity} ·{' '}
-                                {STATUS_META[o.status].label}
+                                <span className="font-bold">{o.orderCode}</span> — {o.productName}{' '}
+                                × {o.quantity} · {STATUS_META[o.status].label}
                                 {o.courierName || o.trackingCode
-                                  ? ` (${[o.courierName, o.trackingCode, o.courierStatus].filter(Boolean).join(', ')})`
+                                  ? ` (${[o.courierName, o.trackingCode, o.courierStatus]
+                                      .filter(Boolean)
+                                      .join(', ')})`
                                   : ''}
                               </p>
                             ))}
                           </div>
                         )}
                         <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                          <p className="text-[11px] font-semibold text-slate-700">সম্পূর্ণ কথোপকথন:</p>
+                          <p className="text-[11px] font-semibold text-slate-700">
+                            সম্পূর্ণ কথোপকথন:
+                          </p>
                           {cust.messages.map((m, idx) => (
                             <div
                               key={idx}

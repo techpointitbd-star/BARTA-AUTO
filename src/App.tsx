@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Smartphone,
   ShoppingBag,
+  Handshake,
   MessageSquareText,
   Package,
   History,
@@ -13,6 +14,7 @@ import {
 import type {
   BootstrapPayload,
   CustomerProfile,
+  Escalation,
   IntegrationReadiness,
   Order,
   PhoneBridgeConfig,
@@ -22,6 +24,7 @@ import type {
 } from './types';
 import { PhoneBridgeView } from './components/PhoneBridgeView';
 import { OrdersView } from './components/OrdersView';
+import { EscalationsView } from './components/EscalationsView';
 import { SimulatorView } from './components/SimulatorView';
 import { CatalogView } from './components/CatalogView';
 import { LogsView } from './components/LogsView';
@@ -29,7 +32,7 @@ import { SetupGuideView } from './components/SetupGuideView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-type TabKey = 'phone' | 'orders' | 'simulator' | 'catalog' | 'logs' | 'setup';
+type TabKey = 'phone' | 'orders' | 'escalations' | 'simulator' | 'catalog' | 'logs' | 'setup';
 
 const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof MessageSquareText }[] = [
   {
@@ -43,6 +46,12 @@ const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof Messa
     label: 'অর্ডার ও হিস্ট্রি',
     title: 'অর্ডার, কুরিয়ার ও কাস্টমার হিস্ট্রি',
     icon: ShoppingBag,
+  },
+  {
+    key: 'escalations',
+    label: 'দামাদামি / হোলসেল',
+    title: 'দামাদামি ও হোলসেল টিম ফলো-আপ',
+    icon: Handshake,
   },
   {
     key: 'simulator',
@@ -91,6 +100,7 @@ export default function App() {
   });
   const [logs, setLogs] = useState<ReplyLog[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [escalations, setEscalations] = useState<Escalation[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
@@ -129,6 +139,9 @@ export default function App() {
         setLogs(data.logs);
         if (Array.isArray(data.orders)) {
           setOrders(data.orders);
+        }
+        if (Array.isArray(data.escalations)) {
+          setEscalations(data.escalations);
         }
         if (Array.isArray(data.customers)) {
           setCustomers(data.customers);
@@ -198,7 +211,12 @@ export default function App() {
                 }`}
               >
                 <Icon className="h-4.5 w-4.5 shrink-0" strokeWidth={1.75} />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.key === 'escalations' && escalations.filter((e) => e.status === 'open').length > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded-full tabular-nums">
+                    {escalations.filter((e) => e.status === 'open').length}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -252,7 +270,12 @@ export default function App() {
                     }`}
                   >
                     <Icon className="h-4.5 w-4.5 shrink-0" strokeWidth={1.75} />
-                    <span>{item.label}</span>
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {item.key === 'escalations' && escalations.filter((e) => e.status === 'open').length > 0 && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded-full tabular-nums">
+                        {escalations.filter((e) => e.status === 'open').length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -325,7 +348,14 @@ export default function App() {
               orders={orders}
               products={products}
               customers={customers}
+              settings={settings}
               onOrdersChange={setOrders}
+            />
+          ) : activeTab === 'escalations' ? (
+            <EscalationsView
+              escalations={escalations}
+              settings={settings}
+              onEscalationsChange={setEscalations}
             />
           ) : activeTab === 'simulator' ? (
             <SimulatorView

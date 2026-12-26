@@ -68,6 +68,13 @@ export interface PhoneBridgeConfig {
 
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
 
+export interface OrderItem {
+  productId: string | null;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+}
+
 export interface Order {
   id: string;
   orderCode: string;
@@ -83,13 +90,35 @@ export interface Order {
   productName: string;
   quantity: number;
   unitPrice: number;
+  items?: OrderItem[];
+  deliveryArea?: 'inside_dhaka' | 'outside_dhaka';
   deliveryCharge: number;
   totalAmount: number;
   status: OrderStatus;
   courierName?: string;
   trackingCode?: string;
   courierStatus?: string;
+  customerProblem?: string;
   notes: string;
+}
+
+export type EscalationCategory = 'discount' | 'wholesale' | 'both';
+export type EscalationStatus = 'open' | 'contacted' | 'resolved';
+
+export interface Escalation {
+  id: string;
+  createdAt: string;
+  updatedAt?: string;
+  platform: Platform;
+  source: 'phone_notification' | 'simulator' | 'meta_webhook';
+  senderName: string;
+  phone: string;
+  category: EscalationCategory;
+  customerMessage: string;
+  replyMessage: string;
+  matchedProductName: string | null;
+  status: EscalationStatus;
+  teamNote: string;
 }
 
 export interface CustomerHistoryMessage {
@@ -116,6 +145,7 @@ export interface BootstrapPayload {
   settings: StoreSettings;
   logs: ReplyLog[];
   orders: Order[];
+  escalations?: Escalation[];
   customers?: CustomerProfile[];
   readiness: IntegrationReadiness;
   phoneBridge: PhoneBridgeConfig;

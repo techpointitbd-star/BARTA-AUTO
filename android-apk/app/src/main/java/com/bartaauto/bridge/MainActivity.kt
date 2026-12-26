@@ -11,10 +11,13 @@ import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -42,11 +45,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tabControl: Button
     private lateinit var tabOrders: Button
+    private lateinit var tabEscalations: Button
     private lateinit var tabProducts: Button
     private lateinit var tabSettings: Button
 
     private lateinit var sectionControl: LinearLayout
     private lateinit var sectionOrders: LinearLayout
+    private lateinit var sectionEscalations: LinearLayout
     private lateinit var sectionProducts: LinearLayout
     private lateinit var sectionSettings: LinearLayout
 
@@ -75,6 +80,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvOrdersSummary: TextView
     private lateinit var tvOrdersStatus: TextView
     private lateinit var containerOrders: LinearLayout
+    private var cachedProducts: JSONArray = JSONArray()
+    private var deliveryInsideCharge: Int = 70
+    private var deliveryOutsideCharge: Int = 130
+
+    // Escalations (bargaining & wholesale) views
+    private lateinit var tvEscalationsSummary: TextView
+    private lateinit var tvEscalationsStatus: TextView
+    private lateinit var containerEscalations: LinearLayout
 
     // Products views
     private lateinit var etKnowledgeParagraph: EditText
@@ -120,11 +133,13 @@ class MainActivity : AppCompatActivity() {
 
         tabControl = findViewById(R.id.tabControl)
         tabOrders = findViewById(R.id.tabOrders)
+        tabEscalations = findViewById(R.id.tabEscalations)
         tabProducts = findViewById(R.id.tabProducts)
         tabSettings = findViewById(R.id.tabSettings)
 
         sectionControl = findViewById(R.id.sectionControl)
         sectionOrders = findViewById(R.id.sectionOrders)
+        sectionEscalations = findViewById(R.id.sectionEscalations)
         sectionProducts = findViewById(R.id.sectionProducts)
         sectionSettings = findViewById(R.id.sectionSettings)
 
@@ -152,6 +167,10 @@ class MainActivity : AppCompatActivity() {
         tvOrdersSummary = findViewById(R.id.tvOrdersSummary)
         tvOrdersStatus = findViewById(R.id.tvOrdersStatus)
         containerOrders = findViewById(R.id.containerOrders)
+
+        tvEscalationsSummary = findViewById(R.id.tvEscalationsSummary)
+        tvEscalationsStatus = findViewById(R.id.tvEscalationsStatus)
+        containerEscalations = findViewById(R.id.containerEscalations)
 
         etKnowledgeParagraph = findViewById(R.id.etKnowledgeParagraph)
         btnParseKnowledge = findViewById(R.id.btnParseKnowledge)
@@ -187,12 +206,16 @@ class MainActivity : AppCompatActivity() {
             selectTab(1)
             loadOrdersFromServer()
         }
-        tabProducts.setOnClickListener {
+        tabEscalations.setOnClickListener {
             selectTab(2)
+            loadEscalationsFromServer()
+        }
+        tabProducts.setOnClickListener {
+            selectTab(3)
             loadProductsFromServer()
         }
         tabSettings.setOnClickListener {
-            selectTab(3)
+            selectTab(4)
             loadSettingsFromServer()
         }
 
@@ -235,6 +258,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnRefreshOrders).setOnClickListener { loadOrdersFromServer() }
+        findViewById<Button>(R.id.btnRefreshEscalations).setOnClickListener { loadEscalationsFromServer() }
         findViewById<Button>(R.id.btnRefreshProducts).setOnClickListener { loadProductsFromServer() }
         btnParseKnowledge.setOnClickListener { parseKnowledgeParagraphOnServer() }
         findViewById<Button>(R.id.btnAddProduct).setOnClickListener { addProductOnServer() }
@@ -270,8 +294,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectTab(index: Int) {
-        val sections = listOf(sectionControl, sectionOrders, sectionProducts, sectionSettings)
-        val buttons = listOf(tabControl, tabOrders, tabProducts, tabSettings)
+        val sections = listOf(sectionControl, sectionOrders, sectionEscalations, sectionProducts, sectionSettings)
+        val buttons = listOf(tabControl, tabOrders, tabEscalations, tabProducts, tabSettings)
         for (i in sections.indices) {
             sections[i].visibility = if (i == index) View.VISIBLE else View.GONE
             val active = i == index
@@ -379,17 +403,108 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun normalizeBdPhone(raw: String): String {
+        val digits = raw.replace(Regex("\\D+"), "")
+        if (digits.isEmpty()) return ""
+        if (digits.startsWith("880") && digits.length >= 13) return digits
+        if (digits.startsWith("01") && digits.length == 11) return "88$digits"
+        if (digits.startsWith("1") && digits.length == 10) return "880$digits"
+        return digits
+    }
+
+    private fun openDialer(phone: String) {
+        val clean = phone.replace(Regex("[^\\d+]"), "")
+        if (clean.isEmpty()) {
+            Toast.makeText(this, "ফোন নম্বর নেই", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")))
+        } catch (_: Exception) {
+            Toast.makeText(this, "কল অ্যাপ খোলা যায়নি", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openWhatsAppWithText(phone: String, message: String) {
+        val waPhone = normalizeBdPhone(phone)
+        if (waPhone.isEmpty()) {
+            Toast.makeText(this, "সঠিক ফোন নম্বর নেই", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val encoded = URLEncoder.encode(message, "UTF-8")
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waPhone?text=$encoded")))
+        } catch (_: Exception) {
+            Toast.makeText(this, "WhatsApp খোলা যায়নি", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun buildOrderWhatsAppMessage(o: JSONObject): String {
+        val code = o.optString("orderCode")
+        val status = o.optString("status", "pending")
+        val statusBn = when (status) {
+            "confirmed" -> "কনফার্মড"
+            "shipped" -> "কুরিয়ারে / পথে"
+            "delivered" -> "ডেলিভার্ড"
+            "cancelled" -> "বাতিল"
+            else -> "নতুন / পেন্ডিং"
+        }
+        val sb = StringBuilder()
+        sb.append("আসসালামু আলাইকুম! ").append(tvShopName.text.toString()).append(" থেকে আপনার অর্ডারের বিস্তারিত:\n")
+        sb.append("অর্ডার নং: ").append(code).append("\n")
+        sb.append("স্ট্যাটাস: ").append(statusBn).append("\n")
+        sb.append("নাম: ").append(o.optString("customerName")).append("\n")
+        val phone = o.optString("phone")
+        if (phone.isNotBlank()) sb.append("মোবাইল: ").append(phone).append("\n")
+        val addr = o.optString("address")
+        if (addr.isNotBlank()) sb.append("ঠিকানা: ").append(addr).append("\n")
+        sb.append("পণ্যসমূহ:\n")
+        val itemsArr = o.optJSONArray("items")
+        if (itemsArr != null && itemsArr.length() > 0) {
+            for (k in 0 until itemsArr.length()) {
+                val it = itemsArr.getJSONObject(k)
+                val nm = it.optString("productName")
+                val q = it.optInt("quantity", 1)
+                val up = it.optInt("unitPrice", 0)
+                sb.append("• ").append(nm).append(" × ").append(q)
+                if (up > 0) sb.append(" = ৳").append(up * q)
+                sb.append("\n")
+            }
+        } else {
+            sb.append("• ").append(o.optString("productName")).append(" × ").append(o.optInt("quantity", 1)).append("\n")
+        }
+        val dc = o.optInt("deliveryCharge", 0)
+        val total = o.optInt("totalAmount", 0)
+        if (dc > 0) sb.append("ডেলিভারি চার্জ: ৳").append(dc).append("\n")
+        if (total > 0) sb.append("মোট টাকা: ৳").append(total).append("\n")
+        val problem = o.optString("customerProblem")
+        if (problem.isNotBlank()) sb.append("নোট/সমস্যা: ").append(problem).append("\n")
+        sb.append("কোনো পরিবর্তন বা প্রশ্ন থাকলে রিপ্লাই করুন। ধন্যবাদ!")
+        return sb.toString()
+    }
+
     private fun loadOrdersFromServer() {
         tvOrdersStatus.text = "অর্ডার লোড হচ্ছে..."
         executor.execute {
             try {
                 val (code, body) = mobileApiRequest("GET", "/api/mobile/orders")
+                var loadedProducts = cachedProducts
+                try {
+                    val (pCode, pBody) = mobileApiRequest("GET", "/api/mobile/products")
+                    if (pCode in 200..299) {
+                        loadedProducts = JSONObject(pBody).optJSONArray("products") ?: JSONArray()
+                    }
+                } catch (_: Exception) {
+                }
                 runOnUiThread {
+                    cachedProducts = loadedProducts
                     if (code !in 200..299) {
                         tvOrdersStatus.text = "অর্ডার লোড হয়নি ($code): সার্ভার লিংক ও টোকেন চেক করুন।"
                         return@runOnUiThread
                     }
                     val json = JSONObject(body)
+                    deliveryInsideCharge = json.optInt("deliveryInsideDhaka", deliveryInsideCharge)
+                    deliveryOutsideCharge = json.optInt("deliveryOutsideDhaka", deliveryOutsideCharge)
                     val orders = json.optJSONArray("orders") ?: JSONArray()
                     val summary = json.optJSONObject("summary")
                     val total = summary?.optInt("total", orders.length()) ?: orders.length()
@@ -420,6 +535,7 @@ class MainActivity : AppCompatActivity() {
             val id = o.optString("id")
             val code = o.optString("orderCode")
             val status = o.optString("status", "pending")
+            val phone = o.optString("phone")
             val statusBn = when (status) {
                 "confirmed" -> "কনফার্মড"
                 "shipped" -> "শিপড / পথে"
@@ -440,19 +556,69 @@ class MainActivity : AppCompatActivity() {
 
             val title = TextView(this).apply {
                 text = "$code · $statusBn"
-                setTextColor(getColor(R.color.brand_teal))
+                setTextColor(getColor(if (status == "cancelled") R.color.status_error else R.color.brand_teal))
                 textSize = 13f
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }
             val cust = TextView(this).apply {
-                val phone = o.optString("phone")
                 text = "${o.optString("customerName")}${if (phone.isNotBlank()) " · $phone" else ""}"
                 setTextColor(getColor(R.color.text_primary))
                 textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
             }
+
+            // Direct Call & WhatsApp buttons row when phone exists
+            val contactRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (6 * dp).toInt() }
+            }
+            if (phone.isNotBlank()) {
+                val btnCall = Button(this).apply {
+                    text = "📞 কল করুন"
+                    isAllCaps = false
+                    textSize = 11f
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
+                    setTextColor(getColor(R.color.text_primary))
+                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {
+                        marginEnd = (4 * dp).toInt()
+                    }
+                    setOnClickListener { openDialer(phone) }
+                }
+                val btnWa = Button(this).apply {
+                    text = "💬 WhatsApp-এ অর্ডার"
+                    isAllCaps = false
+                    textSize = 11f
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.brand_teal_soft))
+                    setTextColor(getColor(R.color.brand_teal))
+                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1.3f)
+                    setOnClickListener { openWhatsAppWithText(phone, buildOrderWhatsAppMessage(o)) }
+                }
+                contactRow.addView(btnCall)
+                contactRow.addView(btnWa)
+            }
+
+            val itemsArr = o.optJSONArray("items")
+            val itemLines = if (itemsArr != null && itemsArr.length() > 0) {
+                val list = mutableListOf<String>()
+                for (k in 0 until itemsArr.length()) {
+                    val it = itemsArr.getJSONObject(k)
+                    val up = it.optInt("unitPrice", 0)
+                    val q = it.optInt("quantity", 1)
+                    list.add("• ${it.optString("productName")} × $q${if (up > 0) " (৳${up * q})" else ""}")
+                }
+                list.joinToString("\n")
+            } else {
+                "• ${o.optString("productName")} × ${o.optInt("quantity", 1)}"
+            }
+
             val details = TextView(this).apply {
                 val totalAmt = o.optInt("totalAmount", 0)
+                val deliveryAmt = o.optInt("deliveryCharge", 0)
                 val addr = o.optString("address")
+                val problem = o.optString("customerProblem")
                 val courierName = o.optString("courierName")
                 val trackingCode = o.optString("trackingCode")
                 val courierStatus = o.optString("courierStatus")
@@ -461,12 +627,17 @@ class MainActivity : AppCompatActivity() {
                     if (trackingCode.isNotBlank()) "ট্র্যাকিং: $trackingCode" else "",
                     courierStatus
                 ).filter { it.isNotBlank() }.joinToString(" · ")
-                text = "${o.optString("productName")} × ${o.optInt("quantity", 1)}" +
-                    (if (totalAmt > 0) " · ৳$totalAmt" else "") +
-                    (if (addr.isNotBlank()) "\n$addr" else "") +
+                text = itemLines +
+                    (if (totalAmt > 0) "\nমোট: ৳$totalAmt (ডেলিভারি ৳$deliveryAmt)" else "") +
+                    (if (addr.isNotBlank()) "\nঠিকানা: $addr" else "") +
+                    (if (problem.isNotBlank()) "\nসমস্যা/নোট: $problem" else "") +
                     (if (courierLine.isNotBlank()) "\nকুরিয়ার: $courierLine" else "")
                 setTextColor(getColor(R.color.text_secondary))
                 textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (4 * dp).toInt() }
             }
 
             val row = LinearLayout(this).apply {
@@ -501,16 +672,31 @@ class MainActivity : AppCompatActivity() {
                 row.addView(btn)
             }
 
+            val toolsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (6 * dp).toInt() }
+            }
+            val btnEdit = Button(this).apply {
+                text = "✏️ অর্ডার এডিট / পণ্য যোগ"
+                isAllCaps = false
+                textSize = 11f
+                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
+                setTextColor(getColor(R.color.text_primary))
+                layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f).apply {
+                    marginEnd = (4 * dp).toInt()
+                }
+                setOnClickListener { showEditOrderDialog(o) }
+            }
             val btnCourier = Button(this).apply {
-                text = "কুরিয়ার ও ট্র্যাকিং তথ্য সেট করুন"
+                text = "🚚 কুরিয়ার তথ্য"
                 isAllCaps = false
                 textSize = 11f
                 backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
                 setTextColor(getColor(R.color.brand_teal))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    (36 * dp).toInt()
-                ).apply { topMargin = (6 * dp).toInt() }
+                layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f)
                 setOnClickListener {
                     showCourierDialog(
                         id,
@@ -521,14 +707,245 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+            toolsRow.addView(btnEdit)
+            toolsRow.addView(btnCourier)
 
             card.addView(title)
             card.addView(cust)
+            if (phone.isNotBlank()) card.addView(contactRow)
             card.addView(details)
+            if (status == "cancelled") {
+                val btnRestore = Button(this).apply {
+                    text = "↩️ বাতিল অর্ডার আবার ফিরিয়ে আনুন (পেন্ডিং)"
+                    isAllCaps = false
+                    textSize = 11f
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.brand_teal))
+                    setTextColor(getColor(R.color.surface))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        (38 * dp).toInt()
+                    ).apply { topMargin = (8 * dp).toInt() }
+                    setOnClickListener { updateOrderStatus(id, "pending") }
+                }
+                card.addView(btnRestore)
+            }
             card.addView(row)
-            card.addView(btnCourier)
+            card.addView(toolsRow)
             containerOrders.addView(card)
         }
+    }
+
+    private fun showEditOrderDialog(order: JSONObject) {
+        val orderId = order.optString("id")
+        val orderCode = order.optString("orderCode")
+        val dp = resources.displayMetrics.density
+        val pad = (14 * dp).toInt()
+
+        val scroll = ScrollView(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        scroll.addView(box)
+
+        val etName = EditText(this).apply {
+            hint = "কাস্টমারের নাম"
+            setText(order.optString("customerName"))
+        }
+        val etPhone = EditText(this).apply {
+            hint = "মোবাইল নম্বর"
+            setText(order.optString("phone"))
+        }
+        val etAddr = EditText(this).apply {
+            hint = "পূর্ণ ঠিকানা"
+            setText(order.optString("address"))
+        }
+        val etProblem = EditText(this).apply {
+            hint = "কাস্টমারের সমস্যা / বিশেষ নোট"
+            setText(order.optString("customerProblem"))
+        }
+        val cbInsideDhaka = CheckBox(this).apply {
+            text = "ঢাকার ভেতরে (ডেলিভারি ৳$deliveryInsideCharge; আনচেক করলে ৳$deliveryOutsideCharge)"
+            isChecked = order.optString("deliveryArea", "outside_dhaka") == "inside_dhaka"
+        }
+
+        // Mutable working list of items
+        val itemsList = mutableListOf<JSONObject>()
+        val existingArr = order.optJSONArray("items")
+        if (existingArr != null && existingArr.length() > 0) {
+            for (k in 0 until existingArr.length()) {
+                val src = existingArr.getJSONObject(k)
+                itemsList.add(JSONObject(src.toString()))
+            }
+        } else {
+            itemsList.add(
+                JSONObject().apply {
+                    put("productId", if (order.isNull("productId")) JSONObject.NULL else order.optString("productId"))
+                    put("productName", order.optString("productName", "পণ্য"))
+                    put("quantity", order.optInt("quantity", 1).coerceAtLeast(1))
+                    put("unitPrice", order.optInt("unitPrice", 0).coerceAtLeast(0))
+                }
+            )
+        }
+
+        val itemsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val tvTotalPreview = TextView(this).apply {
+            setTextColor(getColor(R.color.brand_teal))
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+        }
+
+        fun refreshItemViews() {
+            itemsContainer.removeAllViews()
+            var subtotal = 0
+            for (idx in itemsList.indices) {
+                val item = itemsList[idx]
+                val q = item.optInt("quantity", 1).coerceAtLeast(1)
+                val up = item.optInt("unitPrice", 0).coerceAtLeast(0)
+                subtotal += q * up
+
+                val itemRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+                }
+                val tvItem = TextView(this).apply {
+                    text = "${item.optString("productName")} × $q (৳${up * q})"
+                    textSize = 12f
+                    setTextColor(getColor(R.color.text_primary))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val btnPlus = Button(this).apply {
+                    text = "+"
+                    textSize = 12f
+                    setPadding(0, 0, 0, 0)
+                    layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (32 * dp).toInt())
+                    setOnClickListener {
+                        item.put("quantity", (q + 1).coerceAtMost(99))
+                        refreshItemViews()
+                    }
+                }
+                val btnMinus = Button(this).apply {
+                    text = "-"
+                    textSize = 12f
+                    setPadding(0, 0, 0, 0)
+                    layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (32 * dp).toInt())
+                    setOnClickListener {
+                        if (q > 1) {
+                            item.put("quantity", q - 1)
+                        } else {
+                            itemsList.removeAt(idx)
+                        }
+                        refreshItemViews()
+                    }
+                }
+                itemRow.addView(tvItem)
+                itemRow.addView(btnMinus)
+                itemRow.addView(btnPlus)
+                itemsContainer.addView(itemRow)
+            }
+            val dc = if (subtotal > 0) {
+                if (cbInsideDhaka.isChecked) deliveryInsideCharge else deliveryOutsideCharge
+            } else 0
+            tvTotalPreview.text = "সাবটোটাল: ৳$subtotal + ডেলিভারি: ৳$dc = মোট: ৳${subtotal + dc}"
+        }
+
+        cbInsideDhaka.setOnCheckedChangeListener { _, _ -> refreshItemViews() }
+
+        val lblItems = TextView(this).apply {
+            text = "অর্ডারের পণ্যসমূহ:"
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+        }
+
+        box.addView(etName)
+        box.addView(etPhone)
+        box.addView(etAddr)
+        box.addView(etProblem)
+        box.addView(cbInsideDhaka)
+        box.addView(lblItems)
+        box.addView(itemsContainer)
+
+        // Product catalog dropdown to add more products
+        if (cachedProducts.length() > 0) {
+            val labels = mutableListOf<String>()
+            for (pIdx in 0 until cachedProducts.length()) {
+                val p = cachedProducts.getJSONObject(pIdx)
+                labels.add("${p.optString("name")} — ৳${p.optInt("price", 0)}")
+            }
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+            }
+            val btnAddProd = Button(this).apply {
+                text = "+ নির্বাচিত পণ্য যোগ করুন"
+                isAllCaps = false
+                textSize = 12f
+                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
+                setTextColor(getColor(R.color.brand_teal))
+                setOnClickListener {
+                    val pos = spinner.selectedItemPosition
+                    if (pos in 0 until cachedProducts.length()) {
+                        val chosen = cachedProducts.getJSONObject(pos)
+                        val pid = chosen.optString("id")
+                        val existing = itemsList.firstOrNull { it.optString("productId") == pid }
+                        if (existing != null) {
+                            existing.put("quantity", (existing.optInt("quantity", 1) + 1).coerceAtMost(99))
+                        } else {
+                            itemsList.add(
+                                JSONObject().apply {
+                                    put("productId", pid)
+                                    put("productName", chosen.optString("name"))
+                                    put("quantity", 1)
+                                    put("unitPrice", chosen.optInt("price", 0))
+                                }
+                            )
+                        }
+                        refreshItemViews()
+                    }
+                }
+            }
+            box.addView(spinner)
+            box.addView(btnAddProd)
+        }
+
+        box.addView(tvTotalPreview)
+        refreshItemViews()
+
+        AlertDialog.Builder(this)
+            .setTitle("$orderCode — অর্ডার এডিট করুন")
+            .setView(scroll)
+            .setNegativeButton("বাতিল", null)
+            .setPositiveButton("সেভ করুন") { _, _ ->
+                val itemsJson = JSONArray()
+                for (item in itemsList) itemsJson.put(item)
+                val payload = JSONObject().apply {
+                    put("customerName", etName.text.toString().trim())
+                    put("phone", etPhone.text.toString().trim())
+                    put("address", etAddr.text.toString().trim())
+                    put("customerProblem", etProblem.text.toString().trim())
+                    put("deliveryArea", if (cbInsideDhaka.isChecked) "inside_dhaka" else "outside_dhaka")
+                    if (itemsJson.length() > 0) put("items", itemsJson)
+                }
+                executor.execute {
+                    try {
+                        val (resCode, _) = mobileApiRequest("PUT", "/api/mobile/orders/$orderId", payload)
+                        runOnUiThread {
+                            if (resCode in 200..299) {
+                                Toast.makeText(this@MainActivity, "অর্ডার আপডেট ও ওয়েবসাইটে সিঙ্ক হয়েছে", Toast.LENGTH_SHORT).show()
+                                loadOrdersFromServer()
+                            } else {
+                                Toast.makeText(this@MainActivity, "সেভ হয়নি ($resCode)", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { Toast.makeText(this@MainActivity, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            }
+            .show()
     }
 
     private fun showCourierDialog(
@@ -576,14 +993,14 @@ class MainActivity : AppCompatActivity() {
                         val (resCode, _) = mobileApiRequest("PUT", "/api/mobile/orders/$orderId", payload)
                         runOnUiThread {
                             if (resCode in 200..299) {
-                                Toast.makeText(this, "কুরিয়ার তথ্য সেভ ও ওয়েবসাইটে সিঙ্ক হয়েছে", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this@MainActivity, "কুরিয়ার তথ্য সেভ ও ওয়েবসাইটে সিঙ্ক হয়েছে", Toast.LENGTH_SHORT).show()
                                 loadOrdersFromServer()
                             } else {
-                                Toast.makeText(this, "সেভ হয়নি ($resCode)", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this@MainActivity, "সেভ হয়নি ($resCode)", Toast.LENGTH_SHORT).show()
                             }
                         }
                     } catch (e: Exception) {
-                        runOnUiThread { Toast.makeText(this, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
+                        runOnUiThread { Toast.makeText(this@MainActivity, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
                     }
                 }
             }
@@ -612,6 +1029,183 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadEscalationsFromServer() {
+        tvEscalationsStatus.text = "লোড হচ্ছে..."
+        executor.execute {
+            try {
+                val (code, body) = mobileApiRequest("GET", "/api/mobile/escalations")
+                runOnUiThread {
+                    if (code !in 200..299) {
+                        tvEscalationsStatus.text = "লোড হয়নি ($code): সার্ভার লিংক ও টোকেন চেক করুন।"
+                        return@runOnUiThread
+                    }
+                    val json = JSONObject(body)
+                    val list = json.optJSONArray("escalations") ?: JSONArray()
+                    val openCount = json.optInt("openCount", 0)
+                    tvEscalationsSummary.text = "দামাদামি ও হোলসেল (${list.length()}) · অপেক্ষমাণ $openCount"
+                    tvEscalationsStatus.text = if (list.length() == 0) {
+                        "এখনো কোনো দামাদামি বা হোলসেল রিকোয়েস্ট আসেনি।"
+                    } else {
+                        "মোট ${list.length()}টি চ্যাট ফলো-আপের জন্য আলাদা করা আছে।"
+                    }
+                    renderEscalationCards(list)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { tvEscalationsStatus.text = "ত্রুটি: ${e.message ?: "নেটওয়ার্ক সমস্যা"}" }
+            }
+        }
+    }
+
+    private fun renderEscalationCards(list: JSONArray) {
+        containerEscalations.removeAllViews()
+        val dp = resources.displayMetrics.density
+        val pad = (12 * dp).toInt()
+        val gap = (10 * dp).toInt()
+
+        for (i in 0 until list.length()) {
+            val item = list.getJSONObject(i)
+            val id = item.optString("id")
+            val sender = item.optString("senderName")
+            val phone = item.optString("phone")
+            val category = item.optString("category", "discount")
+            val status = item.optString("status", "open")
+            val catBn = when (category) {
+                "wholesale" -> "হোলসেল / পাইকারি"
+                "both" -> "দামাদামি ও হোলসেল"
+                else -> "দামাদামি / ডিসকাউন্ট"
+            }
+            val stBn = when (status) {
+                "contacted" -> "যোগাযোগ হয়েছে"
+                "resolved" -> "সমাধান"
+                else -> "অপেক্ষমাণ"
+            }
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(getColor(R.color.surface))
+                setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap }
+            }
+
+            val badge = TextView(this).apply {
+                text = "$catBn · $stBn"
+                setTextColor(getColor(if (status == "open") R.color.status_warn else R.color.brand_teal))
+                textSize = 12f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val nameView = TextView(this).apply {
+                text = "$sender${if (phone.isNotBlank()) " · $phone" else ""}"
+                setTextColor(getColor(R.color.text_primary))
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val msgView = TextView(this).apply {
+                val prod = item.optString("matchedProductName")
+                text = (if (prod.isNotBlank()) "পণ্য: $prod\n" else "") +
+                    "কাস্টমার: ${item.optString("customerMessage")}"
+                setTextColor(getColor(R.color.text_secondary))
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (4 * dp).toInt() }
+            }
+
+            card.addView(badge)
+            card.addView(nameView)
+            card.addView(msgView)
+
+            if (phone.isNotBlank()) {
+                val contactRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (6 * dp).toInt() }
+                }
+                val btnCall = Button(this).apply {
+                    text = "📞 কল"
+                    isAllCaps = false
+                    textSize = 11f
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))
+                    setTextColor(getColor(R.color.text_primary))
+                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {
+                        marginEnd = (4 * dp).toInt()
+                    }
+                    setOnClickListener { openDialer(phone) }
+                }
+                val btnWa = Button(this).apply {
+                    text = "💬 WhatsApp"
+                    isAllCaps = false
+                    textSize = 11f
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.brand_teal_soft))
+                    setTextColor(getColor(R.color.brand_teal))
+                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f)
+                    setOnClickListener {
+                        openWhatsAppWithText(
+                            phone,
+                            "আসসালামু আলাইকুম $sender! আপনার $catBn সংক্রান্ত মেসেজটি পেয়েছি। আপনি কয় পিস নিতে চান জানালে আমরা সেরা দামটি জানিয়ে দেবো।"
+                        )
+                    }
+                }
+                contactRow.addView(btnCall)
+                contactRow.addView(btnWa)
+                card.addView(contactRow)
+            }
+
+            val stRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (6 * dp).toInt() }
+            }
+            for ((label, nextSt) in listOf(Pair("যোগাযোগ হয়েছে", "contacted"), Pair("সমাধান", "resolved"))) {
+                val btn = Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    textSize = 11f
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(
+                        getColor(if (status == nextSt) R.color.brand_teal else R.color.bg_canvas)
+                    )
+                    setTextColor(getColor(if (status == nextSt) R.color.surface else R.color.text_primary))
+                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {
+                        marginEnd = (4 * dp).toInt()
+                    }
+                    setOnClickListener { updateEscalationStatus(id, nextSt) }
+                }
+                stRow.addView(btn)
+            }
+            card.addView(stRow)
+            containerEscalations.addView(card)
+        }
+    }
+
+    private fun updateEscalationStatus(escId: String, status: String) {
+        executor.execute {
+            try {
+                val (code, _) = mobileApiRequest(
+                    "PUT",
+                    "/api/mobile/escalations/$escId",
+                    JSONObject().put("status", status)
+                )
+                runOnUiThread {
+                    if (code in 200..299) {
+                        Toast.makeText(this, "আপডেট হয়েছে", Toast.LENGTH_SHORT).show()
+                        loadEscalationsFromServer()
+                    } else {
+                        Toast.makeText(this, "আপডেট হয়নি ($code)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
     private fun loadProductsFromServer() {
         tvProductsStatus.visibility = View.VISIBLE
         tvProductsStatus.text = "পণ্য লোড হচ্ছে..."
@@ -624,6 +1218,7 @@ class MainActivity : AppCompatActivity() {
                         return@runOnUiThread
                     }
                     val products = JSONObject(body).optJSONArray("products") ?: JSONArray()
+                    cachedProducts = products
                     tvProductsStatus.text = "মোট ${products.length()}টি পণ্য।"
                     renderProductCards(products)
                 }

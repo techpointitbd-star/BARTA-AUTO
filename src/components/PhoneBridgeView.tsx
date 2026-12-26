@@ -573,7 +573,7 @@ export function PhoneBridgeView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <div className="space-y-1">
                 <label htmlFor="allowed-pages-input" className="text-xs font-medium text-slate-700">
-                  শুধু নির্দিষ্ট পেইজ বা চ্যাটে রিপ্লাই (ঐচ্ছিক)
+                  শুধু নির্দিষ্ট Facebook পেইজে রিপ্লাই (শুধু Messenger-এর জন্য)
                 </label>
                 <input
                   id="allowed-pages-input"
@@ -587,13 +587,13 @@ export function PhoneBridgeView({
                   className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
                 <p className="text-[11px] text-slate-500">
-                  কমা (,) দিয়ে নাম লিখুন। খালি রাখলে সব পেইজ ও চ্যাটে উত্তর দেবে।
+                  এই ফিল্টারটি শুধুমাত্র Facebook Messenger পেইজের জন্য। WhatsApp ও WhatsApp Business-এ সব মেসেজে উত্তর যাবে (ডানপাশের বাদ দেওয়া তালিকা ছাড়া)।
                 </p>
               </div>
 
               <div className="space-y-1">
                 <label htmlFor="ignored-contacts-input" className="text-xs font-medium text-slate-700">
-                  যাদের মেসেজে রিপ্লাই দেবে না (ঐচ্ছিক)
+                  যাদের মেসেজে রিপ্লাই দেবে না (WhatsApp ও Messenger)
                 </label>
                 <input
                   id="ignored-contacts-input"
@@ -603,11 +603,11 @@ export function PhoneBridgeView({
                     setLocalBridge({ ...localBridge, ignoredContacts: e.target.value })
                   }
                   onBlur={() => updateBridge({ ignoredContacts: localBridge.ignoredContacts || '' })}
-                  placeholder="যেমন: আম্মু, পার্সোনাল"
+                  placeholder="যেমন: আম্মু, পার্সোনাল, 017..."
                   className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
                 <p className="text-[11px] text-slate-500">
-                  এখানে লেখা নামগুলোর কোনো মেসেজে অটো-রিপ্লাই যাবে না।
+                  WhatsApp, WhatsApp Business ও Messenger-এ এই নাম বা নম্বরগুলোর মেসেজে অটো-রিপ্লাই যাবে না।
                 </p>
               </div>
             </div>

@@ -97,13 +97,16 @@ class BartaNotificationService : NotificationListenerService() {
             .joinToString(" | ")
         val contextLower = contextForFilter.lowercase(Locale.ROOT)
 
-        val allowTokens = Prefs.allowedPages(this)
-            .split(",")
-            .map { it.trim().lowercase(Locale.ROOT) }
-            .filter { it.isNotEmpty() }
-        if (allowTokens.isNotEmpty() && allowTokens.none { contextLower.contains(it) }) {
-            recordStatus("স্কিপ ($sender): নির্দিষ্ট পেইজ/চ্যাট তালিকার বাইরে")
-            return
+        // Page filter applies ONLY to Facebook Messenger; WhatsApp & WA Business reply to all except blocklist
+        if (isMessenger) {
+            val allowTokens = Prefs.allowedPages(this)
+                .split(",")
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+            if (allowTokens.isNotEmpty() && allowTokens.none { contextLower.contains(it) }) {
+                recordStatus("স্কিপ ($sender): নির্দিষ্ট Facebook পেইজ তালিকার বাইরে")
+                return
+            }
         }
 
         val blockTokens = Prefs.ignoredContacts(this)
