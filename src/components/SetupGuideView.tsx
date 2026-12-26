@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, Check, Save, AlertCircle, ChevronDown } from 'lucide-react';
 import type { IntegrationReadiness, StoreSettings } from '../types';
+import { apiFetch } from '../utils/api';
 
 interface SetupGuideViewProps {
   settings: StoreSettings;
@@ -34,7 +35,7 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
     setSaveMessage(null);
     setSaveError(null);
     try {
-      const res = await fetch('/api/settings', {
+      const res = await apiFetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),

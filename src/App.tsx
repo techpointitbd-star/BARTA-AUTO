@@ -11,8 +11,13 @@ import {
   Menu,
   X,
   AlertCircle,
+  Users,
+  ShieldCheck,
+  LogOut,
+  Lock,
 } from 'lucide-react';
 import { auth, logOutFirebase, signInWithGoogle } from './firebase';
+import { apiFetch } from './utils/api';
 import {
   computeHashesFromSnapshot,
   createEmptyHashes,
@@ -22,6 +27,7 @@ import {
   type SyncHashes,
 } from './services/firestoreSync';
 import type {
+  AiProviderStatus,
   BootstrapPayload,
   CustomerProfile,
   Escalation,
@@ -30,7 +36,11 @@ import type {
   PhoneBridgeConfig,
   Product,
   ReplyLog,
+  ReplyStats,
   StoreSettings,
+  TeamMember,
+  UserRole,
+  WorkspaceSummary,
 } from './types';
 import { PhoneBridgeView } from './components/PhoneBridgeView';
 import { OrdersView } from './components/OrdersView';
@@ -39,56 +49,99 @@ import { SimulatorView } from './components/SimulatorView';
 import { CatalogView } from './components/CatalogView';
 import { LogsView } from './components/LogsView';
 import { SetupGuideView } from './components/SetupGuideView';
+import { TeamSaasView } from './components/TeamSaasView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CloudSyncCard } from './components/CloudSyncCard';
 
-type TabKey = 'phone' | 'orders' | 'escalations' | 'simulator' | 'catalog' | 'logs' | 'setup';
+type TabKey =
+  | 'phone'
+  | 'orders'
+  | 'escalations'
+  | 'simulator'
+  | 'catalog'
+  | 'logs'
+  | 'setup'
+  | 'team';
 
-const NAV_ITEMS: { key: TabKey; label: string; title: string; icon: typeof MessageSquareText }[] = [
+const ROLE_SHORT_LABELS: Record<UserRole, string> = {
+  owner: 'মালিক (Owner)',
+  admin: 'অ্যাডমিন',
+  moderator: 'মডারেটর',
+  staff: 'স্টাফ',
+};
+
+const NAV_ITEMS: {
+  key: TabKey;
+  label: string;
+  title: string;
+  icon: typeof MessageSquareText;
+  minRole: UserRole;
+}[] = [
   {
     key: 'phone',
     label: 'ফোন কানেক্ট',
     title: 'ফোন নোটিফিকেশন অটো-রিপ্লাই ব্রিজ',
     icon: Smartphone,
+    minRole: 'admin',
   },
   {
     key: 'orders',
     label: 'অর্ডার ও হিস্ট্রি',
     title: 'অর্ডার, কুরিয়ার ও কাস্টমার হিস্ট্রি',
     icon: ShoppingBag,
+    minRole: 'staff',
   },
   {
     key: 'escalations',
-    label: 'দামাদামি / হোলসেল',
-    title: 'দামাদামি ও হোলসেল টিম ফলো-আপ',
+    label: 'দামাদামি ও ক্যানসেল',
+    title: 'ক্যানসেল অনুরোধ, দামাদামি ও হোলসেল ফলো-আপ',
     icon: Handshake,
+    minRole: 'staff',
   },
   {
     key: 'simulator',
     label: 'লাইভ সিমুলেটর',
     title: 'হোয়াটসঅ্যাপ ও মেসেঞ্জার টেস্ট সিমুলেটর',
     icon: MessageSquareText,
+    minRole: 'moderator',
   },
   {
     key: 'catalog',
     label: 'প্রোডাক্ট ও AI সেটআপ',
     title: 'প্রোডাক্ট ক্যাটালগ ও প্যারাগ্রাফ সেটআপ',
     icon: Package,
+    minRole: 'admin',
+  },
+  {
+    key: 'team',
+    label: 'টিম ও SaaS',
+    title: 'টিম, SaaS শপ, জিরো-টোকেন FAQ ও AI ব্যাকআপ',
+    icon: Users,
+    minRole: 'admin',
   },
   {
     key: 'logs',
     label: 'রিপ্লাই লগ',
     title: 'অটো-রিপ্লাই ইতিহাস',
     icon: History,
+    minRole: 'staff',
   },
   {
     key: 'setup',
     label: 'দোকানের তথ্য',
     title: 'দোকানের তথ্য ও রিপ্লাই নীতিমালা',
     icon: BookOpen,
+    minRole: 'admin',
   },
 ];
+
+const ROLE_RANK: Record<UserRole, number> = {
+  staff: 1,
+  moderator: 2,
+  admin: 3,
+  owner: 4,
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('phone');
@@ -135,6 +188,17 @@ export default function App() {
   });
   const [orderCounter, setOrderCounter] = useState<number>(1001);
   const [serverRevision, setServerRevision] = useState<number>(0);
+  const [userRole, setUserRole] = useState<UserRole>('staff');
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [aiProviders, setAiProviders] = useState<AiProviderStatus[]>([]);
+  const [replyStats, setReplyStats] = useState<ReplyStats>({
+    localRepliesCount: 0,
+    aiRepliesCount: 0,
+    fallbackRepliesCount: 0,
+    lastProvider: '',
+  });
+  const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(null);
 
   // Firebase persistent cloud backup state
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -148,17 +212,55 @@ export default function App() {
   const lastPushedRevRef = useRef<number>(-1);
   const pushInFlightRef = useRef<boolean>(false);
 
+  // Track Firebase Auth readiness first
   useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      setAccessDeniedMessage(null);
+      if (!user) {
+        hydratedForUidRef.current = null;
+        syncHashesRef.current = createEmptyHashes();
+        lastPushedRevRef.current = -1;
+        setLastSyncedLabel(null);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Load dashboard data ONLY after authenticated Google Sign-In
+  useEffect(() => {
+    if (!authReady || !authUser) return;
     let active = true;
     async function load(isBackground = false) {
       if (isBackground && typeof document !== 'undefined' && document.hidden) return;
       try {
-        const res = await fetch('/api/bootstrap');
+        const res = await apiFetch('/api/bootstrap');
+        if (res.status === 403) {
+          const errJson = await res.json().catch(() => ({}));
+          if (!active) return;
+          setAccessDeniedMessage(
+            errJson?.error ||
+              'আপনার এই Google ইমেইলটি এখনো এই দোকানে অনুমোদিত নয়। অ্যাডমিনের সাথে যোগাযোগ করুন।'
+          );
+          if (!isBackground) setLoading(false);
+          return;
+        }
+        if (res.status === 401) {
+          if (!active) return;
+          setError('লগইন সেশন মেয়াদোত্তীর্ণ হয়েছে — অনুগ্রহ করে পুনরায় Google দিয়ে লগইন করুন।');
+          if (!isBackground) setLoading(false);
+          return;
+        }
         if (!res.ok) {
           throw new Error('সার্ভার থেকে তথ্য লোড করা যায়নি।');
         }
         const data = (await res.json()) as BootstrapPayload;
         if (!active) return;
+        setAccessDeniedMessage(null);
         setProducts(data.products);
         setSettings(data.settings);
         setLogs(data.logs);
@@ -174,6 +276,21 @@ export default function App() {
         setReadiness(data.readiness);
         if (data.phoneBridge) {
           setPhoneBridge(data.phoneBridge);
+        }
+        if (data.userRole) {
+          setUserRole(data.userRole);
+        }
+        if (Array.isArray(data.teamMembers)) {
+          setTeamMembers(data.teamMembers);
+        }
+        if (Array.isArray(data.workspaces)) {
+          setWorkspaces(data.workspaces);
+        }
+        if (Array.isArray(data.aiProviders)) {
+          setAiProviders(data.aiProviders);
+        }
+        if (data.replyStats) {
+          setReplyStats(data.replyStats);
         }
         const nextCounter = typeof data.orderCounter === 'number' ? data.orderCounter : 1001;
         setOrderCounter(nextCounter);
@@ -198,28 +315,13 @@ export default function App() {
       }
     }
     load(false);
-    // Real-time two-way sync: pull updates made from the Android app every 6s
+    // Real-time two-way sync: pull updates made from the Android app or teammates every 6s
     const timer = setInterval(() => load(true), 6000);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, []);
-
-  // Track Firebase Auth readiness
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-      setAuthReady(true);
-      if (!user) {
-        hydratedForUidRef.current = null;
-        syncHashesRef.current = createEmptyHashes();
-        lastPushedRevRef.current = -1;
-        setLastSyncedLabel(null);
-      }
-    });
-    return unsub;
-  }, []);
+  }, [authReady, authUser]);
 
   const runCloudPush = useCallback(async (uid: string, force = false) => {
     const snap = latestSnapshotRef.current;
@@ -255,9 +357,10 @@ export default function App() {
     }
   }, [serverRevision, lastSyncedLabel]);
 
-  // Initial hydrate (after redeploy) or first backup on Google Sign-In
+  // Initial hydrate (after redeploy) or first backup on Google Sign-In (owner/admin only)
   useEffect(() => {
-    if (!authReady || !authUser || loading) return;
+    if (!authReady || !authUser || loading || accessDeniedMessage) return;
+    if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
     if (hydratedForUidRef.current === authUser.uid) return;
     hydratedForUidRef.current = authUser.uid;
 
@@ -285,7 +388,7 @@ export default function App() {
             Boolean(res.snapshot.settings.knowledgeParagraph?.trim()));
 
         if (cloudHasRichData && res.snapshot && localLooksFresh) {
-          const hydrateRes = await fetch('/api/sync/hydrate', {
+          const hydrateRes = await apiFetch('/api/sync/hydrate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(res.snapshot),
@@ -339,7 +442,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, authUser, loading, runCloudPush]);
+  }, [authReady, authUser, loading, accessDeniedMessage, userRole, runCloudPush]);
 
   // Keep latestSnapshotRef synced with immediate local UI mutations too
   useEffect(() => {
@@ -356,19 +459,34 @@ export default function App() {
     };
   }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter]);
 
-  // Debounced auto-push whenever serverRevision changes (web or phone APK edits!)
+  // Debounced auto-push whenever serverRevision changes (owner/admin only)
   useEffect(() => {
-    if (!authReady || !authUser || loading) return;
+    if (!authReady || !authUser || loading || accessDeniedMessage) return;
+    if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
     if (hydratedForUidRef.current !== authUser.uid) return;
     if (lastPushedRevRef.current === serverRevision) return;
     const timer = setTimeout(() => {
       void runCloudPush(authUser.uid, false);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [authReady, authUser, loading, serverRevision, runCloudPush]);
+  }, [authReady, authUser, loading, accessDeniedMessage, userRole, serverRevision, runCloudPush]);
+
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => ROLE_RANK[userRole] >= ROLE_RANK[item.minRole]
+  );
+
+  // Redirect moderators/staff automatically if active tab requires higher role
+  useEffect(() => {
+    if (loading || !authUser || accessDeniedMessage) return;
+    const current = NAV_ITEMS.find((item) => item.key === activeTab);
+    if (current && ROLE_RANK[userRole] < ROLE_RANK[current.minRole]) {
+      setActiveTab('orders');
+    }
+  }, [loading, authUser, accessDeniedMessage, userRole, activeTab]);
 
   async function handleCloudSignIn() {
     setCloudError(null);
+    setError(null);
     try {
       await signInWithGoogle();
     } catch {
@@ -385,7 +503,7 @@ export default function App() {
   }
 
   async function handleClearLogs() {
-    const res = await fetch('/api/logs', { method: 'DELETE' });
+    const res = await apiFetch('/api/logs', { method: 'DELETE' });
     if (res.ok) {
       setLogs([]);
     }
@@ -396,24 +514,113 @@ export default function App() {
     setMobileMenuOpen(false);
   }
 
-  const activeNav = NAV_ITEMS.find((item) => item.key === activeTab) ?? NAV_ITEMS[0];
+  // Show loading splash while checking auth session
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <div className="h-9 w-9 mx-auto rounded-full border-2 border-teal-700 border-t-transparent animate-spin" />
+          <p className="text-sm text-slate-600">সুরক্ষিত সংযোগ যাচাই হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Strict Login Gate: block unauthenticated visitors from seeing any shop data
+  if (!authUser) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-7 sm:p-8 space-y-6">
+          <div className="text-center space-y-2">
+            <div className="h-12 w-12 mx-auto rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-sm">
+              <ShieldCheck className="h-6 w-6" />
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">বার্তা অটো</h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              আপনার দোকানের অর্ডার, কাস্টমার চ্যাট ও অটো-রিপ্লাই সুরক্ষিত রাখতে অনুমোদিত Google অ্যাকাউন্ট দিয়ে লগইন করুন।
+            </p>
+          </div>
+
+          <div className="space-y-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-teal-700 shrink-0" />
+              <span>বাইরের কেউ এই লিংক পেলেও আপনার কোনো ডাটা দেখতে পাবে না।</span>
+            </div>
+            <p className="pl-6 text-slate-500">
+              অ্যাডমিন, মডারেটর ও স্টাফ — সবাই নিজ নিজ Google ইমেইল দিয়ে একই দোকানের অর্ডার পরিচালনা করতে পারবেন।
+            </p>
+          </div>
+
+          {cloudError && (
+            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{cloudError}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleCloudSignIn()}
+            className="w-full h-11 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Google দিয়ে লগইন করুন
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Unauthorized Google account gate (403)
+  if (accessDeniedMessage) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-2xl border border-rose-200 shadow-sm p-7 text-center space-y-5">
+          <div className="h-12 w-12 mx-auto rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center">
+            <Lock className="h-6 w-6" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-lg font-bold text-slate-900">অনুমতি প্রয়োজন</h1>
+            <p className="text-sm text-slate-600 leading-relaxed">{accessDeniedMessage}</p>
+            <p className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded-lg py-2 px-3">
+              {authUser.email}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCloudSignOut()}
+            className="h-10 px-5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg inline-flex items-center gap-2 cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+            সাইন-আউট করুন
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const activeNav =
+    visibleNavItems.find((item) => item.key === activeTab) ?? visibleNavItems[0] ?? NAV_ITEMS[1];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen">
-        <div className="h-16 px-6 border-b border-slate-200 flex items-center">
+        <div className="h-16 px-6 border-b border-slate-200 flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => handleSelectTab('simulator')}
+            onClick={() => handleSelectTab(ROLE_RANK[userRole] >= ROLE_RANK.admin ? 'phone' : 'orders')}
             className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
             বার্তা অটো
           </button>
+          <span className="px-2 py-0.5 text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded-md whitespace-nowrap">
+            {ROLE_SHORT_LABELS[userRole]}
+          </span>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
+        <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.key;
             return (
@@ -440,24 +647,32 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200 space-y-3">
-          <CloudSyncCard
-            user={authUser}
-            authReady={authReady}
-            syncing={cloudSyncing}
-            syncError={cloudError}
-            lastSyncedLabel={lastSyncedLabel}
-            onSignIn={() => void handleCloudSignIn()}
-            onSignOut={() => void handleCloudSignOut()}
-            onManualSync={() => {
-              if (authUser) void runCloudPush(authUser.uid, true);
-            }}
-          />
+          {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+            <CloudSyncCard
+              user={authUser}
+              authReady={authReady}
+              syncing={cloudSyncing}
+              syncError={cloudError}
+              lastSyncedLabel={lastSyncedLabel}
+              onSignIn={() => void handleCloudSignIn()}
+              onSignOut={() => void handleCloudSignOut()}
+              onManualSync={() => {
+                if (authUser) void runCloudPush(authUser.uid, true);
+              }}
+            />
+          )}
           <PWAInstallButton />
-          <div className="text-xs text-slate-500 space-y-0.5 px-1">
+          <div className="text-xs text-slate-500 space-y-1 px-1">
             <p className="font-medium text-slate-800 truncate">{settings.shopName}</p>
-            <p>
-              {settings.autoReplyEnabled ? 'অটো-রিপ্লাই চালু' : 'অটো-রিপ্লাই বিরতিতে'}
-            </p>
+            <p className="truncate font-mono text-[11px]">{authUser.email}</p>
+            <button
+              type="button"
+              onClick={() => void handleCloudSignOut()}
+              className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-700 hover:text-rose-800 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              সাইন-আউট
+            </button>
           </div>
         </div>
       </aside>
@@ -483,8 +698,8 @@ export default function App() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 p-4 space-y-1">
-              {NAV_ITEMS.map((item) => {
+            <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.key;
                 return (
@@ -510,19 +725,29 @@ export default function App() {
               })}
             </nav>
             <div className="p-4 border-t border-slate-200 space-y-3">
-              <CloudSyncCard
-                user={authUser}
-                authReady={authReady}
-                syncing={cloudSyncing}
-                syncError={cloudError}
-                lastSyncedLabel={lastSyncedLabel}
-                onSignIn={() => void handleCloudSignIn()}
-                onSignOut={() => void handleCloudSignOut()}
-                onManualSync={() => {
-                  if (authUser) void runCloudPush(authUser.uid, true);
-                }}
-              />
+              {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+                <CloudSyncCard
+                  user={authUser}
+                  authReady={authReady}
+                  syncing={cloudSyncing}
+                  syncError={cloudError}
+                  lastSyncedLabel={lastSyncedLabel}
+                  onSignIn={() => void handleCloudSignIn()}
+                  onSignOut={() => void handleCloudSignOut()}
+                  onManualSync={() => {
+                    if (authUser) void runCloudPush(authUser.uid, true);
+                  }}
+                />
+              )}
               <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => void handleCloudSignOut()}
+                className="w-full h-9 px-3 border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                সাইন-আউট ({ROLE_SHORT_LABELS[userRole]})
+              </button>
             </div>
           </aside>
         </div>
@@ -545,15 +770,17 @@ export default function App() {
             </h1>
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              handleSelectTab(activeTab === 'phone' ? 'simulator' : 'phone')
-            }
-            className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {activeTab === 'phone' ? 'লাইভ সিমুলেটর' : 'ফোন কানেক্ট'}
-          </button>
+          {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+            <button
+              type="button"
+              onClick={() =>
+                handleSelectTab(activeTab === 'phone' ? 'simulator' : 'phone')
+              }
+              className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {activeTab === 'phone' ? 'লাইভ সিমুলেটর' : 'ফোন কানেক্ট'}
+            </button>
+          )}
         </header>
 
         <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
@@ -573,7 +800,7 @@ export default function App() {
               </div>
               <div className="h-96 bg-white border border-slate-200 rounded-xl animate-pulse" />
             </div>
-          ) : activeTab === 'phone' ? (
+          ) : activeTab === 'phone' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <PhoneBridgeView
               phoneBridge={phoneBridge}
               logs={logs}
@@ -598,7 +825,7 @@ export default function App() {
               settings={settings}
               onEscalationsChange={setEscalations}
             />
-          ) : activeTab === 'simulator' ? (
+          ) : activeTab === 'simulator' && ROLE_RANK[userRole] >= ROLE_RANK.moderator ? (
             <SimulatorView
               products={products}
               settings={settings}
@@ -608,7 +835,7 @@ export default function App() {
               onNavigatePhone={() => handleSelectTab('phone')}
               onNavigateCatalog={() => handleSelectTab('catalog')}
             />
-          ) : activeTab === 'catalog' ? (
+          ) : activeTab === 'catalog' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <CatalogView
               products={products}
               knowledgeParagraph={settings.knowledgeParagraph || ''}
@@ -618,13 +845,33 @@ export default function App() {
                 setSettings(nextSettings);
               }}
             />
+          ) : activeTab === 'team' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
+            <TeamSaasView
+              settings={settings}
+              teamMembers={teamMembers}
+              workspaces={workspaces}
+              aiProviders={aiProviders}
+              replyStats={replyStats}
+              currentRole={userRole}
+              onSettingsSaved={setSettings}
+              onTeamMembersChange={setTeamMembers}
+              onWorkspacesChange={setWorkspaces}
+            />
           ) : activeTab === 'logs' ? (
             <LogsView logs={logs} onClearLogs={handleClearLogs} />
-          ) : (
+          ) : ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <SetupGuideView
               settings={settings}
               readiness={readiness}
               onSettingsSaved={setSettings}
+            />
+          ) : (
+            <OrdersView
+              orders={orders}
+              products={products}
+              customers={customers}
+              settings={settings}
+              onOrdersChange={setOrders}
             />
           )}
         </main>

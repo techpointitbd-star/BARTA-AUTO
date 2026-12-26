@@ -7,7 +7,17 @@ import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { buildAndroidProjectZip } from './server-android-template';
+import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from './server-auth';
+import {
+  callOpenAiCompatibleProvider,
+  detectCancelRequest,
+  detectQuantityChange,
+  formatSpacedCatalogReply,
+  getAiProvidersStatus,
+  tryLocalZeroTokenReply,
+} from './server-ai-engine';
 import type {
+  AiProviderId,
   CustomerHistoryMessage,
   CustomerProfile,
   Escalation,
@@ -20,9 +30,19 @@ import type {
   PhoneBridgeConfig,
   Platform,
   Product,
+  QuickReplyRule,
   ReplyLog,
+  ReplyStats,
   StoreSettings,
+  TeamMember,
+  UserRole,
+  WorkspaceSummary,
 } from './src/types';
+
+const PRIMARY_OWNER_EMAIL = (
+  process.env.ADMIN_OWNER_EMAIL?.trim() || 'techpointitbd@gmail.com'
+).toLowerCase();
+const DEFAULT_WORKSPACE_ID = 'main-shop';
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -49,6 +69,43 @@ interface StoreData {
   customers: Record<string, CustomerProfile>;
   orderCounter: number;
   phoneBridge: PhoneBridgeConfig;
+  teamMembers: TeamMember[];
+  workspaces: WorkspaceSummary[];
+  replyStats: ReplyStats;
+}
+
+function createDefaultReplyStats(): ReplyStats {
+  return {
+    localRepliesCount: 0,
+    aiRepliesCount: 0,
+    fallbackRepliesCount: 0,
+    lastProvider: 'gemini',
+  };
+}
+
+function createDefaultTeamMembers(): TeamMember[] {
+  return [
+    {
+      email: PRIMARY_OWNER_EMAIL,
+      displayName: 'মূল অ্যাডমিন',
+      role: 'owner',
+      active: true,
+      addedBy: PRIMARY_OWNER_EMAIL,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+}
+
+function createDefaultWorkspaces(): WorkspaceSummary[] {
+  return [
+    {
+      id: DEFAULT_WORKSPACE_ID,
+      name: 'টেকপয়েন্ট শপ বিডি',
+      ownerEmail: PRIMARY_OWNER_EMAIL,
+      createdAt: new Date().toISOString(),
+      active: true,
+    },
+  ];
 }
 
 function createDefaultPhoneBridge(): PhoneBridgeConfig {
@@ -122,6 +179,9 @@ const DEFAULT_STORE: StoreData = {
       'অর্ডার কনফার্ম করতে কাস্টমারের নাম, পূর্ণ ঠিকানা এবং মোবাইল নম্বর চাইতে হবে। কোনো প্রোডাক্ট স্টকে না থাকলে তা নম্রভাবে জানিয়ে প্রি-অর্ডার বা বিকল্প প্রোডাক্টের কথা বলবেন।',
     knowledgeParagraph: '',
     autoReplyEnabled: true,
+    zeroTokenEnabled: true,
+    quickReplies: [],
+    preferredAiOrder: ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'],
   },
   logs: [],
   orders: [],
@@ -129,6 +189,9 @@ const DEFAULT_STORE: StoreData = {
   customers: {},
   orderCounter: 1001,
   phoneBridge: createDefaultPhoneBridge(),
+  teamMembers: createDefaultTeamMembers(),
+  workspaces: createDefaultWorkspaces(),
+  replyStats: createDefaultReplyStats(),
 };
 
 function ensureStoreFile(): StoreData {
@@ -150,10 +213,27 @@ function ensureStoreFile(): StoreData {
     if (!bridge.pairingToken) {
       bridge.pairingToken = crypto.randomBytes(12).toString('hex');
     }
+    const teamMembers =
+      Array.isArray(parsed.teamMembers) && parsed.teamMembers.length > 0
+        ? parsed.teamMembers
+        : createDefaultTeamMembers();
+    if (!teamMembers.some((m) => m.email.toLowerCase() === PRIMARY_OWNER_EMAIL)) {
+      teamMembers.unshift(createDefaultTeamMembers()[0]);
+    }
     return {
       products: Array.isArray(parsed.products) ? parsed.products : structuredClone(DEFAULT_STORE.products),
       settings: parsed.settings
-        ? { ...DEFAULT_STORE.settings, ...parsed.settings, knowledgeParagraph: parsed.settings.knowledgeParagraph || '' }
+        ? {
+            ...DEFAULT_STORE.settings,
+            ...parsed.settings,
+            knowledgeParagraph: parsed.settings.knowledgeParagraph || '',
+            zeroTokenEnabled: parsed.settings.zeroTokenEnabled !== false,
+            quickReplies: Array.isArray(parsed.settings.quickReplies) ? parsed.settings.quickReplies : [],
+            preferredAiOrder:
+              Array.isArray(parsed.settings.preferredAiOrder) && parsed.settings.preferredAiOrder.length > 0
+                ? parsed.settings.preferredAiOrder
+                : ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'],
+          }
         : structuredClone(DEFAULT_STORE.settings),
       logs: Array.isArray(parsed.logs) ? parsed.logs : [],
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
@@ -161,6 +241,14 @@ function ensureStoreFile(): StoreData {
       customers: parsed.customers && typeof parsed.customers === 'object' && !Array.isArray(parsed.customers) ? parsed.customers : {},
       orderCounter: typeof parsed.orderCounter === 'number' && parsed.orderCounter >= 1001 ? parsed.orderCounter : 1001,
       phoneBridge: bridge,
+      teamMembers,
+      workspaces:
+        Array.isArray(parsed.workspaces) && parsed.workspaces.length > 0
+          ? parsed.workspaces
+          : createDefaultWorkspaces(),
+      replyStats: parsed.replyStats
+        ? { ...createDefaultReplyStats(), ...parsed.replyStats }
+        : createDefaultReplyStats(),
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -248,12 +336,15 @@ function getAiClient(): GoogleGenAI {
 }
 
 interface GeneratedOrderDraft {
-  shouldCreateOrder?: boolean;
+  action?: 'none' | 'create' | 'modify' | 'cancel_request' | null;
+  shouldCreateOrder: boolean;
+  targetOrderCode?: string | null;
   customerName?: string | null;
   phone?: string | null;
   address?: string | null;
   quantity?: number | null;
   deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown' | null;
+  cancelReason?: string | null;
 }
 
 interface GeneratedReplyResult {
@@ -264,6 +355,7 @@ interface GeneratedReplyResult {
   escalationCategory?: 'none' | EscalationCategory | null;
   orderDraft?: GeneratedOrderDraft | null;
   createdOrder?: Order | null;
+  updatedOrder?: Order | null;
   createdEscalation?: Escalation | null;
 }
 
@@ -289,6 +381,7 @@ function mergeEscalationCategories(
   const validA = a && a !== 'none' ? a : null;
   const validB = b || null;
   if (!validA && !validB) return null;
+  if (validA === 'cancel_request' || validB === 'cancel_request') return 'cancel_request';
   if (validA === 'both' || validB === 'both') return 'both';
   if (validA && validB && validA !== validB) return 'both';
   return validA || validB;
@@ -734,6 +827,111 @@ function createOrderRecord(params: {
   return order;
 }
 
+function getCustomerOrdersList(senderName?: string, convKey?: string): Order[] {
+  const normSender = (senderName || '').trim().toLowerCase();
+  const profile = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
+  const knownPhone = (profile?.phone || '').replace(/\D+/g, '');
+
+  return store.orders.filter((o) => {
+    const orderSender = (o.senderName || '').trim().toLowerCase();
+    const orderName = (o.customerName || '').trim().toLowerCase();
+    const orderPhone = (o.phone || '').replace(/\D+/g, '');
+    if (knownPhone && orderPhone && orderPhone === knownPhone) return true;
+    if (normSender && normSender.length >= 2) {
+      if (orderSender === normSender || orderName === normSender) return true;
+    }
+    return false;
+  });
+}
+
+function updateOrderQuantityRecord(order: Order, newQty: number, customerMessage: string): Order {
+  const qty = Math.max(1, Math.min(99, Math.round(newQty)));
+  const prevItems =
+    Array.isArray(order.items) && order.items.length > 0
+      ? order.items
+      : [
+          {
+            productId: order.productId,
+            productName: order.productName,
+            quantity: Math.max(1, order.quantity),
+            unitPrice: Math.max(0, order.unitPrice),
+          },
+        ];
+  const oldQty = prevItems[0].quantity;
+  const nextItems: OrderItem[] = prevItems.map((it, idx) =>
+    idx === 0 ? { ...it, quantity: qty } : it
+  );
+  const summary = summarizeOrderItems(nextItems);
+  const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
+  const deliveryCharge =
+    summary.subtotal > 0
+      ? deliveryArea === 'inside_dhaka'
+        ? store.settings.deliveryInsideDhaka
+        : store.settings.deliveryOutsideDhaka
+      : 0;
+  const totalAmount = summary.subtotal + deliveryCharge;
+  const noteText = `কাস্টমারের অনুরোধে পরিমাণ আপডেট: আগে ${oldQty} → এখন ${qty} (${customerMessage.slice(0, 80)})`;
+
+  const updated: Order = {
+    ...order,
+    items: nextItems,
+    productId: summary.productId,
+    productName: summary.productName,
+    quantity: summary.quantity,
+    unitPrice: summary.unitPrice,
+    deliveryArea,
+    deliveryCharge,
+    totalAmount,
+    modificationNote: noteText.slice(0, 260),
+    notes: order.notes ? `${order.notes} | ${noteText}`.slice(-300) : noteText.slice(0, 300),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const idx = store.orders.findIndex((o) => o.id === order.id);
+  if (idx >= 0) {
+    store.orders[idx] = updated;
+    saveStore();
+  }
+  return updated;
+}
+
+function flagOrderCancelRequest(params: {
+  order: Order | null;
+  platform: Platform;
+  source: Escalation['source'];
+  senderName: string;
+  phone: string;
+  customerMessage: string;
+  replyMessage: string;
+}): Escalation {
+  const { order, platform, source, senderName, phone, customerMessage, replyMessage } = params;
+  if (order) {
+    const idx = store.orders.findIndex((o) => o.id === order.id);
+    if (idx >= 0) {
+      const prev = store.orders[idx];
+      const reason = customerMessage.slice(0, 200);
+      store.orders[idx] = {
+        ...prev,
+        cancelRequested: true,
+        cancelReason: reason,
+        customerProblem: `ক্যানসেল অনুরোধ: ${reason}`.slice(0, 500),
+        updatedAt: new Date().toISOString(),
+      };
+      saveStore();
+    }
+  }
+  return recordEscalation({
+    platform,
+    source,
+    senderName,
+    phone: phone || order?.phone || extractPhoneFromText(customerMessage),
+    category: 'cancel_request',
+    customerMessage: order ? `[অর্ডার ${order.orderCode}] ${customerMessage}` : customerMessage,
+    replyMessage,
+    matchedProductName: order?.productName || null,
+  });
+}
+
 async function generateProductReply(
   customerMessage: string,
   platform: Platform,
@@ -756,6 +954,104 @@ async function generateProductReply(
       t.role === 'assistant' &&
       /(আসসালামু|ওয়ালাইকুম|স্বাগতম|welcome|hello|hi\b)/i.test(t.text)
   );
+  const customerOrders = getCustomerOrdersList(senderName, convKey);
+  const openOrders = customerOrders.filter((o) => o.status === 'pending' || o.status === 'confirmed');
+  const latestOpenOrder = openOrders[0] || null;
+  const hasMediaData = Boolean(options?.mediaBase64 && options?.mediaMimeType);
+  const escSource: Escalation['source'] =
+    options?.source === 'simulator'
+      ? 'simulator'
+      : options?.source === 'phone_notification'
+        ? 'phone_notification'
+        : 'meta_webhook';
+  const profilePhone = convKey ? store.customers[normalizeCustomerKey(convKey)]?.phone || '' : '';
+
+  // Step A: Cancel Request -> NEVER auto-cancel; keep order pending & alert Admin/Moderator!
+  if (!hasMediaData && detectCancelRequest(customerMessage) && (latestOpenOrder || options?.recordMemory !== false)) {
+    const codePart = latestOpenOrder ? ` (${latestOpenOrder.orderCode})` : '';
+    const reply = `আপনার অর্ডার${codePart} বাতিলের অনুরোধটি আমরা পেয়েছি। আপাতত অর্ডারটি পেন্ডিং অবস্থায় রাখা হয়েছে—আমাদের অ্যাডমিন/মডারেটর টিম দ্রুত আপনার সাথে যোগাযোগ করে চূড়ান্ত সিদ্ধান্ত নেবে।`;
+    const esc =
+      options?.recordMemory !== false
+        ? flagOrderCancelRequest({
+            order: latestOpenOrder,
+            platform,
+            source: escSource,
+            senderName: senderName || 'কাস্টমার',
+            phone: profilePhone || extractPhoneFromText(customerMessage),
+            customerMessage,
+            replyMessage: reply,
+          })
+        : null;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-cancel-guard';
+    saveStore();
+    return {
+      reply,
+      matchedProductId: latestOpenOrder?.productId ?? null,
+      matchedProductName: latestOpenOrder?.productName ?? null,
+      intent: 'অর্ডার ক্যানসেল অনুরোধ',
+      escalationCategory: 'cancel_request',
+      updatedOrder: latestOpenOrder,
+      createdEscalation: esc,
+    };
+  }
+
+  // Step B: Smart Quantity Modification on Customer's Main Open Order (updates qty, subtotal, delivery, total!)
+  const requestedQty = !hasMediaData ? detectQuantityChange(customerMessage) : null;
+  if (requestedQty !== null && latestOpenOrder && options?.autoCreateOrder !== false) {
+    const updatedOrder = updateOrderQuantityRecord(latestOpenOrder, requestedQty, customerMessage);
+    const reply = `আপনার অর্ডারটি (${updatedOrder.orderCode}) আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-order-update';
+    saveStore();
+    return {
+      reply,
+      matchedProductId: updatedOrder.productId,
+      matchedProductName: updatedOrder.productName,
+      intent: 'অর্ডার আপডেট',
+      updatedOrder,
+    };
+  }
+
+  // Step C: Zero-Token Local Auto-Reply Engine (saves AI quota on FAQs, product list, prices, delivery, tracking!)
+  if (!hasMediaData) {
+    const localHit = tryLocalZeroTokenReply({
+      message: customerMessage,
+      products,
+      settings,
+      customerOrders,
+      alreadyGreeted,
+    });
+    if (localHit) {
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, localHit.reply, {
+          displayName: senderName || 'কাস্টমার',
+          platform,
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = 'zero-token-local';
+      saveStore();
+      return {
+        reply: localHit.reply,
+        matchedProductId: localHit.matchedProductId,
+        matchedProductName: localHit.matchedProductName,
+        intent: localHit.intent,
+      };
+    }
+  }
 
   const historyText =
     history.length > 0
@@ -817,9 +1113,9 @@ ${greetingRule}
 ৫. শুধু ক্যাটালগের সঠিক দাম ও স্টক তথ্য দিন। কাস্টমার আগের অর্ডার বা কুরিয়ার সম্পর্কে জানতে চাইলে উপরের অর্ডার ইতিহাস থেকে সঠিক অর্ডার কোড, কুরিয়ারের নাম, ট্র্যাকিং কোড ও স্ট্যাটাস আলাদা লাইনে সুন্দর করে লিখুন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
 ৬. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
 ৭. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের মোবাইল নম্বর বা পূর্ণ ঠিকানা দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
-৮. কাস্টমার যদি দাম কমানো / ডিসকাউন্ট / দরদাম চায় তবে escalationCategory = "discount" দিন; হোলসেল / পাইকারি / বেশি পিস নিতে চাইলে escalationCategory = "wholesale" দিন; দুটোই হলে "both" দিন; না হলে "none" দিন। এক্ষেত্রে নম্রভাবে জানান যে আমাদের টিম শীঘ্রই তার সাথে যোগাযোগ করে সেরা দাম/পাইকারি রেট জানিয়ে দেবে।`;
+৮. কাস্টমার যদি দাম কমানো / ডিসকাউন্ট / দরদাম চায় তবে escalationCategory = "discount" দিন; হোলসেল / পাইকারি / বেশি পিস নিতে চাইলে escalationCategory = "wholesale" দিন; দুটোই হলে "both" দিন; অর্ডার বাতিল করতে চাইলে escalationCategory = "cancel_request" এবং orderDraft.action = "cancel_request" দিন (কখনোই নিজে অর্ডার বাতিল হয়েছে বলবেন না—জানান যে অর্ডারটি পেন্ডিং রেখে অ্যাডমিন/মডারেটরকে জানানো হয়েছে)।
+৯. কাস্টমার যদি তার আগের পেন্ডিং/কনফার্মড অর্ডারের পরিমাণ বা পিস/কেজি বদলাতে বলে (যেমন "৫ কেজি না ৩ কেজি নিব"), তবে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।`;
 
-  const hasMediaData = Boolean(options?.mediaBase64 && options?.mediaMimeType);
   const interactionInput = hasMediaData
     ? options!.mediaMimeType!.startsWith('image/')
       ? [
@@ -848,92 +1144,124 @@ ${greetingRule}
         : customerMessage
     : customerMessage;
 
-  let interaction;
+  const preferredOrder: AiProviderId[] =
+    Array.isArray(settings.preferredAiOrder) && settings.preferredAiOrder.length > 0
+      ? settings.preferredAiOrder
+      : ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'];
+
+  let rawText: string | undefined;
+  let usedProvider: string = 'gemini';
+  let usedFallback = false;
   let lastErr: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      interaction = await getAiClient().interactions.create({
-        model: 'gemini-3.5-flash-lite',
-        input: interactionInput,
-        system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'minimal' },
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              reply: {
-                type: 'string',
-                description: 'Natural, clean, well-spaced customer reply. Short 1-2 lines for simple queries; numbered list with blank lines between items for product/price lists; clean line-by-line invoice layout for orders. No repeated greeting and no markdown asterisks (**).',
-              },
-              matchedProductId: {
-                type: ['string', 'null'],
-                description: 'Exact ID of the matching product from the catalog, or null if none matched.',
-              },
-              matchedProductName: {
-                type: ['string', 'null'],
-                description: 'Name of the matched product from the catalog, or null if none matched.',
-              },
-              intent: {
-                type: 'string',
-                description: 'Short Bengali label e.g., দাম জানতে চাওয়া, দামাদামি, হোলসেল, স্টক যাচাই, ডেলিভারি তথ্য, অর্ডার কনফার্ম, সাধারণ প্রশ্ন.',
-              },
-              escalationCategory: {
-                type: ['string', 'null'],
-                enum: ['none', 'discount', 'wholesale', 'both', null],
-                description: 'Set to discount if customer asks to lower price/bargain, wholesale if bulk/reseller/paikari, both if both, else none.',
-              },
-              orderDraft: {
-                type: ['object', 'null'],
-                properties: {
-                  shouldCreateOrder: { type: 'boolean' },
-                  customerName: { type: ['string', 'null'] },
-                  phone: { type: ['string', 'null'] },
-                  address: { type: ['string', 'null'] },
-                  quantity: { type: ['number', 'null'] },
-                  deliveryArea: {
-                    type: ['string', 'null'],
-                    enum: ['inside_dhaka', 'outside_dhaka', 'unknown', null],
-                  },
+
+  for (const provider of preferredOrder) {
+    if (provider === 'gemini') {
+      if (!process.env.GEMINI_API_KEY?.trim()) continue;
+      try {
+        const interaction = await getAiClient().interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          input: interactionInput,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                reply: {
+                  type: 'string',
+                  description:
+                    'Natural, clean, well-spaced customer reply. Short 1-2 lines for simple queries; numbered list with blank lines between items for product/price lists; clean line-by-line invoice layout for orders. No repeated greeting and no markdown asterisks (**).',
                 },
-                required: ['shouldCreateOrder'],
+                matchedProductId: { type: ['string', 'null'] },
+                matchedProductName: { type: ['string', 'null'] },
+                intent: { type: 'string' },
+                escalationCategory: {
+                  type: ['string', 'null'],
+                  enum: ['none', 'discount', 'wholesale', 'both', 'cancel_request', null],
+                },
+                orderDraft: {
+                  type: ['object', 'null'],
+                  properties: {
+                    action: {
+                      type: ['string', 'null'],
+                      enum: ['none', 'create', 'modify', 'cancel_request', null],
+                    },
+                    shouldCreateOrder: { type: 'boolean' },
+                    targetOrderCode: { type: ['string', 'null'] },
+                    customerName: { type: ['string', 'null'] },
+                    phone: { type: ['string', 'null'] },
+                    address: { type: ['string', 'null'] },
+                    quantity: { type: ['number', 'null'] },
+                    deliveryArea: {
+                      type: ['string', 'null'],
+                      enum: ['inside_dhaka', 'outside_dhaka', 'unknown', null],
+                    },
+                    cancelReason: { type: ['string', 'null'] },
+                  },
+                  required: ['shouldCreateOrder'],
+                },
               },
+              required: ['reply', 'matchedProductId', 'matchedProductName', 'intent'],
             },
-            required: ['reply', 'matchedProductId', 'matchedProductName', 'intent'],
           },
-        },
-      });
-      break;
-    } catch (err) {
-      lastErr = err;
-      const errMsg = err instanceof Error ? err.message.toLowerCase() : '';
-      const isTransient =
-        errMsg.includes('timeout') ||
-        errMsg.includes('timed out') ||
-        errMsg.includes('503') ||
-        errMsg.includes('504') ||
-        errMsg.includes('500') ||
-        errMsg.includes('unavailable') ||
-        errMsg.includes('fetch failed') ||
-        errMsg.includes('econnreset');
-      if (attempt === 0 && isTransient) {
-        await new Promise((resolve) => setTimeout(resolve, 750));
-        continue;
+        });
+        rawText = interaction.output_text?.trim();
+        if (rawText) {
+          usedProvider = 'gemini';
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
       }
-      throw err;
+    } else if (!hasMediaData) {
+      try {
+        rawText = await callOpenAiCompatibleProvider({
+          provider,
+          systemInstruction,
+          userMessage: customerMessage,
+        });
+        if (rawText) {
+          usedProvider = provider;
+          usedFallback = true;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+      }
     }
   }
 
-  if (!interaction) {
-    throw lastErr ?? new Error('Gemini API returned no response.');
+  // Final safety net: if ALL AI providers are out of quota/failed, return a clean local catalog reply!
+  if (!rawText) {
+    console.warn('All AI providers failed, serving local fallback:', lastErr);
+    const fallbackReply = formatSpacedCatalogReply(products, settings);
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, fallbackReply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.fallbackRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-emergency-fallback';
+    saveStore();
+    return {
+      reply: fallbackReply,
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: 'জরুরি অটো ব্যাকআপ (০ টোকেন)',
+    };
   }
 
-  const rawText = interaction.output_text?.trim();
-  if (!rawText) {
-    throw new Error('Gemini API returned an empty response.');
+  if (usedFallback) {
+    store.replyStats.fallbackRepliesCount += 1;
+  } else {
+    store.replyStats.aiRepliesCount += 1;
   }
+  store.replyStats.lastProvider = usedProvider;
+  saveStore();
 
   let parsed: GeneratedReplyResult;
   try {
@@ -952,16 +1280,57 @@ ${greetingRule}
     ? products.find((p) => p.id === parsed.matchedProductId) ?? null
     : null;
 
-  let cleanReply = stripRepeatedGreeting(String(parsed.reply || ''), history.length > 0 || alreadyGreeted);
+  let cleanReply = stripRepeatedGreeting(
+    String(parsed.reply || ''),
+    history.length > 0 || alreadyGreeted
+  );
   let createdOrder: Order | null = null;
+  let updatedOrder: Order | null = null;
+  let createdEscalation: Escalation | null = null;
 
-  // Automatic real order capture when customer provides phone or address
   const draft = parsed.orderDraft;
   const phoneVal = (draft?.phone || '').trim();
   const addressVal = (draft?.address || '').trim();
+
+  // Handle AI-detected order cancel request (keep pending + alert admin/moderator!)
   if (
+    (draft?.action === 'cancel_request' || parsed.escalationCategory === 'cancel_request') &&
+    options?.recordMemory !== false
+  ) {
+    const targetOrder =
+      (draft?.targetOrderCode
+        ? openOrders.find(
+            (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
+          )
+        : null) || latestOpenOrder;
+    cleanReply = `আপনার অর্ডার${targetOrder ? ` (${targetOrder.orderCode})` : ''} বাতিলের অনুরোধটি আমরা পেয়েছি। আপাতত এটি পেন্ডিং অবস্থায় রাখা হয়েছে—আমাদের অ্যাডমিন/মডারেটর টিম দ্রুত আপনার সাথে যোগাযোগ করবে।`;
+    createdEscalation = flagOrderCancelRequest({
+      order: targetOrder,
+      platform,
+      source: escSource,
+      senderName: senderName || 'কাস্টমার',
+      phone: phoneVal || profilePhone || extractPhoneFromText(customerMessage),
+      customerMessage,
+      replyMessage: cleanReply,
+    });
+    updatedOrder = targetOrder;
+  } else if (
+    draft?.action === 'modify' &&
+    latestOpenOrder &&
+    Number(draft?.quantity || 0) >= 1 &&
+    options?.autoCreateOrder !== false
+  ) {
+    const targetOrder =
+      (draft.targetOrderCode
+        ? openOrders.find(
+            (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
+          )
+        : null) || latestOpenOrder;
+    updatedOrder = updateOrderQuantityRecord(targetOrder, Number(draft.quantity), customerMessage);
+    cleanReply = `আপনার অর্ডারটি (${updatedOrder.orderCode}) আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+  } else if (
     options?.autoCreateOrder &&
-    draft?.shouldCreateOrder &&
+    (draft?.shouldCreateOrder || draft?.action === 'create') &&
     (phoneVal.length >= 8 || addressVal.length >= 8)
   ) {
     const orderKey = `${senderName || 'cust'}|${phoneVal || addressVal}`;
@@ -986,22 +1355,15 @@ ${greetingRule}
     }
   }
 
-  // Flag bargaining / discount / wholesale requests into dedicated team escalation queue
+  // Flag bargaining / discount / wholesale requests
   const detectedCategory = mergeEscalationCategories(
     parsed.escalationCategory,
     detectEscalationCategory(customerMessage)
   );
-  let createdEscalation: Escalation | null = null;
-  if (detectedCategory && options?.recordMemory !== false) {
-    const profilePhone = convKey ? store.customers[normalizeCustomerKey(convKey)]?.phone || '' : '';
+  if (!createdEscalation && detectedCategory && options?.recordMemory !== false) {
     createdEscalation = recordEscalation({
       platform,
-      source:
-        options?.source === 'simulator'
-          ? 'simulator'
-          : options?.source === 'phone_notification'
-            ? 'phone_notification'
-            : 'meta_webhook',
+      source: escSource,
       senderName: senderName || 'কাস্টমার',
       phone: phoneVal || profilePhone || extractPhoneFromText(customerMessage),
       category: detectedCategory,
@@ -1029,6 +1391,7 @@ ${greetingRule}
     escalationCategory: detectedCategory || 'none',
     orderDraft: draft || null,
     createdOrder,
+    updatedOrder,
     createdEscalation,
   };
 }
@@ -1110,28 +1473,198 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
+const ROLE_RANK: Record<UserRole, number> = {
+  staff: 1,
+  moderator: 2,
+  admin: 3,
+  owner: 4,
+};
+
+function resolveUserRole(user: VerifiedFirebaseUser): UserRole | null {
+  if (!user.emailVerified) return null;
+  if (user.email === PRIMARY_OWNER_EMAIL) return 'owner';
+  const member = store.teamMembers.find(
+    (m) => m.active && m.email.toLowerCase() === user.email.toLowerCase()
+  );
+  return member ? member.role : null;
+}
+
+interface AuthedRequest extends Request {
+  authUser?: VerifiedFirebaseUser;
+  authRole?: UserRole;
+}
+
+function requireDashboardAuth(minRole: UserRole = 'staff') {
+  return async (req: AuthedRequest, res: Response, next: () => void) => {
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({ error: 'অনুমোদিত নয় — অনুগ্রহ করে Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।' });
+      return;
+    }
+    const verified = await verifyFirebaseIdToken(token);
+    if (!verified || !verified.emailVerified) {
+      res.status(401).json({ error: 'সেশন বৈধ নয় — পুনরায় সাইন ইন করুন।' });
+      return;
+    }
+    const role = resolveUserRole(verified);
+    if (!role) {
+      res.status(403).json({
+        error: `আপনার অ্যাকাউন্ট (${verified.email}) এই দোকানে অনুমোদিত নয়। অ্যাডমিনের কাছে পারমিশন চান।`,
+      });
+      return;
+    }
+    if (ROLE_RANK[role] < ROLE_RANK[minRole]) {
+      res.status(403).json({ error: 'এই কাজটি করার অনুমতি আপনার রোলে নেই।' });
+      return;
+    }
+    req.authUser = verified;
+    req.authRole = role;
+    next();
+  };
+}
+
+function buildBootstrapResponse(role?: UserRole) {
+  return {
+    products: store.products,
+    settings: store.settings,
+    logs: store.logs,
+    orders: store.orders,
+    escalations: store.escalations,
+    customers: getSortedCustomersList(),
+    readiness: getReadiness(),
+    phoneBridge: getPublicPhoneBridge(),
+    orderCounter: store.orderCounter,
+    revision: storeRevision,
+    userRole: role || 'owner',
+    workspaceId: DEFAULT_WORKSPACE_ID,
+    workspaces: store.workspaces,
+    teamMembers: store.teamMembers,
+    aiProviders: getAiProvidersStatus(),
+    replyStats: store.replyStats,
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
 
+  // Gate every dashboard API route with verified Firebase ID token + RBAC (leaves webhooks, mobile token routes, health, and APK update routes untouched!)
+  app.use('/api', (req: AuthedRequest, res: Response, next) => {
+    const p = req.path;
+    const isPublicOrTokenAuth =
+      p.startsWith('/webhooks/') ||
+      p.startsWith('/mobile/') ||
+      p.startsWith('/app-update/') ||
+      p.startsWith('/phone-bridge/download/');
+    if (isPublicOrTokenAuth) {
+      next();
+      return;
+    }
+    let minRole: UserRole = 'staff';
+    if (
+      p.startsWith('/team') ||
+      p.startsWith('/workspaces') ||
+      p === '/settings' ||
+      p === '/phone-bridge' ||
+      p === '/phone-bridge/rotate-token' ||
+      p === '/ai/parse-knowledge' ||
+      p === '/sync/hydrate' ||
+      (p.startsWith('/products') && req.method !== 'GET')
+    ) {
+      minRole = 'admin';
+    } else if (
+      p === '/simulate' ||
+      p === '/logs' ||
+      (p.startsWith('/orders') && req.method === 'DELETE') ||
+      (p.startsWith('/escalations') && req.method === 'DELETE')
+    ) {
+      minRole = 'moderator';
+    }
+    void requireDashboardAuth(minRole)(req, res, next);
+  });
+
+  // Team & Role Management (Owner / Admin only)
+  app.get('/api/team', (_req: Request, res: Response) => {
+    res.json({ teamMembers: store.teamMembers });
+  });
+
+  app.post('/api/team', (req: AuthedRequest, res: Response) => {
+    const b = req.body ?? {};
+    const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+    const displayName = typeof b.displayName === 'string' ? b.displayName.trim().slice(0, 80) : '';
+    const allowedRoles: UserRole[] = ['admin', 'moderator', 'staff'];
+    const role: UserRole = allowedRoles.includes(b.role) ? b.role : 'moderator';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'সঠিক Google ইমেইল ঠিকানা দিন।' });
+      return;
+    }
+    if (email === PRIMARY_OWNER_EMAIL) {
+      res.status(400).json({ error: 'মূল অ্যাডমিন ইমেইল ইতিমধ্যেই যুক্ত আছে।' });
+      return;
+    }
+    const existingIdx = store.teamMembers.findIndex((m) => m.email.toLowerCase() === email);
+    const member: TeamMember = {
+      email,
+      displayName: displayName || email.split('@')[0],
+      role,
+      active: b.active !== false,
+      addedBy: req.authUser?.email || PRIMARY_OWNER_EMAIL,
+      createdAt: new Date().toISOString(),
+    };
+    if (existingIdx >= 0) {
+      store.teamMembers[existingIdx] = member;
+    } else {
+      store.teamMembers.push(member);
+    }
+    saveStore();
+    res.status(201).json({ teamMembers: store.teamMembers });
+  });
+
+  app.delete('/api/team/:email', (req: Request, res: Response) => {
+    const email = decodeURIComponent(String(req.params.email || '')).trim().toLowerCase();
+    if (email === PRIMARY_OWNER_EMAIL) {
+      res.status(400).json({ error: 'মূল অ্যাডমিনকে মুছে ফেলা যাবে না।' });
+      return;
+    }
+    store.teamMembers = store.teamMembers.filter((m) => m.email.toLowerCase() !== email);
+    saveStore();
+    res.json({ teamMembers: store.teamMembers });
+  });
+
+  // SaaS Multi-Tenant Workspace Registry (Owner / Admin)
+  app.get('/api/workspaces', (_req: Request, res: Response) => {
+    res.json({ workspaces: store.workspaces, activeWorkspaceId: DEFAULT_WORKSPACE_ID });
+  });
+
+  app.post('/api/workspaces', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const name = typeof b.name === 'string' ? b.name.trim().slice(0, 80) : '';
+    const ownerEmail = typeof b.ownerEmail === 'string' ? b.ownerEmail.trim().toLowerCase() : '';
+    if (!name || !ownerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) {
+      res.status(400).json({ error: 'দোকানের নাম ও কাস্টমারের সঠিক Google ইমেইল দিন।' });
+      return;
+    }
+    const slug = `shop-${crypto.randomBytes(4).toString('hex')}`;
+    const ws: WorkspaceSummary = {
+      id: slug,
+      name,
+      ownerEmail,
+      createdAt: new Date().toISOString(),
+      active: true,
+    };
+    store.workspaces.push(ws);
+    saveStore();
+    res.status(201).json({ workspace: ws, workspaces: store.workspaces });
+  });
+
   // Bootstrap endpoint for dashboard state
-  app.get('/api/bootstrap', (_req: Request, res: Response) => {
-    res.json({
-      products: store.products,
-      settings: store.settings,
-      logs: store.logs,
-      orders: store.orders,
-      escalations: store.escalations,
-      customers: getSortedCustomersList(),
-      readiness: getReadiness(),
-      phoneBridge: getPublicPhoneBridge(),
-      orderCounter: store.orderCounter,
-      revision: storeRevision,
-    });
+  app.get('/api/bootstrap', (req: AuthedRequest, res: Response) => {
+    res.json(buildBootstrapResponse(req.authRole));
   });
 
   // Hydrate server store from verified Firebase Firestore backup after container restart/redeploy
-  app.post('/api/sync/hydrate', (req: Request, res: Response) => {
+  app.post('/api/sync/hydrate', (req: AuthedRequest, res: Response) => {
     const b = req.body ?? {};
     if (!b || typeof b !== 'object') {
       res.status(400).json({ error: 'Invalid sync payload.' });
@@ -1149,6 +1682,12 @@ async function startServer() {
           typeof b.settings.knowledgeParagraph === 'string'
             ? b.settings.knowledgeParagraph
             : store.settings.knowledgeParagraph || '',
+        quickReplies: Array.isArray(b.settings.quickReplies)
+          ? b.settings.quickReplies
+          : store.settings.quickReplies || [],
+        preferredAiOrder: Array.isArray(b.settings.preferredAiOrder)
+          ? b.settings.preferredAiOrder
+          : store.settings.preferredAiOrder || ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'],
       };
     }
     if (Array.isArray(b.orders)) {
@@ -1172,6 +1711,15 @@ async function startServer() {
     if (typeof b.orderCounter === 'number' && Number.isFinite(b.orderCounter) && b.orderCounter >= 1001) {
       store.orderCounter = Math.max(store.orderCounter, Math.round(b.orderCounter));
     }
+    if (Array.isArray(b.teamMembers) && b.teamMembers.length > 0) {
+      store.teamMembers = b.teamMembers;
+      if (!store.teamMembers.some((m) => m.email.toLowerCase() === PRIMARY_OWNER_EMAIL)) {
+        store.teamMembers.unshift(createDefaultTeamMembers()[0]);
+      }
+    }
+    if (Array.isArray(b.workspaces) && b.workspaces.length > 0) {
+      store.workspaces = b.workspaces;
+    }
     if (b.phoneBridge && typeof b.phoneBridge === 'object') {
       store.phoneBridge = {
         ...store.phoneBridge,
@@ -1184,19 +1732,7 @@ async function startServer() {
     }
 
     saveStore();
-    res.json({
-      ok: true,
-      products: store.products,
-      settings: store.settings,
-      logs: store.logs,
-      orders: store.orders,
-      escalations: store.escalations,
-      customers: getSortedCustomersList(),
-      readiness: getReadiness(),
-      phoneBridge: getPublicPhoneBridge(),
-      orderCounter: store.orderCounter,
-      revision: storeRevision,
-    });
+    res.json({ ok: true, ...buildBootstrapResponse(req.authRole) });
   });
 
   // Phone bridge live status & polling endpoint
@@ -2052,6 +2588,26 @@ class BartaNotificationService : NotificationListenerService() {
         b.autoReplyEnabled !== undefined
           ? Boolean(b.autoReplyEnabled)
           : store.settings.autoReplyEnabled,
+      zeroTokenEnabled:
+        b.zeroTokenEnabled !== undefined
+          ? Boolean(b.zeroTokenEnabled)
+          : store.settings.zeroTokenEnabled !== false,
+      quickReplies: Array.isArray(b.quickReplies)
+        ? (b.quickReplies as QuickReplyRule[])
+            .slice(0, 80)
+            .map((r) => ({
+              id: typeof r.id === 'string' && r.id.trim() ? r.id.trim().slice(0, 40) : `qr-${crypto.randomUUID().slice(0, 6)}`,
+              keywords: String(r.keywords || '').trim().slice(0, 200),
+              reply: String(r.reply || '').trim().slice(0, 800),
+              enabled: r.enabled !== false,
+            }))
+            .filter((r) => r.keywords && r.reply)
+        : store.settings.quickReplies || [],
+      preferredAiOrder: Array.isArray(b.preferredAiOrder)
+        ? (b.preferredAiOrder as AiProviderId[]).filter((p) =>
+            ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'].includes(p)
+          )
+        : store.settings.preferredAiOrder || ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'],
     };
 
     saveStore();
@@ -2390,6 +2946,22 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.customerProblem === 'string'
           ? b.customerProblem.trim().slice(0, 500)
           : existing.customerProblem || '',
+      cancelRequested:
+        b.cancelRequested !== undefined
+          ? Boolean(b.cancelRequested)
+          : status === 'cancelled'
+            ? false
+            : Boolean(existing.cancelRequested),
+      cancelReason:
+        typeof b.cancelReason === 'string'
+          ? b.cancelReason.trim().slice(0, 300)
+          : b.cancelRequested === false || status === 'cancelled'
+            ? ''
+            : existing.cancelReason || '',
+      modificationNote:
+        typeof b.modificationNote === 'string'
+          ? b.modificationNote.trim().slice(0, 300)
+          : existing.modificationNote || '',
       notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 300) : existing.notes,
     };
     store.orders[idx] = updated;

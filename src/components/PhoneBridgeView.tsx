@@ -9,6 +9,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { PhoneBridgeConfig, ReplyLog } from '../types';
+import { apiFetch } from '../utils/api';
 
 interface PhoneBridgeViewProps {
   phoneBridge: PhoneBridgeConfig;
@@ -63,7 +64,7 @@ export function PhoneBridgeView({
     let active = true;
     async function poll() {
       try {
-        const res = await fetch('/api/phone-bridge/status');
+        const res = await apiFetch('/api/phone-bridge/status');
         if (!res.ok) return;
         const data = (await res.json()) as {
           phoneBridge: PhoneBridgeConfig;
@@ -103,7 +104,7 @@ export function PhoneBridgeView({
     setLocalBridge(nextOptimistic);
     setSaving(true);
     try {
-      const res = await fetch('/api/phone-bridge', {
+      const res = await apiFetch('/api/phone-bridge', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
@@ -120,7 +121,7 @@ export function PhoneBridgeView({
   async function handleRotateToken() {
     setRotating(true);
     try {
-      const res = await fetch('/api/phone-bridge/rotate-token', { method: 'POST' });
+      const res = await apiFetch('/api/phone-bridge/rotate-token', { method: 'POST' });
       if (!res.ok) return;
       const updated = (await res.json()) as PhoneBridgeConfig;
       setLocalBridge(updated);
@@ -162,7 +163,7 @@ export function PhoneBridgeView({
       } else {
         setTestReply(String(data.reply || ''));
         // Refresh phone feed immediately
-        const statusRes = await fetch('/api/phone-bridge/status');
+        const statusRes = await apiFetch('/api/phone-bridge/status');
         if (statusRes.ok) {
           const statusData = (await statusRes.json()) as {
             phoneBridge: PhoneBridgeConfig;

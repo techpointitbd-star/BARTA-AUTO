@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Search, Pencil, Trash2, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 import type { Product, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
+import { apiFetch } from '../utils/api';
 
 interface CatalogViewProps {
   products: Product[];
@@ -69,7 +70,7 @@ export function CatalogView({
     setImportError(null);
     setImportStatus(null);
     try {
-      const res = await fetch('/api/ai/parse-knowledge', {
+      const res = await apiFetch('/api/ai/parse-knowledge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: clean }),
@@ -159,7 +160,7 @@ export function CatalogView({
 
       const url = editingProduct ? `/api/products/${editingProduct.id}` : '/api/products';
       const method = editingProduct ? 'PUT' : 'POST';
-      const res = await fetch(url, {
+      const res = await apiFetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -186,7 +187,7 @@ export function CatalogView({
     const nextInStock = !product.inStock;
     const nextStock = nextInStock && product.stock === 0 ? 5 : product.stock;
     try {
-      const res = await fetch(`/api/products/${product.id}`, {
+      const res = await apiFetch(`/api/products/${product.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ inStock: nextInStock, stock: nextStock }),
@@ -202,7 +203,7 @@ export function CatalogView({
   async function handleDelete(id: string) {
     setDeletingId(id);
     try {
-      const res = await fetch(`/api/products/${id}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/products/${id}`, { method: 'DELETE' });
       if (res.ok) {
         onProductsChange(products.filter((p) => p.id !== id));
       }

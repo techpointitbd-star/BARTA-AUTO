@@ -13,6 +13,7 @@ import type {
   StoreSettings,
 } from '../types';
 import { buildTelUrl, buildWhatsAppEscalationUrl } from '../utils/contact';
+import { apiFetch } from '../utils/api';
 
 interface EscalationsViewProps {
   escalations: Escalation[];
@@ -20,12 +21,23 @@ interface EscalationsViewProps {
   onEscalationsChange: (next: Escalation[]) => void;
 }
 
-type FilterKey = 'all' | 'open' | 'discount' | 'wholesale' | 'contacted' | 'resolved';
+type FilterKey =
+  | 'all'
+  | 'open'
+  | 'cancel_request'
+  | 'discount'
+  | 'wholesale'
+  | 'contacted'
+  | 'resolved';
 
 const CATEGORY_META = {
   discount: { label: 'দামাদামি / ডিসকাউন্ট', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
   wholesale: { label: 'হোলসেল / পাইকারি', badge: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
   both: { label: 'দামাদামি ও হোলসেল', badge: 'bg-purple-50 text-purple-800 border-purple-200' },
+  cancel_request: {
+    label: 'ক্যানসেল অনুরোধ',
+    badge: 'bg-rose-100 text-rose-900 border-rose-300',
+  },
 };
 
 const STATUS_META: Record<EscalationStatus, { label: string; badge: string }> = {
@@ -47,7 +59,7 @@ export function EscalationsView({
   async function refreshList() {
     setRefreshing(true);
     try {
-      const res = await fetch('/api/escalations');
+      const res = await apiFetch('/api/escalations');
       if (!res.ok) return;
       const data = (await res.json()) as { escalations: Escalation[] };
       onEscalationsChange(data.escalations || []);
@@ -57,7 +69,7 @@ export function EscalationsView({
   }
 
   async function handleUpdate(id: string, patch: Partial<Escalation>) {
-    const res = await fetch(`/api/escalations/${id}`, {
+    const res = await apiFetch(`/api/escalations/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
@@ -70,18 +82,20 @@ export function EscalationsView({
   }
 
   async function handleDelete(id: string) {
-    const res = await fetch(`/api/escalations/${id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/escalations/${id}`, { method: 'DELETE' });
     if (!res.ok) return;
     onEscalationsChange(escalations.filter((e) => e.id !== id));
   }
 
   const openCount = escalations.filter((e) => e.status === 'open').length;
+  const cancelCount = escalations.filter((e) => e.category === 'cancel_request').length;
   const discountCount = escalations.filter((e) => e.category === 'discount' || e.category === 'both').length;
   const wholesaleCount = escalations.filter((e) => e.category === 'wholesale' || e.category === 'both').length;
 
   const filtered = escalations.filter((e) => {
     if (filter === 'all') return true;
     if (filter === 'open' || filter === 'contacted' || filter === 'resolved') return e.status === filter;
+    if (filter === 'cancel_request') return e.category === 'cancel_request';
     if (filter === 'discount') return e.category === 'discount' || e.category === 'both';
     if (filter === 'wholesale') return e.category === 'wholesale' || e.category === 'both';
     return true;
@@ -89,7 +103,7 @@ export function EscalationsView({
 
   return (
     <div className="space-y-6">
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <section className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-500">মোট রিকোয়েস্ট</p>
           <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{escalations.length}</p>
@@ -97,6 +111,10 @@ export function EscalationsView({
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-500">যোগাযোগের অপেক্ষায়</p>
           <p className="mt-1 text-2xl font-bold text-rose-700 tabular-nums">{openCount}</p>
+        </div>
+        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-4">
+          <p className="text-xs text-rose-700">ক্যানসেল অনুরোধ</p>
+          <p className="mt-1 text-2xl font-bold text-rose-800 tabular-nums">{cancelCount}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-500">দামাদামি / ডিসকাউন্ট</p>
@@ -115,6 +133,7 @@ export function EscalationsView({
               [
                 ['all', 'সব'],
                 ['open', 'অপেক্ষমাণ'],
+                ['cancel_request', 'ক্যানসেল অনুরোধ'],
                 ['discount', 'দামাদামি'],
                 ['wholesale', 'হোলসেল'],
                 ['contacted', 'যোগাযোগ হয়েছে'],
@@ -148,15 +167,15 @@ export function EscalationsView({
         </div>
 
         <p className="text-xs text-slate-500 leading-relaxed">
-          কাস্টমার দাম কমানোর কথা বললে বা হোলসেল / পাইকারি নিতে চাইলে চ্যাটগুলো স্বয়ংক্রিয়ভাবে এখানে আলাদা করে জমা হয়, যাতে আপনার টিম সরাসরি কল বা WhatsApp-এ যোগাযোগ করতে পারে।
+          কাস্টমার অর্ডার ক্যানসেল করতে চাইলে, দাম কমানোর কথা বললে বা হোলসেল / পাইকারি নিতে চাইলে চ্যাটগুলো স্বয়ংক্রিয়ভাবে এখানে আলাদা করে জমা হয়, যাতে অ্যাডমিন বা মডারেটর সরাসরি কল বা WhatsApp-এ যোগাযোগ করতে পারেন।
         </p>
 
         {filtered.length === 0 ? (
           <div className="py-12 text-center space-y-2 text-slate-500">
             <Handshake className="h-8 w-8 mx-auto text-slate-300" />
-            <p className="text-sm font-medium text-slate-700">এখনো কোনো দামাদামি বা হোলসেল চ্যাট নেই</p>
+            <p className="text-sm font-medium text-slate-700">এখনো কোনো ফলো-আপ রিকোয়েস্ট নেই</p>
             <p className="text-xs">
-              কেউ &quot;দাম কমান&quot;, &quot;ডিসকাউন্ট&quot;, &quot;হোলসেল&quot; বা &quot;পাইকারি&quot; লিখলেই এখানে চলে আসবে।
+              কেউ &quot;ক্যানসেল&quot;, &quot;দাম কমান&quot;, &quot;ডিসকাউন্ট&quot; বা &quot;হোলসেল&quot; লিখলেই এখানে চলে আসবে।
             </p>
           </div>
         ) : (

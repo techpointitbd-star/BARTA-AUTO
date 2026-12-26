@@ -93,6 +93,17 @@ export function buildWhatsAppOrderUrl(order: Order, shopName?: string): string {
 export function buildWhatsAppEscalationUrl(esc: Escalation, shopName?: string): string {
   const waPhone = normalizeBdPhone(esc.phone);
   if (!waPhone) return '';
+  if (esc.category === 'cancel_request') {
+    const message = [
+      `আসসালামু আলাইকুম ${esc.senderName}!`,
+      shopName ? `${shopName} থেকে যোগাযোগ করছি।` : 'আমাদের টিম থেকে যোগাযোগ করছি।',
+      `আপনার অর্ডার ক্যানসেল সংক্রান্ত মেসেজটি পেয়েছি${
+        esc.matchedProductName ? ` (${esc.matchedProductName})` : ''
+      }।`,
+      'কোনো সমস্যা বা পরিবর্তনের প্রয়োজন থাকলে জানাতে পারেন — আমরা সাহায্য করতে প্রস্তুত।',
+    ].join('\n');
+    return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
+  }
   const topic =
     esc.category === 'wholesale'
       ? 'হোলসেল / পাইকারি মূল্য'

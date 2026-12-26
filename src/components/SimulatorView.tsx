@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { PhoneBridgeConfig, Platform, Product, ReplyLog, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
+import { apiFetch } from '../utils/api';
 
 interface SimulatorViewProps {
   products: Product[];
@@ -210,7 +211,7 @@ export function SimulatorView({
     setMessages((prev) => [...prev, customerMsg]);
 
     try {
-      const response = await fetch('/api/simulate', {
+      const response = await apiFetch('/api/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

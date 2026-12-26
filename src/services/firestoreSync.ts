@@ -12,12 +12,14 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  AiProviderId,
   CustomerProfile,
   Escalation,
   Order,
   PhoneBridgeConfig,
   Platform,
   Product,
+  QuickReplyRule,
   ReplyLog,
   StoreSettings,
 } from '../types';
@@ -112,9 +114,13 @@ function safeEscalationStatus(val: unknown): Escalation['status'] {
 }
 
 function safeEscalationCategory(val: unknown): Escalation['category'] {
-  if (val === 'discount' || val === 'wholesale' || val === 'both') return val;
+  if (val === 'discount' || val === 'wholesale' || val === 'both' || val === 'cancel_request') {
+    return val;
+  }
   return 'discount';
 }
+
+const VALID_AI_PROVIDERS: AiProviderId[] = ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'];
 
 function safeLogStatus(val: unknown): ReplyLog['status'] {
   if (val === 'simulated' || val === 'sent' || val === 'logged' || val === 'failed') return val;
@@ -157,6 +163,18 @@ function sanitizeShopDoc(
     fallbackInstruction: trimStr(s.fallbackInstruction, 1500),
     knowledgeParagraph: trimStr(s.knowledgeParagraph, 8000),
     autoReplyEnabled: Boolean(s.autoReplyEnabled),
+    zeroTokenEnabled: s.zeroTokenEnabled !== false,
+    quickReplies: Array.isArray(s.quickReplies)
+      ? s.quickReplies.slice(0, 50).map((r) => ({
+          id: trimStr(r.id || `qr-${Date.now()}`, 64),
+          keywords: trimStr(r.keywords, 300),
+          reply: trimStr(r.reply, 1200),
+          enabled: r.enabled !== false,
+        }))
+      : [],
+    preferredAiOrder: Array.isArray(s.preferredAiOrder)
+      ? s.preferredAiOrder.filter((id): id is AiProviderId => VALID_AI_PROVIDERS.includes(id)).slice(0, 10)
+      : [...VALID_AI_PROVIDERS],
     orderCounter: Math.max(1001, Math.round(nonNeg(snap.orderCounter || 1001))),
     phoneBridge: sanitizePhoneBridge(snap.phoneBridge),
     updatedAt: serverTimestamp(),
@@ -211,6 +229,9 @@ function sanitizeOrder(ownerId: string, o: Order): { id: string; data: Record<st
     trackingCode: trimStr(o.trackingCode, 80),
     courierStatus: trimStr(o.courierStatus, 120),
     customerProblem: trimStr(o.customerProblem, 500),
+    cancelRequested: Boolean(o.cancelRequested),
+    cancelReason: trimStr(o.cancelReason, 300),
+    modificationNote: trimStr(o.modificationNote, 300),
     notes: trimStr(o.notes, 300),
     updatedAt: serverTimestamp(),
   };
@@ -376,6 +397,9 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         trackingCode: o.trackingCode || '',
         courierStatus: o.courierStatus || '',
         customerProblem: o.customerProblem || '',
+        cancelRequested: Boolean(o.cancelRequested),
+        cancelReason: o.cancelReason || '',
+        modificationNote: o.modificationNote || '',
         notes: o.notes || '',
       }))
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -441,6 +465,15 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
       fallbackInstruction: String(shopData.fallbackInstruction || ''),
       knowledgeParagraph: String(shopData.knowledgeParagraph || ''),
       autoReplyEnabled: Boolean(shopData.autoReplyEnabled ?? true),
+      zeroTokenEnabled: shopData.zeroTokenEnabled !== false,
+      quickReplies: Array.isArray(shopData.quickReplies)
+        ? (shopData.quickReplies as QuickReplyRule[])
+        : [],
+      preferredAiOrder: Array.isArray(shopData.preferredAiOrder)
+        ? (shopData.preferredAiOrder as AiProviderId[]).filter((id) =>
+            VALID_AI_PROVIDERS.includes(id)
+          )
+        : [...VALID_AI_PROVIDERS],
     };
     const phoneBridge: PhoneBridgeConfig = {
       enabled: Boolean(pbRaw.enabled ?? true),

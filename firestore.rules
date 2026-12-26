@@ -76,6 +76,21 @@ service cloud.firestore {
         isOptionalString(pb, 'lastApp', 120);
     }
 
+    function isValidQuickReplies(data) {
+      return !('quickReplies' in data) || (
+        data.quickReplies is list &&
+        data.quickReplies.size() <= 50 &&
+        (data.quickReplies.size() == 0 || data.quickReplies[0] is map)
+      );
+    }
+
+    function isValidAiOrder(data) {
+      return !('preferredAiOrder' in data) || (
+        data.preferredAiOrder is list &&
+        data.preferredAiOrder.size() <= 10
+      );
+    }
+
     function isValidShopState(data, ownerId) {
       return data.keys().hasAll([
           'ownerId', 'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
@@ -87,6 +102,7 @@ service cloud.firestore {
           'ownerId', 'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
           'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
           'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
+          'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder',
           'orderCounter', 'phoneBridge', 'createdAt', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
@@ -101,6 +117,9 @@ service cloud.firestore {
         isBoundedString(data.fallbackInstruction, 0, 1500) &&
         isBoundedString(data.knowledgeParagraph, 0, 8000) &&
         data.autoReplyEnabled is bool &&
+        (!('zeroTokenEnabled' in data) || data.zeroTokenEnabled is bool) &&
+        isValidQuickReplies(data) &&
+        isValidAiOrder(data) &&
         isNonNegNumber(data.orderCounter) && data.orderCounter >= 1 &&
         isValidPhoneBridge(data.phoneBridge) &&
         data.createdAt is timestamp &&
@@ -153,7 +172,8 @@ service cloud.firestore {
           'senderName', 'customerName', 'phone', 'address', 'productId',
           'productName', 'quantity', 'unitPrice', 'items', 'deliveryArea',
           'deliveryCharge', 'totalAmount', 'status', 'courierName',
-          'trackingCode', 'courierStatus', 'customerProblem', 'notes', 'updatedAt'
+          'trackingCode', 'courierStatus', 'customerProblem',
+          'cancelRequested', 'cancelReason', 'modificationNote', 'notes', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
         isValidId(data.ownerId) &&
@@ -180,6 +200,9 @@ service cloud.firestore {
         isBoundedString(data.trackingCode, 0, 80) &&
         isBoundedString(data.courierStatus, 0, 120) &&
         isBoundedString(data.customerProblem, 0, 500) &&
+        (!('cancelRequested' in data) || data.cancelRequested is bool) &&
+        isOptionalString(data, 'cancelReason', 300) &&
+        isOptionalString(data, 'modificationNote', 300) &&
         isBoundedString(data.notes, 0, 300) &&
         data.updatedAt is timestamp;
     }
@@ -205,7 +228,7 @@ service cloud.firestore {
         data.source in ['simulator', 'phone_notification', 'meta_webhook'] &&
         isBoundedString(data.senderName, 0, 80) &&
         isBoundedString(data.phone, 0, 30) &&
-        data.category in ['discount', 'wholesale', 'both'] &&
+        data.category in ['discount', 'wholesale', 'both', 'cancel_request'] &&
         isBoundedString(data.customerMessage, 0, 800) &&
         isBoundedString(data.replyMessage, 0, 1500) &&
         isOptionalString(data, 'matchedProductName', 120) &&
@@ -293,6 +316,7 @@ service cloud.firestore {
           'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
           'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
           'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
+          'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder',
           'orderCounter', 'phoneBridge', 'updatedAt'
         ]);
 
@@ -346,7 +370,8 @@ service cloud.firestore {
             'phone', 'address', 'productId', 'productName', 'quantity',
             'unitPrice', 'items', 'deliveryArea', 'deliveryCharge',
             'totalAmount', 'status', 'courierName', 'trackingCode',
-            'courierStatus', 'customerProblem', 'notes', 'updatedAt'
+            'courierStatus', 'customerProblem', 'cancelRequested',
+            'cancelReason', 'modificationNote', 'notes', 'updatedAt'
           ]) &&
           parentShopExists(ownerId);
 

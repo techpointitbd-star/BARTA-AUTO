@@ -14,6 +14,7 @@ import {
   Phone,
   MessageCircle,
   RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   CustomerProfile,
@@ -29,6 +30,7 @@ import {
   getEffectiveOrderItems,
   normalizeBdPhone,
 } from '../utils/contact';
+import { apiFetch } from '../utils/api';
 
 interface OrdersViewProps {
   orders: Order[];
@@ -110,7 +112,7 @@ export function OrdersView({
   async function refreshOrders() {
     setRefreshing(true);
     try {
-      const res = await fetch('/api/orders');
+      const res = await apiFetch('/api/orders');
       if (!res.ok) return;
       const data = (await res.json()) as { orders: Order[] };
       onOrdersChange(data.orders || []);
@@ -125,17 +127,21 @@ export function OrdersView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function handleStatusChange(orderId: string, status: OrderStatus) {
-    const res = await fetch(`/api/orders/${orderId}`, {
+  async function handleOrderPatch(orderId: string, patch: Partial<Order>) {
+    const res = await apiFetch(`/api/orders/${orderId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(patch),
     });
     if (!res.ok) return;
     const updated = (await res.json()) as Order;
     onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
     setSavedOrderId(updated.id);
     setTimeout(() => setSavedOrderId(null), 1800);
+  }
+
+  async function handleStatusChange(orderId: string, status: OrderStatus) {
+    await handleOrderPatch(orderId, { status });
   }
 
   function openCourierEditor(order: Order) {
@@ -233,7 +239,7 @@ export function OrdersView({
             : outsideCharge
           : 0;
 
-      const res = await fetch(`/api/orders/${order.id}`, {
+      const res = await apiFetch(`/api/orders/${order.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -267,7 +273,7 @@ export function OrdersView({
           ? 'shipped'
           : order.status
         : order.status;
-    const res = await fetch(`/api/orders/${order.id}`, {
+    const res = await apiFetch(`/api/orders/${order.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -286,7 +292,7 @@ export function OrdersView({
   }
 
   async function handleDelete(orderId: string) {
-    const res = await fetch(`/api/orders/${orderId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/orders/${orderId}`, { method: 'DELETE' });
     if (!res.ok) return;
     onOrdersChange(orders.filter((o) => o.id !== orderId));
   }
@@ -297,7 +303,7 @@ export function OrdersView({
     setSaving(true);
     try {
       const chosenProduct = products.find((p) => p.id === form.productId);
-      const res = await fetch('/api/orders', {
+      const res = await apiFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -554,6 +560,12 @@ export function OrdersView({
                           >
                             {meta.label}
                           </span>
+                          {order.cancelRequested && order.status !== 'cancelled' && (
+                            <span className="px-2 py-0.5 text-[11px] font-semibold border border-rose-300 bg-rose-100 text-rose-900 rounded-md inline-flex items-center gap-1">
+                              <AlertTriangle className="h-3 w-3" />
+                              ক্যানসেল অনুরোধ (পেন্ডিং)
+                            </span>
+                          )}
                           <span className="text-[11px] text-slate-500">
                             {order.source === 'phone_notification'
                               ? 'অটো-অর্ডার (ফোন)'
@@ -624,6 +636,47 @@ export function OrdersView({
 
                         {order.address && (
                           <p className="text-xs text-slate-500">ঠিকানা: {order.address}</p>
+                        )}
+                        {order.modificationNote && (
+                          <p className="text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded-md px-2.5 py-1.5 inline-block">
+                            পরিমাণ আপডেট: {order.modificationNote}
+                          </p>
+                        )}
+                        {order.cancelRequested && order.status !== 'cancelled' && (
+                          <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg space-y-2 max-w-xl">
+                            <p className="text-xs font-medium text-rose-900 flex items-center gap-1.5">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              কাস্টমার ক্যানসেল অনুরোধ করেছেন (অর্ডার এখনো পেন্ডিং আছে)
+                              {order.cancelReason ? `: "${order.cancelReason}"` : ''}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleOrderPatch(order.id, {
+                                    cancelRequested: false,
+                                    cancelReason: '',
+                                  })
+                                }
+                                className="h-7 px-2.5 rounded-md bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-medium cursor-pointer"
+                              >
+                                অর্ডার বহাল রাখুন
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleOrderPatch(order.id, {
+                                    status: 'cancelled',
+                                    cancelRequested: false,
+                                    cancelReason: '',
+                                  })
+                                }
+                                className="h-7 px-2.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium cursor-pointer"
+                              >
+                                ক্যানসেল নিশ্চিত করুন
+                              </button>
+                            </div>
+                          </div>
                         )}
                         {order.customerProblem && (
                           <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 inline-block">

@@ -60,6 +60,18 @@
           "type": "boolean",
           "description": "Master auto-reply switch."
         },
+        "zeroTokenEnabled": {
+          "type": "boolean",
+          "description": "Enable local zero-token replies for FAQs and catalog questions."
+        },
+        "quickReplies": {
+          "type": "array",
+          "description": "Merchant-defined zero-token FAQ quick-reply rules."
+        },
+        "preferredAiOrder": {
+          "type": "array",
+          "description": "Priority order of server-side AI providers for automatic failover."
+        },
         "orderCounter": {
           "type": "number",
           "description": "Next sequential order number."
@@ -155,6 +167,9 @@
         "trackingCode": { "type": "string", "maxLength": 80 },
         "courierStatus": { "type": "string", "maxLength": 120 },
         "customerProblem": { "type": "string", "maxLength": 500 },
+        "cancelRequested": { "type": "boolean" },
+        "cancelReason": { "type": "string", "maxLength": 300 },
+        "modificationNote": { "type": "string", "maxLength": 300 },
         "notes": { "type": "string", "maxLength": 300 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -196,7 +211,7 @@
         "source": { "type": "string", "enum": ["simulator", "phone_notification", "meta_webhook"] },
         "senderName": { "type": "string", "maxLength": 80 },
         "phone": { "type": "string", "maxLength": 30 },
-        "category": { "type": "string", "enum": ["discount", "wholesale", "both"] },
+        "category": { "type": "string", "enum": ["discount", "wholesale", "both", "cancel_request"] },
         "customerMessage": { "type": "string", "maxLength": 800 },
         "replyMessage": { "type": "string", "maxLength": 1500 },
         "matchedProductName": { "type": "string", "maxLength": 120 },

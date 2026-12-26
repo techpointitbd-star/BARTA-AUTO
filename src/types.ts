@@ -15,6 +15,48 @@ export interface Product {
   imageUrl?: string;
 }
 
+export type UserRole = 'owner' | 'admin' | 'moderator' | 'staff';
+
+export type AiProviderId = 'gemini' | 'openrouter' | 'groq' | 'openai' | 'deepseek';
+
+export interface AiProviderStatus {
+  id: AiProviderId;
+  label: string;
+  configured: boolean;
+  model: string;
+}
+
+export interface ReplyStats {
+  localRepliesCount: number;
+  aiRepliesCount: number;
+  fallbackRepliesCount: number;
+  lastProvider: string;
+}
+
+export interface QuickReplyRule {
+  id: string;
+  keywords: string;
+  reply: string;
+  enabled: boolean;
+}
+
+export interface TeamMember {
+  email: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  addedBy: string;
+  createdAt: string;
+}
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  ownerEmail: string;
+  createdAt: string;
+  active: boolean;
+}
+
 export interface StoreSettings {
   shopName: string;
   deliveryInsideDhaka: number;
@@ -26,6 +68,9 @@ export interface StoreSettings {
   fallbackInstruction: string;
   knowledgeParagraph?: string;
   autoReplyEnabled: boolean;
+  zeroTokenEnabled?: boolean;
+  quickReplies?: QuickReplyRule[];
+  preferredAiOrder?: AiProviderId[];
 }
 
 export interface ReplyLog {
@@ -99,10 +144,13 @@ export interface Order {
   trackingCode?: string;
   courierStatus?: string;
   customerProblem?: string;
+  cancelRequested?: boolean;
+  cancelReason?: string;
+  modificationNote?: string;
   notes: string;
 }
 
-export type EscalationCategory = 'discount' | 'wholesale' | 'both';
+export type EscalationCategory = 'discount' | 'wholesale' | 'both' | 'cancel_request';
 export type EscalationStatus = 'open' | 'contacted' | 'resolved';
 
 export interface Escalation {
@@ -151,4 +199,10 @@ export interface BootstrapPayload {
   phoneBridge: PhoneBridgeConfig;
   orderCounter?: number;
   revision?: number;
+  userRole?: UserRole;
+  workspaceId?: string;
+  workspaces?: WorkspaceSummary[];
+  teamMembers?: TeamMember[];
+  aiProviders?: AiProviderStatus[];
+  replyStats?: ReplyStats;
 }
