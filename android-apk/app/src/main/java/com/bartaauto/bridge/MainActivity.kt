@@ -1,10 +1,14 @@
 package com.bartaauto.bridge
 
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -34,6 +38,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -1666,11 +1671,7 @@ class MainActivity : AppCompatActivity() {
 
         val readyFile = downloadedApkFile
         if (readyFile != null && readyFile.exists() && readyFile.length() > 500_000L) {
-            if (!canInstallUnknownApps()) {
-                requestUnknownAppsPermission()
-                return
-            }
-            launchApkInstaller(readyFile)
+            verifyAndInstallApk(readyFile)
             return
         }
 
@@ -1756,9 +1757,7 @@ class MainActivity : AppCompatActivity() {
                     isDownloadingUpdate = false
                     btnInstallUpdate.isEnabled = true
                     btnInstallUpdate.text = "ইনস্টল করুন"
-                    showUpdateProgress("ডাউনলোড সম্পন্ন! ইনস্টলার খোলা হচ্ছে...")
-                    if (!canInstallUnknownApps()) requestUnknownAppsPermission()
-                    else launchApkInstaller(targetFile)
+                    verifyAndInstallApk(targetFile)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -1773,6 +1772,124 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun verifyAndInstallApk(apkFile: File) {
+        val currentCode = getCurrentVersionCode()
+        val archiveCode = getApkVersionCode(apkFile)
+        if (archiveCode != null && archiveCode <= currentCode) {
+            showUpdateProgress("ডাউনলোড করা ফাইলটি নতুন ভার্সন নয় (v${pendingVersionName})।")
+            return
+        }
+
+        val installedSha = getInstalledCertSha256()
+        val apkSha = getApkCertSha256(apkFile)
+        if (!installedSha.isNullOrBlank() && !apkSha.isNullOrBlank() && !installedSha.equals(apkSha, ignoreCase = true)) {
+            showUpdateProgress("সিগনেচার ভিন্ন হওয়ায় সরাসরি আপডেট করা যাচ্ছে না। নিচের নির্দেশনা দেখুন।")
+            showSignatureConflictDialog()
+            return
+        }
+
+        showUpdateProgress("ডাউনলোড সম্পন্ন! ইনস্টলার খোলা হচ্ছে...")
+        if (!canInstallUnknownApps()) {
+            requestUnknownAppsPermission()
+        } else {
+            launchApkInstaller(apkFile)
+        }
+    }
+
+    private fun getApkVersionCode(apkFile: File): Long? {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            } ?: return null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
+            else @Suppress("DEPRECATION") info.versionCode.toLong()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getInstalledCertSha256(): String? {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            }
+            extractCertSha256(info)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getApkCertSha256(apkFile: File): String? {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+            } ?: return null
+            extractCertSha256(info)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractCertSha256(info: PackageInfo): String? {
+        val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return null
+            val sigs = if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+            sigs?.firstOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return null
+
+        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+        return digest.joinToString(":") { b -> "%02X".format(b) }
+    }
+
+    private fun showSignatureConflictDialog() {
+        val serverLink = Prefs.webhookUrl(this).trim()
+        val downloadLink = pendingDownloadUrl?.takeIf { it.startsWith("https://") }
+            ?: pendingGithubUrl?.takeIf { it.startsWith("https://") }
+
+        val message = "আগের ভার্সনটি (v${getCurrentVersionName()}) ভিন্ন সিগনেচার কী দিয়ে তৈরি হওয়ায় Android সরাসরি ওভাররাইট করতে দেয় না।\n\n" +
+            "সমাধান (মাত্র একবার): আপনার সার্ভার লিংক কপি করে পুরোনো অ্যাপটি আনইনস্টল করুন, তারপর নতুন ভার্সনটি ইনস্টল করুন। আপনার সব পণ্য, অর্ডার ও সেটিংস ক্লাউডে সম্পূর্ণ নিরাপদ আছে।"
+
+        AlertDialog.Builder(this)
+            .setTitle("একবার আনইনস্টল করে আপডেট করুন")
+            .setMessage(message)
+            .setPositiveButton("লিংক কপি ও আনইনস্টল") { _, _ ->
+                if (serverLink.isNotEmpty()) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Barta Auto Link", serverLink))
+                    Toast.makeText(this, "সার্ভার লিংক কপি হয়েছে! আনইনস্টল শেষে নতুন APK ইনস্টল করে পেস্ট করুন।", Toast.LENGTH_LONG).show()
+                }
+                try {
+                    val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(uninstallIntent)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "সেটিংস থেকে অ্যাপটি আনইনস্টল করুন।", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNeutralButton("ব্রাউজারে ডাউনলোড") { _, _ ->
+                if (downloadLink != null) {
+                    openGithubFallback(downloadLink, "ব্রাউজারে নতুন APK ডাউনলোড শুরু হচ্ছে...")
+                } else {
+                    Toast.makeText(this, "ডাউনলোড লিংক পাওয়া যায়নি।", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("পরে করব", null)
+            .show()
     }
 
     private fun canInstallUnknownApps(): Boolean {
@@ -1835,7 +1952,7 @@ class MainActivity : AppCompatActivity() {
             val payload = JSONObject().apply {
                 put("app", "com.whatsapp.w4b")
                 put("sender", "Android APK টেস্ট")
-                put("message", "ভাইয়া স্মার্টওয়াচের দাম কত?")
+                put("message", "আসসালামু আলাইকুম, আপনাদের পণ্যের দাম কত?")
                 put("isTest", true)
             }.toString()
 

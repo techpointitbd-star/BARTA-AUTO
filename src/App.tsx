@@ -122,8 +122,8 @@ const NAV_ITEMS: {
   },
   {
     key: 'simulator',
-    label: 'লাইভ সিমুলেটর',
-    title: 'হোয়াটসঅ্যাপ ও মেসেঞ্জার টেস্ট সিমুলেটর',
+    label: 'রিপ্লাই টেস্টার',
+    title: 'WhatsApp Business ও Meta Business Suite রিপ্লাই টেস্টার',
     icon: MessageSquareText,
     minRole: 'moderator',
   },
@@ -172,12 +172,12 @@ export default function App() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [settings, setSettings] = useState<StoreSettings>({
-    shopName: 'টেকপয়েন্ট শপ বিডি',
+    shopName: 'বার্তা অটো',
     deliveryInsideDhaka: 70,
     deliveryOutsideDhaka: 130,
     deliveryTime: 'ঢাকার ভেতরে ২৪ ঘণ্টা এবং ঢাকার বাইরে ২–৩ কার্যদিবস',
     paymentMethods: 'ক্যাশ অন ডেলিভারি, বিকাশ এবং নগদ',
-    orderPhone: '01700-000000',
+    orderPhone: '',
     replyTone: 'friendly',
     fallbackInstruction: '',
     knowledgeParagraph: '',
@@ -1306,7 +1306,7 @@ export default function App() {
               }
               className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {activeTab === 'phone' ? 'লাইভ সিমুলেটর' : 'ফোন কানেক্ট'}
+              {activeTab === 'phone' ? 'রিপ্লাই টেস্টার' : 'ফোন কানেক্ট'}
             </button>
           )}
         </header>

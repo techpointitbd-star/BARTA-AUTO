@@ -234,7 +234,7 @@ export function CatalogView({
           rows={4}
           value={paragraphText}
           onChange={(e) => setParagraphText(e.target.value)}
-          placeholder="উদাহরণ: আমাদের দোকানের নাম টেকপয়েন্ট। প্রিমিয়াম হুডি দাম ৮৫০ টাকা (সাইজ M, L, XL, স্টক ২০টি)। স্মার্টওয়াচ ২৪৫০ টাকা। ঢাকার ভেতরে ডেলিভারি ৭০ টাকা, বাইরে ১৩০ টাকা। কাস্টমারকে সবসময় আপনি বলে সম্মান দিয়ে কথা বলবে এবং দাম কমবে না জানাবে।"
+          placeholder="আপনার দোকানের নাম, সব পণ্যের নাম, দাম, সাইজ/ওজন, স্টক, ডেলিভারি চার্জ এবং কাস্টমারের সাথে কথা বলার নিয়ম একসাথে বাংলায় লিখে দিন।"
           className="w-full p-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y"
         />
         {importError && (
@@ -460,7 +460,7 @@ export function CatalogView({
                   required
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="যেমন: ম্যাট ব্ল্যাক স্মার্টওয়াচ Pro S9"
+                  placeholder="যেমন: আপনার পণ্যের নাম"
                   className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
               </div>
@@ -472,7 +472,7 @@ export function CatalogView({
                     type="text"
                     value={form.sku}
                     onChange={(e) => setForm({ ...form, sku: e.target.value })}
-                    placeholder="SW-S9-BLK"
+                    placeholder="PRD-001"
                     className="w-full h-10 px-3 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                   />
                 </div>

@@ -38,13 +38,13 @@ interface ChatMessage {
 
 const SAMPLE_PROMPTS: { label: string; text: string; platform: Platform }[] = [
   {
-    label: 'স্মার্টওয়াচের দাম',
-    text: 'ভাইয়া ম্যাট ব্ল্যাক স্মার্টওয়াচটার দাম কত? ওয়ারেন্টি আছে কি?',
+    label: 'পণ্যের দাম ও স্টক',
+    text: 'আসসালামু আলাইকুম, আপনাদের কোন কোন পণ্য এখন স্টকে আছে এবং দাম কত?',
     platform: 'whatsapp',
   },
   {
-    label: 'ইয়ারবাডস ডেলিভারি',
-    text: 'Earbuds ANC Lite ta Dhaka er baire koto din e delivery pabo? charge koto?',
+    label: 'ডেলিভারি চার্জ ও সময়',
+    text: 'Dhaka er baire delivery charge koto ar koto dine pabo?',
     platform: 'messenger',
   },
   {
@@ -53,7 +53,7 @@ const SAMPLE_PROMPTS: { label: string; text: string; platform: Platform }[] = [
     platform: 'whatsapp',
   },
   {
-    label: 'অর্ডার প্রসেস',
+    label: 'অর্ডার করার নিয়ম',
     text: 'অর্ডার কনফার্ম করতে কী কী তথ্য দিতে হবে? ক্যাশ অন ডেলিভারি হবে?',
     platform: 'messenger',
   },
@@ -319,10 +319,10 @@ export function SimulatorView({
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                লাইভ অটো-রিপ্লাই সিমুলেটর
+                লাইভ রিপ্লাই টেস্টার
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                কাস্টমারের মতো বাংলা, Banglish বা ইংরেজিতে মেসেজ পাঠিয়ে দেখুন
+                কাস্টমারের মতো বাংলা, Banglish বা ইংরেজিতে মেসেজ পাঠিয়ে অটো-রিপ্লাই যাচাই করুন
               </p>
             </div>
 
@@ -337,7 +337,7 @@ export function SimulatorView({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  WhatsApp
+                  WhatsApp Business
                 </button>
                 <button
                   type="button"
@@ -348,7 +348,7 @@ export function SimulatorView({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Messenger
+                  Meta Business Suite
                 </button>
                 <button
                   type="button"
@@ -614,8 +614,8 @@ export function SimulatorView({
               <div className="flex-1 flex flex-col justify-center py-8 text-sm text-slate-500 space-y-2">
                 <p className="font-medium text-slate-700">এখনো কোনো টেস্ট মেসেজ পাঠানো হয়নি</p>
                 <p className="leading-relaxed">
-                  বাম পাশের সিমুলেটর থেকে একটি মেসেজ পাঠালে এখানে কাস্টমারের উদ্দেশ্য, মিল থাকা
-                  প্রোডাক্ট, রিপ্লাইয়ের সময় এবং আসল Webhook JSON ডাটা দেখা যাবে।
+                  বাম পাশের রিপ্লাই টেস্টার থেকে একটি মেসেজ পাঠালে এখানে কাস্টমারের উদ্দেশ্য, মিল থাকা
+                  প্রোডাক্ট, রিপ্লাইয়ের সময় এবং Webhook JSON ডাটা দেখা যাবে।
                 </p>
               </div>
             ) : (
@@ -635,9 +635,9 @@ export function SimulatorView({
                     <dt className="text-slate-500">চ্যানেল</dt>
                     <dd className="text-slate-900">
                       {latestLog.platform === 'whatsapp'
-                        ? 'WhatsApp'
+                        ? 'WhatsApp Business'
                         : latestLog.platform === 'messenger'
-                          ? 'Facebook Messenger'
+                          ? 'Meta Business Suite'
                           : 'ফোন নোটিফিকেশন'}
                     </dd>
                   </div>

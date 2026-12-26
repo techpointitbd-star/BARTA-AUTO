@@ -11,11 +11,26 @@ android {
         applicationId = "com.bartaauto.bridge"
         minSdk = 24
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.6.3"
+        versionCode = 11
+        versionName = "1.6.4"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val sharedKeystore = file("${System.getProperty("user.home")}/.android/debug.keystore")
+            if (sharedKeystore.exists()) {
+                storeFile = sharedKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }

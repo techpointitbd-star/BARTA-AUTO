@@ -667,7 +667,11 @@ export function hasRealShopData(snap: ShopSnapshot | null | undefined): boolean 
     Boolean(snap.settings?.updatedAt) ||
     Boolean(snap.settings?.knowledgeParagraph?.trim()) ||
     Boolean(snap.settings?.quickReplies?.length) ||
-    Boolean(snap.settings?.shopName && snap.settings.shopName !== 'টেকপয়েন্ট শপ বিডি') ||
+    Boolean(
+      snap.settings?.shopName &&
+        snap.settings.shopName !== 'টেকপয়েন্ট শপ বিডি' &&
+        snap.settings.shopName !== 'বার্তা অটো'
+    ) ||
     Boolean(snap.settings?.orderPhone && snap.settings.orderPhone !== '01700-000000');
   return (
     hasRealProduct ||

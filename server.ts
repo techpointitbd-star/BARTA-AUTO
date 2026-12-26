@@ -221,7 +221,7 @@ const DEFAULT_STORE: StoreData = {
     deliveryOutsideDhaka: 130,
     deliveryTime: 'ঢাকার ভেতরে ২৪ ঘণ্টা এবং ঢাকার বাইরে ২–৩ কার্যদিবস',
     paymentMethods: 'ক্যাশ অন ডেলিভারি (পণ্য দেখে পেমেন্ট), বিকাশ এবং নগদ',
-    orderPhone: '01700-000000',
+    orderPhone: '',
     replyTone: 'friendly',
     fallbackInstruction:
       'অর্ডার কনফার্ম করতে কাস্টমারের নাম, পূর্ণ ঠিকানা এবং মোবাইল নম্বর চাইতে হবে। কোনো প্রোডাক্ট স্টকে না থাকলে তা নম্রভাবে জানিয়ে প্রি-অর্ডার বা বিকল্প প্রোডাক্টের কথা বলবেন।',

@@ -486,7 +486,7 @@ export function TeamSaasView({
             <strong className="text-slate-900">অ্যাডমিন:</strong> সবকিছু পরিবর্তন, টিম ও SaaS শপ পরিচালনা।
           </div>
           <div>
-            <strong className="text-slate-900">মডারেটর:</strong> অর্ডার, ক্যানসেল অনুরোধ, দামাদামি ফলো-আপ, সিমুলেটর।
+            <strong className="text-slate-900">মডারেটর:</strong> অর্ডার, ক্যানসেল অনুরোধ, দামাদামি ফলো-আপ, রিপ্লাই টেস্টার।
           </div>
           <div>
             <strong className="text-slate-900">স্টাফ:</strong> শুধু অর্ডার ও ফলো-আপ আপডেট এবং লগ দেখা।

@@ -573,7 +573,7 @@ export function OrdersView({
                             {order.source === 'phone_notification'
                               ? 'অটো-অর্ডার (ফোন)'
                               : order.source === 'simulator'
-                                ? 'সিমুলেটর'
+                                ? 'লাইভ টেস্ট'
                                 : 'ম্যানুয়াল'}
                           </span>
                           {savedOrderId === order.id && (

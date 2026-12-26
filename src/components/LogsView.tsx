@@ -21,16 +21,16 @@ function formatDateTime(iso: string): string {
 }
 
 const STATUS_LABEL: Record<ReplyLog['status'], { text: string; className: string }> = {
-  simulated: { text: 'সিমুলেশন', className: 'text-slate-600' },
+  simulated: { text: 'লাইভ টেস্ট', className: 'text-slate-600' },
   sent: { text: 'পাঠানো হয়েছে', className: 'text-teal-700' },
   logged: { text: 'লগ সংরক্ষিত', className: 'text-amber-700' },
   failed: { text: 'ব্যর্থ হয়েছে', className: 'text-red-700' },
 };
 
 const PLATFORM_LABEL: Record<Platform, string> = {
-  whatsapp: 'WhatsApp',
-  messenger: 'Messenger',
-  notification: 'নোটিফিকেশন',
+  whatsapp: 'WhatsApp Business',
+  messenger: 'Meta Business Suite',
+  notification: 'ফোন নোটিফিকেশন',
 };
 
 export function LogsView({ logs, onClearLogs }: LogsViewProps) {
@@ -112,8 +112,8 @@ export function LogsView({ logs, onClearLogs }: LogsViewProps) {
           <div className="p-12 text-center space-y-2">
             <p className="text-base font-medium text-slate-900">কোনো রিপ্লাই ইতিহাস নেই</p>
             <p className="text-sm text-slate-500">
-              সিমুলেটরে টেস্ট করলে অথবা Webhook চালু হলে প্রতিটি কাস্টমার মেসেজ ও উত্তর এখানে জমা
-              হবে।
+              WhatsApp Business ও Meta Business Suite থেকে কাস্টমার মেসেজ এলে অথবা রিপ্লাই টেস্টারে
+              যাচাই করলে প্রতিটি মেসেজ ও উত্তর এখানে জমা হবে।
             </p>
           </div>
         ) : (

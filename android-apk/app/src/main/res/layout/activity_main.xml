@@ -49,7 +49,7 @@
             android:paddingEnd="10dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="v1.6.3"
+            android:text="v1.6.4"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
@@ -303,7 +303,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:background="@color/bg_canvas"
-                        android:hint="যেমন: চাষীপণ্য, Fony Bazar"
+                        android:hint="যেমন: আপনার পেইজ ১, পেইজ ২"
                         android:inputType="text"
                         android:padding="10dp"
                         android:textColor="@color/text_primary"
@@ -526,7 +526,7 @@
                         android:layout_marginTop="8dp"
                         android:background="@color/bg_canvas"
                         android:gravity="top|start"
-                        android:hint="যেমন: হুডি দাম ৮৫০, স্মার্টওয়াচ ২৪৫০, ঢাকার ভেতরে ডেলিভারি ৭০, বাইরে ১৩০, আপনি বলে কথা বলবে..."
+                        android:hint="আপনার দোকানের পণ্যের নাম, দাম, স্টক, ডেলিভারি চার্জ ও কথা বলার নিয়ম একসাথে লিখুন..."
                         android:inputType="textMultiLine"
                         android:minLines="3"
                         android:padding="10dp"

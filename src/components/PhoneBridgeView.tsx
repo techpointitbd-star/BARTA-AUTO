@@ -46,7 +46,9 @@ export function PhoneBridgeView({
   const [saving, setSaving] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testMessage, setTestMessage] = useState('ভাইয়া স্মার্টওয়াচটার দাম কত?');
+  const [testMessage, setTestMessage] = useState(
+    'আসসালামু আলাইকুম, আপনাদের পণ্যের দাম ও ডেলিভারি চার্জ কত?'
+  );
   const [testApp, setTestApp] = useState<'com.whatsapp.w4b' | 'com.facebook.pages.app'>(
     'com.whatsapp.w4b'
   );
@@ -176,7 +178,7 @@ export function PhoneBridgeView({
           body: JSON.stringify({
             appPackageName: testApp,
             query: {
-              sender: 'ফোন টেস্ট (সিমুলেশন)',
+              sender: 'ফোন কানেকশন টেস্ট',
               message: testMessage.trim(),
               isGroup: false,
             },
@@ -665,7 +667,7 @@ export function PhoneBridgeView({
                     setLocalBridge({ ...localBridge, allowedPages: e.target.value })
                   }
                   onBlur={() => updateBridge({ allowedPages: localBridge.allowedPages || '' })}
-                  placeholder="যেমন: চাষীপণ্য, Fony Bazar"
+                  placeholder="যেমন: আপনার পেইজ ১, পেইজ ২"
                   className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
                 <p className="text-[11px] text-slate-500">
