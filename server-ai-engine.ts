@@ -64,21 +64,252 @@ export function detectCancelRequest(text: string): boolean {
   );
 }
 
+const PRODUCT_SYNONYM_GROUPS: string[][] = [
+  ['ঘি', 'ghi', 'ghe', 'ghee', 'gee', 'gawa'],
+  ['ছাতু', 'chhatu', 'chatu', 'chattu', 'satu', 'sattu', 'jober'],
+  ['মধু', 'modhu', 'modu', 'madhu', 'honey', 'hony'],
+  ['গুড়', 'গুড়', 'gur', 'goor', 'jaggery'],
+  ['খেজুর', 'khejur', 'khajur', 'date', 'dates'],
+  ['সরিষা', 'সরিষার', 'shorisha', 'sorisha', 'mustard'],
+  ['তেল', 'tel', 'oil'],
+  ['হলুদ', 'holud', 'turmeric'],
+  ['মরিচ', 'morich', 'chili', 'chilli'],
+  ['জিরা', 'jira', 'jeera', 'cumin'],
+  ['ধনিয়া', 'ধনিয়া', 'dhonia', 'dhaniya', 'coriander'],
+  ['কালোজিরা', 'kalojira', 'kalonji', 'black seed'],
+  ['রসুন', 'rosun', 'roshun', 'garlic'],
+  ['আম', 'aam', 'mango'],
+  ['চা', 'cha', 'tea'],
+  ['কফি', 'coffee', 'kofi'],
+  ['চিনি', 'chini', 'sugar'],
+  ['লবণ', 'lobon', 'salt'],
+  ['চাল', 'chal', 'rice'],
+  ['ডাল', 'dal', 'lentil'],
+  ['আটা', 'ata', 'atta', 'flour'],
+  ['ময়দা', 'ময়দা', 'moyda'],
+  ['বাদাম', 'badam', 'almond', 'nut', 'nuts'],
+  ['কিশমিশ', 'কিসমিস', 'kismis', 'kishmish', 'raisin'],
+  ['নারিকেল', 'নারকেল', 'narikel', 'narkel', 'coconut'],
+  ['সেমাই', 'semai'],
+  ['সাবান', 'saban', 'soap'],
+  ['শ্যাম্পু', 'shampoo'],
+  ['ক্রিম', 'cream'],
+  ['হুডি', 'hoodie', 'hudi'],
+  ['টিশার্ট', 'টি-শার্ট', 'tshirt', 't-shirt', 'tee'],
+  ['পাঞ্জাবি', 'panjabi', 'punjabi'],
+  ['শাড়ি', 'শাড়ি', 'saree', 'shari'],
+  ['ঘড়ি', 'ঘড়ি', 'ghori', 'watch', 'smartwatch'],
+  ['হেডফোন', 'headphone', 'earbud', 'earbuds', 'airpod', 'airpods'],
+  ['পাওয়ার', 'powerbank', 'power bank'],
+  ['ব্যাগ', 'bag'],
+  ['জুতা', 'juta', 'shoe', 'shoes'],
+];
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function tokenInText(textLower: string, token: string): boolean {
+  const t = token.trim().toLowerCase();
+  if (!t) return false;
+  // ASCII words: require word boundary so "ghi" does not match "high" or "job" does not match inside another word
+  if (/^[a-z0-9\s-]+$/.test(t)) {
+    const pat = new RegExp(`(^|[^a-z0-9])${escapeRegExp(t)}([^a-z0-9]|$)`, 'i');
+    return pat.test(textLower);
+  }
+  return textLower.includes(t);
+}
+
+function getSynonymGroupsForText(textLower: string): number[] {
+  const hits: number[] = [];
+  for (let i = 0; i < PRODUCT_SYNONYM_GROUPS.length; i++) {
+    if (PRODUCT_SYNONYM_GROUPS[i].some((term) => tokenInText(textLower, term))) {
+      hits.push(i);
+    }
+  }
+  return hits;
+}
+
+export function findBestMatchingProduct(
+  text: string,
+  products: Product[],
+  minScore = 4
+): { product: Product; score: number } | null {
+  const rawLower = (text || '').toLowerCase().trim();
+  if (!rawLower || products.length === 0) return null;
+
+  const queryGroups = new Set(getSynonymGroupsForText(rawLower));
+  let bestProduct: Product | null = null;
+  let bestScore = 0;
+
+  for (const p of products) {
+    let score = 0;
+    const pNameLower = (p.name || '').toLowerCase().trim();
+    const pSkuLower = (p.sku || '').toLowerCase().trim();
+    const pMetaLower = `${pNameLower} ${(p.variants || '').toLowerCase()}`;
+
+    if (pSkuLower && pSkuLower.length >= 2 && tokenInText(rawLower, pSkuLower)) {
+      score += 12;
+    }
+    if (pNameLower && pNameLower.length >= 2 && tokenInText(rawLower, pNameLower)) {
+      score += 12;
+    }
+
+    const words = pNameLower
+      .split(/[\s\-_|/,()]+/)
+      .filter(
+        (w) =>
+          w.length >= 2 &&
+          !['pro', 'lite', 'new', 'and', 'for', 'the', 'এর', 'ও', 'বা', 'কেজি', 'গ্রাম', 'পিস'].includes(w)
+      );
+    for (const w of words) {
+      if (tokenInText(rawLower, w)) {
+        score += w.length >= 3 ? 4 : 3;
+      }
+    }
+
+    // Synonym group overlap (e.g., "ghi"/"ghe" <-> "ঘি", "chhatu" <-> "ছাতু")
+    const productGroups = getSynonymGroupsForText(pMetaLower);
+    for (const gIdx of productGroups) {
+      if (queryGroups.has(gIdx)) {
+        score += 7;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestProduct = p;
+    }
+  }
+
+  if (bestProduct && bestScore >= minScore) {
+    return { product: bestProduct, score: bestScore };
+  }
+  return null;
+}
+
+export function isExplicitAddToExistingOrder(text: string): boolean {
+  const lower = (text || '').toLowerCase();
+  return /(এই\s*অর্ডারের?\s*সাথে|আগের\s*অর্ডারের?\s*সাথে|ওই\s*অর্ডারের?\s*সাথে|অর্ডারের?\s*সাথে|আগেরটার?\s*সাথে|এটার?\s*সাথে|এর\s*সাথে|একসাথে\s*(পাঠ|দেন|দিন|করে)|একই\s*অর্ডারে|একই\s*পার্সেলে|সাথে\s*(আরও|আরো|ওটা|এটা|এইটা|অ্যাড|এড|যোগ)|ওটা\s*সহ|এটা\s*সহ|এড\s*করে\s*(দেন|দিন)|অ্যাড\s*করে\s*(দেন|দিন)|যুক্ত\s*করে\s*(দেন|দিন)|ei\s*order\s*(er)?\s*sathe|ager\s*order\s*(er)?\s*sathe|oi\s*order\s*(er)?\s*sathe|order\s*(er)?\s*sathe|agertar?\s*sathe|etar?\s*sathe|er\s*sathe|sathe\s*(aro|aaro|add)|ek\s*sathe|eksathe|same\s*(order|parcel)|add\s*(to|with)\s*(my|this|previous|last)?\s*order|add\s*kore\s*(den|din)|add\s*koren|merge\s*order)/i.test(
+    lower
+  );
+}
+
+export function isReuseSavedAddressIntent(text: string): boolean {
+  const lower = (text || '').toLowerCase();
+  return /(আমার\s*(আগের\s*)?(ঠিকানায়|ঠিকানায়|ঠিকানাতে|নম্বরে|নাম্বারে|অ্যাড্রেসে)|আগের\s*(ঠিকানায়|ঠিকানায়|ঠিকানাতে|নম্বরে|নাম্বারে)|সেম\s*(ঠিকানায়|ঠিকানায়|অ্যাড্রেসে|নম্বরে)|একই\s*(ঠিকানায়|ঠিকানায়|অ্যাড্রেসে)|ওই\s*(ঠিকানায়|ঠিকানায়|ঠিকানাতে)|amar\s*(ager\s*)?(thikanay|thikanate|thikana\s*te|address\s*e|number\s*e)|ager\s*(thikanay|thikanate|thikana|address|number)|same\s*(address|thikana|number)|oi\s*(thikanay|thikanate)|ei\s*(thikanay|thikanate)|previous\s*address)/i.test(
+    lower
+  );
+}
+
+export function isWrongProductComplaint(text: string): boolean {
+  const lower = (text || '').toLowerCase();
+  return (
+    /(আমি\s*তো|আমার\s*তো|ami\s*to|amar\s*to).{1,45}(চাচ্ছি|চাইছি|চাইলাম|চেয়েছি|চেয়েছি|বলেছি|বলেছিলাম|অর্ডার\s*(দি|কর)|chacchi|chaichi|chaisi|chailam|bolsi|bolchilam|lagbe|lagto)/i.test(
+      lower
+    ) ||
+    /(তুমি\s*তো|আপনি\s*তো|আপনারা\s*তো|tumi\s*to|apni\s*to|apnara\s*to).{1,35}(দিলে|দিলেন|দিছ|দিয়েছ|দিয়েছ|করে\s*দি|বসিয়ে|বসিয়ে|পাঠালে|dile|dilen|diso|diyecho|korso|kore\s*dile)/i.test(
+      lower
+    ) ||
+    /(ভুল\s*(পণ্য|প্রোডাক্ট|অর্ডার|আইটেম|জিনিস|হয়েছে|হয়েছে|করেছ|করেছেন)|wrong\s*(product|item|order)|vul\s*(hoyeche|product|order|korso|korchen))/i.test(
+      lower
+    )
+  );
+}
+
+export function findRequestedProductInComplaint(
+  text: string,
+  products: Product[]
+): Product | null {
+  const raw = (text || '').trim();
+  const wantedClause = raw.match(
+    /(?:আমি\s*তো|আমার\s*তো|ami\s*to|amar\s*to)\s+(.{1,40}?)(?:\s+(?:চাচ্ছি|চাইছি|চাইলাম|চেয়েছি|চেয়েছি|বলেছি|বলেছিলাম|অর্ডার|chacchi|chaichi|chaisi|chailam|bolsi|bolchilam|lagbe|lagto)|$|[,।])/i
+  );
+  if (wantedClause?.[1]) {
+    const found = findBestMatchingProduct(wantedClause[1], products, 4);
+    if (found) return found.product;
+  }
+  return null;
+}
+
+export function extractRequestedQuantity(text: string): number | null {
+  // Strip phone numbers and order codes so digits inside them are never mistaken for quantity
+  const cleaned = bnDigitsToAscii(text || '')
+    .toLowerCase()
+    .replace(/ord[-\s]?\d+/gi, ' ')
+    .replace(/(\+?88)?01[3-9]\d{8}/g, ' ');
+  const unitMatch = cleaned.match(
+    /(\d{1,2})\s*(?:কেজি|kg|k\.?g\.?|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জার|jar|জোড়া|জোড়া|pair|ডজন|প্যাক|pack|লিটার|liter|ltr)/i
+  );
+  if (unitMatch) {
+    const qty = Number(unitMatch[1]);
+    if (Number.isInteger(qty) && qty >= 1 && qty <= 99) return qty;
+  }
+  return null;
+}
+
+export function isNewOrderActionPhrase(text: string): boolean {
+  const lower = (text || '').toLowerCase();
+  return /(দাও|দেন|দিন|পাঠান|পাঠিয়ে\s*(দেন|দিন)|পাঠিয়ে\s*(দেন|দিন)|নিব|নেব|নিতে\s*চাই|অর্ডার\s*(করব|করতে|দেন|দিন|কনফার্ম)|daw|dao|den|din|pathan|pathao|pathiye\s*(den|din)|nibo|nebo|lagbe|order\s*(dao|daw|den|din|korbo|confirm))/i.test(
+    lower
+  );
+}
+
+export function orderContainsProduct(
+  order: Order,
+  product: Product | null,
+  productNameHint?: string | null
+): boolean {
+  const items =
+    Array.isArray(order.items) && order.items.length > 0
+      ? order.items
+      : [
+          {
+            productId: order.productId,
+            productName: order.productName,
+            quantity: order.quantity,
+            unitPrice: order.unitPrice,
+          },
+        ];
+
+  for (const it of items) {
+    if (product && it.productId && it.productId === product.id) return true;
+    const itemNameLower = (it.productName || '').toLowerCase().trim();
+    const targetNameLower = (product?.name || productNameHint || '').toLowerCase().trim();
+    if (!targetNameLower) continue;
+    if (itemNameLower && (itemNameLower === targetNameLower || itemNameLower.includes(targetNameLower) || targetNameLower.includes(itemNameLower))) {
+      return true;
+    }
+    const itemGroups = getSynonymGroupsForText(itemNameLower);
+    const targetGroups = getSynonymGroupsForText(targetNameLower);
+    if (itemGroups.length > 0 && targetGroups.some((g) => itemGroups.includes(g))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function detectQuantityChange(text: string): number | null {
-  const ascii = bnDigitsToAscii(text || '').toLowerCase();
+  if (isWrongProductComplaint(text) || isExplicitAddToExistingOrder(text)) {
+    return null;
+  }
+  const ascii = bnDigitsToAscii(text || '')
+    .toLowerCase()
+    .replace(/ord[-\s]?\d+/gi, ' ')
+    .replace(/(\+?88)?01[3-9]\d{8}/g, ' ');
   // Match explicit correction like "5 kg na 3 kg", "3 ta kore den", "change kore 2 kg", "update to 4"
   const replaceMatch = ascii.match(
-    /(?:না|na|নয়|noy|বদলে|bodole|পরিবর্তে|instead|change\s*(?:to|kore)?|update\s*(?:to|kore)?|make\s*it)\s*[^\d]{0,12}(\d{1,2})\s*(?:কেজি|kg|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জোড়া|pair|ডজন)?/i
+    /(?:না|na|নয়|নয়|noy|বদলে|bodole|পরিবর্তে|instead|change\s*(?:to|kore)?|update\s*(?:to|kore)?|make\s*it)\s*[^\d]{0,12}(\d{1,2})\s*(?:কেজি|kg|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জোড়া|জোড়া|pair|ডজন)?/i
   );
   if (replaceMatch) {
     const qty = Number(replaceMatch[1]);
     if (Number.isInteger(qty) && qty >= 1 && qty <= 99) return qty;
   }
 
-  // Match "3 কেজি নিব" / "2 ta kore den" when user explicitly mentions updating order
-  if (/(চেঞ্জ|বদল|আপডেট|পরিবর্তন|করে\s*দেন|করে\s*দিন|change|update|modify|edit|kore\s*den|kore\s*din|নতুন\s*করে)/i.test(ascii)) {
+  // Match "3 কেজি করে দেন" / "2 ta kore den" when user explicitly mentions updating order
+  if (/(চেঞ্জ|বদল|আপডেট|পরিবর্তন|করে\s*দেন|করে\s*দিন|change|update|modify|edit|kore\s*den|kore\s*din)/i.test(ascii)) {
     const qtyMatch = ascii.match(
-      /(\d{1,2})\s*(?:কেজি|kg|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জোড়া|pair)/i
+      /(\d{1,2})\s*(?:কেজি|kg|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জোড়া|জোড়া|pair)/i
     );
     if (qtyMatch) {
       const qty = Number(qtyMatch[1]);
@@ -150,15 +381,18 @@ export function tryLocalZeroTokenReply(params: {
   if (!raw || raw.length > 260) return null;
   const lower = raw.toLowerCase();
 
-  // Do NOT intercept messages with a phone number (likely ordering!), cancel requests, quantity updates, or bargaining/wholesale
+  // Do NOT intercept messages with a phone number (likely ordering!), cancel requests, quantity updates, complaints, add-to-order, saved-address orders, or bargaining/wholesale
   if (/01[3-9]\d{8}/.test(raw.replace(/[\s-]/g, ''))) return null;
   if (detectCancelRequest(raw)) return null;
   if (detectQuantityChange(raw) !== null) return null;
+  if (isWrongProductComplaint(raw)) return null;
+  if (isExplicitAddToExistingOrder(raw)) return null;
+  if (isReuseSavedAddressIntent(raw)) return null;
   if (/(কমান|ডিসকাউন্ট|discount|দামাদামি|দরদাম|হোলসেল|পাইকারি|wholesale|paikari|bulk|কম\s*দাম|kom\s*dam|last\s*price)/i.test(lower)) {
     return null;
   }
   // Do NOT intercept explicit order-placement intent containing address keywords
-  if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|address)/i.test(lower)) {
+  if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address)/i.test(lower)) {
     return null;
   }
 
@@ -257,29 +491,12 @@ export function tryLocalZeroTokenReply(params: {
       lower
     );
   if (isPriceOrStockQuery && products.length > 0) {
-    let bestProduct: Product | null = null;
-    let bestScore = 0;
-    for (const p of products) {
-      let score = 0;
-      const pNameLower = p.name.toLowerCase();
-      if (p.sku && lower.includes(p.sku.toLowerCase())) score += 10;
-      if (lower.includes(pNameLower)) score += 10;
-      const words = pNameLower
-        .split(/[\s\-_|/]+/)
-        .filter((w) => w.length >= 3 && !['pro', 'lite', 'new', 'and', 'for'].includes(w));
-      for (const w of words) {
-        if (lower.includes(w)) score += 3;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestProduct = p;
-      }
-    }
-    if (bestProduct && bestScore >= 3) {
+    const match = findBestMatchingProduct(lower, products, 4);
+    if (match) {
       return {
-        reply: formatSingleProductReply(bestProduct, settings),
-        matchedProductId: bestProduct.id,
-        matchedProductName: bestProduct.name,
+        reply: formatSingleProductReply(match.product, settings),
+        matchedProductId: match.product.id,
+        matchedProductName: match.product.name,
         intent: 'দাম ও স্টক (০ টোকেন)',
       };
     }
@@ -374,7 +591,7 @@ export async function callOpenAiCompatibleProvider(params: {
         messages: [
           {
             role: 'system',
-            content: `${systemInstruction}\n\nIMPORTANT: Return ONLY valid JSON with keys: reply (string), matchedProductId (string|null), matchedProductName (string|null), intent (string), escalationCategory ("none"|"discount"|"wholesale"|"both"|"cancel_request"), orderDraft ({action:"none"|"create"|"modify"|"cancel_request", shouldCreateOrder:boolean, targetOrderCode:string|null, customerName:string|null, phone:string|null, address:string|null, quantity:number|null, deliveryArea:"inside_dhaka"|"outside_dhaka"|"unknown", cancelReason:string|null}|null).`,
+            content: `${systemInstruction}\n\nIMPORTANT: Return ONLY valid JSON with keys: reply (string), matchedProductId (string|null), matchedProductName (string|null), intent (string), escalationCategory ("none"|"discount"|"wholesale"|"both"|"cancel_request"), orderDraft ({action:"none"|"create"|"modify"|"add_item"|"cancel_request", shouldCreateOrder:boolean, targetOrderCode:string|null, customerName:string|null, phone:string|null, address:string|null, quantity:number|null, deliveryArea:"inside_dhaka"|"outside_dhaka"|"unknown", cancelReason:string|null}|null).`,
           },
           { role: 'user', content: userMessage },
         ],

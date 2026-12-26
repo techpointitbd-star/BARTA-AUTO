@@ -12,8 +12,16 @@ import {
   callOpenAiCompatibleProvider,
   detectCancelRequest,
   detectQuantityChange,
+  extractRequestedQuantity,
+  findBestMatchingProduct,
+  findRequestedProductInComplaint,
   formatSpacedCatalogReply,
   getAiProvidersStatus,
+  isExplicitAddToExistingOrder,
+  isNewOrderActionPhrase,
+  isReuseSavedAddressIntent,
+  isWrongProductComplaint,
+  orderContainsProduct,
   tryLocalZeroTokenReply,
 } from './server-ai-engine';
 import type {
@@ -92,7 +100,7 @@ function createDefaultTeamMembers(): TeamMember[] {
       role: 'owner',
       active: true,
       addedBy: PRIMARY_OWNER_EMAIL,
-      createdAt: new Date().toISOString(),
+      createdAt: '2025-01-01T00:00:00.000Z',
     },
   ];
 }
@@ -159,7 +167,7 @@ function normalizeWorkspace(raw: Partial<WorkspaceSummary>): WorkspaceSummary {
     status,
     notes: typeof raw.notes === 'string' ? raw.notes.trim().slice(0, 400) : '',
     ...(typeof raw.lastReminderSentAt === 'string' && raw.lastReminderSentAt ? { lastReminderSentAt: raw.lastReminderSentAt } : {}),
-    updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : new Date().toISOString(),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
     ...(accessToken ? { accessToken } : {}),
   };
 }
@@ -170,7 +178,8 @@ function createDefaultWorkspaces(): WorkspaceSummary[] {
       id: DEFAULT_WORKSPACE_ID,
       name: 'টেকপয়েন্ট শপ বিডি',
       ownerEmail: PRIMARY_OWNER_EMAIL,
-      createdAt: new Date().toISOString(),
+      createdAt: '2025-01-01T00:00:00.000Z',
+      updatedAt: '',
       active: true,
       planName: 'মূল মালিক (লাইফটাইম)',
       monthlyFee: 0,
@@ -190,14 +199,16 @@ function createDefaultPhoneBridge(): PhoneBridgeConfig {
     pairingToken: crypto.randomBytes(12).toString('hex'),
     ignoreGroups: true,
     cooldownSeconds: 0,
-    allowWhatsapp: true,
+    allowWhatsapp: false,
     allowWhatsappBusiness: true,
-    allowMessenger: true,
+    allowMessenger: false,
+    allowMetaBusiness: true,
     allowedPages: '',
     ignoredContacts: '',
     lastPingAt: null,
     lastSender: null,
     lastApp: null,
+    updatedAt: '',
   };
 }
 
@@ -219,6 +230,7 @@ const DEFAULT_STORE: StoreData = {
     zeroTokenEnabled: true,
     quickReplies: [],
     preferredAiOrder: ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'],
+    updatedAt: '',
   },
   logs: [],
   orders: [],
@@ -245,7 +257,13 @@ function ensureStoreFile(): StoreData {
     const raw = fs.readFileSync(STORE_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<StoreData>;
     const bridge = parsed.phoneBridge
-      ? { ...createDefaultPhoneBridge(), ...parsed.phoneBridge }
+      ? {
+          ...createDefaultPhoneBridge(),
+          ...parsed.phoneBridge,
+          allowWhatsapp: false,
+          allowMessenger: false,
+          allowMetaBusiness: parsed.phoneBridge.allowMetaBusiness !== false,
+        }
       : createDefaultPhoneBridge();
     if (!bridge.pairingToken) {
       bridge.pairingToken = crypto.randomBytes(12).toString('hex');
@@ -389,7 +407,7 @@ function getAiClient(): GoogleGenAI {
 }
 
 interface GeneratedOrderDraft {
-  action?: 'none' | 'create' | 'modify' | 'cancel_request' | null;
+  action?: 'none' | 'create' | 'modify' | 'add_item' | 'cancel_request' | null;
   shouldCreateOrder: boolean;
   targetOrderCode?: string | null;
   customerName?: string | null;
@@ -897,7 +915,105 @@ function getCustomerOrdersList(senderName?: string, convKey?: string): Order[] {
   });
 }
 
-function updateOrderQuantityRecord(order: Order, newQty: number, customerMessage: string): Order {
+function getCustomerSavedContact(
+  senderName?: string,
+  convKey?: string,
+  customerOrders?: Order[]
+): { customerName: string; phone: string; address: string; deliveryArea: 'inside_dhaka' | 'outside_dhaka' | 'unknown' } {
+  const profile = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
+  const orderWithContact = (customerOrders || []).find((o) => (o.phone || '').trim().length >= 8 || (o.address || '').trim().length >= 6);
+  const phone = (profile?.phone || orderWithContact?.phone || '').trim();
+  const address = (profile?.address || orderWithContact?.address || '').trim();
+  const customerName = (orderWithContact?.customerName || profile?.displayName || senderName || 'কাস্টমার').trim();
+  const deliveryArea: 'inside_dhaka' | 'outside_dhaka' | 'unknown' = address
+    ? inferDeliveryArea(address, orderWithContact?.deliveryArea)
+    : 'unknown';
+  return { customerName, phone, address, deliveryArea };
+}
+
+function addOrderItemRecord(
+  order: Order,
+  product: Product | null,
+  productName: string,
+  quantity: number,
+  customerMessage: string
+): Order {
+  const qty = Math.max(1, Math.min(99, Math.round(quantity || 1)));
+  const resolvedName = (product ? product.name : productName || 'পণ্য').trim().slice(0, 120);
+  const resolvedPrice = product ? product.price : 0;
+  const prevItems: OrderItem[] =
+    Array.isArray(order.items) && order.items.length > 0
+      ? order.items.map((it) => ({ ...it }))
+      : [
+          {
+            productId: order.productId,
+            productName: order.productName,
+            quantity: Math.max(1, order.quantity),
+            unitPrice: Math.max(0, order.unitPrice),
+          },
+        ];
+
+  const existingIdx = prevItems.findIndex(
+    (it) =>
+      (product && it.productId && it.productId === product.id) ||
+      it.productName.trim().toLowerCase() === resolvedName.toLowerCase()
+  );
+
+  if (existingIdx >= 0) {
+    prevItems[existingIdx] = {
+      ...prevItems[existingIdx],
+      quantity: Math.min(99, prevItems[existingIdx].quantity + qty),
+      unitPrice: prevItems[existingIdx].unitPrice || resolvedPrice,
+    };
+  } else {
+    prevItems.push({
+      productId: product ? product.id : null,
+      productName: resolvedName,
+      quantity: qty,
+      unitPrice: resolvedPrice,
+    });
+  }
+
+  const summary = summarizeOrderItems(prevItems);
+  const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
+  const deliveryCharge =
+    summary.subtotal > 0
+      ? deliveryArea === 'inside_dhaka'
+        ? store.settings.deliveryInsideDhaka
+        : store.settings.deliveryOutsideDhaka
+      : 0;
+  const totalAmount = summary.subtotal + deliveryCharge;
+  const noteText = `আগের অর্ডারের সাথে যুক্ত: ${resolvedName} × ${qty} (${customerMessage.slice(0, 80)})`;
+
+  const updated: Order = {
+    ...order,
+    items: prevItems,
+    productId: summary.productId,
+    productName: summary.productName,
+    quantity: summary.quantity,
+    unitPrice: summary.unitPrice,
+    deliveryArea,
+    deliveryCharge,
+    totalAmount,
+    modificationNote: noteText.slice(0, 260),
+    notes: order.notes ? `${order.notes} | ${noteText}`.slice(-300) : noteText.slice(0, 300),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const idx = store.orders.findIndex((o) => o.id === order.id);
+  if (idx >= 0) {
+    store.orders[idx] = updated;
+    saveStore();
+  }
+  return updated;
+}
+
+function updateOrderQuantityRecord(
+  order: Order,
+  newQty: number,
+  customerMessage: string,
+  targetProduct?: Product | null
+): Order {
   const qty = Math.max(1, Math.min(99, Math.round(newQty)));
   const prevItems =
     Array.isArray(order.items) && order.items.length > 0
@@ -910,9 +1026,20 @@ function updateOrderQuantityRecord(order: Order, newQty: number, customerMessage
             unitPrice: Math.max(0, order.unitPrice),
           },
         ];
-  const oldQty = prevItems[0].quantity;
+
+  let targetIdx = 0;
+  if (targetProduct) {
+    const foundIdx = prevItems.findIndex(
+      (it) =>
+        (it.productId && it.productId === targetProduct.id) ||
+        it.productName.trim().toLowerCase() === targetProduct.name.trim().toLowerCase()
+    );
+    if (foundIdx >= 0) targetIdx = foundIdx;
+  }
+
+  const oldQty = prevItems[targetIdx].quantity;
   const nextItems: OrderItem[] = prevItems.map((it, idx) =>
-    idx === 0 ? { ...it, quantity: qty } : it
+    idx === targetIdx ? { ...it, quantity: qty } : it
   );
   const summary = summarizeOrderItems(nextItems);
   const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
@@ -923,7 +1050,7 @@ function updateOrderQuantityRecord(order: Order, newQty: number, customerMessage
         : store.settings.deliveryOutsideDhaka
       : 0;
   const totalAmount = summary.subtotal + deliveryCharge;
-  const noteText = `কাস্টমারের অনুরোধে পরিমাণ আপডেট: আগে ${oldQty} → এখন ${qty} (${customerMessage.slice(0, 80)})`;
+  const noteText = `কাস্টমারের অনুরোধে পরিমাণ আপডেট (${prevItems[targetIdx].productName}): আগে ${oldQty} → এখন ${qty} (${customerMessage.slice(0, 70)})`;
 
   const updated: Order = {
     ...order,
@@ -1055,10 +1182,150 @@ async function generateProductReply(
     };
   }
 
-  // Step B: Smart Quantity Modification on Customer's Main Open Order (updates qty, subtotal, delivery, total!)
+  const savedContact = getCustomerSavedContact(senderName, convKey, customerOrders);
+  const explicitAddToOrder = !hasMediaData && isExplicitAddToExistingOrder(customerMessage);
+  const wrongProductComplaint = !hasMediaData && isWrongProductComplaint(customerMessage);
+  const reuseSavedAddr = !hasMediaData && isReuseSavedAddressIntent(customerMessage);
+  const localProductMatch = !hasMediaData ? findBestMatchingProduct(customerMessage, products, 4) : null;
+  const localMsgQty = !hasMediaData ? extractRequestedQuantity(customerMessage) : null;
+
+  // Step A2: Wrong-product complaint guard -> NEVER overwrite existing order quantity!
+  if (wrongProductComplaint && latestOpenOrder) {
+    const wantedProd =
+      findRequestedProductInComplaint(customerMessage, products) ||
+      (localProductMatch && !orderContainsProduct(latestOpenOrder, localProductMatch.product)
+        ? localProductMatch.product
+        : null);
+    const wantedText = wantedProd
+      ? `আপনি "${wantedProd.name}" (৳${wantedProd.price}) নিতে চাচ্ছেন—আমরা সেটি বুঝতে পেরেছি। আপনি চাইলে লিখুন: "নতুন অর্ডার হিসেবে ${wantedProd.name} ১ কেজি দিন", অথবা আগের অর্ডার (${latestOpenOrder.orderCode}) বাতিল করতে চাইলে বলুন, আমাদের টিম ঠিক করে দেবে।`
+      : `আপনার পছন্দের সঠিক পণ্যটির নাম ও পরিমাণ লিখে দিন (যেমন: "নতুন অর্ডার হিসেবে ১ কেজি ঘি দিন")—আমরা আগের অর্ডার (${latestOpenOrder.orderCode}) অপরিবর্তিত রেখে নতুন করে ঠিক করে দেব।`;
+    const reply = `দুঃখিত ভুল বোঝাবুঝির জন্য! আপনার আগের অর্ডারটি (${latestOpenOrder.orderCode}: ${latestOpenOrder.productName} × ${latestOpenOrder.quantity}) কোনো পরিবর্তন করা হয়নি।\n\n${wantedText}`;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-wrong-product-guard';
+    saveStore();
+    return {
+      reply,
+      matchedProductId: wantedProd?.id ?? null,
+      matchedProductName: wantedProd?.name ?? null,
+      intent: 'ভুল পণ্য সংশোধন (সুরক্ষিত)',
+    };
+  }
+
+  // Step A3: Explicit "add to my existing order" ("এই অর্ডারের সাথে ঘিও দেন")
+  if (
+    explicitAddToOrder &&
+    latestOpenOrder &&
+    localProductMatch &&
+    options?.autoCreateOrder !== false
+  ) {
+    const qtyToAdd = localMsgQty || 1;
+    const updatedOrder = addOrderItemRecord(
+      latestOpenOrder,
+      localProductMatch.product,
+      localProductMatch.product.name,
+      qtyToAdd,
+      customerMessage
+    );
+    const reply = `আপনার আগের অর্ডারের (${updatedOrder.orderCode}) সাথে "${localProductMatch.product.name}" (${qtyToAdd}) যুক্ত করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-order-add-item';
+    saveStore();
+    return {
+      reply,
+      matchedProductId: localProductMatch.product.id,
+      matchedProductName: localProductMatch.product.name,
+      intent: 'আগের অর্ডারে পণ্য যুক্ত',
+      updatedOrder,
+    };
+  }
+
+  // Step A4: New separate order using saved address ("ghi daw 1 kg amar thikanay")
+  // Never merges into previous order unless customer explicitly said "এই অর্ডারের সাথে"!
+  if (
+    !explicitAddToOrder &&
+    reuseSavedAddr &&
+    isNewOrderActionPhrase(customerMessage) &&
+    localProductMatch &&
+    (savedContact.phone.length >= 8 || savedContact.address.length >= 6) &&
+    options?.autoCreateOrder !== false
+  ) {
+    const orderQty = localMsgQty || 1;
+    const orderKey = `${senderName || 'cust'}|${savedContact.phone || savedContact.address}|${localProductMatch.product.id}|${orderQty}`;
+    const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+    if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
+      recentAutoOrderKeys.set(orderKey, Date.now());
+      const newOrder = createOrderRecord({
+        platform,
+        source: options?.source || 'phone_notification',
+        senderName: senderName || 'কাস্টমার',
+        customerName: savedContact.customerName,
+        phone: savedContact.phone,
+        address: savedContact.address,
+        product: localProductMatch.product,
+        productName: localProductMatch.product.name,
+        quantity: orderQty,
+        deliveryArea: savedContact.deliveryArea,
+        customerProblem: '',
+        notes: `আগের ঠিকানায় নতুন অর্ডার: ${customerMessage.slice(0, 120)}`,
+      });
+      const prevNote = latestOpenOrder
+        ? ` (আগের অর্ডার ${latestOpenOrder.orderCode} অপরিবর্তিত রয়েছে)`
+        : '';
+      const reply = `আপনার নতুন অর্ডারটি (${newOrder.orderCode}) আলাদাভাবে তৈরি করা হয়েছে${prevNote}!\n\n${formatOrderInvoice(newOrder)}`;
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, reply, {
+          displayName: senderName || 'কাস্টমার',
+          platform,
+          phone: savedContact.phone || undefined,
+          address: savedContact.address || undefined,
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = 'local-new-order-saved-address';
+      saveStore();
+      return {
+        reply,
+        matchedProductId: localProductMatch.product.id,
+        matchedProductName: localProductMatch.product.name,
+        intent: 'নতুন অর্ডার (আগের ঠিকানা)',
+        createdOrder: newOrder,
+      };
+    }
+  }
+
+  // Step B: Smart Quantity Modification on Customer's Main Open Order ONLY when same product or no different product named
   const requestedQty = !hasMediaData ? detectQuantityChange(customerMessage) : null;
-  if (requestedQty !== null && latestOpenOrder && options?.autoCreateOrder !== false) {
-    const updatedOrder = updateOrderQuantityRecord(latestOpenOrder, requestedQty, customerMessage);
+  const mentionsDifferentProduct = Boolean(
+    latestOpenOrder &&
+      localProductMatch &&
+      !orderContainsProduct(latestOpenOrder, localProductMatch.product)
+  );
+  if (
+    requestedQty !== null &&
+    latestOpenOrder &&
+    !mentionsDifferentProduct &&
+    !explicitAddToOrder &&
+    !wrongProductComplaint &&
+    options?.autoCreateOrder !== false
+  ) {
+    const updatedOrder = updateOrderQuantityRecord(
+      latestOpenOrder,
+      requestedQty,
+      customerMessage,
+      localProductMatch?.product || null
+    );
     const reply = `আপনার অর্ডারটি (${updatedOrder.orderCode}) আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
@@ -1167,7 +1434,10 @@ ${greetingRule}
 ৬. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
 ৭. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের মোবাইল নম্বর বা পূর্ণ ঠিকানা দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
 ৮. কাস্টমার যদি দাম কমানো / ডিসকাউন্ট / দরদাম চায় তবে escalationCategory = "discount" দিন; হোলসেল / পাইকারি / বেশি পিস নিতে চাইলে escalationCategory = "wholesale" দিন; দুটোই হলে "both" দিন; অর্ডার বাতিল করতে চাইলে escalationCategory = "cancel_request" এবং orderDraft.action = "cancel_request" দিন (কখনোই নিজে অর্ডার বাতিল হয়েছে বলবেন না—জানান যে অর্ডারটি পেন্ডিং রেখে অ্যাডমিন/মডারেটরকে জানানো হয়েছে)।
-৯. কাস্টমার যদি তার আগের পেন্ডিং/কনফার্মড অর্ডারের পরিমাণ বা পিস/কেজি বদলাতে বলে (যেমন "৫ কেজি না ৩ কেজি নিব"), তবে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।`;
+৯. কাস্টমার যদি তার আগের অর্ডারের **একই পণ্যের** পরিমাণ/কেজি বদলাতে বলে (যেমন "৫ কেজি না ৩ কেজি নিব"), তবে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
+১০. কাস্টমার যদি **স্পষ্টভাবে বলে** "আমার এই অর্ডারের সাথে [অন্য পণ্য]ও দেন / অ্যাড করেন", তখনই orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
+১১. কাস্টমার যদি **আগের অর্ডারের বাইরে অন্য কোনো পণ্যের নাম বলে অর্ডার চায়** (যেমন "ঘি দাও ১ কেজি আমার ঠিকানায়" / "ghi daw 1 kg amar thikanay") এবং "এই অর্ডারের সাথে" না বলে, তবে কখনোই আগের অর্ডার modify করবেন না—বরং orderDraft.action = "create" এবং shouldCreateOrder = true দিন (প্রয়োজনে কাস্টমারের আগের ফোন ও ঠিকানা ব্যবহার করুন)।
+১২. কাস্টমার যদি ভুল পণ্যের অভিযোগ করে (যেমন "আমি তো ঘি চাইছি তুমি তো ছাতু দিলে"), তবে কখনোই action = "modify" দেবেন না—নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।`;
 
   const interactionInput = hasMediaData
     ? options!.mediaMimeType!.startsWith('image/')
@@ -1240,7 +1510,7 @@ ${greetingRule}
                   properties: {
                     action: {
                       type: ['string', 'null'],
-                      enum: ['none', 'create', 'modify', 'cancel_request', null],
+                      enum: ['none', 'create', 'modify', 'add_item', 'cancel_request', null],
                     },
                     shouldCreateOrder: { type: 'boolean' },
                     targetOrderCode: { type: ['string', 'null'] },
@@ -1345,6 +1615,19 @@ ${greetingRule}
   const phoneVal = (draft?.phone || '').trim();
   const addressVal = (draft?.address || '').trim();
 
+  const resolvedMatched =
+    matched ||
+    (parsed.matchedProductName
+      ? findBestMatchingProduct(parsed.matchedProductName, products, 4)?.product ?? null
+      : null) ||
+    localProductMatch?.product ||
+    null;
+  const effectivePhone =
+    phoneVal || ((reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === 'create') ? savedContact.phone : '');
+  const effectiveAddress =
+    addressVal || ((reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === 'create') ? savedContact.address : '');
+  const effectiveCustomerName = (draft?.customerName || savedContact.customerName || senderName || 'কাস্টমার').trim();
+
   // Handle AI-detected order cancel request (keep pending + alert admin/moderator!)
   if (
     (draft?.action === 'cancel_request' || parsed.escalationCategory === 'cancel_request') &&
@@ -1368,9 +1651,31 @@ ${greetingRule}
     });
     updatedOrder = targetOrder;
   } else if (
+    (draft?.action === 'add_item' || explicitAddToOrder) &&
+    latestOpenOrder &&
+    resolvedMatched &&
+    options?.autoCreateOrder !== false
+  ) {
+    const targetOrder =
+      (draft?.targetOrderCode
+        ? openOrders.find(
+            (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
+          )
+        : null) || latestOpenOrder;
+    const addQty = Math.max(1, Number(draft?.quantity || localMsgQty || 1));
+    updatedOrder = addOrderItemRecord(
+      targetOrder,
+      resolvedMatched,
+      resolvedMatched.name,
+      addQty,
+      customerMessage
+    );
+    cleanReply = `আপনার আগের অর্ডারের (${updatedOrder.orderCode}) সাথে "${resolvedMatched.name}" (${addQty}) যুক্ত করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+  } else if (
     draft?.action === 'modify' &&
     latestOpenOrder &&
     Number(draft?.quantity || 0) >= 1 &&
+    !wrongProductComplaint &&
     options?.autoCreateOrder !== false
   ) {
     const targetOrder =
@@ -1379,28 +1684,69 @@ ${greetingRule}
             (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
           )
         : null) || latestOpenOrder;
-    updatedOrder = updateOrderQuantityRecord(targetOrder, Number(draft.quantity), customerMessage);
-    cleanReply = `আপনার অর্ডারটি (${updatedOrder.orderCode}) আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+    const aiTargetsDifferentProduct = Boolean(
+      (resolvedMatched || parsed.matchedProductName) &&
+        !orderContainsProduct(targetOrder, resolvedMatched, parsed.matchedProductName)
+    );
+
+    // STRICT SAFETY: Never overwrite an existing order's product quantity when customer requested a DIFFERENT product!
+    if (aiTargetsDifferentProduct && !explicitAddToOrder) {
+      if (effectivePhone.length >= 8 || effectiveAddress.length >= 6) {
+        const orderQty = Math.max(1, Number(draft.quantity || localMsgQty || 1));
+        const orderKey = `${senderName || 'cust'}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || parsed.matchedProductName || ''}|${orderQty}`;
+        const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+        if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
+          recentAutoOrderKeys.set(orderKey, Date.now());
+          createdOrder = createOrderRecord({
+            platform,
+            source: options?.source || 'phone_notification',
+            senderName: senderName || 'কাস্টমার',
+            customerName: effectiveCustomerName,
+            phone: effectivePhone,
+            address: effectiveAddress,
+            product: resolvedMatched,
+            productName: resolvedMatched?.name || parsed.matchedProductName || 'অর্ডারকৃত পণ্য',
+            quantity: orderQty,
+            deliveryArea: draft.deliveryArea || savedContact.deliveryArea || 'unknown',
+            customerProblem: '',
+            notes: `নতুন পণ্যের আলাদা অর্ডার: ${customerMessage.slice(0, 120)}`,
+          });
+          cleanReply = `আপনার নতুন অর্ডারটি (${createdOrder.orderCode}) আলাদাভাবে তৈরি করা হয়েছে (আগের অর্ডার ${targetOrder.orderCode} অপরিবর্তিত রয়েছে)!\n\n${formatOrderInvoice(createdOrder)}`;
+        }
+      } else {
+        cleanReply = `আপনার আগের অর্ডার (${targetOrder.orderCode}: ${targetOrder.productName}) অপরিবর্তিত রাখা হয়েছে। নতুন পণ্য "${resolvedMatched?.name || parsed.matchedProductName}" অর্ডার করতে আপনার মোবাইল নম্বর ও ঠিকানা দিন।`;
+      }
+    } else {
+      updatedOrder = updateOrderQuantityRecord(
+        targetOrder,
+        Number(draft.quantity),
+        customerMessage,
+        resolvedMatched
+      );
+      cleanReply = `আপনার অর্ডারটি (${updatedOrder.orderCode}) আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+    }
   } else if (
     options?.autoCreateOrder &&
+    !wrongProductComplaint &&
     (draft?.shouldCreateOrder || draft?.action === 'create') &&
-    (phoneVal.length >= 8 || addressVal.length >= 8)
+    (effectivePhone.length >= 8 || effectiveAddress.length >= 8)
   ) {
-    const orderKey = `${senderName || 'cust'}|${phoneVal || addressVal}`;
+    const orderQty = Math.max(1, Number(draft?.quantity || localMsgQty || 1));
+    const orderKey = `${senderName || 'cust'}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || parsed.matchedProductName || ''}|${orderQty}`;
     const lastOrderAt = recentAutoOrderKeys.get(orderKey);
-    if (!lastOrderAt || Date.now() - lastOrderAt > 3 * 60 * 1000) {
+    if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
       recentAutoOrderKeys.set(orderKey, Date.now());
       createdOrder = createOrderRecord({
         platform,
         source: options.source || 'phone_notification',
         senderName: senderName || 'কাস্টমার',
-        customerName: (draft.customerName || senderName || 'কাস্টমার').trim(),
-        phone: phoneVal,
-        address: addressVal,
-        product: matched,
-        productName: parsed.matchedProductName || matched?.name || 'অর্ডারকৃত পণ্য',
-        quantity: Number(draft.quantity || 1),
-        deliveryArea: draft.deliveryArea || 'unknown',
+        customerName: effectiveCustomerName,
+        phone: effectivePhone,
+        address: effectiveAddress,
+        product: resolvedMatched,
+        productName: resolvedMatched?.name || parsed.matchedProductName || 'অর্ডারকৃত পণ্য',
+        quantity: orderQty,
+        deliveryArea: draft?.deliveryArea || savedContact.deliveryArea || 'unknown',
         customerProblem: '',
         notes: `চ্যাট থেকে অটো-অর্ডার: ${customerMessage.slice(0, 120)}`,
       });
@@ -2126,11 +2472,15 @@ async function startServer() {
       const cloudQuickCount = Array.isArray(incomingSettings.quickReplies)
         ? incomingSettings.quickReplies.length
         : 0;
+      const localUpdatedAt = String(store.settings.updatedAt || '');
+      const cloudUpdatedAt = String(incomingSettings.updatedAt || '');
 
+      // ALWAYS trust saved cloud settings over fresh Publish defaults (empty updatedAt)
+      // Only keep local settings when the user made a STRICTLY newer edit locally!
       const useCloudSettings =
         mode === 'restore' ||
-        (!localKnowledge && Boolean(cloudKnowledge)) ||
-        (localOnlyDefaultProducts && store.orders.length === 0);
+        !localUpdatedAt ||
+        cloudUpdatedAt >= localUpdatedAt;
 
       if (useCloudSettings) {
         store.settings = {
@@ -2152,9 +2502,10 @@ async function startServer() {
                   'openai',
                   'deepseek',
                 ],
+          updatedAt: cloudUpdatedAt || localUpdatedAt || new Date().toISOString(),
         };
       } else {
-        // Keep active local edits while rescuing any cloud knowledge/FAQs if missing locally
+        // Keep strictly newer local edits while rescuing any cloud knowledge/FAQs if missing locally
         store.settings = {
           ...store.settings,
           knowledgeParagraph: localKnowledge || cloudKnowledge,
@@ -2294,7 +2645,29 @@ async function startServer() {
       store.orderCounter = Math.max(store.orderCounter, Math.round(b.orderCounter));
     }
     if (Array.isArray(b.teamMembers) && b.teamMembers.length > 0) {
-      store.teamMembers = b.teamMembers;
+      if (mode === 'restore') {
+        store.teamMembers = b.teamMembers
+          .filter((m: TeamMember) => m && typeof m.email === 'string' && m.email.trim())
+          .slice(0, 100);
+      } else {
+        // Union cloud + local teamMembers so saved teammates and SaaS admins NEVER vanish on Publish
+        const tmMap = new Map<string, TeamMember>();
+        for (const m of b.teamMembers as TeamMember[]) {
+          if (m && typeof m.email === 'string' && m.email.trim()) {
+            tmMap.set(m.email.trim().toLowerCase(), {
+              ...m,
+              email: m.email.trim().toLowerCase(),
+            });
+          }
+        }
+        for (const m of store.teamMembers) {
+          const key = m.email.trim().toLowerCase();
+          if (!tmMap.has(key)) {
+            tmMap.set(key, m);
+          }
+        }
+        store.teamMembers = Array.from(tmMap.values()).slice(0, 100);
+      }
       if (!store.teamMembers.some((m) => m.email.toLowerCase() === PRIMARY_OWNER_EMAIL)) {
         store.teamMembers.unshift(createDefaultTeamMembers()[0]);
       }
@@ -2313,7 +2686,9 @@ async function startServer() {
               ? { ...rawW, accessToken: localW.accessToken }
               : rawW;
           const cloudW = normalizeWorkspace(mergedRaw);
-          if (!localW || String(cloudW.updatedAt || '') >= String(localW.updatedAt || '')) {
+          const localTs = String(localW?.updatedAt || '');
+          const cloudTs = String(cloudW.updatedAt || '');
+          if (!localW || !localTs || cloudTs >= localTs) {
             wsMap.set(cloudW.id, cloudW);
           }
         }
@@ -2324,17 +2699,27 @@ async function startServer() {
       }
     }
     if (b.phoneBridge && typeof b.phoneBridge === 'object') {
+      const localPbUpdated = String(store.phoneBridge.updatedAt || '');
+      const cloudPbUpdated = String(b.phoneBridge.updatedAt || '');
       const localPing = String(store.phoneBridge.lastPingAt || '');
       const cloudPing = String(b.phoneBridge.lastPingAt || '');
-      const preferCloudBridge = mode === 'restore' || cloudPing >= localPing;
+      const preferCloudBridge =
+        mode === 'restore' ||
+        !localPbUpdated ||
+        cloudPbUpdated >= localPbUpdated ||
+        (!localPbUpdated && cloudPing >= localPing);
       if (preferCloudBridge) {
         store.phoneBridge = {
           ...store.phoneBridge,
           ...b.phoneBridge,
+          allowWhatsapp: false,
+          allowMessenger: false,
+          allowMetaBusiness: b.phoneBridge.allowMetaBusiness !== false,
           pairingToken:
             typeof b.phoneBridge.pairingToken === 'string' && b.phoneBridge.pairingToken.trim()
               ? b.phoneBridge.pairingToken.trim()
               : store.phoneBridge.pairingToken,
+          updatedAt: cloudPbUpdated || localPbUpdated,
         };
       } else {
         store.phoneBridge = {
@@ -2351,7 +2736,11 @@ async function startServer() {
     }
 
     saveStore();
-    res.json({ ok: true, mode, ...buildBootstrapResponse(req.authRole) });
+    res.json({
+      ok: true,
+      mode,
+      ...buildBootstrapResponse(req.authRole, Boolean(req.authViaShopLink), req.authWorkspace),
+    });
   });
 
   // Phone bridge live status & polling endpoint
@@ -2377,16 +2766,16 @@ async function startServer() {
       ignoreGroups:
         b.ignoreGroups !== undefined ? Boolean(b.ignoreGroups) : store.phoneBridge.ignoreGroups,
       cooldownSeconds,
-      allowWhatsapp:
-        b.allowWhatsapp !== undefined ? Boolean(b.allowWhatsapp) : store.phoneBridge.allowWhatsapp,
+      allowWhatsapp: false,
       allowWhatsappBusiness:
         b.allowWhatsappBusiness !== undefined
           ? Boolean(b.allowWhatsappBusiness)
           : store.phoneBridge.allowWhatsappBusiness,
-      allowMessenger:
-        b.allowMessenger !== undefined
-          ? Boolean(b.allowMessenger)
-          : store.phoneBridge.allowMessenger,
+      allowMessenger: false,
+      allowMetaBusiness:
+        b.allowMetaBusiness !== undefined
+          ? Boolean(b.allowMetaBusiness)
+          : store.phoneBridge.allowMetaBusiness !== false,
       allowedPages:
         typeof b.allowedPages === 'string'
           ? b.allowedPages.trim().slice(0, 400)
@@ -2395,6 +2784,7 @@ async function startServer() {
         typeof b.ignoredContacts === 'string'
           ? b.ignoredContacts.trim().slice(0, 400)
           : store.phoneBridge.ignoredContacts,
+      updatedAt: new Date().toISOString(),
     };
     saveStore();
     res.json(getPublicPhoneBridge());
@@ -2405,6 +2795,7 @@ async function startServer() {
     store.phoneBridge = {
       ...store.phoneBridge,
       pairingToken: crypto.randomBytes(12).toString('hex'),
+      updatedAt: new Date().toISOString(),
     };
     saveStore();
     res.json(getPublicPhoneBridge());
@@ -2425,7 +2816,7 @@ async function startServer() {
       '১. Play Store থেকে "MacroDroid" ইনস্টল করুন এবং Notification Access অনুমতি দিন।',
       '২. "Add Macro" এ চাপুন:',
       '   - Trigger: Device Events → Notification → Notification Received',
-      '     Select Application: WhatsApp, WhatsApp Business, Messenger',
+      '     Select Application: WhatsApp Business, Meta Business Suite',
       '     Text Content: Any',
       '',
       '   - Action 1: Web Interactions → HTTP Request',
@@ -2467,9 +2858,10 @@ async function startServer() {
       const zipBuffer = await buildAndroidProjectZip({
         shopName: store.settings.shopName,
         webhookUrl,
-        allowWhatsapp: store.phoneBridge.allowWhatsapp,
+        allowWhatsapp: false,
         allowWhatsappBusiness: store.phoneBridge.allowWhatsappBusiness,
-        allowMessenger: store.phoneBridge.allowMessenger,
+        allowMessenger: false,
+        allowMetaBusiness: store.phoneBridge.allowMetaBusiness !== false,
         ignoreGroups: store.phoneBridge.ignoreGroups,
         allowedPages: store.phoneBridge.allowedPages,
         ignoredContacts: store.phoneBridge.ignoredContacts,
@@ -2518,9 +2910,8 @@ class BartaNotificationService : NotificationListenerService() {
     private val executor = Executors.newSingleThreadExecutor()
     private val webhookUrl = "${endpoint}"
     private val allowedPackages = setOf(
-        "com.whatsapp",
         "com.whatsapp.w4b",
-        "com.facebook.orca"
+        "com.facebook.pages.app"
     )
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -2901,11 +3292,24 @@ class BartaNotificationService : NotificationListenerService() {
         ? rawSender.trim().slice(0, 80)
         : 'ফোন নোটিফিকেশন';
 
-    const platform: Platform = rawApp.includes('orca') || rawApp.includes('messenger') || rawApp.includes('facebook')
-      ? 'messenger'
-      : rawApp.includes('whatsapp') || rawApp.includes('w4b')
-        ? 'whatsapp'
-        : 'notification';
+    const isWhatsappBusiness = rawApp.includes('w4b');
+    const isMetaBusiness =
+      rawApp.includes('pages.app') ||
+      rawApp.includes('pages') ||
+      rawApp.includes('biz.suite') ||
+      rawApp.includes('business_suite') ||
+      rawApp.includes('business suite') ||
+      rawApp.includes('meta business');
+    const isMessengerApp =
+      !isMetaBusiness &&
+      (rawApp.includes('orca') || rawApp.includes('mlite') || rawApp.includes('messenger'));
+
+    const platform: Platform =
+      isMetaBusiness || isMessengerApp || rawApp.includes('facebook')
+        ? 'messenger'
+        : rawApp.includes('whatsapp') || isWhatsappBusiness
+          ? 'whatsapp'
+          : 'notification';
 
     if (!message || message.length > 1000) {
       res.status(400).json({ error: 'Valid "message" text (1-1000 chars) is required.' });
@@ -2915,8 +3319,15 @@ class BartaNotificationService : NotificationListenerService() {
     // Update live connection timestamp
     store.phoneBridge.lastPingAt = new Date().toISOString();
     store.phoneBridge.lastSender = senderName;
-    store.phoneBridge.lastApp =
-      platform === 'whatsapp' ? 'WhatsApp' : platform === 'messenger' ? 'Messenger' : 'Notification';
+    store.phoneBridge.lastApp = isWhatsappBusiness
+      ? 'WhatsApp Business'
+      : isMetaBusiness
+        ? 'Meta Business Suite'
+        : platform === 'messenger'
+          ? 'Messenger'
+          : platform === 'whatsapp'
+            ? 'WhatsApp'
+            : 'Notification';
     saveStore();
 
     // Respect global & bridge pause switches
@@ -2936,25 +3347,38 @@ class BartaNotificationService : NotificationListenerService() {
 
     // Bypass app/page/dedup/cooldown filters when running explicit test ping
     const isTestPing = Boolean(body?.isTest);
-    const isWhatsappBusiness = rawApp.includes('w4b');
 
     if (!isTestPing) {
-      // Respect app filters (WhatsApp vs WhatsApp Business vs Messenger)
+      // Personal WhatsApp automation is disabled — only WhatsApp Business, Messenger & Meta Business Suite are active
+      if (platform === 'whatsapp' && !isWhatsappBusiness) {
+        res.status(200).json({
+          skipped: true,
+          reason: 'পার্সোনাল WhatsApp অটো-রিপ্লাই বন্ধ করা আছে (শুধু WhatsApp Business চালু থাকে)।',
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
       if (isWhatsappBusiness && !store.phoneBridge.allowWhatsappBusiness) {
         res.status(200).json({ skipped: true, reason: 'WhatsApp Business replies disabled.', reply: '', replies: [] });
         return;
       }
-      if (platform === 'whatsapp' && !isWhatsappBusiness && !store.phoneBridge.allowWhatsapp) {
-        res.status(200).json({ skipped: true, reason: 'WhatsApp replies disabled.', reply: '', replies: [] });
+      if (isMetaBusiness && store.phoneBridge.allowMetaBusiness === false) {
+        res.status(200).json({ skipped: true, reason: 'Meta Business Suite replies disabled.', reply: '', replies: [] });
         return;
       }
-      if (platform === 'messenger' && !store.phoneBridge.allowMessenger) {
-        res.status(200).json({ skipped: true, reason: 'Messenger replies disabled.', reply: '', replies: [] });
+      if (platform === 'messenger' && !isMetaBusiness) {
+        res.status(200).json({
+          skipped: true,
+          reason: 'Facebook Messenger অটো-রিপ্লাই বন্ধ করা আছে (শুধু Meta Business Suite ও WhatsApp Business চালু থাকে)।',
+          reply: '',
+          replies: [],
+        });
         return;
       }
 
-      // Respect group ignore filter
-      if (isGroup && store.phoneBridge.ignoreGroups) {
+      // Respect group ignore filter (never drop Meta Business Suite page inbox threads)
+      if (!isMetaBusiness && isGroup && store.phoneBridge.ignoreGroups) {
         res.status(200).json({ skipped: true, reason: 'Group notifications ignored.', reply: '', replies: [] });
         return;
       }
@@ -3227,6 +3651,7 @@ class BartaNotificationService : NotificationListenerService() {
             ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'].includes(p)
           )
         : store.settings.preferredAiOrder || ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'],
+      updatedAt: new Date().toISOString(),
     };
 
     saveStore();
@@ -3353,6 +3778,7 @@ class BartaNotificationService : NotificationListenerService() {
       // Always keep raw paragraph + merge extracted store settings
       store.settings = {
         ...store.settings,
+        updatedAt: new Date().toISOString(),
         shopName:
           typeof parsed.shopName === 'string' && parsed.shopName.trim()
             ? parsed.shopName.trim().slice(0, 80)
@@ -3700,6 +4126,7 @@ class BartaNotificationService : NotificationListenerService() {
       fallbackInstruction: typeof b.fallbackInstruction === 'string' ? b.fallbackInstruction.trim().slice(0, 600) : store.settings.fallbackInstruction,
       knowledgeParagraph: typeof b.knowledgeParagraph === 'string' ? b.knowledgeParagraph.trim().slice(0, 6000) : store.settings.knowledgeParagraph || '',
       autoReplyEnabled: b.autoReplyEnabled !== undefined ? Boolean(b.autoReplyEnabled) : store.settings.autoReplyEnabled,
+      updatedAt: new Date().toISOString(),
     };
     saveStore();
     res.json(store.settings);
@@ -3717,11 +4144,13 @@ class BartaNotificationService : NotificationListenerService() {
       enabled: b.enabled !== undefined ? Boolean(b.enabled) : store.phoneBridge.enabled,
       ignoreGroups: b.ignoreGroups !== undefined ? Boolean(b.ignoreGroups) : store.phoneBridge.ignoreGroups,
       cooldownSeconds: Number.isNaN(cooldownRaw) ? store.phoneBridge.cooldownSeconds : Math.min(300, Math.max(0, Math.round(cooldownRaw))),
-      allowWhatsapp: b.allowWhatsapp !== undefined ? Boolean(b.allowWhatsapp) : store.phoneBridge.allowWhatsapp,
+      allowWhatsapp: false,
       allowWhatsappBusiness: b.allowWhatsappBusiness !== undefined ? Boolean(b.allowWhatsappBusiness) : store.phoneBridge.allowWhatsappBusiness,
-      allowMessenger: b.allowMessenger !== undefined ? Boolean(b.allowMessenger) : store.phoneBridge.allowMessenger,
+      allowMessenger: false,
+      allowMetaBusiness: b.allowMetaBusiness !== undefined ? Boolean(b.allowMetaBusiness) : store.phoneBridge.allowMetaBusiness !== false,
       allowedPages: typeof b.allowedPages === 'string' ? b.allowedPages.trim().slice(0, 400) : store.phoneBridge.allowedPages,
       ignoredContacts: typeof b.ignoredContacts === 'string' ? b.ignoredContacts.trim().slice(0, 400) : store.phoneBridge.ignoredContacts,
+      updatedAt: new Date().toISOString(),
     };
     saveStore();
     res.json(getPublicPhoneBridge());

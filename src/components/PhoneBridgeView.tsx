@@ -47,7 +47,9 @@ export function PhoneBridgeView({
   const [rotating, setRotating] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testMessage, setTestMessage] = useState('ভাইয়া স্মার্টওয়াচটার দাম কত?');
-  const [testApp, setTestApp] = useState<'com.whatsapp' | 'com.facebook.orca'>('com.whatsapp');
+  const [testApp, setTestApp] = useState<'com.whatsapp.w4b' | 'com.facebook.pages.app'>(
+    'com.whatsapp.w4b'
+  );
   const [testReply, setTestReply] = useState<string | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
   const [livePhoneLogs, setLivePhoneLogs] = useState<ReplyLog[]>(() =>
@@ -467,7 +469,7 @@ export function PhoneBridgeView({
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
                   <p className="font-semibold text-slate-900">১. Trigger</p>
                   <p className="text-slate-600">
-                    Notification Received → WhatsApp, WhatsApp Business, Messenger
+                    Notification Received → WhatsApp Business, Meta Business Suite
                   </p>
                 </div>
 
@@ -604,16 +606,6 @@ export function PhoneBridgeView({
               <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={localBridge.allowWhatsapp}
-                  onChange={(e) => updateBridge({ allowWhatsapp: e.target.checked })}
-                  className="h-4 w-4 accent-teal-700 rounded"
-                />
-                <span>WhatsApp (সাধারণ)</span>
-              </label>
-
-              <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
                   checked={localBridge.allowWhatsappBusiness}
                   onChange={(e) => updateBridge({ allowWhatsappBusiness: e.target.checked })}
                   className="h-4 w-4 accent-teal-700 rounded"
@@ -624,11 +616,11 @@ export function PhoneBridgeView({
               <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={localBridge.allowMessenger}
-                  onChange={(e) => updateBridge({ allowMessenger: e.target.checked })}
+                  checked={localBridge.allowMetaBusiness !== false}
+                  onChange={(e) => updateBridge({ allowMetaBusiness: e.target.checked })}
                   className="h-4 w-4 accent-teal-700 rounded"
                 />
-                <span>Messenger ও Facebook পেইজ</span>
+                <span>Meta Business Suite (পেইজ মেসেজ)</span>
               </label>
 
               <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
@@ -663,7 +655,7 @@ export function PhoneBridgeView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <div className="space-y-1">
                 <label htmlFor="allowed-pages-input" className="text-xs font-medium text-slate-700">
-                  শুধু নির্দিষ্ট Facebook পেইজে রিপ্লাই (শুধু Messenger-এর জন্য)
+                  Meta Business Suite-এ কোন কোন পেইজে রিপ্লাই যাবে (একাধিক হলে কমা দিন)
                 </label>
                 <input
                   id="allowed-pages-input"
@@ -677,13 +669,13 @@ export function PhoneBridgeView({
                   className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
                 <p className="text-[11px] text-slate-500">
-                  এই ফিল্টারটি শুধুমাত্র Facebook Messenger পেইজের জন্য। WhatsApp ও WhatsApp Business-এ সব মেসেজে উত্তর যাবে (ডানপাশের বাদ দেওয়া তালিকা ছাড়া)।
+                  Meta Business Suite-এ একাধিক পেইজ থাকলে শুধু এখানে লেখা পেইজগুলোতেই অটো-রিপ্লাই যাবে। খালি রাখলে সব পেইজে রিপ্লাই যাবে। WhatsApp Business-এ এই ফিল্টার প্রযোজ্য নয়।
                 </p>
               </div>
 
               <div className="space-y-1">
                 <label htmlFor="ignored-contacts-input" className="text-xs font-medium text-slate-700">
-                  যাদের মেসেজে রিপ্লাই দেবে না (WhatsApp ও Messenger)
+                  যাদের মেসেজে রিপ্লাই দেবে না (WA Business ও Business Suite)
                 </label>
                 <input
                   id="ignored-contacts-input"
@@ -697,7 +689,7 @@ export function PhoneBridgeView({
                   className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
                 <p className="text-[11px] text-slate-500">
-                  WhatsApp, WhatsApp Business ও Messenger-এ এই নাম বা নম্বরগুলোর মেসেজে অটো-রিপ্লাই যাবে না।
+                  WhatsApp Business ও Meta Business Suite-এ এই নাম বা নম্বরগুলোর মেসেজে অটো-রিপ্লাই যাবে না।
                 </p>
               </div>
             </div>
@@ -717,28 +709,28 @@ export function PhoneBridgeView({
               ফোন থেকে যেভাবে নোটিফিকেশন আসবে, ঠিক সেই ফরম্যাটেই এখান থেকে সরাসরি পরীক্ষা করে নিন।
             </p>
 
-            <div className="flex items-center p-1 bg-slate-100 rounded-lg">
+            <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-lg gap-1">
               <button
                 type="button"
-                onClick={() => setTestApp('com.whatsapp')}
-                className={`flex-1 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                  testApp === 'com.whatsapp'
+                onClick={() => setTestApp('com.whatsapp.w4b')}
+                className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer truncate ${
+                  testApp === 'com.whatsapp.w4b'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                WhatsApp
+                WhatsApp Business
               </button>
               <button
                 type="button"
-                onClick={() => setTestApp('com.facebook.orca')}
-                className={`flex-1 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                  testApp === 'com.facebook.orca'
+                onClick={() => setTestApp('com.facebook.pages.app')}
+                className={`py-1.5 px-2 text-xs font-medium rounded-md cursor-pointer truncate ${
+                  testApp === 'com.facebook.pages.app'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Messenger
+                Meta Business Suite
               </button>
             </div>
 
@@ -798,7 +790,7 @@ export function PhoneBridgeView({
                         {item.senderName}
                       </span>
                       <span className="tabular-nums shrink-0">
-                        {item.platform === 'whatsapp' ? 'WhatsApp' : item.platform === 'messenger' ? 'Messenger' : 'নোটিফিকেশন'}
+                        {item.platform === 'whatsapp' ? 'WA Business' : item.platform === 'messenger' ? 'Business Suite' : 'নোটিফিকেশন'}
                         {' · '}
                         {(item.latencyMs / 1000).toFixed(1)}s
                       </span>

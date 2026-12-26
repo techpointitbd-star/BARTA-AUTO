@@ -88,6 +88,7 @@ export interface StoreSettings {
   zeroTokenEnabled?: boolean;
   quickReplies?: QuickReplyRule[];
   preferredAiOrder?: AiProviderId[];
+  updatedAt?: string;
 }
 
 export interface ReplyLog {
@@ -121,11 +122,13 @@ export interface PhoneBridgeConfig {
   allowWhatsapp: boolean;
   allowWhatsappBusiness: boolean;
   allowMessenger: boolean;
+  allowMetaBusiness?: boolean;
   allowedPages: string;
   ignoredContacts: string;
   lastPingAt: string | null;
   lastSender: string | null;
   lastApp: string | null;
+  updatedAt?: string;
 }
 
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';

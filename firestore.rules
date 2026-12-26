@@ -61,7 +61,7 @@ service cloud.firestore {
     function isValidPhoneBridge(pb) {
       return pb is map &&
         pb.keys().hasAll(['enabled', 'pairingToken', 'ignoreGroups', 'cooldownSeconds', 'allowWhatsapp', 'allowWhatsappBusiness', 'allowMessenger', 'allowedPages', 'ignoredContacts']) &&
-        pb.keys().hasOnly(['enabled', 'pairingToken', 'ignoreGroups', 'cooldownSeconds', 'allowWhatsapp', 'allowWhatsappBusiness', 'allowMessenger', 'allowedPages', 'ignoredContacts', 'lastPingAt', 'lastSender', 'lastApp']) &&
+        pb.keys().hasOnly(['enabled', 'pairingToken', 'ignoreGroups', 'cooldownSeconds', 'allowWhatsapp', 'allowWhatsappBusiness', 'allowMessenger', 'allowMetaBusiness', 'allowedPages', 'ignoredContacts', 'lastPingAt', 'lastSender', 'lastApp', 'updatedAt']) &&
         pb.enabled is bool &&
         isBoundedString(pb.pairingToken, 0, 128) &&
         pb.ignoreGroups is bool &&
@@ -69,11 +69,13 @@ service cloud.firestore {
         pb.allowWhatsapp is bool &&
         pb.allowWhatsappBusiness is bool &&
         pb.allowMessenger is bool &&
+        (!('allowMetaBusiness' in pb) || pb.allowMetaBusiness is bool) &&
         isBoundedString(pb.allowedPages, 0, 1000) &&
         isBoundedString(pb.ignoredContacts, 0, 1000) &&
         isOptionalString(pb, 'lastPingAt', 60) &&
         isOptionalString(pb, 'lastSender', 120) &&
-        isOptionalString(pb, 'lastApp', 120);
+        isOptionalString(pb, 'lastApp', 120) &&
+        isOptionalString(pb, 'updatedAt', 60);
     }
 
     function isValidQuickReplies(data) {
@@ -99,6 +101,14 @@ service cloud.firestore {
       );
     }
 
+    function isValidTeamMembers(data) {
+      return !('teamMembers' in data) || (
+        data.teamMembers is list &&
+        data.teamMembers.size() <= 100 &&
+        (data.teamMembers.size() == 0 || data.teamMembers[0] is map)
+      );
+    }
+
     function isValidShopState(data, ownerId) {
       return data.keys().hasAll([
           'ownerId', 'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
@@ -111,7 +121,8 @@ service cloud.firestore {
           'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
           'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
           'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder', 'workspaces',
-          'orderCounter', 'phoneBridge', 'createdAt', 'updatedAt'
+          'teamMembers', 'settingsUpdatedAt', 'orderCounter', 'phoneBridge',
+          'createdAt', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
         isValidId(data.ownerId) &&
@@ -129,6 +140,8 @@ service cloud.firestore {
         isValidQuickReplies(data) &&
         isValidAiOrder(data) &&
         isValidWorkspaces(data) &&
+        isValidTeamMembers(data) &&
+        isOptionalString(data, 'settingsUpdatedAt', 60) &&
         isNonNegNumber(data.orderCounter) && data.orderCounter >= 1 &&
         isValidPhoneBridge(data.phoneBridge) &&
         data.createdAt is timestamp &&
@@ -326,7 +339,8 @@ service cloud.firestore {
           'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
           'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
           'zeroTokenEnabled', 'quickReplies', 'preferredAiOrder', 'workspaces',
-          'orderCounter', 'phoneBridge', 'updatedAt'
+          'teamMembers', 'settingsUpdatedAt', 'orderCounter', 'phoneBridge',
+          'updatedAt'
         ]);
 
       allow delete: if isValidId(ownerId) && isAdmin();

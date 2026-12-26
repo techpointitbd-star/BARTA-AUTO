@@ -68,9 +68,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTestResult: TextView
     private lateinit var etWebhookUrl: EditText
     private lateinit var swEnabled: Switch
-    private lateinit var cbWhatsapp: CheckBox
     private lateinit var cbWhatsappBusiness: CheckBox
-    private lateinit var cbMessenger: CheckBox
+    private lateinit var cbMetaBusiness: CheckBox
     private lateinit var cbIgnoreGroups: CheckBox
     private lateinit var etAllowedPages: EditText
     private lateinit var etIgnoredContacts: EditText
@@ -156,9 +155,8 @@ class MainActivity : AppCompatActivity() {
         tvTestResult = findViewById(R.id.tvTestResult)
         etWebhookUrl = findViewById(R.id.etWebhookUrl)
         swEnabled = findViewById(R.id.swEnabled)
-        cbWhatsapp = findViewById(R.id.cbWhatsapp)
         cbWhatsappBusiness = findViewById(R.id.cbWhatsappBusiness)
-        cbMessenger = findViewById(R.id.cbMessenger)
+        cbMetaBusiness = findViewById(R.id.cbMetaBusiness)
         cbIgnoreGroups = findViewById(R.id.cbIgnoreGroups)
         etAllowedPages = findViewById(R.id.etAllowedPages)
         etIgnoredContacts = findViewById(R.id.etIgnoredContacts)
@@ -193,9 +191,8 @@ class MainActivity : AppCompatActivity() {
         tvAppVersion.text = "v${getCurrentVersionName()}"
 
         swEnabled.isChecked = Prefs.isEnabled(this)
-        cbWhatsapp.isChecked = Prefs.allowWhatsapp(this)
         cbWhatsappBusiness.isChecked = Prefs.allowWhatsappBusiness(this)
-        cbMessenger.isChecked = Prefs.allowMessenger(this)
+        cbMetaBusiness.isChecked = Prefs.allowMetaBusiness(this)
         cbIgnoreGroups.isChecked = Prefs.ignoreGroups(this)
         etAllowedPages.setText(Prefs.allowedPages(this))
         etIgnoredContacts.setText(Prefs.ignoredContacts(this))
@@ -223,16 +220,12 @@ class MainActivity : AppCompatActivity() {
             Prefs.setEnabled(this, isChecked)
             if (!suppressBridgePush) pushBridgeToServer(showToast = false)
         }
-        cbWhatsapp.setOnCheckedChangeListener { _, isChecked ->
-            Prefs.setAllowWhatsapp(this, isChecked)
-            if (!suppressBridgePush) pushBridgeToServer(showToast = false)
-        }
         cbWhatsappBusiness.setOnCheckedChangeListener { _, isChecked ->
             Prefs.setAllowWhatsappBusiness(this, isChecked)
             if (!suppressBridgePush) pushBridgeToServer(showToast = false)
         }
-        cbMessenger.setOnCheckedChangeListener { _, isChecked ->
-            Prefs.setAllowMessenger(this, isChecked)
+        cbMetaBusiness.setOnCheckedChangeListener { _, isChecked ->
+            Prefs.setAllowMetaBusiness(this, isChecked)
             if (!suppressBridgePush) pushBridgeToServer(showToast = false)
         }
         cbIgnoreGroups.setOnCheckedChangeListener { _, isChecked ->
@@ -1379,20 +1372,17 @@ class MainActivity : AppCompatActivity() {
                             Prefs.setEnabled(this, v)
                             swEnabled.isChecked = v
                         }
-                        if (j.has("allowWhatsapp")) {
-                            val v = j.optBoolean("allowWhatsapp", true)
-                            Prefs.setAllowWhatsapp(this, v)
-                            cbWhatsapp.isChecked = v
-                        }
+                        Prefs.setAllowWhatsapp(this, false)
                         if (j.has("allowWhatsappBusiness")) {
                             val v = j.optBoolean("allowWhatsappBusiness", true)
                             Prefs.setAllowWhatsappBusiness(this, v)
                             cbWhatsappBusiness.isChecked = v
                         }
-                        if (j.has("allowMessenger")) {
-                            val v = j.optBoolean("allowMessenger", true)
-                            Prefs.setAllowMessenger(this, v)
-                            cbMessenger.isChecked = v
+                        Prefs.setAllowMessenger(this, false)
+                        if (j.has("allowMetaBusiness")) {
+                            val v = j.optBoolean("allowMetaBusiness", true)
+                            Prefs.setAllowMetaBusiness(this, v)
+                            cbMetaBusiness.isChecked = v
                         }
                         if (j.has("ignoreGroups")) {
                             val v = j.optBoolean("ignoreGroups", true)
@@ -1429,9 +1419,10 @@ class MainActivity : AppCompatActivity() {
         }
         val payload = JSONObject().apply {
             put("enabled", Prefs.isEnabled(this@MainActivity))
-            put("allowWhatsapp", Prefs.allowWhatsapp(this@MainActivity))
+            put("allowWhatsapp", false)
             put("allowWhatsappBusiness", Prefs.allowWhatsappBusiness(this@MainActivity))
-            put("allowMessenger", Prefs.allowMessenger(this@MainActivity))
+            put("allowMessenger", false)
+            put("allowMetaBusiness", Prefs.allowMetaBusiness(this@MainActivity))
             put("ignoreGroups", Prefs.ignoreGroups(this@MainActivity))
             put("allowedPages", Prefs.allowedPages(this@MainActivity))
             put("ignoredContacts", Prefs.ignoredContacts(this@MainActivity))
@@ -1842,7 +1833,7 @@ class MainActivity : AppCompatActivity() {
 
         executor.execute {
             val payload = JSONObject().apply {
-                put("app", "com.whatsapp")
+                put("app", "com.whatsapp.w4b")
                 put("sender", "Android APK টেস্ট")
                 put("message", "ভাইয়া স্মার্টওয়াচের দাম কত?")
                 put("isTest", true)

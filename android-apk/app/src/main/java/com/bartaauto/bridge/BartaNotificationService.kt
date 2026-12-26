@@ -53,13 +53,16 @@ class BartaNotificationService : NotificationListenerService() {
         if (!Prefs.isEnabled(this)) return
 
         val pkg = sbn.packageName ?: return
-        val isWhatsappNormal = pkg == "com.whatsapp"
-        val isWhatsappBusiness = pkg == "com.whatsapp.w4b"
-        val isMessenger = pkg == "com.facebook.orca" || pkg == "com.facebook.mlite"
-        if (!isWhatsappNormal && !isWhatsappBusiness && !isMessenger) return
-        if (isWhatsappNormal && !Prefs.allowWhatsapp(this)) return
+        val pkgLower = pkg.lowercase(Locale.ROOT)
+        val isWhatsappBusiness = pkgLower == "com.whatsapp.w4b"
+        val isMetaBusiness = pkgLower == "com.facebook.pages.app" ||
+            pkgLower == "com.facebook.biz.suite" ||
+            (pkgLower.startsWith("com.facebook.") &&
+                (pkgLower.contains("pages") || pkgLower.contains("business") || pkgLower.contains("suite")))
+
+        if (!isWhatsappBusiness && !isMetaBusiness) return
         if (isWhatsappBusiness && !Prefs.allowWhatsappBusiness(this)) return
-        if (isMessenger && !Prefs.allowMessenger(this)) return
+        if (isMetaBusiness && !Prefs.allowMetaBusiness(this)) return
 
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
@@ -82,29 +85,30 @@ class BartaNotificationService : NotificationListenerService() {
         } else {
             false
         }
-        if (isGroup && Prefs.ignoreGroups(this)) {
+        if (!isMetaBusiness && isGroup && Prefs.ignoreGroups(this)) {
             recordStatus("স্কিপ ($sender): গ্রুপ চ্যাটের মেসেজ বাদ দেওয়া হয়েছে")
             return
         }
 
-        // Build full searchable context so Messenger Page notifications like "sender to PageName" match cleanly
+        // Build full searchable context so Meta Business Suite multi-page notifications match cleanly
         val extraTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val extraConv = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
         val extraSub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val extraSummary = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim().orEmpty()
         val extraText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        val contextForFilter = listOf(sender, extraTitle, extraConv, extraSub, extraText)
+        val contextForFilter = listOf(sender, extraTitle, extraConv, extraSub, extraSummary, extraText)
             .filter { it.isNotEmpty() }
             .joinToString(" | ")
         val contextLower = contextForFilter.lowercase(Locale.ROOT)
 
-        // Page filter applies ONLY to Facebook Messenger; WhatsApp & WA Business reply to all except blocklist
-        if (isMessenger) {
+        // Multi-page filter applies to Meta Business Suite; WhatsApp Business replies to all except blocklist
+        if (isMetaBusiness) {
             val allowTokens = Prefs.allowedPages(this)
                 .split(",")
                 .map { it.trim().lowercase(Locale.ROOT) }
                 .filter { it.isNotEmpty() }
             if (allowTokens.isNotEmpty() && allowTokens.none { contextLower.contains(it) }) {
-                recordStatus("স্কিপ ($sender): নির্দিষ্ট Facebook পেইজ তালিকার বাইরে")
+                recordStatus("স্কিপ ($sender): নির্দিষ্ট পেইজ তালিকার বাইরে")
                 return
             }
         }
@@ -225,8 +229,13 @@ class BartaNotificationService : NotificationListenerService() {
                     if (replyText.isNotEmpty()) {
                         sentReplies[replyText] = System.currentTimeMillis()
                         senderCooldowns[senderKey] = System.currentTimeMillis()
-                        sendDirectReply(replyAction, replyText)
-                        recordStatus("সফল ($sender)\nমেসেজ: $message\nরিপ্লাই: $replyText")
+                        val sentOk = sendDirectReply(replyAction, replyText)
+                        if (sentOk) {
+                            recordStatus("সফল ($sender · ${if (isMetaBusiness) "Business Suite" else "WA Business"})\nমেসেজ: $message\nরিপ্লাই: $replyText")
+                        } else {
+                            recentMessages.remove(dedupKey)
+                            recordStatus("ত্রুটি ($sender · $pkg): Direct Reply পাঠানো যায়নি (নোটিফিকেশনটি বন্ধ হয়ে গেছে বা অনুমতি নেই)")
+                        }
                     } else {
                         recentMessages.remove(dedupKey)
                         recordStatus("সার্ভার থেকে খালি রিপ্লাই এসেছে ($sender)")
@@ -342,15 +351,20 @@ class BartaNotificationService : NotificationListenerService() {
         }
     }
 
-    private fun sendDirectReply(action: Notification.Action, replyText: String) {
-        val remoteInputs = action.remoteInputs ?: return
-        val intent = Intent()
-        val bundle = Bundle()
-        for (input in remoteInputs) {
-            bundle.putCharSequence(input.resultKey, replyText)
+    private fun sendDirectReply(action: Notification.Action, replyText: String): Boolean {
+        return try {
+            val remoteInputs = action.remoteInputs ?: return false
+            val intent = Intent()
+            val bundle = Bundle()
+            for (input in remoteInputs) {
+                bundle.putCharSequence(input.resultKey, replyText)
+            }
+            RemoteInput.addResultsToIntent(remoteInputs, intent, bundle)
+            action.actionIntent.send(this, 0, intent)
+            true
+        } catch (_: Exception) {
+            false
         }
-        RemoteInput.addResultsToIntent(remoteInputs, intent, bundle)
-        action.actionIntent.send(this, 0, intent)
     }
 
     private fun maybeSyncBridgeFromServer() {
@@ -377,9 +391,10 @@ class BartaNotificationService : NotificationListenerService() {
                     val text = connection.inputStream.bufferedReader(Charsets.UTF_8).readText()
                     val j = JSONObject(text)
                     if (j.has("enabled")) Prefs.setEnabled(this, j.optBoolean("enabled", true))
-                    if (j.has("allowWhatsapp")) Prefs.setAllowWhatsapp(this, j.optBoolean("allowWhatsapp", true))
+                    Prefs.setAllowWhatsapp(this, false)
                     if (j.has("allowWhatsappBusiness")) Prefs.setAllowWhatsappBusiness(this, j.optBoolean("allowWhatsappBusiness", true))
-                    if (j.has("allowMessenger")) Prefs.setAllowMessenger(this, j.optBoolean("allowMessenger", true))
+                    Prefs.setAllowMessenger(this, false)
+                    if (j.has("allowMetaBusiness")) Prefs.setAllowMetaBusiness(this, j.optBoolean("allowMetaBusiness", true))
                     if (j.has("ignoreGroups")) Prefs.setIgnoreGroups(this, j.optBoolean("ignoreGroups", true))
                     if (j.has("allowedPages")) Prefs.setAllowedPages(this, j.optString("allowedPages", ""))
                     if (j.has("ignoredContacts")) Prefs.setIgnoredContacts(this, j.optString("ignoredContacts", ""))

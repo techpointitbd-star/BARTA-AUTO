@@ -23,6 +23,8 @@ import type {
   QuickReplyRule,
   ReplyLog,
   StoreSettings,
+  TeamMember,
+  UserRole,
   WorkspaceStatus,
   WorkspaceSummary,
 } from '../types';
@@ -37,6 +39,7 @@ export interface ShopSnapshot {
   phoneBridge: PhoneBridgeConfig;
   orderCounter: number;
   workspaces?: WorkspaceSummary[];
+  teamMembers?: TeamMember[];
 }
 
 export interface FirestoreSyncResult {
@@ -137,15 +140,17 @@ function sanitizePhoneBridge(pb: PhoneBridgeConfig): Record<string, unknown> {
     pairingToken: trimStr(pb.pairingToken, 128),
     ignoreGroups: Boolean(pb.ignoreGroups),
     cooldownSeconds: Math.round(nonNeg(pb.cooldownSeconds, 300)),
-    allowWhatsapp: Boolean(pb.allowWhatsapp),
+    allowWhatsapp: false,
     allowWhatsappBusiness: Boolean(pb.allowWhatsappBusiness),
-    allowMessenger: Boolean(pb.allowMessenger),
+    allowMessenger: false,
+    allowMetaBusiness: pb.allowMetaBusiness !== false,
     allowedPages: trimStr(pb.allowedPages, 1000),
     ignoredContacts: trimStr(pb.ignoredContacts, 1000),
   };
   if (pb.lastPingAt) out.lastPingAt = trimStr(pb.lastPingAt, 60);
   if (pb.lastSender) out.lastSender = trimStr(pb.lastSender, 120);
   if (pb.lastApp) out.lastApp = trimStr(pb.lastApp, 120);
+  if (pb.updatedAt) out.updatedAt = trimStr(pb.updatedAt, 60);
   return out;
 }
 
@@ -186,6 +191,26 @@ function sanitizeWorkspaces(list: WorkspaceSummary[] | undefined): Record<string
   });
 }
 
+function safeTeamRole(val: unknown): UserRole {
+  if (val === 'owner' || val === 'admin' || val === 'moderator' || val === 'staff') return val;
+  return 'moderator';
+}
+
+function sanitizeTeamMembers(list: TeamMember[] | undefined): Record<string, unknown>[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((m) => m && typeof m.email === 'string' && m.email.trim())
+    .slice(0, 100)
+    .map((m) => ({
+      email: trimStr(m.email.trim().toLowerCase(), 120),
+      displayName: trimStr(m.displayName || m.email.split('@')[0], 80),
+      role: safeTeamRole(m.role),
+      active: m.active !== false,
+      addedBy: trimStr(m.addedBy || '', 120),
+      createdAt: trimStr(m.createdAt || '2025-01-01T00:00:00.000Z', 60),
+    }));
+}
+
 function sanitizeShopDoc(
   ownerId: string,
   snap: ShopSnapshot,
@@ -217,10 +242,14 @@ function sanitizeShopDoc(
       ? s.preferredAiOrder.filter((id): id is AiProviderId => VALID_AI_PROVIDERS.includes(id)).slice(0, 10)
       : [...VALID_AI_PROVIDERS],
     workspaces: sanitizeWorkspaces(snap.workspaces),
+    teamMembers: sanitizeTeamMembers(snap.teamMembers),
     orderCounter: Math.max(1001, Math.round(nonNeg(snap.orderCounter || 1001))),
     phoneBridge: sanitizePhoneBridge(snap.phoneBridge),
     updatedAt: serverTimestamp(),
   };
+  if (s.updatedAt) {
+    docData.settingsUpdatedAt = trimStr(s.updatedAt, 60);
+  }
   if (isCreate) {
     docData.createdAt = serverTimestamp();
   }
@@ -516,24 +545,34 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
             VALID_AI_PROVIDERS.includes(id)
           )
         : [...VALID_AI_PROVIDERS],
+      ...(typeof shopData.settingsUpdatedAt === 'string' && shopData.settingsUpdatedAt
+        ? { updatedAt: shopData.settingsUpdatedAt }
+        : {}),
     };
     const phoneBridge: PhoneBridgeConfig = {
       enabled: Boolean(pbRaw.enabled ?? true),
       pairingToken: String(pbRaw.pairingToken || ''),
       ignoreGroups: Boolean(pbRaw.ignoreGroups ?? true),
       cooldownSeconds: Number(pbRaw.cooldownSeconds ?? 0),
-      allowWhatsapp: Boolean(pbRaw.allowWhatsapp ?? true),
+      allowWhatsapp: false,
       allowWhatsappBusiness: Boolean(pbRaw.allowWhatsappBusiness ?? true),
-      allowMessenger: Boolean(pbRaw.allowMessenger ?? true),
+      allowMessenger: false,
+      allowMetaBusiness: pbRaw.allowMetaBusiness !== false,
       allowedPages: String(pbRaw.allowedPages || ''),
       ignoredContacts: String(pbRaw.ignoredContacts || ''),
       lastPingAt: pbRaw.lastPingAt ?? null,
       lastSender: pbRaw.lastSender ?? null,
       lastApp: pbRaw.lastApp ?? null,
+      ...(typeof pbRaw.updatedAt === 'string' && pbRaw.updatedAt
+        ? { updatedAt: pbRaw.updatedAt }
+        : {}),
     };
 
     const workspaces: WorkspaceSummary[] = Array.isArray(shopData.workspaces)
       ? (shopData.workspaces as WorkspaceSummary[]).slice(0, 100)
+      : [];
+    const teamMembers: TeamMember[] = Array.isArray(shopData.teamMembers)
+      ? (shopData.teamMembers as TeamMember[]).slice(0, 100)
       : [];
 
     return {
@@ -548,6 +587,7 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         phoneBridge,
         orderCounter: Math.max(1001, Number(shopData.orderCounter) || 1001),
         ...(workspaces.length > 0 ? { workspaces } : {}),
+        ...(teamMembers.length > 0 ? { teamMembers } : {}),
       },
     };
   } catch (err) {
@@ -592,6 +632,7 @@ export function computeHashesFromSnapshot(snap: ShopSnapshot): SyncHashes {
       phoneBridge: snap.phoneBridge,
       orderCounter: snap.orderCounter,
       workspaces: snap.workspaces || [],
+      teamMembers: snap.teamMembers || [],
     }),
     products: new Map(),
     orders: new Map(),
@@ -622,15 +663,22 @@ const DEMO_PRODUCT_IDS = new Set(['prod-1', 'prod-2', 'prod-3']);
 export function hasRealShopData(snap: ShopSnapshot | null | undefined): boolean {
   if (!snap) return false;
   const hasRealProduct = snap.products.some((p) => !DEMO_PRODUCT_IDS.has(p.id));
+  const hasCustomizedSettings =
+    Boolean(snap.settings?.updatedAt) ||
+    Boolean(snap.settings?.knowledgeParagraph?.trim()) ||
+    Boolean(snap.settings?.quickReplies?.length) ||
+    Boolean(snap.settings?.shopName && snap.settings.shopName !== 'টেকপয়েন্ট শপ বিডি') ||
+    Boolean(snap.settings?.orderPhone && snap.settings.orderPhone !== '01700-000000');
   return (
     hasRealProduct ||
     snap.orders.length > 0 ||
     snap.escalations.length > 0 ||
     snap.customers.length > 0 ||
     snap.logs.length > 0 ||
-    Boolean(snap.settings?.knowledgeParagraph?.trim()) ||
-    Boolean(snap.settings?.quickReplies?.length) ||
-    Boolean(snap.workspaces && snap.workspaces.some((w) => w.id !== 'main-shop'))
+    hasCustomizedSettings ||
+    Boolean(snap.workspaces && snap.workspaces.some((w) => w.id !== 'main-shop')) ||
+    Boolean(snap.teamMembers && snap.teamMembers.length > 1) ||
+    Boolean(snap.phoneBridge?.updatedAt)
   );
 }
 
@@ -671,6 +719,7 @@ export async function pushSnapshotDiffToFirestore(
     phoneBridge: snap.phoneBridge,
     orderCounter: snap.orderCounter,
     workspaces: snap.workspaces || [],
+    teamMembers: snap.teamMembers || [],
   });
   const isShopCreate = !prev.shopExists;
   if (isShopCreate || shopHash !== prev.shop) {

@@ -76,6 +76,15 @@
           "type": "array",
           "description": "Managed SaaS customer shops with expiry dates, reminders, balance dues, and access controls."
         },
+        "teamMembers": {
+          "type": "array",
+          "description": "Authorized team members (admins, moderators, staff) permanently synced with the shop."
+        },
+        "settingsUpdatedAt": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "ISO timestamp of the last explicit user update to shop settings."
+        },
         "orderCounter": {
           "type": "number",
           "description": "Next sequential order number."

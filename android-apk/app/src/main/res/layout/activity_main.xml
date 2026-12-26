@@ -49,7 +49,7 @@
             android:paddingEnd="10dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="v1.6.1"
+            android:text="v1.6.3"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
@@ -266,14 +266,6 @@
                         android:textStyle="bold" />
 
                     <CheckBox
-                        android:id="@+id/cbWhatsapp"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:text="WhatsApp (সাধারণ)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
-
-                    <CheckBox
                         android:id="@+id/cbWhatsappBusiness"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
@@ -282,10 +274,10 @@
                         android:textSize="13sp" />
 
                     <CheckBox
-                        android:id="@+id/cbMessenger"
+                        android:id="@+id/cbMetaBusiness"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
-                        android:text="Facebook Messenger ও পেইজ"
+                        android:text="Meta Business Suite (পেইজ মেসেজ)"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
 
@@ -301,7 +293,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="শুধু নির্দিষ্ট Facebook পেইজে রিপ্লাই (শুধু Messenger-এর জন্য; WhatsApp-এ সব রিপ্লাই যাবে)"
+                        android:text="Meta Business Suite-এ কোন কোন পেইজে রিপ্লাই যাবে (একাধিক হলে কমা দিন; খালি রাখলে সব পেইজ)"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
@@ -321,7 +313,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="যাদের মেসেজে রিপ্লাই দেবে না (WhatsApp ও Messenger)"
+                        android:text="যাদের মেসেজে রিপ্লাই দেবে না (WhatsApp Business ও Meta Business Suite)"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 

@@ -10,6 +10,7 @@ object Prefs {
     private const val KEY_WHATSAPP = "allow_whatsapp"
     private const val KEY_WHATSAPP_BUSINESS = "allow_whatsapp_business"
     private const val KEY_MESSENGER = "allow_messenger"
+    private const val KEY_META_BUSINESS = "allow_meta_business"
     private const val KEY_IGNORE_GROUPS = "ignore_groups"
     private const val KEY_ALLOWED_PAGES = "allowed_pages"
     private const val KEY_IGNORED_CONTACTS = "ignored_contacts"
@@ -22,14 +23,17 @@ object Prefs {
     fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, true)
     fun setEnabled(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_ENABLED, value).apply()
 
-    fun allowWhatsapp(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WHATSAPP, true)
-    fun setAllowWhatsapp(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_WHATSAPP, value).apply()
+    fun allowWhatsapp(ctx: Context): Boolean = false
+    fun setAllowWhatsapp(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_WHATSAPP, false).apply()
 
     fun allowWhatsappBusiness(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WHATSAPP_BUSINESS, true)
     fun setAllowWhatsappBusiness(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_WHATSAPP_BUSINESS, value).apply()
 
-    fun allowMessenger(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_MESSENGER, true)
-    fun setAllowMessenger(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_MESSENGER, value).apply()
+    fun allowMessenger(ctx: Context): Boolean = false
+    fun setAllowMessenger(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_MESSENGER, false).apply()
+
+    fun allowMetaBusiness(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_META_BUSINESS, true)
+    fun setAllowMetaBusiness(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_META_BUSINESS, value).apply()
 
     fun ignoreGroups(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_IGNORE_GROUPS, true)
     fun setIgnoreGroups(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean(KEY_IGNORE_GROUPS, value).apply()

@@ -198,9 +198,10 @@ export default function App() {
     pairingToken: '',
     ignoreGroups: true,
     cooldownSeconds: 0,
-    allowWhatsapp: true,
+    allowWhatsapp: false,
     allowWhatsappBusiness: true,
-    allowMessenger: true,
+    allowMessenger: false,
+    allowMetaBusiness: true,
     allowedPages: '',
     ignoredContacts: '',
     lastPingAt: null,
@@ -246,6 +247,8 @@ export default function App() {
   const lastPushedDigestRef = useRef<string>('');
   const hydrateRetryCountRef = useRef<number>(0);
   const pushInFlightRef = useRef<boolean>(false);
+  const pendingPushRef = useRef<boolean>(false);
+  const hydratingRef = useRef<boolean>(false);
 
   const cloudMode: 'drive' | 'firebase' = userRole === 'owner' ? 'firebase' : 'drive';
   const isAuthenticated = Boolean(authUser || shopSession);
@@ -309,6 +312,7 @@ export default function App() {
     if (!authReady || (!authUser && !shopSession)) return;
     let active = true;
     async function load(isBackground = false) {
+      if (isBackground && (hydratingRef.current || pushInFlightRef.current)) return;
       if (isBackground && typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await apiFetch('/api/bootstrap');
@@ -397,6 +401,7 @@ export default function App() {
           phoneBridge: data.phoneBridge,
           orderCounter: nextCounter,
           workspaces: Array.isArray(data.workspaces) ? data.workspaces : [],
+          teamMembers: Array.isArray(data.teamMembers) ? data.teamMembers : [],
         };
         if (!isBackground) setError(null);
       } catch (err) {
@@ -417,7 +422,11 @@ export default function App() {
 
   const runCloudPush = useCallback(async (uid: string, force = false) => {
     const snap = latestSnapshotRef.current;
-    if (!snap || pushInFlightRef.current) return;
+    if (!snap) return;
+    if (pushInFlightRef.current) {
+      pendingPushRef.current = true;
+      return;
+    }
     if (!cloudVerifiedRef.current) return;
 
     // Client shops automatically save to their OWN personal Google Drive (zero load on owner's Firebase!)
@@ -469,6 +478,7 @@ export default function App() {
       phoneBridge: snap.phoneBridge,
       orderCounter: snap.orderCounter,
       workspaces: snap.workspaces || [],
+      teamMembers: snap.teamMembers || [],
     });
     if (!force && digest === lastPushedDigestRef.current && syncHashesRef.current.shopExists) {
       return;
@@ -499,11 +509,16 @@ export default function App() {
     } finally {
       pushInFlightRef.current = false;
       setCloudSyncing(false);
+      if (pendingPushRef.current) {
+        pendingPushRef.current = false;
+        void runCloudPush(uid, true);
+      }
     }
   }, [cloudMode, serverRevision, lastSyncedLabel]);
 
   const hydrateFromCloud = useCallback(
     async (uid: string, mode: 'merge' | 'restore', showSuccessNotice = false) => {
+      hydratingRef.current = true;
       setCloudSyncing(true);
       setCloudError(null);
       if (showSuccessNotice) setCloudNotice(null);
@@ -580,6 +595,7 @@ export default function App() {
             setCloudError('Google Drive থেকে ডাটা লোড করা যায়নি — আবার চেষ্টা করুন।');
           }
         } finally {
+          hydratingRef.current = false;
           setCloudSyncing(false);
         }
         return;
@@ -607,6 +623,7 @@ export default function App() {
           if (Array.isArray(hydrated.escalations)) setEscalations(hydrated.escalations);
           if (Array.isArray(hydrated.customers)) setCustomers(hydrated.customers);
           if (Array.isArray(hydrated.workspaces)) setWorkspaces(hydrated.workspaces);
+          if (Array.isArray(hydrated.teamMembers)) setTeamMembers(hydrated.teamMembers);
           if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
           const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
           setOrderCounter(nextC);
@@ -622,11 +639,12 @@ export default function App() {
             phoneBridge: hydrated.phoneBridge,
             orderCounter: nextC,
             workspaces: Array.isArray(hydrated.workspaces) ? hydrated.workspaces : [],
+            teamMembers: Array.isArray(hydrated.teamMembers) ? hydrated.teamMembers : [],
           };
           latestSnapshotRef.current = mergedSnap;
-          // Seed additive diff hashes from verified cloud snapshot
+          // Seed additive diff hashes from verified cloud snapshot — never let defaults overwrite saved cloud settings!
           syncHashesRef.current = computeHashesFromSnapshot(res.snapshot);
-          lastPushedDigestRef.current = JSON.stringify({
+          const cloudDigest = JSON.stringify({
             products: res.snapshot.products,
             settings: res.snapshot.settings,
             orders: res.snapshot.orders,
@@ -635,10 +653,27 @@ export default function App() {
             phoneBridge: res.snapshot.phoneBridge,
             orderCounter: res.snapshot.orderCounter,
             workspaces: res.snapshot.workspaces || [],
+            teamMembers: res.snapshot.teamMembers || [],
           });
+          const mergedDigest = JSON.stringify({
+            products: mergedSnap.products,
+            settings: mergedSnap.settings,
+            orders: mergedSnap.orders,
+            escalations: mergedSnap.escalations,
+            customers: mergedSnap.customers,
+            phoneBridge: mergedSnap.phoneBridge,
+            orderCounter: mergedSnap.orderCounter,
+            workspaces: mergedSnap.workspaces || [],
+            teamMembers: mergedSnap.teamMembers || [],
+          });
+          lastPushedDigestRef.current = mergedDigest;
           cloudVerifiedRef.current = true;
           hydrateRetryCountRef.current = 0;
           lastPushedRevRef.current = nextR;
+          // If server had strictly newer items (e.g. from Android app before hydrate), save them cleanly once
+          if (mode === 'merge' && mergedDigest !== cloudDigest) {
+            void runCloudPush(uid, true);
+          }
           setLastSyncedLabel(
             new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
           );
@@ -676,6 +711,7 @@ export default function App() {
           setCloudError('ক্লাউড ডাটা লোড করা যায়নি — ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।');
         }
       } finally {
+        hydratingRef.current = false;
         setCloudSyncing(false);
       }
     },
@@ -735,10 +771,48 @@ export default function App() {
       phoneBridge,
       orderCounter,
       workspaces,
+      teamMembers,
     };
-  }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter, workspaces]);
+  }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter, workspaces, teamMembers]);
 
-  // Instant debounced auto-push (800ms) on ANY real content change — never waits for 6s polling!
+  // Flush explicit user edits immediately (0ms wait!) so Publishing right after saving NEVER loses anything
+  const flushSnapshotPatchNow = useCallback(
+    (patch: Partial<ShopSnapshot>) => {
+      const base = latestSnapshotRef.current || {
+        products,
+        settings,
+        orders,
+        escalations,
+        customers,
+        logs,
+        phoneBridge,
+        orderCounter,
+        workspaces,
+        teamMembers,
+      };
+      latestSnapshotRef.current = { ...base, ...patch };
+      if (authUser && cloudVerifiedRef.current && ROLE_RANK[userRole] >= ROLE_RANK.admin) {
+        void runCloudPush(authUser.uid, true);
+      }
+    },
+    [
+      authUser,
+      userRole,
+      products,
+      settings,
+      orders,
+      escalations,
+      customers,
+      logs,
+      phoneBridge,
+      orderCounter,
+      workspaces,
+      teamMembers,
+      runCloudPush,
+    ]
+  );
+
+  // Instant debounced auto-push (500ms) on ANY real content change — never waits for 6s polling!
   useEffect(() => {
     if (!authReady || !authUser || !userRoleLoaded || loading || accessDeniedMessage) return;
     if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
@@ -753,13 +827,14 @@ export default function App() {
       phoneBridge,
       orderCounter,
       workspaces,
+      teamMembers,
     });
     if (digest === lastPushedDigestRef.current && lastPushedRevRef.current === serverRevision) {
       return;
     }
     const timer = setTimeout(() => {
       void runCloudPush(authUser.uid, false);
-    }, 800);
+    }, 500);
     return () => clearTimeout(timer);
   }, [
     authReady,
@@ -777,6 +852,7 @@ export default function App() {
     phoneBridge,
     orderCounter,
     workspaces,
+    teamMembers,
     runCloudPush,
   ]);
 
@@ -1256,7 +1332,10 @@ export default function App() {
             <PhoneBridgeView
               phoneBridge={phoneBridge}
               logs={logs}
-              onPhoneBridgeChange={setPhoneBridge}
+              onPhoneBridgeChange={(nextPb) => {
+                setPhoneBridge(nextPb);
+                flushSnapshotPatchNow({ phoneBridge: nextPb });
+              }}
               onLogAdded={(log) =>
                 setLogs((prev) =>
                   prev.some((existing) => existing.id === log.id) ? prev : [log, ...prev]
@@ -1269,14 +1348,20 @@ export default function App() {
               products={products}
               customers={customers}
               settings={settings}
-              onOrdersChange={setOrders}
+              onOrdersChange={(nextOrders) => {
+                setOrders(nextOrders);
+                flushSnapshotPatchNow({ orders: nextOrders });
+              }}
               onDeleteOrder={(id) => handleExplicitCloudDelete('orders', id)}
             />
           ) : activeTab === 'escalations' ? (
             <EscalationsView
               escalations={escalations}
               settings={settings}
-              onEscalationsChange={setEscalations}
+              onEscalationsChange={(nextEsc) => {
+                setEscalations(nextEsc);
+                flushSnapshotPatchNow({ escalations: nextEsc });
+              }}
               onDeleteEscalation={(id) => handleExplicitCloudDelete('escalations', id)}
             />
           ) : activeTab === 'simulator' && ROLE_RANK[userRole] >= ROLE_RANK.moderator ? (
@@ -1293,11 +1378,15 @@ export default function App() {
             <CatalogView
               products={products}
               knowledgeParagraph={settings.knowledgeParagraph || ''}
-              onProductsChange={setProducts}
+              onProductsChange={(nextProducts) => {
+                setProducts(nextProducts);
+                flushSnapshotPatchNow({ products: nextProducts });
+              }}
               onDeleteProduct={(id) => handleExplicitCloudDelete('products', id)}
               onKnowledgeImported={(nextProducts, nextSettings) => {
                 setProducts(nextProducts);
                 setSettings(nextSettings);
+                flushSnapshotPatchNow({ products: nextProducts, settings: nextSettings });
               }}
             />
           ) : activeTab === 'team' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
@@ -1309,11 +1398,22 @@ export default function App() {
               replyStats={replyStats}
               currentRole={userRole}
               isShopLinkSession={isShopLinkSession}
-              onSettingsSaved={setSettings}
-              onTeamMembersChange={setTeamMembers}
+              onSettingsSaved={(nextSettings) => {
+                setSettings(nextSettings);
+                flushSnapshotPatchNow({ settings: nextSettings });
+              }}
+              onTeamMembersChange={(nextTeam) => {
+                setTeamMembers(nextTeam);
+                flushSnapshotPatchNow({ teamMembers: nextTeam });
+              }}
               onWorkspacesChange={(nextWs, nextTeam) => {
                 setWorkspaces(nextWs);
-                if (Array.isArray(nextTeam)) setTeamMembers(nextTeam);
+                const patch: Partial<ShopSnapshot> = { workspaces: nextWs };
+                if (Array.isArray(nextTeam)) {
+                  setTeamMembers(nextTeam);
+                  patch.teamMembers = nextTeam;
+                }
+                flushSnapshotPatchNow(patch);
                 setServerRevision((r) => r + 1);
               }}
             />
@@ -1323,7 +1423,10 @@ export default function App() {
             <SetupGuideView
               settings={settings}
               readiness={readiness}
-              onSettingsSaved={setSettings}
+              onSettingsSaved={(nextSettings) => {
+                setSettings(nextSettings);
+                flushSnapshotPatchNow({ settings: nextSettings });
+              }}
             />
           ) : (
             <OrdersView
