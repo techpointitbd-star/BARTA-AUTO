@@ -13,6 +13,7 @@ object Prefs {
     private const val KEY_META_BUSINESS = "allow_meta_business"
     private const val KEY_IGNORE_GROUPS = "ignore_groups"
     private const val KEY_ALLOWED_PAGES = "allowed_pages"
+    private const val KEY_CLOUD_META_PAGES = "cloud_meta_pages"
     private const val KEY_IGNORED_CONTACTS = "ignored_contacts"
     private const val KEY_WEBHOOK_URL = "webhook_url"
     private const val KEY_LAST_REPLY = "last_reply"
@@ -40,6 +41,9 @@ object Prefs {
 
     fun allowedPages(ctx: Context): String = prefs(ctx).getString(KEY_ALLOWED_PAGES, "") ?: ""
     fun setAllowedPages(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_ALLOWED_PAGES, value.trim()).apply()
+
+    fun cloudMetaPages(ctx: Context): String = prefs(ctx).getString(KEY_CLOUD_META_PAGES, "") ?: ""
+    fun setCloudMetaPages(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_CLOUD_META_PAGES, value.trim()).apply()
 
     fun ignoredContacts(ctx: Context): String = prefs(ctx).getString(KEY_IGNORED_CONTACTS, "") ?: ""
     fun setIgnoredContacts(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_IGNORED_CONTACTS, value.trim()).apply()

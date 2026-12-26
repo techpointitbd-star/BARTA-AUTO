@@ -129,6 +129,27 @@ export interface PhoneBridgeConfig {
   lastSender: string | null;
   lastApp: string | null;
   updatedAt?: string;
+  cloudMetaPageNames?: string[];
+}
+
+export interface MetaConnectedPagePublic {
+  id: string;
+  name: string;
+  enabled: boolean;
+  subscribed: boolean;
+  tokenLast4: string;
+  connectedAt: string;
+  lastEventAt: string | null;
+  lastError: string | null;
+}
+
+export interface MetaCloudStatusPayload {
+  verifyToken: string;
+  verifyTokenFromEnv: boolean;
+  webhookPath: string;
+  whatsappConfigured: boolean;
+  envMessengerConfigured: boolean;
+  pages: MetaConnectedPagePublic[];
 }
 
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';

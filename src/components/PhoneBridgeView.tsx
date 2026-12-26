@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { PhoneBridgeConfig, ReplyLog } from '../types';
 import { apiFetch } from '../utils/api';
+import { MetaCloudCard } from './MetaCloudCard';
 
 interface PhoneBridgeViewProps {
   phoneBridge: PhoneBridgeConfig;
@@ -296,6 +297,9 @@ export function PhoneBridgeView({
           </div>
         </div>
       </section>
+
+      {/* 24/7 Cloud Auto-Reply for Meta Business Suite / Facebook Pages (Zero phone unlock needed!) */}
+      <MetaCloudCard />
 
       {/* Status summary */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

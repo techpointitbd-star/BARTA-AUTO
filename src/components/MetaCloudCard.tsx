@@ -1,0 +1,342 @@
+import { useEffect, useState } from 'react';
+import {
+  Cloud,
+  Check,
+  Copy,
+  RefreshCw,
+  Trash2,
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
+import type { MetaCloudStatusPayload } from '../types';
+import { apiFetch } from '../utils/api';
+
+export function MetaCloudCard() {
+  const [status, setStatus] = useState<MetaCloudStatusPayload | null>(null);
+  const [tokenInput, setTokenInput] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [busyPageId, setBusyPageId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showWebhookDetails, setShowWebhookDetails] = useState(false);
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const callbackUrl = status ? `${origin}${status.webhookPath}` : `${origin}/api/webhooks/meta`;
+
+  async function loadStatus() {
+    try {
+      const res = await apiFetch('/api/meta-cloud/status');
+      if (!res.ok) return;
+      const data = (await res.json()) as MetaCloudStatusPayload;
+      setStatus(data);
+    } catch {
+      // ignore transient load failure
+    }
+  }
+
+  useEffect(() => {
+    loadStatus();
+  }, []);
+
+  function copyValue(key: string, value: string) {
+    navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1800);
+  }
+
+  async function handleConnectToken(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = tokenInput.trim();
+    if (!trimmed || connecting) return;
+    setConnecting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch('/api/meta-cloud/connect-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'টোকেন সংযুক্ত করা যায়নি।');
+      }
+      setStatus(data.status as MetaCloudStatusPayload);
+      setTokenInput('');
+      setNotice(
+        `সফল! ${data.connectedCount}টি পেইজ যুক্ত হয়েছে (${data.subscribedCount}টি অটো-সাবস্ক্রাইব সম্পন্ন)। এখন ফোন লক বা বন্ধ থাকলেও এই পেইজগুলোতে ২৪/৭ রিপ্লাই যাবে।`
+      );
+      if (data.subscribedCount < data.connectedCount) {
+        setShowWebhookDetails(true);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'সংযোগে সমস্যা হয়েছে।');
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function handleTogglePage(pageId: string, enabled: boolean) {
+    setBusyPageId(pageId);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/meta-cloud/pages/${encodeURIComponent(pageId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      if (res.ok) {
+        setStatus((await res.json()) as MetaCloudStatusPayload);
+      }
+    } finally {
+      setBusyPageId(null);
+    }
+  }
+
+  async function handleResubscribe(pageId: string) {
+    setBusyPageId(pageId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch(`/api/meta-cloud/pages/${encodeURIComponent(pageId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resubscribe: true }),
+      });
+      if (res.ok) {
+        setStatus((await res.json()) as MetaCloudStatusPayload);
+        setNotice('ওয়েবহুক অটো-সাবস্ক্রিপশন পুনরায় যাচাই করা হয়েছে।');
+      }
+    } finally {
+      setBusyPageId(null);
+    }
+  }
+
+  async function handleDeletePage(pageId: string) {
+    setBusyPageId(pageId);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/meta-cloud/pages/${encodeURIComponent(pageId)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setStatus((await res.json()) as MetaCloudStatusPayload);
+      }
+    } finally {
+      setBusyPageId(null);
+    }
+  }
+
+  async function handleRotateVerifyToken() {
+    setError(null);
+    const res = await apiFetch('/api/meta-cloud/rotate-verify-token', { method: 'POST' });
+    if (res.ok) {
+      setStatus((await res.json()) as MetaCloudStatusPayload);
+      setNotice('নতুন Verify Token তৈরি হয়েছে।');
+    }
+  }
+
+  const activeCloudCount = status?.pages.filter((p) => p.enabled && p.subscribed).length ?? 0;
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div className="space-y-1 max-w-2xl">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-teal-700">
+            <Cloud className="h-4 w-4" />
+            <span>সর্বাধুনিক ২৪/৭ ক্লাউড অটো-রিপ্লাই (ফোন লক ছাড়াই)</span>
+          </div>
+          <h2 className="text-base sm:text-lg font-bold text-slate-900">
+            Meta Business Suite / Facebook পেইজ অটো-কানেক্ট
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            একটি Meta Access Token পেস্ট করলেই আপনার সব পেইজ অটো-যুক্ত ও সাবস্ক্রাইব হয়ে যাবে।
+            একবার যুক্ত করলে <strong>ফোন লক, স্ক্রিন বন্ধ বা নেট না থাকলেও</strong> ২৪ ঘণ্টা সার্ভার থেকেই
+            তাৎক্ষণিক অটো-রিপ্লাই, অর্ডার তৈরি ও কাস্টমার লগ চলবে। (Android অ্যাপে ডাবল রিপ্লাই অটো বন্ধ থাকবে।)
+          </p>
+        </div>
+
+        <div className="text-right shrink-0">
+          <p className="text-[11px] text-slate-500">ক্লাউড সংযুক্ত পেইজ</p>
+          <p className="text-xl font-bold text-slate-900 tabular-nums">{activeCloudCount}টি</p>
+        </div>
+      </div>
+
+      {/* Single-input 1-click auto-connect form */}
+      <form onSubmit={handleConnectToken} className="space-y-2.5">
+        <label htmlFor="meta-cloud-token" className="block text-xs font-medium text-slate-700">
+          Meta Page বা User Access Token দিন (একাধিক পেইজ একসাথে অটো-যুক্ত হবে)
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            id="meta-cloud-token"
+            type="password"
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            placeholder="EAA..."
+            autoComplete="off"
+            className="flex-1 min-w-0 h-10 px-3 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+          />
+          <button
+            type="submit"
+            disabled={connecting || !tokenInput.trim()}
+            className="h-10 px-5 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            {connecting ? 'অটো-কানেক্ট হচ্ছে...' : 'পেইজ অটো-কানেক্ট ও সাবস্ক্রাইব'}
+          </button>
+        </div>
+      </form>
+
+      {error && (
+        <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div className="flex items-start gap-2 p-3 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-teal-700" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {/* Connected Pages List */}
+      {status && status.pages.length > 0 && (
+        <div className="space-y-2.5 pt-2 border-t border-slate-100">
+          <p className="text-xs font-semibold text-slate-800">সংযুক্ত পেইজসমূহ</p>
+          <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+            {status.pages.map((page) => (
+              <div
+                key={page.id}
+                className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-900 truncate">
+                      {page.name}
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500">ID: {page.id}</span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    {page.enabled && page.subscribed
+                      ? 'সক্রিয় · ফোন লক থাকলেও ২৪/৭ অটো-রিপ্লাই চালু'
+                      : !page.enabled
+                        ? 'বন্ধ রাখা হয়েছে'
+                        : `সাবস্ক্রাইব অসম্পূর্ণ${page.lastError ? ` — ${page.lastError}` : ''}`}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyPageId === page.id}
+                    onClick={() => handleTogglePage(page.id, !page.enabled)}
+                    className={`h-8 px-3 text-xs font-medium rounded-lg cursor-pointer transition-colors ${
+                      page.enabled
+                        ? 'bg-teal-700 text-white hover:bg-teal-800'
+                        : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                    }`}
+                  >
+                    {page.enabled ? 'চালু' : 'বন্ধ'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyPageId === page.id}
+                    onClick={() => handleResubscribe(page.id)}
+                    title="অটো-সাবস্ক্রাইব পুনরায় চেষ্টা করুন"
+                    className="h-8 px-2.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg inline-flex items-center gap-1 text-xs cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    সিঙ্ক
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyPageId === page.id}
+                    onClick={() => handleDeletePage(page.id)}
+                    title="পেইজটি সরিয়ে ফেলুন"
+                    className="h-8 w-8 bg-white border border-slate-200 hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-slate-500 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible 1-time Meta Webhook Callback & Auto Verify Token */}
+      <div className="pt-2 border-t border-slate-100">
+        <button
+          type="button"
+          onClick={() => setShowWebhookDetails((v) => !v)}
+          className="w-full flex items-center justify-between text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer py-1"
+        >
+          <span>একবারের Meta Webhook Callback URL ও Verify Token দেখুন (অটো প্রস্তুত)</span>
+          {showWebhookDetails ? (
+            <ChevronUp className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
+        </button>
+
+        {showWebhookDetails && status && (
+          <div className="mt-3 p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3 text-xs">
+            <div className="space-y-1">
+              <p className="text-slate-600 font-medium">Callback URL (Meta App Dashboard → Messenger → Webhooks)</p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded text-[11px] truncate">
+                  {callbackUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => copyValue('cb', callbackUrl)}
+                  className="h-8 px-3 bg-white border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  {copiedKey === 'cb' ? <Check className="h-3.5 w-3.5 text-teal-700" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedKey === 'cb' ? 'কপি হয়েছে' : 'কপি'}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <p className="text-slate-600 font-medium">Verify Token (অটো-জেনারেটেড)</p>
+                {!status.verifyTokenFromEnv && (
+                  <button
+                    type="button"
+                    onClick={handleRotateVerifyToken}
+                    className="text-[11px] text-teal-700 hover:underline cursor-pointer"
+                  >
+                    নতুন তৈরি করুন
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded text-[11px] truncate">
+                  {status.verifyToken}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => copyValue('vt', status.verifyToken)}
+                  className="h-8 px-3 bg-white border border-slate-200 hover:bg-slate-100 rounded text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  {copiedKey === 'vt' ? <Check className="h-3.5 w-3.5 text-teal-700" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedKey === 'vt' ? 'কপি হয়েছে' : 'কপি'}
+                </button>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              সার্ভারের `.env` ফাইলে কিছু লেখার দরকার নেই। Meta App Dashboard → Webhooks-এ শুধু উপরের দুটি মান বসিয়ে <strong>messages</strong> ও <strong>messaging_postbacks</strong> চালু করে দিন, আর উপরের বক্সে Page/User Token পেস্ট করুন — ব্যস, ফোন লক বা বন্ধ থাকলেও ২৪ ঘণ্টা অটো-রিপ্লাই চলবে।
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

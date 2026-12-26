@@ -69,6 +69,29 @@ interface ConversationTurn {
   text: string;
 }
 
+interface MetaStoredPage {
+  id: string;
+  name: string;
+  accessToken: string;
+  enabled: boolean;
+  subscribed: boolean;
+  connectedAt: string;
+  lastEventAt: string | null;
+  lastError: string | null;
+}
+
+interface MetaCloudStore {
+  verifyToken: string;
+  pages: MetaStoredPage[];
+}
+
+function createDefaultMetaCloud(): MetaCloudStore {
+  return {
+    verifyToken: `barta_${crypto.randomBytes(12).toString('hex')}`,
+    pages: [],
+  };
+}
+
 interface StoreData {
   products: Product[];
   settings: StoreSettings;
@@ -81,6 +104,7 @@ interface StoreData {
   teamMembers: TeamMember[];
   workspaces: WorkspaceSummary[];
   replyStats: ReplyStats;
+  metaCloud: MetaCloudStore;
 }
 
 function createDefaultReplyStats(): ReplyStats {
@@ -241,6 +265,7 @@ const DEFAULT_STORE: StoreData = {
   teamMembers: createDefaultTeamMembers(),
   workspaces: createDefaultWorkspaces(),
   replyStats: createDefaultReplyStats(),
+  metaCloud: createDefaultMetaCloud(),
 };
 
 function ensureStoreFile(): StoreData {
@@ -304,6 +329,17 @@ function ensureStoreFile(): StoreData {
       replyStats: parsed.replyStats
         ? { ...createDefaultReplyStats(), ...parsed.replyStats }
         : createDefaultReplyStats(),
+      metaCloud: parsed.metaCloud && typeof parsed.metaCloud === 'object'
+        ? {
+            verifyToken:
+              typeof parsed.metaCloud.verifyToken === 'string' && parsed.metaCloud.verifyToken.trim().length >= 8
+                ? parsed.metaCloud.verifyToken.trim()
+                : createDefaultMetaCloud().verifyToken,
+            pages: Array.isArray(parsed.metaCloud.pages)
+              ? parsed.metaCloud.pages.filter((p): p is MetaStoredPage => Boolean(p && p.id && p.accessToken))
+              : [],
+          }
+        : createDefaultMetaCloud(),
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -320,7 +356,11 @@ try {
     const needsTokenSave = rawWorkspaces.some(
       (w) => w.id !== DEFAULT_WORKSPACE_ID && !isValidShopAccessToken(w.accessToken)
     );
-    if (needsTokenSave) {
+    const needsMetaSave =
+      !rawOnDisk.metaCloud ||
+      typeof rawOnDisk.metaCloud.verifyToken !== 'string' ||
+      rawOnDisk.metaCloud.verifyToken.trim().length < 8;
+    if (needsTokenSave || needsMetaSave) {
       store.workspaces = store.workspaces.map((w) => normalizeWorkspace(w));
       fs.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), 'utf-8');
     }
@@ -349,13 +389,49 @@ function saveStore(): void {
   }
 }
 
+const recentMetaMessageIds = new Map<string, number>();
+
+function getEffectiveMetaVerifyToken(): string {
+  return (process.env.META_VERIFY_TOKEN || store.metaCloud.verifyToken || '').trim();
+}
+
+function getEnabledCloudMetaPageNames(): string[] {
+  return store.metaCloud.pages
+    .filter((p) => p.enabled && p.subscribed)
+    .map((p) => p.name.trim())
+    .filter(Boolean);
+}
+
+function getPublicMetaCloudStatus() {
+  return {
+    verifyToken: getEffectiveMetaVerifyToken(),
+    verifyTokenFromEnv: Boolean(process.env.META_VERIFY_TOKEN),
+    webhookPath: '/api/webhooks/meta',
+    whatsappConfigured: Boolean(
+      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
+    ),
+    envMessengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN),
+    pages: store.metaCloud.pages.map((p) => ({
+      id: p.id,
+      name: p.name,
+      enabled: p.enabled,
+      subscribed: p.subscribed,
+      tokenLast4: p.accessToken.slice(-4),
+      connectedAt: p.connectedAt,
+      lastEventAt: p.lastEventAt,
+      lastError: p.lastError,
+    })),
+  };
+}
+
 function getReadiness(): IntegrationReadiness {
+  const hasEnabledCloudPage = store.metaCloud.pages.some((p) => p.enabled);
   return {
     whatsappConfigured: Boolean(
       process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
     ),
-    messengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN),
-    verifyTokenConfigured: Boolean(process.env.META_VERIFY_TOKEN),
+    messengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN) || hasEnabledCloudPage,
+    verifyTokenConfigured: Boolean(getEffectiveMetaVerifyToken()),
     notificationSecretConfigured: Boolean(process.env.NOTIFICATION_WEBHOOK_SECRET),
   };
 }
@@ -389,6 +465,7 @@ function getPublicPhoneBridge() {
   return {
     ...store.phoneBridge,
     pairingToken: getEffectiveWebhookToken(),
+    cloudMetaPageNames: getEnabledCloudMetaPageNames(),
   };
 }
 
@@ -1829,12 +1906,54 @@ async function sendWhatsAppReply(toPhone: string, text: string): Promise<{ ok: b
   return { ok: true };
 }
 
-async function sendMessengerReply(recipientId: string, text: string): Promise<{ ok: boolean; error?: string }> {
-  const token = process.env.MESSENGER_PAGE_ACCESS_TOKEN;
-  if (!token) {
-    return { ok: false, error: 'MESSENGER_PAGE_ACCESS_TOKEN সেট করা নেই।' };
+async function subscribeMetaPageWebhook(
+  pageId: string,
+  pageAccessToken: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const fields = 'messages,messaging_postbacks,message_reads,message_deliveries';
+    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/subscribed_apps?subscribed_fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(pageAccessToken)}`;
+    const resp = await fetch(url, { method: 'POST' });
+    const data = (await resp.json().catch(() => ({}))) as { success?: boolean; error?: { message?: string } };
+    if (!resp.ok || data.error) {
+      return {
+        ok: false,
+        error: data.error?.message || `Subscribe HTTP ${resp.status}`,
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
-  const resp = await fetch(`https://graph.facebook.com/v21.0/me/messages`, {
+}
+
+async function fetchMetaSenderName(senderId: string, pageAccessToken: string): Promise<string> {
+  try {
+    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(senderId)}?fields=name,first_name,last_name&access_token=${encodeURIComponent(pageAccessToken)}`;
+    const resp = await fetch(url);
+    if (!resp.ok) return `কাস্টমার ${senderId.slice(-4)}`;
+    const data = (await resp.json()) as { name?: string; first_name?: string; last_name?: string };
+    const full = (data.name || `${data.first_name || ''} ${data.last_name || ''}`).trim();
+    return full || `কাস্টমার ${senderId.slice(-4)}`;
+  } catch {
+    return `কাস্টমার ${senderId.slice(-4)}`;
+  }
+}
+
+async function sendMessengerReply(
+  recipientId: string,
+  text: string,
+  overrideToken?: string,
+  pageId?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const token = (overrideToken || process.env.MESSENGER_PAGE_ACCESS_TOKEN || '').trim();
+  if (!token) {
+    return { ok: false, error: 'Page Access Token সেট করা নেই।' };
+  }
+  const targetEndpoint = pageId
+    ? `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/messages`
+    : 'https://graph.facebook.com/v21.0/me/messages';
+  const resp = await fetch(targetEndpoint, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1842,12 +1961,13 @@ async function sendMessengerReply(recipientId: string, text: string): Promise<{ 
     },
     body: JSON.stringify({
       recipient: { id: recipientId },
+      messaging_type: 'RESPONSE',
       message: { text },
     }),
   });
   if (!resp.ok) {
     const errText = await resp.text();
-    return { ok: false, error: `Messenger Graph API error (${resp.status}): ${errText.slice(0, 180)}` };
+    return { ok: false, error: `Meta Graph API error (${resp.status}): ${errText.slice(0, 180)}` };
   }
   return { ok: true };
 }
@@ -3114,15 +3234,145 @@ class BartaNotificationService : NotificationListenerService() {
     }
   });
 
-  // Real Meta Webhook Verification (WhatsApp + Messenger)
+  // Automated 1-click Meta Cloud API (Multi-Page Facebook / Meta Business Suite — zero phone unlock needed)
+  app.get('/api/meta-cloud/status', (_req: Request, res: Response) => {
+    res.json(getPublicMetaCloudStatus());
+  });
+
+  app.post('/api/meta-cloud/rotate-verify-token', (_req: Request, res: Response) => {
+    store.metaCloud.verifyToken = `barta_${crypto.randomBytes(12).toString('hex')}`;
+    saveStore();
+    res.json(getPublicMetaCloudStatus());
+  });
+
+  app.post('/api/meta-cloud/connect-token', async (req: Request, res: Response) => {
+    const rawToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (rawToken.length < 20) {
+      res.status(400).json({ error: 'সঠিক Meta Page Access Token অথবা User Access Token পেস্ট করুন।' });
+      return;
+    }
+
+    try {
+      const discovered: Array<{ id: string; name: string; accessToken: string }> = [];
+
+      // 1. Try User Token -> /me/accounts to auto-import ALL pages in one click
+      const accountsResp = await fetch(
+        `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&limit=100&access_token=${encodeURIComponent(rawToken)}`
+      );
+      if (accountsResp.ok) {
+        const accountsData = (await accountsResp.json().catch(() => ({}))) as {
+          data?: Array<{ id?: string; name?: string; access_token?: string }>;
+        };
+        if (Array.isArray(accountsData.data) && accountsData.data.length > 0) {
+          for (const p of accountsData.data) {
+            if (p.id && p.name && p.access_token) {
+              discovered.push({
+                id: String(p.id).trim(),
+                name: String(p.name).trim(),
+                accessToken: String(p.access_token).trim(),
+              });
+            }
+          }
+        }
+      }
+
+      // 2. Fallback: Single Page Access Token -> /me
+      if (discovered.length === 0) {
+        const meResp = await fetch(
+          `https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(rawToken)}`
+        );
+        const meData = (await meResp.json().catch(() => ({}))) as {
+          id?: string;
+          name?: string;
+          error?: { message?: string };
+        };
+        if (!meResp.ok || !meData.id || !meData.name) {
+          res.status(400).json({
+            error: meData.error?.message || 'টোকেনটি যাচাই করা যায়নি। দয়া করে মেয়াদযুক্ত সঠিক Meta Access Token দিন।',
+          });
+          return;
+        }
+        discovered.push({
+          id: String(meData.id).trim(),
+          name: String(meData.name).trim(),
+          accessToken: rawToken,
+        });
+      }
+
+      let subscribedCount = 0;
+      const nowIso = new Date().toISOString();
+      for (const page of discovered) {
+        const sub = await subscribeMetaPageWebhook(page.id, page.accessToken);
+        if (sub.ok) subscribedCount += 1;
+        const existingIdx = store.metaCloud.pages.findIndex((x) => x.id === page.id);
+        const record: MetaStoredPage = {
+          id: page.id,
+          name: page.name,
+          accessToken: page.accessToken,
+          enabled: true,
+          subscribed: sub.ok,
+          connectedAt: existingIdx >= 0 ? store.metaCloud.pages[existingIdx].connectedAt : nowIso,
+          lastEventAt: existingIdx >= 0 ? store.metaCloud.pages[existingIdx].lastEventAt : null,
+          lastError: sub.ok ? null : sub.error || 'অটো-সাবস্ক্রাইব সম্পন্ন হয়নি',
+        };
+        if (existingIdx >= 0) {
+          store.metaCloud.pages[existingIdx] = record;
+        } else {
+          store.metaCloud.pages.push(record);
+        }
+      }
+
+      saveStore();
+      res.json({
+        connectedCount: discovered.length,
+        subscribedCount,
+        status: getPublicMetaCloudStatus(),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: `Meta সার্ভারের সাথে যোগাযোগ করা যায়নি: ${err instanceof Error ? err.message : 'নেটওয়ার্ক ত্রুটি'}`,
+      });
+    }
+  });
+
+  app.patch('/api/meta-cloud/pages/:pageId', async (req: Request, res: Response) => {
+    const page = store.metaCloud.pages.find((p) => p.id === req.params.pageId);
+    if (!page) {
+      res.status(404).json({ error: 'পেইজটি পাওয়া যায়নি।' });
+      return;
+    }
+    if (typeof req.body?.enabled === 'boolean') {
+      page.enabled = req.body.enabled;
+    }
+    if (req.body?.resubscribe) {
+      const sub = await subscribeMetaPageWebhook(page.id, page.accessToken);
+      page.subscribed = sub.ok;
+      page.lastError = sub.ok ? null : sub.error || 'সাবস্ক্রাইব করা যায়নি';
+    }
+    saveStore();
+    res.json(getPublicMetaCloudStatus());
+  });
+
+  app.delete('/api/meta-cloud/pages/:pageId', (req: Request, res: Response) => {
+    const before = store.metaCloud.pages.length;
+    store.metaCloud.pages = store.metaCloud.pages.filter((p) => p.id !== req.params.pageId);
+    if (store.metaCloud.pages.length === before) {
+      res.status(404).json({ error: 'পেইজটি পাওয়া যায়নি।' });
+      return;
+    }
+    saveStore();
+    res.json(getPublicMetaCloudStatus());
+  });
+
+  // Real Meta Webhook Verification (WhatsApp Cloud API + Multi-Page Meta Business Suite)
   app.get('/api/webhooks/meta', (req: Request, res: Response) => {
     const mode = req.query['hub.mode'];
     const token = String(req.query['hub.verify_token'] ?? '');
     const challenge = String(req.query['hub.challenge'] ?? '');
-    const expectedToken = process.env.META_VERIFY_TOKEN || '';
+    const expectedToken = getEffectiveMetaVerifyToken();
 
     if (!expectedToken) {
-      res.status(503).send('META_VERIFY_TOKEN is not configured on the server.');
+      res.status(503).send('Meta verify token is not configured.');
       return;
     }
 
@@ -3134,7 +3384,7 @@ class BartaNotificationService : NotificationListenerService() {
     res.sendStatus(403);
   });
 
-  // Real Meta Webhook Event Receiver (WhatsApp Cloud API + Messenger Platform)
+  // Real Meta Webhook Event Receiver (24/7 Cloud Auto-Reply — works even when phone is locked/off!)
   app.post('/api/webhooks/meta', async (req: Request, res: Response) => {
     const body = req.body;
     if (!body || typeof body !== 'object') {
@@ -3142,11 +3392,16 @@ class BartaNotificationService : NotificationListenerService() {
       return;
     }
 
-    // Acknowledge Meta immediately
+    // Acknowledge Meta immediately so webhook delivery never times out or retries unnecessarily
     res.sendStatus(200);
 
     if (!store.settings.autoReplyEnabled) {
       return;
+    }
+
+    const nowMs = Date.now();
+    for (const [mid, seenAt] of recentMetaMessageIds) {
+      if (nowMs - seenAt > 10 * 60 * 1000) recentMetaMessageIds.delete(mid);
     }
 
     // Handle WhatsApp Business Cloud API payload
@@ -3158,12 +3413,21 @@ class BartaNotificationService : NotificationListenerService() {
           const contacts = Array.isArray(change?.value?.contacts) ? change.value.contacts : [];
           for (const msg of messages) {
             if (msg?.type !== 'text' || !msg?.text?.body || !msg?.from) continue;
+            const mid = msg?.id ? String(msg.id) : '';
+            if (mid && recentMetaMessageIds.has(mid)) continue;
+            if (mid) recentMetaMessageIds.set(mid, Date.now());
+
             const senderPhone = String(msg.from);
             const senderName = String(contacts[0]?.profile?.name || senderPhone);
             const textBody = String(msg.text.body).slice(0, 1000);
             const startedAt = Date.now();
             try {
-              const generated = await generateProductReply(textBody, 'whatsapp', senderName);
+              const generated = await generateProductReply(textBody, 'whatsapp', senderName, {
+                conversationKey: `wa-cloud:${senderPhone}`,
+                source: 'phone_notification',
+                recordMemory: true,
+                autoCreateOrder: true,
+              });
               const sendRes = await sendWhatsAppReply(senderPhone, generated.reply);
               appendLog({
                 id: `log-${crypto.randomUUID().slice(0, 8)}`,
@@ -3204,25 +3468,60 @@ class BartaNotificationService : NotificationListenerService() {
       }
     }
 
-    // Handle Facebook Messenger Platform payload
+    // Handle Multi-Page Facebook / Meta Business Suite Platform payload (Zero phone unlock needed!)
     if (body.object === 'page' && Array.isArray(body.entry)) {
       for (const entry of body.entry) {
+        const entryPageId = entry?.id ? String(entry.id) : '';
+        const connectedPage = entryPageId
+          ? store.metaCloud.pages.find((p) => p.id === entryPageId)
+          : undefined;
+        if (connectedPage && !connectedPage.enabled) {
+          continue;
+        }
+        const effectivePageToken = connectedPage?.accessToken || process.env.MESSENGER_PAGE_ACCESS_TOKEN || '';
+
         const events = Array.isArray(entry?.messaging) ? entry.messaging : [];
         for (const event of events) {
           if (event?.message?.is_echo) continue;
+          const mid = event?.message?.mid ? String(event.message.mid) : '';
+          if (mid && recentMetaMessageIds.has(mid)) continue;
+          if (mid) recentMetaMessageIds.set(mid, Date.now());
+
           const senderId = event?.sender?.id ? String(event.sender.id) : '';
           const textBody = event?.message?.text ? String(event.message.text).slice(0, 1000) : '';
           if (!senderId || !textBody) continue;
+          if (connectedPage && senderId === connectedPage.id) continue;
+
           const startedAt = Date.now();
+          const customerName = effectivePageToken
+            ? await fetchMetaSenderName(senderId, effectivePageToken)
+            : `কাস্টমার ${senderId.slice(-4)}`;
+          const displaySender = connectedPage ? `${customerName} (${connectedPage.name})` : customerName;
+
           try {
-            const generated = await generateProductReply(textBody, 'messenger', `Messenger ${senderId.slice(-4)}`);
-            const sendRes = await sendMessengerReply(senderId, generated.reply);
+            const generated = await generateProductReply(textBody, 'messenger', customerName, {
+              conversationKey: `meta-page:${entryPageId || 'default'}:${senderId}`,
+              source: 'phone_notification',
+              recordMemory: true,
+              autoCreateOrder: true,
+            });
+            const sendRes = await sendMessengerReply(
+              senderId,
+              generated.reply,
+              effectivePageToken,
+              connectedPage?.id
+            );
+            if (connectedPage) {
+              connectedPage.lastEventAt = new Date().toISOString();
+              connectedPage.lastError = sendRes.ok ? null : sendRes.error || null;
+              saveStore();
+            }
             appendLog({
               id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: new Date().toISOString(),
               platform: 'messenger',
               source: 'meta_webhook',
-              senderName: `User ${senderId.slice(-4)}`,
+              senderName: displaySender,
               customerMessage: textBody,
               replyMessage: generated.reply,
               matchedProductId: generated.matchedProductId,
@@ -3233,14 +3532,18 @@ class BartaNotificationService : NotificationListenerService() {
               errorMessage: sendRes.ok ? undefined : sendRes.error,
             });
           } catch (err) {
-            console.error('Messenger webhook processing error:', err);
+            console.error('Meta Page webhook processing error:', err);
             const { message: errMsg } = formatGeminiError(err);
+            if (connectedPage) {
+              connectedPage.lastError = errMsg;
+              saveStore();
+            }
             appendLog({
               id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: new Date().toISOString(),
               platform: 'messenger',
               source: 'meta_webhook',
-              senderName: `User ${senderId.slice(-4)}`,
+              senderName: displaySender,
               customerMessage: textBody,
               replyMessage: '',
               matchedProductId: null,

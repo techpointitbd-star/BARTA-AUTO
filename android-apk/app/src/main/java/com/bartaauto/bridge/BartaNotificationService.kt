@@ -128,9 +128,24 @@ class BartaNotificationService : NotificationListenerService() {
         if (lastSent != null && now - lastSent < 30_000L) return
 
         val replyAction = findReplyAction(notification)
-        if (replyAction == null) {
+        val useAccessibilityFallback = replyAction == null && isMetaBusiness
+        if (replyAction == null && !isMetaBusiness) {
             recordStatus("স্কিপ ($sender · $pkg): এই নোটিফিকেশনে Direct Reply বাটন নেই")
             return
+        }
+        if (useAccessibilityFallback) {
+            if (MetaReplyBridge.isHandledByCloud(this, contextLower)) {
+                recordStatus("ক্লাউড অটো-রিপ্লাই চালু থাকায় ফোন থেকে স্কিপ ($sender · Business Suite)")
+                return
+            }
+            if (!MetaReplyBridge.isAccessibilityEnabled(this)) {
+                recordStatus("ফোন লক ছাড়া ২৪/৭ রিপ্লাইয়ের জন্য ড্যাশবোর্ডে Meta পেইজ অটো-কানেক্ট করুন, অথবা 'Meta Business Suite পারমিশন চালু করুন' বাটনে চাপ দিন।")
+                return
+            }
+            if (notification.contentIntent == null) {
+                recordStatus("স্কিপ ($sender · $pkg): নোটিফিকেশনে চ্যাট খোলার লিংক পাওয়া যায়নি")
+                return
+            }
         }
 
         // Avoid duplicate notifications fired by Android within 3s (different messages reply immediately)
@@ -229,12 +244,41 @@ class BartaNotificationService : NotificationListenerService() {
                     if (replyText.isNotEmpty()) {
                         sentReplies[replyText] = System.currentTimeMillis()
                         senderCooldowns[senderKey] = System.currentTimeMillis()
-                        val sentOk = sendDirectReply(replyAction, replyText)
-                        if (sentOk) {
-                            recordStatus("সফল ($sender · ${if (isMetaBusiness) "Business Suite" else "WA Business"})\nমেসেজ: $message\nরিপ্লাই: $replyText")
-                        } else {
-                            recentMessages.remove(dedupKey)
-                            recordStatus("ত্রুটি ($sender · $pkg): Direct Reply পাঠানো যায়নি (নোটিফিকেশনটি বন্ধ হয়ে গেছে বা অনুমতি নেই)")
+                        if (replyAction != null) {
+                            val sentOk = sendDirectReply(replyAction, replyText)
+                            if (sentOk) {
+                                recordStatus("সফল ($sender · ${if (isMetaBusiness) "Business Suite" else "WA Business"})\nমেসেজ: $message\nরিপ্লাই: $replyText")
+                            } else {
+                                recentMessages.remove(dedupKey)
+                                recordStatus("ত্রুটি ($sender · $pkg): Direct Reply পাঠানো যায়নি (নোটিফিকেশনটি বন্ধ হয়ে গেছে বা অনুমতি নেই)")
+                            }
+                        } else if (useAccessibilityFallback) {
+                            val pending = MetaReplyBridge.PendingReply(
+                                id = "${System.currentTimeMillis()}-${sender.hashCode()}",
+                                pkg = pkg,
+                                sender = sender,
+                                message = message,
+                                replyText = replyText,
+                                contentIntent = notification.contentIntent,
+                                queuedAtMs = System.currentTimeMillis(),
+                                expiresAtMs = System.currentTimeMillis() + if (MetaReplyBridge.isKeyguardLocked(this)) 180_000L else 28_000L,
+                                openedByBridge = true,
+                                onResult = { ok, detail ->
+                                    if (ok) {
+                                        recordStatus("সফল ($sender · Business Suite)\nমেসেজ: $message\nরিপ্লাই: $replyText")
+                                    } else {
+                                        recentMessages.remove(dedupKey)
+                                        recordStatus("ত্রুটি ($sender · Business Suite): $detail")
+                                    }
+                                }
+                            )
+                            if (MetaReplyBridge.isKeyguardLocked(this)) {
+                                MetaReplyBridge.enqueueForUnlock(pending)
+                                recordStatus("কিউতে রাখা হয়েছে ($sender · Business Suite): ফোন আনলক করলেই অটো পাঠানো হবে (২৪/৭ লক-ছাড়া রিপ্লাইয়ের জন্য ড্যাশবোর্ডে Cloud API পেইজ যুক্ত করুন)।")
+                            } else {
+                                recordStatus("Business Suite চ্যাট খুলে উত্তর পাঠানো হচ্ছে ($sender)...")
+                                MetaReplyBridge.enqueueAndLaunch(this, pending)
+                            }
                         }
                     } else {
                         recentMessages.remove(dedupKey)
@@ -399,6 +443,17 @@ class BartaNotificationService : NotificationListenerService() {
                     if (j.has("allowedPages")) Prefs.setAllowedPages(this, j.optString("allowedPages", ""))
                     if (j.has("ignoredContacts")) Prefs.setIgnoredContacts(this, j.optString("ignoredContacts", ""))
                     if (j.has("cooldownSeconds")) Prefs.setCooldownMs(this, j.optInt("cooldownSeconds", 0).coerceAtLeast(0) * 1000L)
+                    if (j.has("cloudMetaPageNames")) {
+                        val arr = j.optJSONArray("cloudMetaPageNames")
+                        val names = mutableListOf<String>()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val n = arr.optString(i, "").trim()
+                                if (n.isNotEmpty()) names.add(n)
+                            }
+                        }
+                        Prefs.setCloudMetaPages(this, names.joinToString("||"))
+                    }
                 }
             } catch (_: Exception) {
                 // Silent background sync failure; retry on next notification
