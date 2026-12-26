@@ -28,6 +28,8 @@ import { apiFetch } from './utils/api';
 import {
   computeHashesFromSnapshot,
   createEmptyHashes,
+  deleteFirestoreDoc,
+  hasRealShopData,
   loadShopFromFirestore,
   pushSnapshotDiffToFirestore,
   type ShopSnapshot,
@@ -201,6 +203,7 @@ export default function App() {
   const [orderCounter, setOrderCounter] = useState<number>(1001);
   const [serverRevision, setServerRevision] = useState<number>(0);
   const [userRole, setUserRole] = useState<UserRole>('staff');
+  const [userRoleLoaded, setUserRoleLoaded] = useState<boolean>(false);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [aiProviders, setAiProviders] = useState<AiProviderStatus[]>([]);
@@ -226,6 +229,8 @@ export default function App() {
   const syncHashesRef = useRef<SyncHashes>(createEmptyHashes());
   const latestSnapshotRef = useRef<ShopSnapshot | null>(null);
   const lastPushedRevRef = useRef<number>(-1);
+  const lastPushedDigestRef = useRef<string>('');
+  const hydrateRetryCountRef = useRef<number>(0);
   const pushInFlightRef = useRef<boolean>(false);
 
   const cloudMode: 'drive' | 'firebase' = userRole === 'owner' ? 'firebase' : 'drive';
@@ -239,16 +244,20 @@ export default function App() {
       if (!user) {
         clearDriveAccessToken();
         setDriveConnected(false);
+        setUserRoleLoaded(false);
         driveFileIdRef.current = null;
         hydratedForUidRef.current = null;
         cloudVerifiedRef.current = false;
         syncHashesRef.current = createEmptyHashes();
         lastPushedRevRef.current = -1;
+        lastPushedDigestRef.current = '';
+        hydrateRetryCountRef.current = 0;
         setLastSyncedLabel(null);
         setCloudNotice(null);
         setLoading(false);
       } else {
         setDriveConnected(Boolean(getDriveAccessToken()));
+        setUserRoleLoaded(false);
         setLoading(true);
       }
     });
@@ -303,6 +312,7 @@ export default function App() {
         }
         if (data.userRole) {
           setUserRole(data.userRole);
+          setUserRoleLoaded(true);
         }
         if (Array.isArray(data.teamMembers)) {
           setTeamMembers(data.teamMembers);
@@ -388,7 +398,22 @@ export default function App() {
       return;
     }
 
-    if (!force && lastPushedRevRef.current === serverRevision && syncHashesRef.current.shopExists) {
+    // Never push an empty/demo snapshot to create/overwrite permanent cloud storage!
+    if (!hasRealShopData(snap) && !syncHashesRef.current.shopExists) {
+      return;
+    }
+
+    const digest = JSON.stringify({
+      products: snap.products,
+      settings: snap.settings,
+      orders: snap.orders,
+      escalations: snap.escalations,
+      customers: snap.customers,
+      phoneBridge: snap.phoneBridge,
+      orderCounter: snap.orderCounter,
+      workspaces: snap.workspaces || [],
+    });
+    if (!force && digest === lastPushedDigestRef.current && syncHashesRef.current.shopExists) {
       return;
     }
     pushInFlightRef.current = true;
@@ -402,6 +427,7 @@ export default function App() {
       );
       syncHashesRef.current = nextHashes;
       lastPushedRevRef.current = serverRevision;
+      lastPushedDigestRef.current = digest;
       if (wroteCount > 0 || !lastSyncedLabel) {
         setLastSyncedLabel(
           new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
@@ -469,6 +495,7 @@ export default function App() {
             };
             cloudVerifiedRef.current = true;
             lastPushedRevRef.current = nextR;
+            hydrateRetryCountRef.current = 0;
             setDriveConnected(true);
             setLastSyncedLabel(
               new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
@@ -478,12 +505,13 @@ export default function App() {
             }
           } else {
             cloudVerifiedRef.current = true;
+            hydrateRetryCountRef.current = 0;
             setDriveConnected(true);
-            if (latestSnapshotRef.current) {
+            if (latestSnapshotRef.current && hasRealShopData(latestSnapshotRef.current)) {
               await runCloudPush(uid, true);
             }
             if (showSuccessNotice) {
-              setCloudNotice('আপনার Google Drive-এ প্রথম ব্যাকআপ তৈরি হয়েছে!');
+              setCloudNotice('আপনার Google Drive-এ প্রথম ব্যাকআপ প্রস্তুত হয়েছে!');
             }
           }
         } catch (err) {
@@ -502,20 +530,10 @@ export default function App() {
 
       try {
         const res = await loadShopFromFirestore(uid);
-        const cloudHasData =
-          res.exists &&
-          res.snapshot &&
-          (res.snapshot.orders.length > 0 ||
-            res.snapshot.escalations.length > 0 ||
-            res.snapshot.customers.length > 0 ||
-            res.snapshot.products.length > 0 ||
-            res.snapshot.logs.length > 0 ||
-            Boolean(res.snapshot.workspaces?.length) ||
-            Boolean(res.snapshot.settings.knowledgeParagraph?.trim()) ||
-            Boolean(res.snapshot.settings.quickReplies?.length));
+        const cloudHasData = res.exists && hasRealShopData(res.snapshot);
 
         if (cloudHasData && res.snapshot) {
-          // ALWAYS restore/merge cloud data first — even if local has sample products or test logs!
+          // ALWAYS restore/merge cloud data first — guarantees zero data loss after Publish!
           const hydrateRes = await apiFetch('/api/sync/hydrate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -549,9 +567,20 @@ export default function App() {
             workspaces: Array.isArray(hydrated.workspaces) ? hydrated.workspaces : [],
           };
           latestSnapshotRef.current = mergedSnap;
-          // Seed diff hashes from the verified cloud snapshot so we NEVER accidentally delete cloud docs
+          // Seed additive diff hashes from verified cloud snapshot
           syncHashesRef.current = computeHashesFromSnapshot(res.snapshot);
+          lastPushedDigestRef.current = JSON.stringify({
+            products: res.snapshot.products,
+            settings: res.snapshot.settings,
+            orders: res.snapshot.orders,
+            escalations: res.snapshot.escalations,
+            customers: res.snapshot.customers,
+            phoneBridge: res.snapshot.phoneBridge,
+            orderCounter: res.snapshot.orderCounter,
+            workspaces: res.snapshot.workspaces || [],
+          });
           cloudVerifiedRef.current = true;
+          hydrateRetryCountRef.current = 0;
           lastPushedRevRef.current = nextR;
           setLastSyncedLabel(
             new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
@@ -562,20 +591,30 @@ export default function App() {
             );
           }
         } else {
-          // Brand-new Firestore account — safe to initialize backup from local state
+          // Brand-new empty Firestore account — only push when real shop data exists!
           cloudVerifiedRef.current = true;
+          hydrateRetryCountRef.current = 0;
           syncHashesRef.current.shopExists = res.exists;
-          if (latestSnapshotRef.current) {
+          if (latestSnapshotRef.current && hasRealShopData(latestSnapshotRef.current)) {
             await runCloudPush(uid, true);
           }
           if (showSuccessNotice) {
-            setCloudNotice('ক্লাউডে এখনো কোনো পুরোনো ব্যাকআপ পাওয়া যায়নি — বর্তমান ডাটা সেভ করা হয়েছে।');
+            setCloudNotice('ক্লাউডে এখনো কোনো পুরোনো ব্যাকআপ পাওয়া যায়নি — নতুন ডাটা যোগ করলেই অটো-সেভ হবে।');
           }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
           setCloudError('ক্লাউড অনুমতি পাওয়া যায়নি — অনুগ্রহ করে সঠিক Google ইমেইল দিয়ে লগইন করুন।');
+        } else if (hydrateRetryCountRef.current < 3) {
+          // Auto-retry transient errors after Publish so real data always comes back automatically
+          const attempt = hydrateRetryCountRef.current + 1;
+          hydrateRetryCountRef.current = attempt;
+          const delayMs = attempt === 1 ? 1200 : attempt === 2 ? 2500 : 5000;
+          setCloudError(`ক্লাউড থেকে ডাটা পুনরুদ্ধারের চেষ্টা চলছে (${attempt}/3)...`);
+          setTimeout(() => {
+            void hydrateFromCloud(uid, mode, showSuccessNotice);
+          }, delayMs);
         } else {
           setCloudError('ক্লাউড ডাটা লোড করা যায়নি — ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।');
         }
@@ -586,26 +625,45 @@ export default function App() {
     [cloudMode, runCloudPush]
   );
 
-  // Initial safe cloud restore/merge on every Google Sign-In (owner/admin only)
+  // Initial safe cloud restore/merge on every Google Sign-In — wait for userRoleLoaded FIRST!
   useEffect(() => {
-    if (!authReady || !authUser || loading || accessDeniedMessage) return;
+    if (!authReady || !authUser || !userRoleLoaded || loading || accessDeniedMessage) return;
     if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
     if (cloudMode === 'drive' && !getDriveAccessToken()) return;
     if (hydratedForUidRef.current === authUser.uid) return;
     hydratedForUidRef.current = authUser.uid;
     void hydrateFromCloud(authUser.uid, 'merge', false);
-  }, [authReady, authUser, loading, accessDeniedMessage, userRole, cloudMode, driveConnected, hydrateFromCloud]);
+  }, [authReady, authUser, userRoleLoaded, loading, accessDeniedMessage, userRole, cloudMode, driveConnected, hydrateFromCloud]);
 
   // Automatic background re-sync whenever internet reconnects (zero manual clicks)
   useEffect(() => {
-    if (!authReady || !authUser || ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    if (!authReady || !authUser || !userRoleLoaded || ROLE_RANK[userRole] < ROLE_RANK.admin) return;
     const onOnline = () => {
       if (cloudMode === 'drive' && !getDriveAccessToken()) return;
       void hydrateFromCloud(authUser.uid, 'merge', false);
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [authReady, authUser, userRole, cloudMode, hydrateFromCloud]);
+  }, [authReady, authUser, userRoleLoaded, userRole, cloudMode, hydrateFromCloud]);
+
+  // Flush pending cloud save immediately before tab closes / publishes / hides
+  useEffect(() => {
+    if (!authReady || !authUser || !userRoleLoaded || ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    const flushNow = () => {
+      if (cloudVerifiedRef.current && latestSnapshotRef.current) {
+        void runCloudPush(authUser.uid, false);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authReady, authUser, userRoleLoaded, userRole, runCloudPush]);
 
   // Keep latestSnapshotRef synced with immediate local UI mutations too
   useEffect(() => {
@@ -623,18 +681,57 @@ export default function App() {
     };
   }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter, workspaces]);
 
-  // Debounced auto-push whenever serverRevision changes (ONLY after cloudVerifiedRef is true!)
+  // Instant debounced auto-push (800ms) on ANY real content change — never waits for 6s polling!
   useEffect(() => {
-    if (!authReady || !authUser || loading || accessDeniedMessage) return;
+    if (!authReady || !authUser || !userRoleLoaded || loading || accessDeniedMessage) return;
     if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
     if (!cloudVerifiedRef.current) return;
     if (hydratedForUidRef.current !== authUser.uid) return;
-    if (lastPushedRevRef.current === serverRevision) return;
+    const digest = JSON.stringify({
+      products,
+      settings,
+      orders,
+      escalations,
+      customers,
+      phoneBridge,
+      orderCounter,
+      workspaces,
+    });
+    if (digest === lastPushedDigestRef.current && lastPushedRevRef.current === serverRevision) {
+      return;
+    }
     const timer = setTimeout(() => {
       void runCloudPush(authUser.uid, false);
-    }, 1500);
+    }, 800);
     return () => clearTimeout(timer);
-  }, [authReady, authUser, loading, accessDeniedMessage, userRole, serverRevision, runCloudPush]);
+  }, [
+    authReady,
+    authUser,
+    userRoleLoaded,
+    loading,
+    accessDeniedMessage,
+    userRole,
+    serverRevision,
+    products,
+    settings,
+    orders,
+    escalations,
+    customers,
+    phoneBridge,
+    orderCounter,
+    workspaces,
+    runCloudPush,
+  ]);
+
+  const handleExplicitCloudDelete = useCallback(
+    (sub: 'products' | 'orders' | 'escalations', id: string) => {
+      if (!authUser || cloudMode !== 'firebase') return;
+      void deleteFirestoreDoc(authUser.uid, sub, id).catch(() => {
+        // Ignore transient network error; item is removed from server store
+      });
+    },
+    [authUser, cloudMode]
+  );
 
   const visibleNavItems = NAV_ITEMS.filter(
     (item) => ROLE_RANK[userRole] >= ROLE_RANK[item.minRole]
@@ -1047,12 +1144,14 @@ export default function App() {
               customers={customers}
               settings={settings}
               onOrdersChange={setOrders}
+              onDeleteOrder={(id) => handleExplicitCloudDelete('orders', id)}
             />
           ) : activeTab === 'escalations' ? (
             <EscalationsView
               escalations={escalations}
               settings={settings}
               onEscalationsChange={setEscalations}
+              onDeleteEscalation={(id) => handleExplicitCloudDelete('escalations', id)}
             />
           ) : activeTab === 'simulator' && ROLE_RANK[userRole] >= ROLE_RANK.moderator ? (
             <SimulatorView
@@ -1069,6 +1168,7 @@ export default function App() {
               products={products}
               knowledgeParagraph={settings.knowledgeParagraph || ''}
               onProductsChange={setProducts}
+              onDeleteProduct={(id) => handleExplicitCloudDelete('products', id)}
               onKnowledgeImported={(nextProducts, nextSettings) => {
                 setProducts(nextProducts);
                 setSettings(nextSettings);

@@ -38,6 +38,7 @@ interface OrdersViewProps {
   customers?: CustomerProfile[];
   settings?: StoreSettings;
   onOrdersChange: (next: Order[]) => void;
+  onDeleteOrder?: (id: string) => void;
 }
 
 const STATUS_META: Record<OrderStatus, { label: string; badgeClass: string }> = {
@@ -75,6 +76,7 @@ export function OrdersView({
   customers = [],
   settings,
   onOrdersChange,
+  onDeleteOrder,
 }: OrdersViewProps) {
   const insideCharge = settings?.deliveryInsideDhaka ?? 70;
   const outsideCharge = settings?.deliveryOutsideDhaka ?? 130;
@@ -295,6 +297,7 @@ export function OrdersView({
     const res = await apiFetch(`/api/orders/${orderId}`, { method: 'DELETE' });
     if (!res.ok) return;
     onOrdersChange(orders.filter((o) => o.id !== orderId));
+    onDeleteOrder?.(orderId);
   }
 
   async function handleCreateSubmit(e: React.FormEvent) {

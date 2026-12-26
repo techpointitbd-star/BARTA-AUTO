@@ -8,6 +8,7 @@ interface CatalogViewProps {
   products: Product[];
   knowledgeParagraph?: string;
   onProductsChange: (next: Product[]) => void;
+  onDeleteProduct?: (id: string) => void;
   onKnowledgeImported?: (nextProducts: Product[], nextSettings: StoreSettings) => void;
 }
 
@@ -37,6 +38,7 @@ export function CatalogView({
   products,
   knowledgeParagraph = '',
   onProductsChange,
+  onDeleteProduct,
   onKnowledgeImported,
 }: CatalogViewProps) {
   const [search, setSearch] = useState('');
@@ -206,6 +208,7 @@ export function CatalogView({
       const res = await apiFetch(`/api/products/${id}`, { method: 'DELETE' });
       if (res.ok) {
         onProductsChange(products.filter((p) => p.id !== id));
+        onDeleteProduct?.(id);
       }
     } finally {
       setDeletingId(null);

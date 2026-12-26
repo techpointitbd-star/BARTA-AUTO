@@ -19,6 +19,7 @@ interface EscalationsViewProps {
   escalations: Escalation[];
   settings?: StoreSettings;
   onEscalationsChange: (next: Escalation[]) => void;
+  onDeleteEscalation?: (id: string) => void;
 }
 
 type FilterKey =
@@ -50,6 +51,7 @@ export function EscalationsView({
   escalations,
   settings,
   onEscalationsChange,
+  onDeleteEscalation,
 }: EscalationsViewProps) {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [refreshing, setRefreshing] = useState(false);
@@ -85,6 +87,7 @@ export function EscalationsView({
     const res = await apiFetch(`/api/escalations/${id}`, { method: 'DELETE' });
     if (!res.ok) return;
     onEscalationsChange(escalations.filter((e) => e.id !== id));
+    onDeleteEscalation?.(id);
   }
 
   const openCount = escalations.filter((e) => e.status === 'open').length;

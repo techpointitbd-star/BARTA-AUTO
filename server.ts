@@ -186,47 +186,8 @@ function createDefaultPhoneBridge(): PhoneBridgeConfig {
 }
 
 const DEFAULT_STORE: StoreData = {
-  products: [
-    {
-      id: 'prod-1',
-      name: 'ম্যাট ব্ল্যাক স্মার্টওয়াচ Pro S9',
-      sku: 'SW-S9-BLK',
-      category: 'গ্যাজেট ও ইলেকট্রনিক্স',
-      price: 2450,
-      stock: 18,
-      inStock: true,
-      shortDescription:
-        'ব্লুটুথ কলিং, হার্ট রেট ও স্লিপ মনিটর, IP68 ওয়াটার রেজিস্ট্যান্ট এবং একবার চার্জে ৫–৭ দিন ব্যাটারি ব্যাকআপ। সাথে ৬ মাসের সার্ভিস ওয়ারেন্টি।',
-      variants: 'কালার: ম্যাট ব্ল্যাক, সিলভার | স্ট্র্যাপ: সিলিকন ও ম্যাগনেটিক',
-      imageUrl: '/src/assets/images/product_smartwatch_1798173543768.jpg',
-    },
-    {
-      id: 'prod-2',
-      name: 'ওয়্যারলেস ইয়ারবাডস ANC Lite',
-      sku: 'EB-ANC-WHT',
-      category: 'অডিও ডিভাইস',
-      price: 1650,
-      stock: 32,
-      inStock: true,
-      shortDescription:
-        'অ্যাক্টিভ নয়েজ ক্যান্সেলেশন, ক্লিয়ার কল মাইক্রোফোন, টাইপ-সি ফাস্ট চার্জিং কেস এবং একটানা ২৪ ঘণ্টা প্লেব্যাক সময়।',
-      variants: 'কালার: ম্যাট হোয়াইট, চারকোল ব্ল্যাক',
-      imageUrl: '/src/assets/images/product_earbuds_1798173543442.jpg',
-    },
-    {
-      id: 'prod-3',
-      name: 'হ্যান্ডক্রাফটেড লেদার বাইফোল্ড ওয়ালেট',
-      sku: 'WL-ESP-01',
-      category: 'ফ্যাশন ও এক্সেসরিজ',
-      price: 890,
-      stock: 0,
-      inStock: false,
-      shortDescription:
-        '১০০% আসল ফুল-গ্রেইন গরুর চামড়ায় তৈরি স্লিম ওয়ালেট। ৬টি কার্ড স্লট, ২টি নোট কম্পার্টমেন্ট এবং RFID সুরক্ষা।',
-      variants: 'কালার: ডার্ক এসপ্রেসো ব্রাউন, ট্যান',
-      imageUrl: '/src/assets/images/product_leather_wallet_1798173551397.jpg',
-    },
-  ],
+  // Never ship hardcoded demo products — real catalog data always restores from permanent cloud storage
+  products: [],
   settings: {
     shopName: 'টেকপয়েন্ট শপ বিডি',
     deliveryInsideDhaka: 70,
@@ -2016,7 +1977,8 @@ async function startServer() {
     const mode: 'restore' | 'merge' = b.mode === 'restore' ? 'restore' : 'merge';
     const DEFAULT_PRODUCT_IDS = new Set(['prod-1', 'prod-2', 'prod-3']);
     const localOnlyDefaultProducts =
-      store.products.length <= 3 && store.products.every((p) => DEFAULT_PRODUCT_IDS.has(p.id));
+      store.products.length === 0 ||
+      (store.products.length <= 3 && store.products.every((p) => DEFAULT_PRODUCT_IDS.has(p.id)));
 
     if (Array.isArray(b.products) && b.products.length > 0) {
       if (mode === 'restore' || localOnlyDefaultProducts) {

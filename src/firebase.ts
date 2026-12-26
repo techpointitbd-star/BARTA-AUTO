@@ -5,8 +5,13 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
+const DEFAULT_FIRESTORE_DB_ID = 'ai-studio-b2a5c861-ea98-4668-81ce-97180bd5e2cc';
+const resolvedDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  DEFAULT_FIRESTORE_DB_ID;
+
 // CRITICAL: Always pass firestoreDatabaseId explicitly (never rely on '(default)')
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app, resolvedDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 

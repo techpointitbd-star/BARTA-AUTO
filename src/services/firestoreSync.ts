@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -613,6 +614,37 @@ export function computeHashesFromSnapshot(snap: ShopSnapshot): SyncHashes {
   return next;
 }
 
+const DEMO_PRODUCT_IDS = new Set(['prod-1', 'prod-2', 'prod-3']);
+
+export function hasRealShopData(snap: ShopSnapshot | null | undefined): boolean {
+  if (!snap) return false;
+  const hasRealProduct = snap.products.some((p) => !DEMO_PRODUCT_IDS.has(p.id));
+  return (
+    hasRealProduct ||
+    snap.orders.length > 0 ||
+    snap.escalations.length > 0 ||
+    snap.customers.length > 0 ||
+    snap.logs.length > 0 ||
+    Boolean(snap.settings?.knowledgeParagraph?.trim()) ||
+    Boolean(snap.settings?.quickReplies?.length) ||
+    Boolean(snap.workspaces && snap.workspaces.some((w) => w.id !== 'main-shop'))
+  );
+}
+
+export async function deleteFirestoreDoc(
+  ownerId: string,
+  sub: 'products' | 'orders' | 'escalations' | 'customers' | 'logs',
+  rawId: string
+): Promise<void> {
+  const id = safeDocId(rawId);
+  const path = `shops/${ownerId}/${sub}/${id}`;
+  try {
+    await deleteDoc(doc(db, 'shops', ownerId, sub, id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function pushSnapshotDiffToFirestore(
   ownerId: string,
   snap: ShopSnapshot,
@@ -662,9 +694,11 @@ export async function pushSnapshotDiffToFirestore(
         ops.push({ kind: 'set', path: ['shops', ownerId, sub, id], data });
       }
     }
-    for (const oldId of prevMap.keys()) {
+    // CRITICAL SAFETY INVARIANT: Never auto-delete existing cloud documents during background sync!
+    // Intentional removals call deleteFirestoreDoc() explicitly when the user clicks Delete.
+    for (const [oldId, oldHash] of prevMap.entries()) {
       if (!nextMap.has(oldId)) {
-        ops.push({ kind: 'delete', path: ['shops', ownerId, sub, oldId] });
+        nextMap.set(oldId, oldHash);
       }
     }
   };
