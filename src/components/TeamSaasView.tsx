@@ -32,6 +32,7 @@ interface TeamSaasViewProps {
   aiProviders: AiProviderStatus[];
   replyStats: ReplyStats;
   currentRole: UserRole;
+  isShopLinkSession?: boolean;
   onSettingsSaved: (next: StoreSettings) => void;
   onTeamMembersChange: (next: TeamMember[]) => void;
   onWorkspacesChange: (next: WorkspaceSummary[], nextTeam?: TeamMember[]) => void;
@@ -66,6 +67,7 @@ export function TeamSaasView({
   aiProviders,
   replyStats,
   currentRole,
+  isShopLinkSession = false,
   onSettingsSaved,
   onTeamMembersChange,
   onWorkspacesChange,
@@ -270,12 +272,14 @@ export function TeamSaasView({
         </div>
       </section>
 
-      {/* Express SaaS Shop Management, Expiry Reminders, Balance & Access Controls */}
-      <SaasShopManager
-        workspaces={workspaces}
-        canManage={canManage}
-        onWorkspacesChange={onWorkspacesChange}
-      />
+      {/* Express SaaS Shop Management — visible strictly to verified primary owner */}
+      {!isShopLinkSession && currentRole === 'owner' && (
+        <SaasShopManager
+          workspaces={workspaces}
+          canManage={canManage}
+          onWorkspacesChange={onWorkspacesChange}
+        />
+      )}
 
       {/* Card 1: Zero-Token Smart FAQ + Auto-Reply Saver */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
@@ -464,7 +468,8 @@ export function TeamSaasView({
         </div>
       </section>
 
-      {/* Card 3: Team & Role Management (Shared Cloud Shop) */}
+      {/* Card 3: Team & Role Management (Shared Cloud Shop) — hidden on client shop link sessions */}
+      {!isShopLinkSession && (
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
         <div className="border-b border-slate-200 pb-4">
           <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
@@ -573,6 +578,7 @@ export function TeamSaasView({
           ))}
         </div>
       </section>
+      )}
     </div>
   );
 }

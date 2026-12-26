@@ -179,6 +179,9 @@ function sanitizeWorkspaces(list: WorkspaceSummary[] | undefined): Record<string
     if (w.lastPaymentAt) out.lastPaymentAt = trimStr(w.lastPaymentAt, 60);
     if (w.lastPaymentNote) out.lastPaymentNote = trimStr(w.lastPaymentNote, 160);
     if (w.lastReminderSentAt) out.lastReminderSentAt = trimStr(w.lastReminderSentAt, 60);
+    if (typeof w.accessToken === 'string' && /^shop_[a-fA-F0-9]{24,96}$/.test(w.accessToken)) {
+      out.accessToken = w.accessToken;
+    }
     return out;
   });
 }

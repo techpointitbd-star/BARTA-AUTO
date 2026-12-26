@@ -71,6 +71,7 @@ export interface WorkspaceSummary {
   notes?: string;
   lastReminderSentAt?: string;
   updatedAt?: string;
+  accessToken?: string;
 }
 
 export interface StoreSettings {
@@ -216,6 +217,9 @@ export interface BootstrapPayload {
   orderCounter?: number;
   revision?: number;
   userRole?: UserRole;
+  authViaShopLink?: boolean;
+  authEmail?: string;
+  authShopName?: string;
   workspaceId?: string;
   workspaces?: WorkspaceSummary[];
   teamMembers?: TeamMember[];

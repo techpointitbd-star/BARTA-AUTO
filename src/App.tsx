@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   LogOut,
   Lock,
+  Link2,
 } from 'lucide-react';
 import {
   auth,
@@ -24,7 +25,13 @@ import {
   logOutFirebase,
   signInWithGoogle,
 } from './firebase';
-import { apiFetch } from './utils/api';
+import {
+  apiFetch,
+  clearShopAccessToken,
+  extractShopTokenFromInput,
+  getShopAccessToken,
+  setShopAccessToken,
+} from './utils/api';
 import {
   computeHashesFromSnapshot,
   createEmptyHashes,
@@ -218,6 +225,13 @@ export default function App() {
   // Firebase persistent cloud backup state
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [shopSession, setShopSession] = useState<{
+    workspaceId: string;
+    shopName: string;
+    ownerEmail: string;
+  } | null>(null);
+  const [shopLinkInput, setShopLinkInput] = useState('');
+  const [shopLinkBusy, setShopLinkBusy] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
@@ -234,14 +248,42 @@ export default function App() {
   const pushInFlightRef = useRef<boolean>(false);
 
   const cloudMode: 'drive' | 'firebase' = userRole === 'owner' ? 'firebase' : 'drive';
+  const isAuthenticated = Boolean(authUser || shopSession);
+  const isShopLinkSession = Boolean(!authUser && shopSession);
+  const activeEmailLabel = authUser?.email || shopSession?.ownerEmail || '';
+
+  // Auto-detect ?access=shop_... Magic Login Link once on mount & strip it from the URL bar
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const rawAccess = params.get('access');
+    if (!rawAccess) return;
+    const token = extractShopTokenFromInput(rawAccess);
+    params.delete('access');
+    const cleanSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+    if (!token) {
+      setCloudError('লগইন লিংকটি সঠিক নয়। অনুগ্রহ করে অ্যাডমিনের কাছ থেকে সঠিক লিংক নিন।');
+      return;
+    }
+    setShopAccessToken(token);
+    setShopSession({ workspaceId: 'pending', shopName: 'লোড হচ্ছে...', ownerEmail: '' });
+  }, []);
 
   // Track Firebase Auth readiness first
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
-      setAccessDeniedMessage(null);
-      if (!user) {
+      if (user) {
+        clearShopAccessToken();
+        setShopSession(null);
+        setAccessDeniedMessage(null);
+        setDriveConnected(Boolean(getDriveAccessToken()));
+        setUserRoleLoaded(false);
+        setLoading(true);
+      } else {
         clearDriveAccessToken();
         setDriveConnected(false);
         setUserRoleLoaded(false);
@@ -254,19 +296,17 @@ export default function App() {
         hydrateRetryCountRef.current = 0;
         setLastSyncedLabel(null);
         setCloudNotice(null);
-        setLoading(false);
-      } else {
-        setDriveConnected(Boolean(getDriveAccessToken()));
-        setUserRoleLoaded(false);
-        setLoading(true);
+        if (!getShopAccessToken()) {
+          setLoading(false);
+        }
       }
     });
     return unsub;
   }, []);
 
-  // Load dashboard data ONLY after authenticated Google Sign-In
+  // Load dashboard data ONLY after Firebase Sign-In OR verified Magic Shop Link
   useEffect(() => {
-    if (!authReady || !authUser) return;
+    if (!authReady || (!authUser && !shopSession)) return;
     let active = true;
     async function load(isBackground = false) {
       if (isBackground && typeof document !== 'undefined' && document.hidden) return;
@@ -283,8 +323,17 @@ export default function App() {
           return;
         }
         if (res.status === 401) {
+          const errJson = await res.json().catch(() => ({}));
           if (!active) return;
-          setError('লগইন সেশন মেয়াদোত্তীর্ণ হয়েছে — অনুগ্রহ করে পুনরায় Google দিয়ে লগইন করুন।');
+          if (!authUser && getShopAccessToken()) {
+            clearShopAccessToken();
+            setShopSession(null);
+            setCloudError(
+              errJson?.error || 'লগইন লিংকটি অবৈধ বা রিসেট করা হয়েছে। অ্যাডমিনের কাছ থেকে নতুন লিংক নিন।'
+            );
+          } else {
+            setError('লগইন সেশন মেয়াদোত্তীর্ণ হয়েছে — অনুগ্রহ করে পুনরায় লগইন করুন।');
+          }
           if (!isBackground) setLoading(false);
           return;
         }
@@ -294,6 +343,14 @@ export default function App() {
         const data = (await res.json()) as BootstrapPayload;
         if (!active) return;
         setAccessDeniedMessage(null);
+        setCloudError(null);
+        if (data.authViaShopLink && data.workspaceId) {
+          setShopSession({
+            workspaceId: data.workspaceId,
+            shopName: data.authShopName || data.settings.shopName || 'শপ ড্যাশবোর্ড',
+            ownerEmail: data.authEmail || '',
+          });
+        }
         setProducts(data.products);
         setSettings(data.settings);
         setLogs(data.logs);
@@ -356,7 +413,7 @@ export default function App() {
       active = false;
       clearInterval(timer);
     };
-  }, [authReady, authUser]);
+  }, [authReady, authUser, shopSession?.workspaceId]);
 
   const runCloudPush = useCallback(async (uid: string, force = false) => {
     const snap = latestSnapshotRef.current;
@@ -739,12 +796,12 @@ export default function App() {
 
   // Redirect moderators/staff automatically if active tab requires higher role
   useEffect(() => {
-    if (loading || !authUser || accessDeniedMessage) return;
+    if (loading || !isAuthenticated || accessDeniedMessage) return;
     const current = NAV_ITEMS.find((item) => item.key === activeTab);
     if (current && ROLE_RANK[userRole] < ROLE_RANK[current.minRole]) {
       setActiveTab('orders');
     }
-  }, [loading, authUser, accessDeniedMessage, userRole, activeTab]);
+  }, [loading, isAuthenticated, accessDeniedMessage, userRole, activeTab]);
 
   async function handleCloudSignIn() {
     setCloudError(null);
@@ -753,7 +810,44 @@ export default function App() {
       await signInWithGoogle();
       setDriveConnected(Boolean(getDriveAccessToken()));
     } catch {
-      setCloudError('Google সাইন-ইন বাতিল হয়েছে বা ব্যর্থ হয়েছে।');
+      setCloudError(
+        'Google সাইন-ইন সম্পন্ন হয়নি। নতুন শপ মালিক হলে অ্যাডমিনের পাঠানো “লগইন লিংক” ব্যবহার করে সরাসরি ঢুকুন।'
+      );
+    }
+  }
+
+  async function handleShopLinkSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const token = extractShopTokenFromInput(shopLinkInput);
+    if (!token) {
+      setCloudError('সঠিক শপ লগইন লিংক পেস্ট করুন (যেমন: https://.../?access=shop_...)।');
+      return;
+    }
+    setShopLinkBusy(true);
+    setCloudError(null);
+    setError(null);
+    setShopAccessToken(token);
+    try {
+      const res = await apiFetch('/api/bootstrap');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        clearShopAccessToken();
+        setCloudError(data?.error || 'লগইন লিংকটি অবৈধ বা মেয়াদ শেষ হয়ে গেছে।');
+        return;
+      }
+      setShopLinkInput('');
+      setAccessDeniedMessage(null);
+      setLoading(true);
+      setShopSession({
+        workspaceId: data.workspaceId || 'shop',
+        shopName: data.authShopName || data.settings?.shopName || 'শপ ড্যাশবোর্ড',
+        ownerEmail: data.authEmail || '',
+      });
+    } catch {
+      clearShopAccessToken();
+      setCloudError('সার্ভারে সংযোগ করা যায়নি — পুনরায় চেষ্টা করুন।');
+    } finally {
+      setShopLinkBusy(false);
     }
   }
 
@@ -779,8 +873,15 @@ export default function App() {
   }
 
   async function handleCloudSignOut() {
+    clearShopAccessToken();
+    setShopSession(null);
+    setAccessDeniedMessage(null);
+    setCloudError(null);
+    setLoading(false);
     try {
-      await logOutFirebase();
+      if (auth.currentUser) {
+        await logOutFirebase();
+      }
     } catch {
       // ignore sign-out error
     }
@@ -811,27 +912,17 @@ export default function App() {
   }
 
   // Strict Login Gate: block unauthenticated visitors from seeing any shop data
-  if (!authUser) {
+  if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-7 sm:p-8 space-y-6">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-7 sm:p-8 space-y-5">
           <div className="text-center space-y-2">
             <div className="h-12 w-12 mx-auto rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-sm">
               <ShieldCheck className="h-6 w-6" />
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">বার্তা অটো</h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              আপনার দোকানের অর্ডার, কাস্টমার চ্যাট ও অটো-রিপ্লাই সুরক্ষিত রাখতে অনুমোদিত Google অ্যাকাউন্ট দিয়ে লগইন করুন।
-            </p>
-          </div>
-
-          <div className="space-y-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-4">
-            <div className="flex items-center gap-2">
-              <Lock className="h-4 w-4 text-teal-700 shrink-0" />
-              <span>বাইরের কেউ এই লিংক পেলেও আপনার কোনো ডাটা দেখতে পাবে না।</span>
-            </div>
-            <p className="pl-6 text-slate-500">
-              অ্যাডমিন, মডারেটর ও স্টাফ — সবাই নিজ নিজ Google ইমেইল দিয়ে একই দোকানের অর্ডার পরিচালনা করতে পারবেন।
+              আপনার দোকানের অর্ডার, কাস্টমার চ্যাট ও অটো-রিপ্লাই সুরক্ষিত রাখতে লগইন করুন।
             </p>
           </div>
 
@@ -842,6 +933,7 @@ export default function App() {
             </div>
           )}
 
+          {/* Primary clean Google Sign-In (zero sensitive scopes) */}
           <button
             type="button"
             onClick={() => void handleCloudSignIn()}
@@ -853,17 +945,47 @@ export default function App() {
               <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
               <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
             </svg>
-            Google দিয়ে লগইন ও ক্লাউড কানেক্ট
+            Google দিয়ে লগইন
           </button>
-          <p className="text-[11px] text-center text-slate-500">
-            আপনার অনুমতিসাপেক্ষে প্রতিটি শপের ডাটা তার নিজের Google Drive ক্লাউডে নিরাপদে সংরক্ষিত থাকবে।
+
+          <div className="relative flex items-center py-0.5">
+            <div className="flex-grow border-t border-slate-200" />
+            <span className="shrink-0 mx-3 text-[11px] font-medium text-slate-400">
+              অথবা শপ লগইন লিংক
+            </span>
+            <div className="flex-grow border-t border-slate-200" />
+          </div>
+
+          {/* Instant 1-Tap Magic Shop Link Login (zero Google verification barrier) */}
+          <form onSubmit={handleShopLinkSubmit} className="space-y-2.5">
+            <div className="relative">
+              <Link2 className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={shopLinkInput}
+                onChange={(e) => setShopLinkInput(e.target.value)}
+                placeholder="অ্যাডমিনের পাঠানো শপ লগইন লিংক পেস্ট করুন"
+                className="w-full h-10 pl-9 pr-3 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={shopLinkBusy || !shopLinkInput.trim()}
+              className="w-full h-10 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+            >
+              {shopLinkBusy ? 'যাচাই হচ্ছে...' : 'লিংক দিয়ে সরাসরি প্রবেশ করুন'}
+            </button>
+          </form>
+
+          <p className="text-[11px] text-center text-slate-500 leading-relaxed">
+            নতুন শপ মালিকরা অ্যাডমিনের পাঠানো লিংকে ট্যাপ করলেই কোনো Google ভেরিফিকেশন ঝামেলা ছাড়াই সাথে সাথে প্রবেশ করতে পারবেন।
           </p>
         </div>
       </div>
     );
   }
 
-  // Unauthorized Google account gate (403)
+  // Unauthorized / suspended / expired account gate (403)
   if (accessDeniedMessage) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -874,9 +996,11 @@ export default function App() {
           <div className="space-y-2">
             <h1 className="text-lg font-bold text-slate-900">অনুমতি প্রয়োজন</h1>
             <p className="text-sm text-slate-600 leading-relaxed">{accessDeniedMessage}</p>
-            <p className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded-lg py-2 px-3">
-              {authUser.email}
-            </p>
+            {activeEmailLabel && (
+              <p className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded-lg py-2 px-3">
+                {activeEmailLabel}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -933,7 +1057,7 @@ export default function App() {
                     {escalations.filter((e) => e.status === 'open').length}
                   </span>
                 )}
-                {item.key === 'team' && (() => {
+                {item.key === 'team' && userRole === 'owner' && !isShopLinkSession && (() => {
                   const todayDhaka = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
                   const [ty, tm, td] = todayDhaka.split('-').map(Number);
                   const todayMs = Date.UTC(ty, tm - 1, td);
@@ -959,7 +1083,7 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200 space-y-3">
-          {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+          {ROLE_RANK[userRole] >= ROLE_RANK.admin && authUser && (
             <CloudSyncCard
               user={authUser}
               authReady={authReady}
@@ -982,8 +1106,10 @@ export default function App() {
           )}
           <PWAInstallButton />
           <div className="text-xs text-slate-500 space-y-1 px-1">
-            <p className="font-medium text-slate-800 truncate">{settings.shopName}</p>
-            <p className="truncate font-mono text-[11px]">{authUser.email}</p>
+            <p className="font-medium text-slate-800 truncate">
+              {isShopLinkSession && shopSession?.shopName ? shopSession.shopName : settings.shopName}
+            </p>
+            <p className="truncate font-mono text-[11px]">{activeEmailLabel}</p>
             <button
               type="button"
               onClick={() => void handleCloudSignOut()}
@@ -1044,7 +1170,7 @@ export default function App() {
               })}
             </nav>
             <div className="p-4 border-t border-slate-200 space-y-3">
-              {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+              {ROLE_RANK[userRole] >= ROLE_RANK.admin && authUser && (
                 <CloudSyncCard
                   user={authUser}
                   authReady={authReady}
@@ -1182,6 +1308,7 @@ export default function App() {
               aiProviders={aiProviders}
               replyStats={replyStats}
               currentRole={userRole}
+              isShopLinkSession={isShopLinkSession}
               onSettingsSaved={setSettings}
               onTeamMembersChange={setTeamMembers}
               onWorkspacesChange={(nextWs, nextTeam) => {

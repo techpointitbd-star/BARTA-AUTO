@@ -122,11 +122,26 @@ function normalizeWorkspaceStatus(raw: unknown, active: boolean): WorkspaceStatu
   return active ? 'active' : 'paused';
 }
 
+function generateShopAccessToken(): string {
+  return `shop_${crypto.randomBytes(24).toString('hex')}`;
+}
+
+function isValidShopAccessToken(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^shop_[a-fA-F0-9]{24,96}$/.test(raw.trim());
+}
+
 function normalizeWorkspace(raw: Partial<WorkspaceSummary>): WorkspaceSummary {
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `shop-${crypto.randomBytes(4).toString('hex')}`;
+  const isPrimary = id === DEFAULT_WORKSPACE_ID;
   const active = raw.status ? raw.status === 'active' : raw.active !== false;
   const status = normalizeWorkspaceStatus(raw.status, active);
+  const accessToken = isPrimary
+    ? undefined
+    : isValidShopAccessToken(raw.accessToken)
+      ? raw.accessToken.trim()
+      : generateShopAccessToken();
   return {
-    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `shop-${crypto.randomBytes(4).toString('hex')}`,
+    id,
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 80) : 'নতুন শপ',
     ownerEmail: typeof raw.ownerEmail === 'string' ? raw.ownerEmail.trim().toLowerCase() : '',
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : new Date().toISOString(),
@@ -145,6 +160,7 @@ function normalizeWorkspace(raw: Partial<WorkspaceSummary>): WorkspaceSummary {
     notes: typeof raw.notes === 'string' ? raw.notes.trim().slice(0, 400) : '',
     ...(typeof raw.lastReminderSentAt === 'string' && raw.lastReminderSentAt ? { lastReminderSentAt: raw.lastReminderSentAt } : {}),
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : new Date().toISOString(),
+    ...(accessToken ? { accessToken } : {}),
   };
 }
 
@@ -278,6 +294,22 @@ function ensureStoreFile(): StoreData {
 }
 
 let store: StoreData = ensureStoreFile();
+// Persist auto-generated shop access tokens once on startup so existing shops keep stable links
+try {
+  if (fs.existsSync(STORE_FILE)) {
+    const rawOnDisk = JSON.parse(fs.readFileSync(STORE_FILE, 'utf-8')) as Partial<StoreData>;
+    const rawWorkspaces = Array.isArray(rawOnDisk.workspaces) ? rawOnDisk.workspaces : [];
+    const needsTokenSave = rawWorkspaces.some(
+      (w) => w.id !== DEFAULT_WORKSPACE_ID && !isValidShopAccessToken(w.accessToken)
+    );
+    if (needsTokenSave) {
+      store.workspaces = store.workspaces.map((w) => normalizeWorkspace(w));
+      fs.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), 'utf-8');
+    }
+  }
+} catch (err) {
+  console.error('Failed to persist shop access tokens:', err);
+}
 
 // In-memory dedup, per-sender cooldown & multi-turn conversation memory
 const recentNotificationHashes = new Map<string, number>();
@@ -1501,6 +1533,43 @@ const ROLE_RANK: Record<UserRole, number> = {
   owner: 4,
 };
 
+function checkWorkspaceStanding(wsOwner: WorkspaceSummary): { allowed: boolean; reason?: string } {
+  const status = normalizeWorkspaceStatus(wsOwner.status, wsOwner.active);
+  if (!wsOwner.active || status === 'paused' || status === 'suspended') {
+    const label = status === 'suspended' ? 'সাসপেন্ড' : 'সাময়িকভাবে বন্ধ';
+    return {
+      allowed: false,
+      reason: `"${wsOwner.name}" শপের অ্যাক্সেস বর্তমানে ${label} আছে। পুনরায় চালু করতে অ্যাডমিনের সাথে যোগাযোগ করুন।`,
+    };
+  }
+  if (
+    wsOwner.autoSuspendOnExpiry !== false &&
+    wsOwner.expiresAt &&
+    /^\d{4}-\d{2}-\d{2}$/.test(wsOwner.expiresAt) &&
+    wsOwner.expiresAt < todayIsoDate()
+  ) {
+    return {
+      allowed: false,
+      reason: `"${wsOwner.name}" শপের মেয়াদ শেষ হয়ে গেছে (${wsOwner.expiresAt})। অ্যাক্সেস চালু রাখতে অনুগ্রহ করে রিনিউ করুন।`,
+    };
+  }
+  return { allowed: true };
+}
+
+function findWorkspaceByAccessToken(candidate: string): WorkspaceSummary | null {
+  if (!isValidShopAccessToken(candidate)) return null;
+  const candidateBuf = Buffer.from(candidate.trim(), 'utf-8');
+  let matched: WorkspaceSummary | null = null;
+  for (const ws of store.workspaces) {
+    if (ws.id === DEFAULT_WORKSPACE_ID || !isValidShopAccessToken(ws.accessToken)) continue;
+    const storedBuf = Buffer.from(ws.accessToken.trim(), 'utf-8');
+    if (storedBuf.length === candidateBuf.length && crypto.timingSafeEqual(storedBuf, candidateBuf)) {
+      matched = ws;
+    }
+  }
+  return matched;
+}
+
 function resolveUserAccess(user: VerifiedFirebaseUser): { role: UserRole | null; reason?: string } {
   if (!user.emailVerified) {
     return { role: null, reason: 'অনুগ্রহ করে ভেরিফাইড Google ইমেইল দিয়ে সাইন ইন করুন।' };
@@ -1513,25 +1582,8 @@ function resolveUserAccess(user: VerifiedFirebaseUser): { role: UserRole | null;
     (w) => w.id !== DEFAULT_WORKSPACE_ID && w.ownerEmail.toLowerCase() === emailLower
   );
   if (wsOwner) {
-    const status = normalizeWorkspaceStatus(wsOwner.status, wsOwner.active);
-    if (!wsOwner.active || status === 'paused' || status === 'suspended') {
-      const label = status === 'suspended' ? 'সাসপেন্ড' : 'সাময়িকভাবে বন্ধ';
-      return {
-        role: null,
-        reason: `"${wsOwner.name}" শপের অ্যাক্সেস বর্তমানে ${label} আছে। পুনরায় চালু করতে অ্যাডমিনের সাথে যোগাযোগ করুন।`,
-      };
-    }
-    if (
-      wsOwner.autoSuspendOnExpiry !== false &&
-      wsOwner.expiresAt &&
-      /^\d{4}-\d{2}-\d{2}$/.test(wsOwner.expiresAt) &&
-      wsOwner.expiresAt < todayIsoDate()
-    ) {
-      return {
-        role: null,
-        reason: `"${wsOwner.name}" শপের মেয়াদ শেষ হয়ে গেছে (${wsOwner.expiresAt})। অ্যাক্সেস চালু রাখতে অনুগ্রহ করে রিনিউ করুন।`,
-      };
-    }
+    const standing = checkWorkspaceStanding(wsOwner);
+    if (!standing.allowed) return { role: null, reason: standing.reason };
     return { role: 'admin' };
   }
 
@@ -1548,16 +1600,48 @@ function resolveUserAccess(user: VerifiedFirebaseUser): { role: UserRole | null;
 interface AuthedRequest extends Request {
   authUser?: VerifiedFirebaseUser;
   authRole?: UserRole;
+  authViaShopLink?: boolean;
+  authWorkspace?: WorkspaceSummary;
 }
 
-function requireDashboardAuth(minRole: UserRole = 'staff') {
+function requireDashboardAuth(minRole: UserRole = 'staff', blockShopLink = false) {
   return async (req: AuthedRequest, res: Response, next: () => void) => {
     const authHeader = String(req.headers.authorization || '');
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (!token) {
-      res.status(401).json({ error: 'অনুমোদিত নয় — অনুগ্রহ করে Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।' });
+      res.status(401).json({ error: 'অনুমোদিত নয় — অনুগ্রহ করে লগইন করুন।' });
       return;
     }
+
+    // Direct Magic Login Link authentication (zero Google verification barrier for client shops)
+    if (token.startsWith('shop_')) {
+      const ws = findWorkspaceByAccessToken(token);
+      if (!ws) {
+        res.status(401).json({ error: 'লগইন লিংকটি অবৈধ বা রিসেট করা হয়েছে। অ্যাডমিনের কাছ থেকে নতুন লিংক নিন।' });
+        return;
+      }
+      const standing = checkWorkspaceStanding(ws);
+      if (!standing.allowed) {
+        res.status(403).json({ error: standing.reason || 'এই শপের অ্যাক্সেস বর্তমানে বন্ধ আছে।' });
+        return;
+      }
+      if (blockShopLink || ROLE_RANK.admin < ROLE_RANK[minRole]) {
+        res.status(403).json({ error: 'এই কাজটি শুধুমাত্র মূল অ্যাডমিনের জন্য সংরক্ষিত।' });
+        return;
+      }
+      req.authUser = {
+        uid: `shop-link:${ws.id}`,
+        email: ws.ownerEmail,
+        emailVerified: true,
+        name: ws.name,
+      };
+      req.authRole = 'admin';
+      req.authViaShopLink = true;
+      req.authWorkspace = ws;
+      next();
+      return;
+    }
+
     const verified = await verifyFirebaseIdToken(token);
     if (!verified || !verified.emailVerified) {
       res.status(401).json({ error: 'সেশন বৈধ নয় — পুনরায় সাইন ইন করুন।' });
@@ -1579,11 +1663,27 @@ function requireDashboardAuth(minRole: UserRole = 'staff') {
     }
     req.authUser = verified;
     req.authRole = role;
+    req.authViaShopLink = false;
     next();
   };
 }
 
-function buildBootstrapResponse(role?: UserRole) {
+function stripWorkspaceSecret(ws: WorkspaceSummary): WorkspaceSummary {
+  const { accessToken: _omit, ...rest } = ws;
+  return rest;
+}
+
+function buildBootstrapResponse(
+  role?: UserRole,
+  viaShopLink = false,
+  authWorkspace?: WorkspaceSummary
+) {
+  const effectiveRole = role || 'owner';
+  const safeWorkspaces = viaShopLink && authWorkspace
+    ? [stripWorkspaceSecret(authWorkspace)]
+    : effectiveRole === 'owner'
+      ? store.workspaces
+      : store.workspaces.map(stripWorkspaceSecret);
   return {
     products: store.products,
     settings: store.settings,
@@ -1595,10 +1695,13 @@ function buildBootstrapResponse(role?: UserRole) {
     phoneBridge: getPublicPhoneBridge(),
     orderCounter: store.orderCounter,
     revision: storeRevision,
-    userRole: role || 'owner',
-    workspaceId: DEFAULT_WORKSPACE_ID,
-    workspaces: store.workspaces,
-    teamMembers: store.teamMembers,
+    userRole: effectiveRole,
+    authViaShopLink: viaShopLink,
+    authEmail: viaShopLink && authWorkspace ? authWorkspace.ownerEmail : undefined,
+    authShopName: viaShopLink && authWorkspace ? authWorkspace.name : undefined,
+    workspaceId: viaShopLink && authWorkspace ? authWorkspace.id : DEFAULT_WORKSPACE_ID,
+    workspaces: safeWorkspaces,
+    teamMembers: viaShopLink ? [] : store.teamMembers,
     aiProviders: getAiProvidersStatus(),
     replyStats: store.replyStats,
   };
@@ -1608,7 +1711,7 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
 
-  // Gate every dashboard API route with verified Firebase ID token + RBAC (leaves webhooks, mobile token routes, health, and APK update routes untouched!)
+  // Gate every dashboard API route with verified Firebase ID token OR active shop magic link + RBAC
   app.use('/api', (req: AuthedRequest, res: Response, next) => {
     const p = req.path;
     const isPublicOrTokenAuth =
@@ -1621,14 +1724,21 @@ async function startServer() {
       return;
     }
     let minRole: UserRole = 'staff';
-    if (
-      p.startsWith('/team') ||
-      p.startsWith('/workspaces') ||
+    let blockShopLink = false;
+    if (p.startsWith('/workspaces')) {
+      minRole = 'owner';
+      blockShopLink = true;
+    } else if (p.startsWith('/team')) {
+      minRole = 'admin';
+      blockShopLink = true;
+    } else if (p === '/sync/hydrate') {
+      minRole = 'admin';
+      blockShopLink = true;
+    } else if (
       p === '/settings' ||
       p === '/phone-bridge' ||
       p === '/phone-bridge/rotate-token' ||
       p === '/ai/parse-knowledge' ||
-      p === '/sync/hydrate' ||
       (p.startsWith('/products') && req.method !== 'GET')
     ) {
       minRole = 'admin';
@@ -1640,7 +1750,7 @@ async function startServer() {
     ) {
       minRole = 'moderator';
     }
-    void requireDashboardAuth(minRole)(req, res, next);
+    void requireDashboardAuth(minRole, blockShopLink)(req, res, next);
   });
 
   // Team & Role Management (Owner / Admin only)
@@ -1918,6 +2028,12 @@ async function startServer() {
       }
     } else if (action === 'mark_reminded') {
       next.lastReminderSentAt = nowIso;
+    } else if (action === 'rotate_access_link') {
+      if (isPrimary) {
+        res.status(400).json({ error: 'মূল মালিকের শপ Google দিয়েই লগইন হয়।' });
+        return;
+      }
+      next.accessToken = generateShopAccessToken();
     } else {
       res.status(400).json({ error: 'অবৈধ অ্যাকশন।' });
       return;
@@ -1964,7 +2080,7 @@ async function startServer() {
 
   // Bootstrap endpoint for dashboard state
   app.get('/api/bootstrap', (req: AuthedRequest, res: Response) => {
-    res.json(buildBootstrapResponse(req.authRole));
+    res.json(buildBootstrapResponse(req.authRole, Boolean(req.authViaShopLink), req.authWorkspace));
   });
 
   // Hydrate server store from verified Firebase Firestore backup (supports non-destructive merge & explicit restore)
@@ -2190,8 +2306,13 @@ async function startServer() {
         const wsMap = new Map<string, WorkspaceSummary>();
         for (const w of store.workspaces) wsMap.set(w.id, normalizeWorkspace(w));
         for (const rawW of b.workspaces.slice(0, 100) as Partial<WorkspaceSummary>[]) {
-          const cloudW = normalizeWorkspace(rawW);
-          const localW = wsMap.get(cloudW.id);
+          const localW = typeof rawW.id === 'string' ? wsMap.get(rawW.id) : undefined;
+          // Preserve existing local accessToken if cloud backup entry didn't have one yet
+          const mergedRaw: Partial<WorkspaceSummary> =
+            localW?.accessToken && !isValidShopAccessToken(rawW.accessToken)
+              ? { ...rawW, accessToken: localW.accessToken }
+              : rawW;
+          const cloudW = normalizeWorkspace(mergedRaw);
           if (!localW || String(cloudW.updatedAt || '') >= String(localW.updatedAt || '')) {
             wsMap.set(cloudW.id, cloudW);
           }

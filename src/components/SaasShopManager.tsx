@@ -19,6 +19,8 @@ import {
   X,
   ShieldCheck,
   Ban,
+  RotateCcw,
+  ExternalLink,
 } from 'lucide-react';
 import type { TeamMember, WorkspaceStatus, WorkspaceSummary } from '../types';
 import { apiFetch } from '../utils/api';
@@ -155,6 +157,13 @@ function getEffectiveStatus(ws: WorkspaceSummary): {
   };
 }
 
+function buildShopLoginUrl(ws: WorkspaceSummary, siteOrigin: string): string {
+  if (ws.id !== PRIMARY_WS_ID && ws.accessToken && siteOrigin) {
+    return `${siteOrigin}/?access=${encodeURIComponent(ws.accessToken)}`;
+  }
+  return siteOrigin;
+}
+
 function buildWhatsappReminderUrl(ws: WorkspaceSummary, siteOrigin: string): string | null {
   const digits = String(ws.phone || '').replace(/[^\d]/g, '');
   if (!digits) return null;
@@ -174,6 +183,7 @@ function buildWhatsappReminderUrl(ws: WorkspaceSummary, siteOrigin: string): str
         : `আপনার শপের মেয়াদ আগামী ${ws.expiresAt} তারিখে শেষ হবে (বাকি ${daysLeft} দিন)।`
     : 'আপনার শপ অ্যাক্সেস সংক্রান্ত একটি আপডেট রয়েছে।';
 
+  const loginLink = buildShopLoginUrl(ws, siteOrigin);
   const lines = [
     `আসসালামু আলাইকুম ${ws.name},`,
     '',
@@ -182,7 +192,7 @@ function buildWhatsappReminderUrl(ws: WorkspaceSummary, siteOrigin: string): str
     `প্ল্যান: ${ws.planName || 'মাসিক প্রো'}`,
     '',
     'নিরবচ্ছিন্ন অটো-রিপ্লাই সেবা চালু রাখতে অনুগ্রহ করে রিনিউ করে নিন।',
-    siteOrigin ? `লগইন লিংক: ${siteOrigin}` : '',
+    loginLink ? `ডিরেক্ট লগইন লিংক: ${loginLink}` : '',
     'ধন্যবাদ!',
   ].filter(Boolean);
 
@@ -337,7 +347,7 @@ export function SaasShopManager({
       setWsExpiresAt(addDaysIso(getDhakaTodayIso(), 30));
       setShowCreateForm(false);
       setNotice(
-        `"${data.workspace?.name}" সফলভাবে যুক্ত হয়েছে! মালিক এখন নিজের Google ইমেইল দিয়ে লগইন করেই সরাসরি অ্যাপ ডাউনলোড ও সেটআপ করতে পারবেন।`
+        `"${data.workspace?.name}" সফলভাবে যুক্ত হয়েছে! এখন নিচের "লগইন লিংক" কপি করে মালিককে পাঠিয়ে দিন — কোনো Google ভেরিফিকেশন ঝামেলা ছাড়াই সরাসরি লগইন করতে পারবেন।`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
@@ -568,6 +578,24 @@ export function SaasShopManager({
             ৳{kpis.totalPaid.toLocaleString('en-US')}
           </p>
         </div>
+      </div>
+
+      {/* Simple Zero-Error Client Login Notice */}
+      <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 flex flex-wrap items-start justify-between gap-3">
+        <p className="text-xs text-teal-950 leading-relaxed flex-1 min-w-[220px]">
+          <strong className="font-semibold">সহজ অটো-লগইন চালু:</strong> প্রতিটি শপের{' '}
+          <strong className="font-semibold">“লগইন লিংক”</strong> কপি করে ক্লায়েন্টকে পাঠিয়ে দিন — Google ভেরিফিকেশন বা{' '}
+          <span className="font-mono text-[11px]">Error 403</span> ছাড়াই এক ট্যাপে সরাসরি লগইন হবে। বন্ধ বা মেয়াদ শেষ হলেই লিংকটি স্বয়ংক্রিয়ভাবে লক হয়ে যাবে।
+        </p>
+        <a
+          href="https://console.cloud.google.com/auth/audience?project=alien-paratext-16shk"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="h-8 px-3 bg-white hover:bg-teal-100/70 border border-teal-300 text-teal-900 text-[11px] font-medium rounded-lg inline-flex items-center gap-1.5 shrink-0"
+        >
+          Google লগইন পাবলিশ করুন
+          <ExternalLink className="h-3 w-3" />
+        </a>
       </div>
 
       {/* Automatic Expiry & Due Reminder Banner */}
@@ -890,7 +918,15 @@ export function SaasShopManager({
                     )}
                     <button
                       type="button"
-                      onClick={() => copyText(`login-${ws.id}`, siteOrigin)}
+                      onClick={() => {
+                        const url = buildShopLoginUrl(ws, siteOrigin);
+                        copyText(`login-${ws.id}`, url);
+                        setNotice(
+                          isPrimary
+                            ? 'মূল শপের লগইন লিংক কপি হয়েছে।'
+                            : `"${ws.name}" এর ডিরেক্ট লগইন লিংক কপি হয়েছে — এখনই ক্লায়েন্টকে WhatsApp-এ পাঠিয়ে দিন!`
+                        );
+                      }}
                       className="h-8 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-800 inline-flex items-center gap-1 cursor-pointer"
                     >
                       {copiedId === `login-${ws.id}` ? (
@@ -898,8 +934,26 @@ export function SaasShopManager({
                       ) : (
                         <Copy className="h-3.5 w-3.5" />
                       )}
-                      লগইন লিংক
+                      {copiedId === `login-${ws.id}` ? 'কপি হয়েছে' : 'লগইন লিংক'}
                     </button>
+                    {!isPrimary && canManage && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        title="পুরোনো লিংক বাতিল করে নতুন লগইন লিংক তৈরি করুন"
+                        onClick={() =>
+                          void runAction(
+                            ws.id,
+                            { action: 'rotate_access_link' },
+                            `"${ws.name}" এর জন্য নতুন লগইন লিংক তৈরি হয়েছে (পুরোনো লিংক বাতিল)।`
+                          )
+                        }
+                        className="h-8 w-8 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-600 inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                        aria-label="লগইন লিংক রিসেট করুন"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => copyText(`apk-${ws.id}`, directApkLink)}

@@ -82,8 +82,9 @@ if (typeof window !== 'undefined') {
 }
 
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
+const driveProvider = new GoogleAuthProvider();
 for (const scope of GOOGLE_DRIVE_SCOPES) {
-  googleProvider.addScope(scope);
+  driveProvider.addScope(scope);
 }
 
 // Keep Google Drive OAuth access token strictly in memory (never in localStorage/sessionStorage)
@@ -97,17 +98,13 @@ export function clearDriveAccessToken(): void {
   cachedDriveAccessToken = null;
 }
 
+// Standard Google Sign-In with ZERO sensitive scopes (prevents unnecessary verification prompts)
 export async function signInWithGoogle() {
-  const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (credential?.accessToken) {
-    cachedDriveAccessToken = credential.accessToken;
-  }
-  return result;
+  return signInWithPopup(auth, googleProvider);
 }
 
 export async function connectGoogleDrive(): Promise<{ accessToken: string; email: string | null }> {
-  const result = await signInWithPopup(auth, googleProvider);
+  const result = await signInWithPopup(auth, driveProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
     throw new Error('Google Drive অনুমতি পাওয়া যায়নি। অনুগ্রহ করে পুনরায় চেষ্টা করুন।');
