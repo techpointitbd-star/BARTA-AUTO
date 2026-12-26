@@ -56,7 +56,7 @@ function createDefaultPhoneBridge(): PhoneBridgeConfig {
     enabled: true,
     pairingToken: crypto.randomBytes(12).toString('hex'),
     ignoreGroups: true,
-    cooldownSeconds: 15,
+    cooldownSeconds: 0,
     allowWhatsapp: true,
     allowWhatsappBusiness: true,
     allowMessenger: true,
@@ -176,7 +176,10 @@ const senderLastReplyAt = new Map<string, number>();
 const conversationMemory = new Map<string, { lastAt: number; turns: ConversationTurn[] }>();
 const recentAutoOrderKeys = new Map<string, number>();
 
+let storeRevision = 1;
+
 function saveStore(): void {
+  storeRevision += 1;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -593,6 +596,63 @@ function summarizeOrderItems(items: OrderItem[]): { productId: string | null; pr
   };
 }
 
+function formatOrderInvoice(order: Order): string {
+  const items =
+    Array.isArray(order.items) && order.items.length > 0
+      ? order.items
+      : [
+          {
+            productId: order.productId,
+            productName: order.productName || 'পণ্য',
+            quantity: Math.max(1, Number(order.quantity) || 1),
+            unitPrice: Math.max(0, Number(order.unitPrice) || 0),
+          },
+        ];
+
+  const subtotal = items.reduce(
+    (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
+    0
+  );
+  const itemLines = items.map((it, idx) => {
+    const qty = Math.max(1, Number(it.quantity) || 1);
+    const price = Math.max(0, Number(it.unitPrice) || 0);
+    const lineTotal = price * qty;
+    const pricePart = price > 0 ? `   ${qty} × ৳${price} = ৳${lineTotal}` : `   পরিমাণ: ${qty}টি`;
+    return `${idx + 1}. ${it.productName}\n${pricePart}`;
+  });
+
+  const areaLabel = order.deliveryArea === 'inside_dhaka' ? 'ঢাকার ভেতরে' : 'ঢাকার বাইরে';
+  const lines = [
+    `✅ অর্ডার কনফার্ম হয়েছে — ${store.settings.shopName}`,
+    '',
+    `🧾 অর্ডার নং: ${order.orderCode}`,
+    `👤 নাম: ${order.customerName}`,
+    order.phone ? `📞 মোবাইল: ${order.phone}` : '',
+    order.address ? `📍 ঠিকানা: ${order.address}` : '',
+    '',
+    '📦 অর্ডারকৃত পণ্য:',
+    '',
+    itemLines.join('\n\n'),
+    '',
+    '──────────────',
+    subtotal > 0 ? `পণ্যের মূল্য: ৳${subtotal}` : '',
+    order.deliveryCharge > 0 ? `ডেলিভারি চার্জ (${areaLabel}): ৳${order.deliveryCharge}` : '',
+    order.totalAmount > 0 ? `মোট বিল: ৳${order.totalAmount}` : '',
+    `🚚 ডেলিভারি সময়: ${store.settings.deliveryTime}`,
+    `💳 পেমেন্ট: ${store.settings.paymentMethods}`,
+    '',
+    'কোনো পরিবর্তন বা প্রশ্ন থাকলে রিপ্লাই করুন। ধন্যবাদ!',
+  ];
+
+  return lines.filter((line, idx, arr) => {
+    if (line === '') {
+      // Avoid consecutive blank lines
+      return idx > 0 && arr[idx - 1] !== '';
+    }
+    return true;
+  }).join('\n').trim();
+}
+
 function createOrderRecord(params: {
   platform: Platform;
   source: Order['source'];
@@ -746,11 +806,18 @@ ${normalizeProductList(products)}${customerOrdersText}${historyText}${mediaHint}
 
 উত্তরের কঠোর নিয়ম:
 ${greetingRule}
-২. সব উত্তর সংক্ষিপ্ত (১–৩ লাইন), সরাসরি ও প্রাকৃতিক রাখুন। একই তথ্য বা একই বাক্য বারবার বলবেন না।
-৩. শুধু ক্যাটালগের সঠিক দাম ও স্টক তথ্য দিন। কাস্টমার আগের অর্ডার বা কুরিয়ার সম্পর্কে জানতে চাইলে উপরের অর্ডার ইতিহাস থেকে সঠিক অর্ডার কোড, কুরিয়ারের নাম, ট্র্যাকিং কোড ও স্ট্যাটাস বলুন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
-৪. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
-৫. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের **মোবাইল নম্বর** বা **পূর্ণ ঠিকানা** দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
-৬. কাস্টমার যদি **দাম কমানো / ডিসকাউন্ট / দরদাম** চায় তবে escalationCategory = "discount" দিন; **হোলসেল / পাইকারি / বেশি পিস** নিতে চাইলে escalationCategory = "wholesale" দিন; দুটোই হলে "both" দিন; না হলে "none" দিন। এক্ষেত্রে নম্রভাবে জানান যে আমাদের টিম শীঘ্রই তার সাথে যোগাযোগ করে সেরা দাম/পাইকারি রেট জানিয়ে দেবে।`;
+২. সাধারণ ছোট প্রশ্নের উত্তর ১–২ লাইনে সরাসরি ও প্রাকৃতিক রাখুন। একই তথ্য বা একই বাক্য বারবার বলবেন না।
+৩. প্রোডাক্ট লিস্ট, দাম বা একাধিক তথ্য কখনোই এক লাইনে গাদাগাদি (ঘি-মিচি) করে লিখবেন না। অবশ্যই পরিষ্কার নাম্বারড লিস্ট (১., ২., ৩.) ব্যবহার করুন এবং প্রতিটি আইটেমের মাঝখানে একটি ফাঁকা লাইন (blank line) দিন। উদাহরণ:
+১. পণ্যের নাম
+   দাম: ২৪৫০ টাকা | স্টক: আছে
+
+২. পণ্যের নাম
+   দাম: ১৬৫০ টাকা | স্টক: আছে
+৪. অর্ডার কনফার্ম করলে বা অর্ডারের বিস্তারিত জানালে নাম, মোবাইল, ঠিকানা, পণ্যের তালিকা, ডেলিভারি চার্জ ও মোট বিল — প্রতিটি তথ্য আলাদা আলাদা লাইনে পরিষ্কার স্পেস দিয়ে ইনভয়েস আকারে লিখুন।
+৫. শুধু ক্যাটালগের সঠিক দাম ও স্টক তথ্য দিন। কাস্টমার আগের অর্ডার বা কুরিয়ার সম্পর্কে জানতে চাইলে উপরের অর্ডার ইতিহাস থেকে সঠিক অর্ডার কোড, কুরিয়ারের নাম, ট্র্যাকিং কোড ও স্ট্যাটাস আলাদা লাইনে সুন্দর করে লিখুন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
+৬. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
+৭. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের মোবাইল নম্বর বা পূর্ণ ঠিকানা দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
+৮. কাস্টমার যদি দাম কমানো / ডিসকাউন্ট / দরদাম চায় তবে escalationCategory = "discount" দিন; হোলসেল / পাইকারি / বেশি পিস নিতে চাইলে escalationCategory = "wholesale" দিন; দুটোই হলে "both" দিন; না হলে "none" দিন। এক্ষেত্রে নম্রভাবে জানান যে আমাদের টিম শীঘ্রই তার সাথে যোগাযোগ করে সেরা দাম/পাইকারি রেট জানিয়ে দেবে।`;
 
   const hasMediaData = Boolean(options?.mediaBase64 && options?.mediaMimeType);
   const interactionInput = hasMediaData
@@ -799,7 +866,7 @@ ${greetingRule}
             properties: {
               reply: {
                 type: 'string',
-                description: 'Short, direct, natural customer reply (1-3 lines), no repeated greeting or markdown asterisks.',
+                description: 'Natural, clean, well-spaced customer reply. Short 1-2 lines for simple queries; numbered list with blank lines between items for product/price lists; clean line-by-line invoice layout for orders. No repeated greeting and no markdown asterisks (**).',
               },
               matchedProductId: {
                 type: ['string', 'null'],
@@ -915,10 +982,7 @@ ${greetingRule}
         customerProblem: '',
         notes: `চ্যাট থেকে অটো-অর্ডার: ${customerMessage.slice(0, 120)}`,
       });
-      if (!cleanReply.includes(createdOrder.orderCode)) {
-        const totalNote = createdOrder.totalAmount > 0 ? ` (মোট: ${createdOrder.totalAmount} টাকা)` : '';
-        cleanReply = `${cleanReply}\nঅর্ডার নং: ${createdOrder.orderCode}${totalNote}।`;
-      }
+      cleanReply = formatOrderInvoice(createdOrder);
     }
   }
 
@@ -1061,6 +1125,77 @@ async function startServer() {
       customers: getSortedCustomersList(),
       readiness: getReadiness(),
       phoneBridge: getPublicPhoneBridge(),
+      orderCounter: store.orderCounter,
+      revision: storeRevision,
+    });
+  });
+
+  // Hydrate server store from verified Firebase Firestore backup after container restart/redeploy
+  app.post('/api/sync/hydrate', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    if (!b || typeof b !== 'object') {
+      res.status(400).json({ error: 'Invalid sync payload.' });
+      return;
+    }
+
+    if (Array.isArray(b.products) && b.products.length > 0) {
+      store.products = b.products.slice(0, 200);
+    }
+    if (b.settings && typeof b.settings === 'object') {
+      store.settings = {
+        ...store.settings,
+        ...b.settings,
+        knowledgeParagraph:
+          typeof b.settings.knowledgeParagraph === 'string'
+            ? b.settings.knowledgeParagraph
+            : store.settings.knowledgeParagraph || '',
+      };
+    }
+    if (Array.isArray(b.orders)) {
+      store.orders = b.orders.slice(0, MAX_ORDERS);
+    }
+    if (Array.isArray(b.escalations)) {
+      store.escalations = b.escalations.slice(0, MAX_ESCALATIONS);
+    }
+    if (Array.isArray(b.logs)) {
+      store.logs = b.logs.slice(0, MAX_LOGS);
+    }
+    if (Array.isArray(b.customers)) {
+      const nextCustomers: Record<string, CustomerProfile> = {};
+      for (const c of b.customers.slice(0, MAX_CUSTOMERS)) {
+        if (c && typeof c === 'object' && typeof c.key === 'string' && c.key.trim()) {
+          nextCustomers[normalizeCustomerKey(c.key)] = c as CustomerProfile;
+        }
+      }
+      store.customers = nextCustomers;
+    }
+    if (typeof b.orderCounter === 'number' && Number.isFinite(b.orderCounter) && b.orderCounter >= 1001) {
+      store.orderCounter = Math.max(store.orderCounter, Math.round(b.orderCounter));
+    }
+    if (b.phoneBridge && typeof b.phoneBridge === 'object') {
+      store.phoneBridge = {
+        ...store.phoneBridge,
+        ...b.phoneBridge,
+        pairingToken:
+          typeof b.phoneBridge.pairingToken === 'string' && b.phoneBridge.pairingToken.trim()
+            ? b.phoneBridge.pairingToken.trim()
+            : store.phoneBridge.pairingToken,
+      };
+    }
+
+    saveStore();
+    res.json({
+      ok: true,
+      products: store.products,
+      settings: store.settings,
+      logs: store.logs,
+      orders: store.orders,
+      escalations: store.escalations,
+      customers: getSortedCustomersList(),
+      readiness: getReadiness(),
+      phoneBridge: getPublicPhoneBridge(),
+      orderCounter: store.orderCounter,
+      revision: storeRevision,
     });
   });
 
@@ -1705,7 +1840,7 @@ class BartaNotificationService : NotificationListenerService() {
     const dedupKey = `${platform}|${senderName}|${message}`;
     if (!isTestPing) {
       const lastSameMsg = recentNotificationHashes.get(dedupKey);
-      if (lastSameMsg && now - lastSameMsg < 10_000) {
+      if (lastSameMsg && now - lastSameMsg < 3_000) {
         res.status(200).json({ skipped: true, reason: 'Duplicate notification ignored.', reply: '', replies: [] });
         return;
       }

@@ -45,21 +45,27 @@ jobs:
           java-version: '17'
 
       - name: Restore consistent debug keystore (for seamless in-app updates)
+        id: ks_cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: barta-auto-debug-keystore-v1
 
-      - name: Ensure debug keystore exists
+      - name: Ensure debug keystore exists and log SHA-256 fingerprint
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           mkdir -p ~/.android
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            echo "Using permanent signing keystore from ANDROID_KEYSTORE_BASE64 secret."
           elif [ ! -f ~/.android/debug.keystore ]; then
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret or cached keystore found! Generating a new keystore. If users get 'package conflicts', uninstall the old APK once before installing this build, and consider storing this keystore in ANDROID_KEYSTORE_BASE64."
             keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Barta Auto,O=Barta Auto,C=BD"
+          else
+            echo "Using cached debug keystore from GitHub Actions cache."
           fi
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|Owner:|Valid from:" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -80,10 +86,10 @@ jobs:
           make_latest: "true"
           body: |
             VERSION_CODE:${{ steps.appver.outputs.code }}
-            - পেইজ ফিল্টার এখন শুধু Facebook Messenger-এর জন্য; WhatsApp ও WhatsApp Business-এ সব মেসেজে রিপ্লাই যাবে (ব্লক তালিকা বাদে)
-            - অর্ডারে কল ও WhatsApp বাটন, সম্পূর্ণ এডিট, ড্রপডাউন থেকে নতুন পণ্য যোগ ও অটো ডেলিভারি/মোট হিসাব
-            - বাতিল অর্ডার এক ট্যাপে পুনরায় ফিরিয়ে আনার সুবিধা ও কাস্টমারের সমস্যার নোট
-            - দামাদামি ও হোলসেল চ্যাটের জন্য আলাদা 'হোলসেল' টিম ফলো-আপ ট্যাব
+            - প্রতিটি কাস্টমার মেসেজে ০-সেকেন্ড বিরতিতে সাথে সাথে অটো-রিপ্লাই (অপ্রয়োজনীয় কুলডাউন বাদ দেওয়া হয়েছে)
+            - প্রোডাক্ট লিস্ট ও অর্ডার কনফার্মেশন এখন পরিষ্কার নাম্বারড স্পেসড ও ইনভয়েস ফরম্যাটে দেখাবে
+            - WhatsApp অর্ডার শেয়ার মেসেজে সুন্দর লাইন-বাই-লাইন ইনভয়েস লেআউট
+            - আপডেট সিগনেচার চেক ও SHA-256 লগিং যুক্ত করা হয়েছে
           files: |
             android-apk/app/build/outputs/apk/debug/barta-auto-latest.apk
             android-apk/app/build/outputs/apk/debug/app-debug.apk

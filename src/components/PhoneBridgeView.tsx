@@ -553,7 +553,7 @@ export function PhoneBridgeView({
 
               <div className="flex items-center gap-2 sm:col-span-2">
                 <label htmlFor="cooldown-input" className="text-xs text-slate-600 whitespace-nowrap">
-                  একই জনের বিরতি (সেকেন্ড):
+                  একই জনের বিরতি (সেকেন্ড, ০ = প্রতিটি মেসেজে সাথে সাথে রিপ্লাই):
                 </label>
                 <input
                   id="cooldown-input"

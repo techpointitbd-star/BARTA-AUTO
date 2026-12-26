@@ -40,35 +40,52 @@ export function buildWhatsAppOrderUrl(order: Order, shopName?: string): string {
   const waPhone = normalizeBdPhone(order.phone);
   if (!waPhone) return '';
   const items = getEffectiveOrderItems(order);
-  const itemLines = items.map(
-    (it) =>
-      `• ${it.productName} × ${it.quantity}${
-        it.unitPrice > 0 ? ` = ৳${it.unitPrice * it.quantity}` : ''
-      }`
+  const subtotal = items.reduce(
+    (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
+    0
   );
+  const itemLines = items.map((it, idx) => {
+    const qty = Math.max(1, Number(it.quantity) || 1);
+    const price = Math.max(0, Number(it.unitPrice) || 0);
+    const pricePart = price > 0 ? `   ${qty} × ৳${price} = ৳${price * qty}` : `   পরিমাণ: ${qty}টি`;
+    return `${idx + 1}. ${it.productName}\n${pricePart}`;
+  });
   const courierParts = [
     order.courierName ? `কুরিয়ার: ${order.courierName}` : '',
     order.trackingCode ? `ট্র্যাকিং: ${order.trackingCode}` : '',
     order.courierStatus ? order.courierStatus : '',
   ].filter(Boolean);
+  const areaLabel = order.deliveryArea === 'inside_dhaka' ? 'ঢাকার ভেতরে' : 'ঢাকার বাইরে';
 
-  const message = [
-    shopName ? `আসসালামু আলাইকুম! ${shopName} থেকে আপনার অর্ডারের বিস্তারিত:` : 'আসসালামু আলাইকুম! আপনার অর্ডারের বিস্তারিত:',
-    `অর্ডার নং: ${order.orderCode}`,
-    `স্ট্যাটাস: ${ORDER_STATUS_LABELS[order.status] || order.status}`,
-    `নাম: ${order.customerName}`,
-    order.phone ? `মোবাইল: ${order.phone}` : '',
-    order.address ? `ঠিকানা: ${order.address}` : '',
-    'পণ্যসমূহ:',
-    ...itemLines,
-    order.deliveryCharge > 0 ? `ডেলিভারি চার্জ: ৳${order.deliveryCharge}` : '',
-    order.totalAmount > 0 ? `মোট টাকা: ৳${order.totalAmount}` : '',
-    courierParts.length ? courierParts.join(' | ') : '',
-    order.customerProblem ? `বিশেষ নোট/সমস্যা: ${order.customerProblem}` : '',
+  const sections = [
+    shopName
+      ? `আসসালামু আলাইকুম! ${shopName} থেকে আপনার অর্ডারের বিস্তারিত:`
+      : 'আসসালামু আলাইকুম! আপনার অর্ডারের বিস্তারিত:',
+    '',
+    `🧾 অর্ডার নং: ${order.orderCode}`,
+    `📌 স্ট্যাটাস: ${ORDER_STATUS_LABELS[order.status] || order.status}`,
+    `👤 নাম: ${order.customerName}`,
+    order.phone ? `📞 মোবাইল: ${order.phone}` : '',
+    order.address ? `📍 ঠিকানা: ${order.address}` : '',
+    '',
+    '📦 অর্ডারকৃত পণ্য:',
+    '',
+    itemLines.join('\n\n'),
+    '',
+    '──────────────',
+    subtotal > 0 ? `পণ্যের মূল্য: ৳${subtotal}` : '',
+    order.deliveryCharge > 0 ? `ডেলিভারি চার্জ (${areaLabel}): ৳${order.deliveryCharge}` : '',
+    order.totalAmount > 0 ? `মোট বিল: ৳${order.totalAmount}` : '',
+    courierParts.length ? `🚚 ${courierParts.join(' | ')}` : '',
+    order.customerProblem ? `📝 বিশেষ নোট/সমস্যা: ${order.customerProblem}` : '',
+    '',
     'কোনো পরিবর্তন বা প্রশ্ন থাকলে রিপ্লাই করুন। ধন্যবাদ!',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  ];
+
+  const message = sections
+    .filter((line, idx, arr) => (line === '' ? idx > 0 && arr[idx - 1] !== '' : true))
+    .join('\n')
+    .trim();
 
   return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
 }

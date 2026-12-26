@@ -129,10 +129,10 @@ class BartaNotificationService : NotificationListenerService() {
             return
         }
 
-        // Avoid duplicate notifications fired by Android within 10s
+        // Avoid duplicate notifications fired by Android within 3s (different messages reply immediately)
         val dedupKey = "$pkg|$sender|$message"
         val lastSame = recentMessages[dedupKey]
-        if (lastSame != null && now - lastSame < 10_000L) return
+        if (lastSame != null && now - lastSame < 3_000L) return
         recentMessages[dedupKey] = now
 
         // Respect per-sender cooldown (only updated after a reply actually succeeds)
@@ -383,6 +383,7 @@ class BartaNotificationService : NotificationListenerService() {
                     if (j.has("ignoreGroups")) Prefs.setIgnoreGroups(this, j.optBoolean("ignoreGroups", true))
                     if (j.has("allowedPages")) Prefs.setAllowedPages(this, j.optString("allowedPages", ""))
                     if (j.has("ignoredContacts")) Prefs.setIgnoredContacts(this, j.optString("ignoredContacts", ""))
+                    if (j.has("cooldownSeconds")) Prefs.setCooldownMs(this, j.optInt("cooldownSeconds", 0).coerceAtLeast(0) * 1000L)
                 }
             } catch (_: Exception) {
                 // Silent background sync failure; retry on next notification

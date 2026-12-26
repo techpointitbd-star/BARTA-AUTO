@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Smartphone,
   ShoppingBag,
@@ -11,6 +12,15 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react';
+import { auth, logOutFirebase, signInWithGoogle } from './firebase';
+import {
+  computeHashesFromSnapshot,
+  createEmptyHashes,
+  loadShopFromFirestore,
+  pushSnapshotDiffToFirestore,
+  type ShopSnapshot,
+  type SyncHashes,
+} from './services/firestoreSync';
 import type {
   BootstrapPayload,
   CustomerProfile,
@@ -31,6 +41,7 @@ import { LogsView } from './components/LogsView';
 import { SetupGuideView } from './components/SetupGuideView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { CloudSyncCard } from './components/CloudSyncCard';
 
 type TabKey = 'phone' | 'orders' | 'escalations' | 'simulator' | 'catalog' | 'logs' | 'setup';
 
@@ -112,7 +123,7 @@ export default function App() {
     enabled: true,
     pairingToken: '',
     ignoreGroups: true,
-    cooldownSeconds: 15,
+    cooldownSeconds: 0,
     allowWhatsapp: true,
     allowWhatsappBusiness: true,
     allowMessenger: true,
@@ -122,6 +133,20 @@ export default function App() {
     lastSender: null,
     lastApp: null,
   });
+  const [orderCounter, setOrderCounter] = useState<number>(1001);
+  const [serverRevision, setServerRevision] = useState<number>(0);
+
+  // Firebase persistent cloud backup state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [lastSyncedLabel, setLastSyncedLabel] = useState<string | null>(null);
+  const hydratedForUidRef = useRef<string | null>(null);
+  const syncHashesRef = useRef<SyncHashes>(createEmptyHashes());
+  const latestSnapshotRef = useRef<ShopSnapshot | null>(null);
+  const lastPushedRevRef = useRef<number>(-1);
+  const pushInFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -150,6 +175,20 @@ export default function App() {
         if (data.phoneBridge) {
           setPhoneBridge(data.phoneBridge);
         }
+        const nextCounter = typeof data.orderCounter === 'number' ? data.orderCounter : 1001;
+        setOrderCounter(nextCounter);
+        const nextRev = typeof data.revision === 'number' ? data.revision : 0;
+        setServerRevision(nextRev);
+        latestSnapshotRef.current = {
+          products: data.products,
+          settings: data.settings,
+          orders: Array.isArray(data.orders) ? data.orders : [],
+          escalations: Array.isArray(data.escalations) ? data.escalations : [],
+          customers: Array.isArray(data.customers) ? data.customers : [],
+          logs: data.logs,
+          phoneBridge: data.phoneBridge,
+          orderCounter: nextCounter,
+        };
         if (!isBackground) setError(null);
       } catch (err) {
         if (!active || isBackground) return;
@@ -166,6 +205,184 @@ export default function App() {
       clearInterval(timer);
     };
   }, []);
+
+  // Track Firebase Auth readiness
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) {
+        hydratedForUidRef.current = null;
+        syncHashesRef.current = createEmptyHashes();
+        lastPushedRevRef.current = -1;
+        setLastSyncedLabel(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const runCloudPush = useCallback(async (uid: string, force = false) => {
+    const snap = latestSnapshotRef.current;
+    if (!snap || pushInFlightRef.current) return;
+    if (!force && lastPushedRevRef.current === serverRevision && syncHashesRef.current.shopExists) {
+      return;
+    }
+    pushInFlightRef.current = true;
+    setCloudSyncing(true);
+    setCloudError(null);
+    try {
+      const { wroteCount, nextHashes } = await pushSnapshotDiffToFirestore(
+        uid,
+        snap,
+        syncHashesRef.current
+      );
+      syncHashesRef.current = nextHashes;
+      lastPushedRevRef.current = serverRevision;
+      if (wroteCount > 0 || !lastSyncedLabel) {
+        setLastSyncedLabel(
+          new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+        );
+      }
+    } catch (err) {
+      setCloudError(
+        err instanceof Error && err.message.includes('permission')
+          ? 'ক্লাউড অনুমতি পাওয়া যায়নি — ইমেইল ভেরিফাইড অ্যাকাউন্ট ব্যবহার করুন।'
+          : 'ক্লাউডে সেভ করতে সমস্যা হয়েছে।'
+      );
+    } finally {
+      pushInFlightRef.current = false;
+      setCloudSyncing(false);
+    }
+  }, [serverRevision, lastSyncedLabel]);
+
+  // Initial hydrate (after redeploy) or first backup on Google Sign-In
+  useEffect(() => {
+    if (!authReady || !authUser || loading) return;
+    if (hydratedForUidRef.current === authUser.uid) return;
+    hydratedForUidRef.current = authUser.uid;
+
+    let cancelled = false;
+    (async () => {
+      setCloudSyncing(true);
+      setCloudError(null);
+      try {
+        const res = await loadShopFromFirestore(authUser.uid);
+        if (cancelled) return;
+        const local = latestSnapshotRef.current;
+        const localLooksFresh =
+          !local ||
+          (local.orders.length === 0 &&
+            local.escalations.length === 0 &&
+            local.customers.length === 0 &&
+            local.logs.length === 0);
+        const cloudHasRichData =
+          res.exists &&
+          res.snapshot &&
+          (res.snapshot.orders.length > 0 ||
+            res.snapshot.escalations.length > 0 ||
+            res.snapshot.customers.length > 0 ||
+            res.snapshot.products.length > 0 ||
+            Boolean(res.snapshot.settings.knowledgeParagraph?.trim()));
+
+        if (cloudHasRichData && res.snapshot && localLooksFresh) {
+          const hydrateRes = await fetch('/api/sync/hydrate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.snapshot),
+          });
+          if (hydrateRes.ok) {
+            const hydrated = (await hydrateRes.json()) as BootstrapPayload;
+            if (!cancelled) {
+              setProducts(hydrated.products);
+              setSettings(hydrated.settings);
+              setLogs(hydrated.logs);
+              if (Array.isArray(hydrated.orders)) setOrders(hydrated.orders);
+              if (Array.isArray(hydrated.escalations)) setEscalations(hydrated.escalations);
+              if (Array.isArray(hydrated.customers)) setCustomers(hydrated.customers);
+              if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
+              const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
+              setOrderCounter(nextC);
+              const nextR = typeof hydrated.revision === 'number' ? hydrated.revision : 0;
+              setServerRevision(nextR);
+              latestSnapshotRef.current = {
+                products: hydrated.products,
+                settings: hydrated.settings,
+                orders: Array.isArray(hydrated.orders) ? hydrated.orders : [],
+                escalations: Array.isArray(hydrated.escalations) ? hydrated.escalations : [],
+                customers: Array.isArray(hydrated.customers) ? hydrated.customers : [],
+                logs: hydrated.logs,
+                phoneBridge: hydrated.phoneBridge,
+                orderCounter: nextC,
+              };
+              lastPushedRevRef.current = nextR;
+            }
+          }
+          // Populate diff hashes purely in memory (zero redundant Firestore writes)
+          syncHashesRef.current = computeHashesFromSnapshot(res.snapshot);
+          setLastSyncedLabel(
+            new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+          );
+        } else if (local) {
+          // Local server has active data — ensure cloud backup is up to date
+          syncHashesRef.current.shopExists = res.exists;
+          await runCloudPush(authUser.uid, true);
+        }
+      } catch {
+        if (!cancelled) {
+          setCloudError('ক্লাউড ডাটা লোড করা যায়নি।');
+        }
+      } finally {
+        if (!cancelled) setCloudSyncing(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUser, loading, runCloudPush]);
+
+  // Keep latestSnapshotRef synced with immediate local UI mutations too
+  useEffect(() => {
+    if (loading) return;
+    latestSnapshotRef.current = {
+      products,
+      settings,
+      orders,
+      escalations,
+      customers,
+      logs,
+      phoneBridge,
+      orderCounter,
+    };
+  }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter]);
+
+  // Debounced auto-push whenever serverRevision changes (web or phone APK edits!)
+  useEffect(() => {
+    if (!authReady || !authUser || loading) return;
+    if (hydratedForUidRef.current !== authUser.uid) return;
+    if (lastPushedRevRef.current === serverRevision) return;
+    const timer = setTimeout(() => {
+      void runCloudPush(authUser.uid, false);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [authReady, authUser, loading, serverRevision, runCloudPush]);
+
+  async function handleCloudSignIn() {
+    setCloudError(null);
+    try {
+      await signInWithGoogle();
+    } catch {
+      setCloudError('Google সাইন-ইন বাতিল হয়েছে বা ব্যর্থ হয়েছে।');
+    }
+  }
+
+  async function handleCloudSignOut() {
+    try {
+      await logOutFirebase();
+    } catch {
+      // ignore sign-out error
+    }
+  }
 
   async function handleClearLogs() {
     const res = await fetch('/api/logs', { method: 'DELETE' });
@@ -223,6 +440,18 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200 space-y-3">
+          <CloudSyncCard
+            user={authUser}
+            authReady={authReady}
+            syncing={cloudSyncing}
+            syncError={cloudError}
+            lastSyncedLabel={lastSyncedLabel}
+            onSignIn={() => void handleCloudSignIn()}
+            onSignOut={() => void handleCloudSignOut()}
+            onManualSync={() => {
+              if (authUser) void runCloudPush(authUser.uid, true);
+            }}
+          />
           <PWAInstallButton />
           <div className="text-xs text-slate-500 space-y-0.5 px-1">
             <p className="font-medium text-slate-800 truncate">{settings.shopName}</p>
@@ -280,7 +509,19 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-200">
+            <div className="p-4 border-t border-slate-200 space-y-3">
+              <CloudSyncCard
+                user={authUser}
+                authReady={authReady}
+                syncing={cloudSyncing}
+                syncError={cloudError}
+                lastSyncedLabel={lastSyncedLabel}
+                onSignIn={() => void handleCloudSignIn()}
+                onSignOut={() => void handleCloudSignOut()}
+                onManualSync={() => {
+                  if (authUser) void runCloudPush(authUser.uid, true);
+                }}
+              />
               <PWAInstallButton />
             </div>
           </aside>

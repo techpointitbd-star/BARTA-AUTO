@@ -126,7 +126,7 @@
     "enabled": true,
     "pairingToken": "ceb78233cbea921025ced044",
     "ignoreGroups": true,
-    "cooldownSeconds": 15,
+    "cooldownSeconds": 0,
     "allowWhatsapp": true,
     "allowWhatsappBusiness": true,
     "allowMessenger": true,

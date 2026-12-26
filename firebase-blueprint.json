@@ -1,0 +1,291 @@
+{
+  "entities": {
+    "ShopState": {
+      "title": "ShopState",
+      "description": "Shop-level settings, counters, and phone bridge configuration owned by a single verified merchant account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Store display name."
+        },
+        "deliveryInsideDhaka": {
+          "type": "number",
+          "description": "Delivery fee inside Dhaka."
+        },
+        "deliveryOutsideDhaka": {
+          "type": "number",
+          "description": "Delivery fee outside Dhaka."
+        },
+        "deliveryTime": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Estimated delivery timeframe text."
+        },
+        "paymentMethods": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Supported payment methods text."
+        },
+        "orderPhone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Shop contact phone number."
+        },
+        "replyTone": {
+          "type": "string",
+          "enum": ["friendly", "formal", "concise"],
+          "description": "AI reply tone."
+        },
+        "fallbackInstruction": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Fallback AI instruction text."
+        },
+        "knowledgeParagraph": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "Merchant knowledge paragraph for AI replies."
+        },
+        "autoReplyEnabled": {
+          "type": "boolean",
+          "description": "Master auto-reply switch."
+        },
+        "orderCounter": {
+          "type": "number",
+          "description": "Next sequential order number."
+        },
+        "phoneBridge": {
+          "type": "object",
+          "description": "Phone notification bridge filters and token metadata."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when shop document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when shop document was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "shopName",
+        "deliveryInsideDhaka",
+        "deliveryOutsideDhaka",
+        "deliveryTime",
+        "paymentMethods",
+        "orderPhone",
+        "replyTone",
+        "fallbackInstruction",
+        "knowledgeParagraph",
+        "autoReplyEnabled",
+        "orderCounter",
+        "phoneBridge",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Catalog item belonging to a shop.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sku": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "maxLength": 60 },
+        "price": { "type": "number" },
+        "stock": { "type": "number" },
+        "inStock": { "type": "boolean" },
+        "shortDescription": { "type": "string", "maxLength": 500 },
+        "variants": { "type": "string", "maxLength": 200 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "name", "sku", "category", "price", "stock", "inStock", "shortDescription", "variants", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order record containing PII strictly scoped to the shop owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "platform": { "type": "string", "enum": ["whatsapp", "messenger", "notification"] },
+        "source": { "type": "string", "enum": ["simulator", "phone_notification", "meta_webhook", "manual"] },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 260 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "items": { "type": "array" },
+        "deliveryArea": { "type": "string", "enum": ["inside_dhaka", "outside_dhaka"] },
+        "deliveryCharge": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
+        "courierName": { "type": "string", "maxLength": 80 },
+        "trackingCode": { "type": "string", "maxLength": 80 },
+        "courierStatus": { "type": "string", "maxLength": 120 },
+        "customerProblem": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "orderCode",
+        "createdAt",
+        "platform",
+        "source",
+        "senderName",
+        "customerName",
+        "phone",
+        "address",
+        "productName",
+        "quantity",
+        "unitPrice",
+        "deliveryCharge",
+        "totalAmount",
+        "status",
+        "courierName",
+        "trackingCode",
+        "courierStatus",
+        "customerProblem",
+        "notes",
+        "updatedAt"
+      ]
+    },
+    "Escalation": {
+      "title": "Escalation",
+      "description": "Bargaining, discount, or wholesale follow-up record for the shop team.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "platform": { "type": "string", "enum": ["whatsapp", "messenger", "notification"] },
+        "source": { "type": "string", "enum": ["simulator", "phone_notification", "meta_webhook"] },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "category": { "type": "string", "enum": ["discount", "wholesale", "both"] },
+        "customerMessage": { "type": "string", "maxLength": 800 },
+        "replyMessage": { "type": "string", "maxLength": 1500 },
+        "matchedProductName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["open", "contacted", "resolved"] },
+        "teamNote": { "type": "string", "maxLength": 500 }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "createdAt",
+        "updatedAt",
+        "platform",
+        "source",
+        "senderName",
+        "phone",
+        "category",
+        "customerMessage",
+        "replyMessage",
+        "status",
+        "teamNote"
+      ]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Customer PII and bounded conversation history strictly scoped to the shop owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "key": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "platform": { "type": "string", "enum": ["whatsapp", "messenger", "notification"] },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 260 },
+        "firstSeenAt": { "type": "string", "maxLength": 60 },
+        "lastSeenAt": { "type": "string", "maxLength": 60 },
+        "totalMessages": { "type": "number" },
+        "messages": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "key", "displayName", "platform", "phone", "address", "firstSeenAt", "lastSeenAt", "totalMessages", "messages", "updatedAt"]
+    },
+    "ReplyLog": {
+      "title": "ReplyLog",
+      "description": "Recent auto-reply audit log entry for the shop owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 60 },
+        "platform": { "type": "string", "enum": ["whatsapp", "messenger", "notification"] },
+        "source": { "type": "string", "enum": ["simulator", "phone_notification", "meta_webhook"] },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "customerMessage": { "type": "string", "maxLength": 1000 },
+        "replyMessage": { "type": "string", "maxLength": 2500 },
+        "matchedProductId": { "type": "string", "maxLength": 128 },
+        "matchedProductName": { "type": "string", "maxLength": 120 },
+        "intent": { "type": "string", "maxLength": 80 },
+        "latencyMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["simulated", "sent", "logged", "failed"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "timestamp", "platform", "source", "senderName", "customerMessage", "replyMessage", "intent", "latencyMs", "status", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/shops/{ownerId}": {
+      "schema": { "$ref": "#/entities/ShopState" },
+      "description": "Primary shop settings, order counter, and phone bridge config per verified owner."
+    },
+    "/shops/{ownerId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Shop product catalog items."
+    },
+    "/shops/{ownerId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders containing PII strictly isolated to the shop owner."
+    },
+    "/shops/{ownerId}/escalations/{escalationId}": {
+      "schema": { "$ref": "#/entities/Escalation" },
+      "description": "Discount and wholesale follow-up queue."
+    },
+    "/shops/{ownerId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Customer PII and bounded message history."
+    },
+    "/shops/{ownerId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/ReplyLog" },
+      "description": "Recent auto-reply logs."
+    }
+  }
+}

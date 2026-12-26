@@ -149,4 +149,6 @@ export interface BootstrapPayload {
   customers?: CustomerProfile[];
   readiness: IntegrationReadiness;
   phoneBridge: PhoneBridgeConfig;
+  orderCounter?: number;
+  revision?: number;
 }

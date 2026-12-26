@@ -1,0 +1,438 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Hardened Global Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isVerified() && request.auth.uid == ownerId;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'techpointitbd@gmail.com';
+    }
+
+    function isAuthorized(ownerId) {
+      return isOwner(ownerId) || isAdmin();
+    }
+
+    function parentShopExists(ownerId) {
+      return exists(/databases/$(database)/documents/shops/$(ownerId)) ||
+        existsAfter(/databases/$(database)/documents/shops/$(ownerId));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidPhoneBridge(pb) {
+      return pb is map &&
+        pb.keys().hasAll(['enabled', 'pairingToken', 'ignoreGroups', 'cooldownSeconds', 'allowWhatsapp', 'allowWhatsappBusiness', 'allowMessenger', 'allowedPages', 'ignoredContacts']) &&
+        pb.keys().hasOnly(['enabled', 'pairingToken', 'ignoreGroups', 'cooldownSeconds', 'allowWhatsapp', 'allowWhatsappBusiness', 'allowMessenger', 'allowedPages', 'ignoredContacts', 'lastPingAt', 'lastSender', 'lastApp']) &&
+        pb.enabled is bool &&
+        isBoundedString(pb.pairingToken, 0, 128) &&
+        pb.ignoreGroups is bool &&
+        isNonNegNumber(pb.cooldownSeconds) && pb.cooldownSeconds <= 300 &&
+        pb.allowWhatsapp is bool &&
+        pb.allowWhatsappBusiness is bool &&
+        pb.allowMessenger is bool &&
+        isBoundedString(pb.allowedPages, 0, 1000) &&
+        isBoundedString(pb.ignoredContacts, 0, 1000) &&
+        isOptionalString(pb, 'lastPingAt', 60) &&
+        isOptionalString(pb, 'lastSender', 120) &&
+        isOptionalString(pb, 'lastApp', 120);
+    }
+
+    function isValidShopState(data, ownerId) {
+      return data.keys().hasAll([
+          'ownerId', 'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
+          'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
+          'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
+          'orderCounter', 'phoneBridge', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
+          'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
+          'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
+          'orderCounter', 'phoneBridge', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == ownerId &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.shopName, 1, 120) &&
+        isNonNegNumber(data.deliveryInsideDhaka) && data.deliveryInsideDhaka <= 10000 &&
+        isNonNegNumber(data.deliveryOutsideDhaka) && data.deliveryOutsideDhaka <= 10000 &&
+        isBoundedString(data.deliveryTime, 0, 200) &&
+        isBoundedString(data.paymentMethods, 0, 300) &&
+        isBoundedString(data.orderPhone, 0, 40) &&
+        data.replyTone in ['friendly', 'formal', 'concise'] &&
+        isBoundedString(data.fallbackInstruction, 0, 1500) &&
+        isBoundedString(data.knowledgeParagraph, 0, 8000) &&
+        data.autoReplyEnabled is bool &&
+        isNonNegNumber(data.orderCounter) && data.orderCounter >= 1 &&
+        isValidPhoneBridge(data.phoneBridge) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, ownerId, productId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'sku', 'category', 'price',
+          'stock', 'inStock', 'shortDescription', 'variants', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'sku', 'category', 'price',
+          'stock', 'inStock', 'shortDescription', 'variants', 'imageUrl', 'updatedAt'
+        ]) &&
+        data.ownerId == ownerId &&
+        isValidId(data.ownerId) &&
+        data.id == productId &&
+        isValidId(data.id) &&
+        isBoundedString(data.name, 1, 120) &&
+        isBoundedString(data.sku, 0, 40) &&
+        isBoundedString(data.category, 0, 60) &&
+        isNonNegNumber(data.price) &&
+        isNonNegNumber(data.stock) &&
+        data.inStock is bool &&
+        isBoundedString(data.shortDescription, 0, 500) &&
+        isBoundedString(data.variants, 0, 200) &&
+        isOptionalString(data, 'imageUrl', 500) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItems(data) {
+      return !('items' in data) || (
+        data.items is list &&
+        data.items.size() <= 30 &&
+        (data.items.size() == 0 || data.items[0] is map)
+      );
+    }
+
+    function isValidOrder(data, ownerId, orderId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'orderCode', 'createdAt', 'platform', 'source',
+          'senderName', 'customerName', 'phone', 'address', 'productName',
+          'quantity', 'unitPrice', 'deliveryCharge', 'totalAmount', 'status',
+          'courierName', 'trackingCode', 'courierStatus', 'customerProblem',
+          'notes', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'orderCode', 'createdAt', 'platform', 'source',
+          'senderName', 'customerName', 'phone', 'address', 'productId',
+          'productName', 'quantity', 'unitPrice', 'items', 'deliveryArea',
+          'deliveryCharge', 'totalAmount', 'status', 'courierName',
+          'trackingCode', 'courierStatus', 'customerProblem', 'notes', 'updatedAt'
+        ]) &&
+        data.ownerId == ownerId &&
+        isValidId(data.ownerId) &&
+        data.id == orderId &&
+        isValidId(data.id) &&
+        isBoundedString(data.orderCode, 1, 40) &&
+        isBoundedString(data.createdAt, 1, 60) &&
+        data.platform in ['whatsapp', 'messenger', 'notification'] &&
+        data.source in ['simulator', 'phone_notification', 'meta_webhook', 'manual'] &&
+        isBoundedString(data.senderName, 0, 80) &&
+        isBoundedString(data.customerName, 0, 80) &&
+        isBoundedString(data.phone, 0, 30) &&
+        isBoundedString(data.address, 0, 260) &&
+        isOptionalString(data, 'productId', 128) &&
+        isBoundedString(data.productName, 0, 120) &&
+        isNonNegNumber(data.quantity) && data.quantity <= 999 &&
+        isNonNegNumber(data.unitPrice) &&
+        isValidOrderItems(data) &&
+        (!('deliveryArea' in data) || data.deliveryArea in ['inside_dhaka', 'outside_dhaka']) &&
+        isNonNegNumber(data.deliveryCharge) &&
+        isNonNegNumber(data.totalAmount) &&
+        data.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
+        isBoundedString(data.courierName, 0, 80) &&
+        isBoundedString(data.trackingCode, 0, 80) &&
+        isBoundedString(data.courierStatus, 0, 120) &&
+        isBoundedString(data.customerProblem, 0, 500) &&
+        isBoundedString(data.notes, 0, 300) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEscalation(data, ownerId, escalationId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'createdAt', 'updatedAt', 'platform', 'source',
+          'senderName', 'phone', 'category', 'customerMessage',
+          'replyMessage', 'status', 'teamNote'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'createdAt', 'updatedAt', 'platform', 'source',
+          'senderName', 'phone', 'category', 'customerMessage',
+          'replyMessage', 'matchedProductName', 'status', 'teamNote'
+        ]) &&
+        data.ownerId == ownerId &&
+        isValidId(data.ownerId) &&
+        data.id == escalationId &&
+        isValidId(data.id) &&
+        isBoundedString(data.createdAt, 1, 60) &&
+        data.updatedAt is timestamp &&
+        data.platform in ['whatsapp', 'messenger', 'notification'] &&
+        data.source in ['simulator', 'phone_notification', 'meta_webhook'] &&
+        isBoundedString(data.senderName, 0, 80) &&
+        isBoundedString(data.phone, 0, 30) &&
+        data.category in ['discount', 'wholesale', 'both'] &&
+        isBoundedString(data.customerMessage, 0, 800) &&
+        isBoundedString(data.replyMessage, 0, 1500) &&
+        isOptionalString(data, 'matchedProductName', 120) &&
+        data.status in ['open', 'contacted', 'resolved'] &&
+        isBoundedString(data.teamNote, 0, 500);
+    }
+
+    function isValidCustomerProfile(data, ownerId, customerId) {
+      return data.keys().hasAll([
+          'ownerId', 'key', 'displayName', 'platform', 'phone',
+          'address', 'firstSeenAt', 'lastSeenAt', 'totalMessages',
+          'messages', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'key', 'displayName', 'platform', 'phone',
+          'address', 'firstSeenAt', 'lastSeenAt', 'totalMessages',
+          'messages', 'updatedAt'
+        ]) &&
+        data.ownerId == ownerId &&
+        isValidId(data.ownerId) &&
+        isValidId(customerId) &&
+        isBoundedString(data.key, 1, 128) &&
+        isBoundedString(data.displayName, 0, 80) &&
+        data.platform in ['whatsapp', 'messenger', 'notification'] &&
+        isBoundedString(data.phone, 0, 30) &&
+        isBoundedString(data.address, 0, 260) &&
+        isBoundedString(data.firstSeenAt, 0, 60) &&
+        isBoundedString(data.lastSeenAt, 0, 60) &&
+        isNonNegNumber(data.totalMessages) &&
+        data.messages is list &&
+        data.messages.size() <= 40 &&
+        (data.messages.size() == 0 || data.messages[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReplyLog(data, ownerId, logId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'timestamp', 'platform', 'source',
+          'senderName', 'customerMessage', 'replyMessage',
+          'intent', 'latencyMs', 'status', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'timestamp', 'platform', 'source',
+          'senderName', 'customerMessage', 'replyMessage',
+          'matchedProductId', 'matchedProductName', 'intent',
+          'latencyMs', 'status', 'errorMessage', 'updatedAt'
+        ]) &&
+        data.ownerId == ownerId &&
+        isValidId(data.ownerId) &&
+        data.id == logId &&
+        isValidId(data.id) &&
+        isBoundedString(data.timestamp, 1, 60) &&
+        data.platform in ['whatsapp', 'messenger', 'notification'] &&
+        data.source in ['simulator', 'phone_notification', 'meta_webhook'] &&
+        isBoundedString(data.senderName, 0, 80) &&
+        isBoundedString(data.customerMessage, 0, 1000) &&
+        isBoundedString(data.replyMessage, 0, 2500) &&
+        isOptionalString(data, 'matchedProductId', 128) &&
+        isOptionalString(data, 'matchedProductName', 120) &&
+        isBoundedString(data.intent, 0, 80) &&
+        isNonNegNumber(data.latencyMs) &&
+        data.status in ['simulated', 'sent', 'logged', 'failed'] &&
+        isOptionalString(data, 'errorMessage', 500) &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---- Shop Root & Strictly Isolated Subcollections ----
+    match /shops/{ownerId} {
+      allow get: if isValidId(ownerId) && isAuthorized(ownerId);
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(ownerId) &&
+        isAuthorized(ownerId) &&
+        isValidShopState(incoming(), ownerId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(ownerId) &&
+        isAuthorized(ownerId) &&
+        isValidShopState(incoming(), ownerId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'shopName', 'deliveryInsideDhaka', 'deliveryOutsideDhaka',
+          'deliveryTime', 'paymentMethods', 'orderPhone', 'replyTone',
+          'fallbackInstruction', 'knowledgeParagraph', 'autoReplyEnabled',
+          'orderCounter', 'phoneBridge', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(ownerId) && isAdmin();
+
+      match /products/{productId} {
+        allow get: if isValidId(ownerId) && isValidId(productId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isValidId(ownerId) && isValidId(productId) &&
+          isAuthorized(ownerId) &&
+          isValidProduct(incoming(), ownerId, productId) &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow update: if isValidId(ownerId) && isValidId(productId) &&
+          isAuthorized(ownerId) &&
+          isValidProduct(incoming(), ownerId, productId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'sku', 'category', 'price', 'stock', 'inStock',
+            'shortDescription', 'variants', 'imageUrl', 'updatedAt'
+          ]) &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(productId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /orders/{orderId} {
+        allow get: if isValidId(ownerId) && isValidId(orderId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isValidId(ownerId) && isValidId(orderId) &&
+          isAuthorized(ownerId) &&
+          isValidOrder(incoming(), ownerId, orderId) &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow update: if isValidId(ownerId) && isValidId(orderId) &&
+          isAuthorized(ownerId) &&
+          isValidOrder(incoming(), ownerId, orderId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'orderCode', 'platform', 'source', 'senderName', 'customerName',
+            'phone', 'address', 'productId', 'productName', 'quantity',
+            'unitPrice', 'items', 'deliveryArea', 'deliveryCharge',
+            'totalAmount', 'status', 'courierName', 'trackingCode',
+            'courierStatus', 'customerProblem', 'notes', 'updatedAt'
+          ]) &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(orderId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /escalations/{escalationId} {
+        allow get: if isValidId(ownerId) && isValidId(escalationId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isValidId(ownerId) && isValidId(escalationId) &&
+          isAuthorized(ownerId) &&
+          isValidEscalation(incoming(), ownerId, escalationId) &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow update: if isValidId(ownerId) && isValidId(escalationId) &&
+          isAuthorized(ownerId) &&
+          isValidEscalation(incoming(), ownerId, escalationId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'phone', 'category', 'customerMessage', 'replyMessage',
+            'matchedProductName', 'status', 'teamNote', 'updatedAt'
+          ]) &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(escalationId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /customers/{customerId} {
+        allow get: if isValidId(ownerId) && isValidId(customerId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isValidId(ownerId) && isValidId(customerId) &&
+          isAuthorized(ownerId) &&
+          isValidCustomerProfile(incoming(), ownerId, customerId) &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow update: if isValidId(ownerId) && isValidId(customerId) &&
+          isAuthorized(ownerId) &&
+          isValidCustomerProfile(incoming(), ownerId, customerId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().key == existing().key &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'platform', 'phone', 'address', 'firstSeenAt',
+            'lastSeenAt', 'totalMessages', 'messages', 'updatedAt'
+          ]) &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(customerId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /logs/{logId} {
+        allow get: if isValidId(ownerId) && isValidId(logId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isValidId(ownerId) && isValidId(logId) &&
+          isAuthorized(ownerId) &&
+          isValidReplyLog(incoming(), ownerId, logId) &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow update: if isValidId(ownerId) && isValidId(logId) &&
+          isAuthorized(ownerId) &&
+          isValidReplyLog(incoming(), ownerId, logId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'timestamp', 'platform', 'source', 'senderName', 'customerMessage',
+            'replyMessage', 'matchedProductId', 'matchedProductName', 'intent',
+            'latencyMs', 'status', 'errorMessage', 'updatedAt'
+          ]) &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(logId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+    }
+  }
+}

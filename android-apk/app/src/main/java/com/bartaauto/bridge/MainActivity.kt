@@ -450,37 +450,54 @@ class MainActivity : AppCompatActivity() {
             else -> "নতুন / পেন্ডিং"
         }
         val sb = StringBuilder()
-        sb.append("আসসালামু আলাইকুম! ").append(tvShopName.text.toString()).append(" থেকে আপনার অর্ডারের বিস্তারিত:\n")
-        sb.append("অর্ডার নং: ").append(code).append("\n")
-        sb.append("স্ট্যাটাস: ").append(statusBn).append("\n")
-        sb.append("নাম: ").append(o.optString("customerName")).append("\n")
+        sb.append("আসসালামু আলাইকুম! ").append(tvShopName.text.toString()).append(" থেকে আপনার অর্ডারের বিস্তারিত:\n\n")
+        sb.append("🧾 অর্ডার নং: ").append(code).append("\n")
+        sb.append("📌 স্ট্যাটাস: ").append(statusBn).append("\n")
+        sb.append("👤 নাম: ").append(o.optString("customerName")).append("\n")
         val phone = o.optString("phone")
-        if (phone.isNotBlank()) sb.append("মোবাইল: ").append(phone).append("\n")
+        if (phone.isNotBlank()) sb.append("📞 মোবাইল: ").append(phone).append("\n")
         val addr = o.optString("address")
-        if (addr.isNotBlank()) sb.append("ঠিকানা: ").append(addr).append("\n")
-        sb.append("পণ্যসমূহ:\n")
+        if (addr.isNotBlank()) sb.append("📍 ঠিকানা: ").append(addr).append("\n")
+        sb.append("\n📦 অর্ডারকৃত পণ্য:\n\n")
+        var subtotal = 0
         val itemsArr = o.optJSONArray("items")
         if (itemsArr != null && itemsArr.length() > 0) {
             for (k in 0 until itemsArr.length()) {
                 val it = itemsArr.getJSONObject(k)
                 val nm = it.optString("productName")
-                val q = it.optInt("quantity", 1)
-                val up = it.optInt("unitPrice", 0)
-                sb.append("• ").append(nm).append(" × ").append(q)
-                if (up > 0) sb.append(" = ৳").append(up * q)
-                sb.append("\n")
+                val q = it.optInt("quantity", 1).coerceAtLeast(1)
+                val up = it.optInt("unitPrice", 0).coerceAtLeast(0)
+                val lineTotal = up * q
+                subtotal += lineTotal
+                sb.append("${k + 1}. ").append(nm).append("\n")
+                if (up > 0) {
+                    sb.append("   ${q} × ৳${up} = ৳${lineTotal}\n\n")
+                } else {
+                    sb.append("   পরিমাণ: ${q}টি\n\n")
+                }
             }
         } else {
-            sb.append("• ").append(o.optString("productName")).append(" × ").append(o.optInt("quantity", 1)).append("\n")
+            val q = o.optInt("quantity", 1).coerceAtLeast(1)
+            val up = o.optInt("unitPrice", 0).coerceAtLeast(0)
+            subtotal = up * q
+            sb.append("1. ").append(o.optString("productName")).append("\n")
+            if (up > 0) {
+                sb.append("   ${q} × ৳${up} = ৳${subtotal}\n\n")
+            } else {
+                sb.append("   পরিমাণ: ${q}টি\n\n")
+            }
         }
         val dc = o.optInt("deliveryCharge", 0)
         val total = o.optInt("totalAmount", 0)
-        if (dc > 0) sb.append("ডেলিভারি চার্জ: ৳").append(dc).append("\n")
-        if (total > 0) sb.append("মোট টাকা: ৳").append(total).append("\n")
+        val areaLabel = if (o.optString("deliveryArea") == "inside_dhaka") "ঢাকার ভেতরে" else "ঢাকার বাইরে"
+        sb.append("──────────────\n")
+        if (subtotal > 0) sb.append("পণ্যের মূল্য: ৳").append(subtotal).append("\n")
+        if (dc > 0) sb.append("ডেলিভারি চার্জ (").append(areaLabel).append("): ৳").append(dc).append("\n")
+        if (total > 0) sb.append("মোট বিল: ৳").append(total).append("\n")
         val problem = o.optString("customerProblem")
-        if (problem.isNotBlank()) sb.append("নোট/সমস্যা: ").append(problem).append("\n")
-        sb.append("কোনো পরিবর্তন বা প্রশ্ন থাকলে রিপ্লাই করুন। ধন্যবাদ!")
-        return sb.toString()
+        if (problem.isNotBlank()) sb.append("📝 বিশেষ নোট/সমস্যা: ").append(problem).append("\n")
+        sb.append("\nকোনো পরিবর্তন বা প্রশ্ন থাকলে রিপ্লাই করুন। ধন্যবাদ!")
+        return sb.toString().trim()
     }
 
     private fun loadOrdersFromServer() {
@@ -1391,6 +1408,9 @@ class MainActivity : AppCompatActivity() {
                             val v = j.optString("ignoredContacts", "")
                             Prefs.setIgnoredContacts(this, v)
                             if (!etIgnoredContacts.hasFocus()) etIgnoredContacts.setText(v)
+                        }
+                        if (j.has("cooldownSeconds")) {
+                            Prefs.setCooldownMs(this, j.optInt("cooldownSeconds", 0).coerceAtLeast(0) * 1000L)
                         }
                     } finally {
                         suppressBridgePush = false

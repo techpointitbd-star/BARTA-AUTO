@@ -1,0 +1,647 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+  type WriteBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import type {
+  CustomerProfile,
+  Escalation,
+  Order,
+  PhoneBridgeConfig,
+  Platform,
+  Product,
+  ReplyLog,
+  StoreSettings,
+} from '../types';
+
+export interface ShopSnapshot {
+  products: Product[];
+  settings: StoreSettings;
+  orders: Order[];
+  escalations: Escalation[];
+  customers: CustomerProfile[];
+  logs: ReplyLog[];
+  phoneBridge: PhoneBridgeConfig;
+  orderCounter: number;
+}
+
+export interface FirestoreSyncResult {
+  exists: boolean;
+  snapshot: ShopSnapshot | null;
+}
+
+const MAX_SYNC_LOGS = 50;
+const MAX_SYNC_CUSTOMERS = 150;
+const MAX_SYNC_ORDERS = 250;
+const MAX_SYNC_ESCALATIONS = 150;
+const MAX_SYNC_PRODUCTS = 200;
+
+function trimStr(val: unknown, maxLen: number): string {
+  return String(val ?? '').slice(0, maxLen);
+}
+
+function nonNeg(val: unknown, max?: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return max !== undefined ? Math.min(max, n) : n;
+}
+
+export function safeDocId(raw: string): string {
+  const cleaned = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (cleaned.length >= 1 && cleaned.length <= 128 && cleaned === raw) {
+    return cleaned;
+  }
+  // Deterministic FNV-1a 64-bit style hex hash for keys containing Bengali / special chars
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const s = String(raw || 'item');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `k-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function safePlatform(val: unknown): Platform {
+  if (val === 'whatsapp' || val === 'messenger' || val === 'notification') return val;
+  return 'notification';
+}
+
+function safeReplyTone(val: unknown): StoreSettings['replyTone'] {
+  if (val === 'friendly' || val === 'formal' || val === 'concise') return val;
+  return 'friendly';
+}
+
+function safeOrderSource(val: unknown): Order['source'] {
+  if (val === 'simulator' || val === 'phone_notification' || val === 'manual') return val;
+  return 'phone_notification';
+}
+
+function safeOrderStatus(val: unknown): Order['status'] {
+  if (
+    val === 'pending' ||
+    val === 'confirmed' ||
+    val === 'shipped' ||
+    val === 'delivered' ||
+    val === 'cancelled'
+  ) {
+    return val;
+  }
+  return 'pending';
+}
+
+function safeEscalationSource(val: unknown): Escalation['source'] {
+  if (val === 'simulator' || val === 'phone_notification' || val === 'meta_webhook') return val;
+  return 'phone_notification';
+}
+
+function safeEscalationStatus(val: unknown): Escalation['status'] {
+  if (val === 'open' || val === 'contacted' || val === 'resolved') return val;
+  return 'open';
+}
+
+function safeEscalationCategory(val: unknown): Escalation['category'] {
+  if (val === 'discount' || val === 'wholesale' || val === 'both') return val;
+  return 'discount';
+}
+
+function safeLogStatus(val: unknown): ReplyLog['status'] {
+  if (val === 'simulated' || val === 'sent' || val === 'logged' || val === 'failed') return val;
+  return 'sent';
+}
+
+function sanitizePhoneBridge(pb: PhoneBridgeConfig): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    enabled: Boolean(pb.enabled),
+    pairingToken: trimStr(pb.pairingToken, 128),
+    ignoreGroups: Boolean(pb.ignoreGroups),
+    cooldownSeconds: Math.round(nonNeg(pb.cooldownSeconds, 300)),
+    allowWhatsapp: Boolean(pb.allowWhatsapp),
+    allowWhatsappBusiness: Boolean(pb.allowWhatsappBusiness),
+    allowMessenger: Boolean(pb.allowMessenger),
+    allowedPages: trimStr(pb.allowedPages, 1000),
+    ignoredContacts: trimStr(pb.ignoredContacts, 1000),
+  };
+  if (pb.lastPingAt) out.lastPingAt = trimStr(pb.lastPingAt, 60);
+  if (pb.lastSender) out.lastSender = trimStr(pb.lastSender, 120);
+  if (pb.lastApp) out.lastApp = trimStr(pb.lastApp, 120);
+  return out;
+}
+
+function sanitizeShopDoc(
+  ownerId: string,
+  snap: ShopSnapshot,
+  isCreate: boolean
+): Record<string, unknown> {
+  const s = snap.settings;
+  const docData: Record<string, unknown> = {
+    ownerId,
+    shopName: trimStr(s.shopName || 'বার্তা অটো শপ', 120),
+    deliveryInsideDhaka: nonNeg(s.deliveryInsideDhaka, 10000),
+    deliveryOutsideDhaka: nonNeg(s.deliveryOutsideDhaka, 10000),
+    deliveryTime: trimStr(s.deliveryTime, 200),
+    paymentMethods: trimStr(s.paymentMethods, 300),
+    orderPhone: trimStr(s.orderPhone, 40),
+    replyTone: safeReplyTone(s.replyTone),
+    fallbackInstruction: trimStr(s.fallbackInstruction, 1500),
+    knowledgeParagraph: trimStr(s.knowledgeParagraph, 8000),
+    autoReplyEnabled: Boolean(s.autoReplyEnabled),
+    orderCounter: Math.max(1001, Math.round(nonNeg(snap.orderCounter || 1001))),
+    phoneBridge: sanitizePhoneBridge(snap.phoneBridge),
+    updatedAt: serverTimestamp(),
+  };
+  if (isCreate) {
+    docData.createdAt = serverTimestamp();
+  }
+  return docData;
+}
+
+function sanitizeProduct(ownerId: string, p: Product): { id: string; data: Record<string, unknown> } {
+  const id = safeDocId(p.id);
+  const data: Record<string, unknown> = {
+    ownerId,
+    id,
+    name: trimStr(p.name || 'পণ্য', 120),
+    sku: trimStr(p.sku, 40),
+    category: trimStr(p.category, 60),
+    price: Math.round(nonNeg(p.price)),
+    stock: Math.round(nonNeg(p.stock)),
+    inStock: Boolean(p.inStock),
+    shortDescription: trimStr(p.shortDescription, 500),
+    variants: trimStr(p.variants, 200),
+    updatedAt: serverTimestamp(),
+  };
+  if (p.imageUrl) {
+    data.imageUrl = trimStr(p.imageUrl, 500);
+  }
+  return { id, data };
+}
+
+function sanitizeOrder(ownerId: string, o: Order): { id: string; data: Record<string, unknown> } {
+  const id = safeDocId(o.id);
+  const data: Record<string, unknown> = {
+    ownerId,
+    id,
+    orderCode: trimStr(o.orderCode || id, 40),
+    createdAt: trimStr(o.createdAt || new Date().toISOString(), 60),
+    platform: safePlatform(o.platform),
+    source: safeOrderSource(o.source),
+    senderName: trimStr(o.senderName, 80),
+    customerName: trimStr(o.customerName, 80),
+    phone: trimStr(o.phone, 30),
+    address: trimStr(o.address, 260),
+    productName: trimStr(o.productName, 120),
+    quantity: Math.round(nonNeg(o.quantity, 999)),
+    unitPrice: Math.round(nonNeg(o.unitPrice)),
+    deliveryCharge: Math.round(nonNeg(o.deliveryCharge)),
+    totalAmount: Math.round(nonNeg(o.totalAmount)),
+    status: safeOrderStatus(o.status),
+    courierName: trimStr(o.courierName, 80),
+    trackingCode: trimStr(o.trackingCode, 80),
+    courierStatus: trimStr(o.courierStatus, 120),
+    customerProblem: trimStr(o.customerProblem, 500),
+    notes: trimStr(o.notes, 300),
+    updatedAt: serverTimestamp(),
+  };
+  if (o.productId) {
+    data.productId = trimStr(o.productId, 128);
+  }
+  if (o.deliveryArea === 'inside_dhaka' || o.deliveryArea === 'outside_dhaka') {
+    data.deliveryArea = o.deliveryArea;
+  }
+  if (Array.isArray(o.items) && o.items.length > 0) {
+    data.items = o.items.slice(0, 30).map((it) => ({
+      productId: it.productId ? trimStr(it.productId, 128) : null,
+      productName: trimStr(it.productName, 120),
+      quantity: Math.max(1, Math.round(nonNeg(it.quantity, 99))),
+      unitPrice: Math.round(nonNeg(it.unitPrice)),
+    }));
+  }
+  return { id, data };
+}
+
+function sanitizeEscalation(
+  ownerId: string,
+  e: Escalation
+): { id: string; data: Record<string, unknown> } {
+  const id = safeDocId(e.id);
+  const data: Record<string, unknown> = {
+    ownerId,
+    id,
+    createdAt: trimStr(e.createdAt || new Date().toISOString(), 60),
+    updatedAt: serverTimestamp(),
+    platform: safePlatform(e.platform),
+    source: safeEscalationSource(e.source),
+    senderName: trimStr(e.senderName, 80),
+    phone: trimStr(e.phone, 30),
+    category: safeEscalationCategory(e.category),
+    customerMessage: trimStr(e.customerMessage, 800),
+    replyMessage: trimStr(e.replyMessage, 1500),
+    status: safeEscalationStatus(e.status),
+    teamNote: trimStr(e.teamNote, 500),
+  };
+  if (e.matchedProductName) {
+    data.matchedProductName = trimStr(e.matchedProductName, 120);
+  }
+  return { id, data };
+}
+
+function sanitizeCustomer(
+  ownerId: string,
+  c: CustomerProfile
+): { id: string; data: Record<string, unknown> } {
+  const id = safeDocId(c.key);
+  const data: Record<string, unknown> = {
+    ownerId,
+    key: trimStr(c.key || id, 128),
+    displayName: trimStr(c.displayName, 80),
+    platform: safePlatform(c.platform),
+    phone: trimStr(c.phone, 30),
+    address: trimStr(c.address, 260),
+    firstSeenAt: trimStr(c.firstSeenAt, 60),
+    lastSeenAt: trimStr(c.lastSeenAt, 60),
+    totalMessages: Math.round(nonNeg(c.totalMessages)),
+    messages: Array.isArray(c.messages)
+      ? c.messages.slice(-40).map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'customer',
+          text: trimStr(m.text, 500),
+          timestamp: trimStr(m.timestamp, 60),
+          mediaType: m.mediaType || 'text',
+        }))
+      : [],
+    updatedAt: serverTimestamp(),
+  };
+  return { id, data };
+}
+
+function sanitizeLog(ownerId: string, l: ReplyLog): { id: string; data: Record<string, unknown> } {
+  const id = safeDocId(l.id);
+  const data: Record<string, unknown> = {
+    ownerId,
+    id,
+    timestamp: trimStr(l.timestamp || new Date().toISOString(), 60),
+    platform: safePlatform(l.platform),
+    source: safeEscalationSource(l.source),
+    senderName: trimStr(l.senderName, 80),
+    customerMessage: trimStr(l.customerMessage, 1000),
+    replyMessage: trimStr(l.replyMessage, 2500),
+    intent: trimStr(l.intent, 80),
+    latencyMs: Math.round(nonNeg(l.latencyMs)),
+    status: safeLogStatus(l.status),
+    updatedAt: serverTimestamp(),
+  };
+  if (l.matchedProductId) data.matchedProductId = trimStr(l.matchedProductId, 128);
+  if (l.matchedProductName) data.matchedProductName = trimStr(l.matchedProductName, 120);
+  if (l.errorMessage) data.errorMessage = trimStr(l.errorMessage, 500);
+  return { id, data };
+}
+
+export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreSyncResult> {
+  const shopPath = `shops/${ownerId}`;
+  try {
+    const shopSnap = await getDoc(doc(db, 'shops', ownerId));
+    if (!shopSnap.exists()) {
+      return { exists: false, snapshot: null };
+    }
+    const shopData = shopSnap.data();
+
+    const readSub = async <T>(sub: string, maxDocs: number): Promise<T[]> => {
+      const colPath = `${shopPath}/${sub}`;
+      try {
+        const q = query(
+          collection(db, 'shops', ownerId, sub),
+          where('ownerId', '==', ownerId),
+          limit(maxDocs)
+        );
+        const res = await getDocs(q);
+        return res.docs.map((d) => d.data() as T);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, colPath);
+      }
+    };
+
+    const [productsRaw, ordersRaw, escalationsRaw, customersRaw, logsRaw] = await Promise.all([
+      readSub<Product>('products', MAX_SYNC_PRODUCTS),
+      readSub<Order>('orders', MAX_SYNC_ORDERS),
+      readSub<Escalation>('escalations', MAX_SYNC_ESCALATIONS),
+      readSub<CustomerProfile>('customers', MAX_SYNC_CUSTOMERS),
+      readSub<ReplyLog>('logs', MAX_SYNC_LOGS),
+    ]);
+
+    const products: Product[] = productsRaw.map((p) => ({
+      id: p.id,
+      name: p.name,
+      sku: p.sku,
+      category: p.category,
+      price: Number(p.price) || 0,
+      stock: Number(p.stock) || 0,
+      inStock: Boolean(p.inStock),
+      shortDescription: p.shortDescription || '',
+      variants: p.variants || '',
+      ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}),
+    }));
+
+    const orders: Order[] = ordersRaw
+      .map((o) => ({
+        id: o.id,
+        orderCode: o.orderCode,
+        createdAt: o.createdAt,
+        platform: safePlatform(o.platform),
+        source: safeOrderSource(o.source),
+        senderName: o.senderName || '',
+        customerName: o.customerName || '',
+        phone: o.phone || '',
+        address: o.address || '',
+        productId: o.productId ?? null,
+        productName: o.productName || '',
+        quantity: Number(o.quantity) || 1,
+        unitPrice: Number(o.unitPrice) || 0,
+        ...(Array.isArray(o.items) ? { items: o.items } : {}),
+        ...(o.deliveryArea ? { deliveryArea: o.deliveryArea } : {}),
+        deliveryCharge: Number(o.deliveryCharge) || 0,
+        totalAmount: Number(o.totalAmount) || 0,
+        status: safeOrderStatus(o.status),
+        courierName: o.courierName || '',
+        trackingCode: o.trackingCode || '',
+        courierStatus: o.courierStatus || '',
+        customerProblem: o.customerProblem || '',
+        notes: o.notes || '',
+      }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    const escalations: Escalation[] = escalationsRaw
+      .map((e) => ({
+        id: e.id,
+        createdAt: e.createdAt,
+        platform: safePlatform(e.platform),
+        source: safeEscalationSource(e.source),
+        senderName: e.senderName || '',
+        phone: e.phone || '',
+        category: safeEscalationCategory(e.category),
+        customerMessage: e.customerMessage || '',
+        replyMessage: e.replyMessage || '',
+        matchedProductName: e.matchedProductName ?? null,
+        status: safeEscalationStatus(e.status),
+        teamNote: e.teamNote || '',
+      }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    const customers: CustomerProfile[] = customersRaw
+      .map((c) => ({
+        key: c.key,
+        displayName: c.displayName || '',
+        platform: safePlatform(c.platform),
+        phone: c.phone || '',
+        address: c.address || '',
+        firstSeenAt: c.firstSeenAt || '',
+        lastSeenAt: c.lastSeenAt || '',
+        totalMessages: Number(c.totalMessages) || 0,
+        messages: Array.isArray(c.messages) ? c.messages : [],
+      }))
+      .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+
+    const logs: ReplyLog[] = logsRaw
+      .map((l) => ({
+        id: l.id,
+        timestamp: l.timestamp,
+        platform: safePlatform(l.platform),
+        source: safeEscalationSource(l.source),
+        senderName: l.senderName || '',
+        customerMessage: l.customerMessage || '',
+        replyMessage: l.replyMessage || '',
+        matchedProductId: l.matchedProductId ?? null,
+        matchedProductName: l.matchedProductName ?? null,
+        intent: l.intent || '',
+        latencyMs: Number(l.latencyMs) || 0,
+        status: safeLogStatus(l.status),
+        ...(l.errorMessage ? { errorMessage: l.errorMessage } : {}),
+      }))
+      .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+
+    const pbRaw = (shopData.phoneBridge ?? {}) as Partial<PhoneBridgeConfig>;
+    const settings: StoreSettings = {
+      shopName: String(shopData.shopName || 'বার্তা অটো শপ'),
+      deliveryInsideDhaka: Number(shopData.deliveryInsideDhaka ?? 70),
+      deliveryOutsideDhaka: Number(shopData.deliveryOutsideDhaka ?? 130),
+      deliveryTime: String(shopData.deliveryTime || ''),
+      paymentMethods: String(shopData.paymentMethods || ''),
+      orderPhone: String(shopData.orderPhone || ''),
+      replyTone: safeReplyTone(shopData.replyTone),
+      fallbackInstruction: String(shopData.fallbackInstruction || ''),
+      knowledgeParagraph: String(shopData.knowledgeParagraph || ''),
+      autoReplyEnabled: Boolean(shopData.autoReplyEnabled ?? true),
+    };
+    const phoneBridge: PhoneBridgeConfig = {
+      enabled: Boolean(pbRaw.enabled ?? true),
+      pairingToken: String(pbRaw.pairingToken || ''),
+      ignoreGroups: Boolean(pbRaw.ignoreGroups ?? true),
+      cooldownSeconds: Number(pbRaw.cooldownSeconds ?? 0),
+      allowWhatsapp: Boolean(pbRaw.allowWhatsapp ?? true),
+      allowWhatsappBusiness: Boolean(pbRaw.allowWhatsappBusiness ?? true),
+      allowMessenger: Boolean(pbRaw.allowMessenger ?? true),
+      allowedPages: String(pbRaw.allowedPages || ''),
+      ignoredContacts: String(pbRaw.ignoredContacts || ''),
+      lastPingAt: pbRaw.lastPingAt ?? null,
+      lastSender: pbRaw.lastSender ?? null,
+      lastApp: pbRaw.lastApp ?? null,
+    };
+
+    return {
+      exists: true,
+      snapshot: {
+        products,
+        settings,
+        orders,
+        escalations,
+        customers,
+        logs,
+        phoneBridge,
+        orderCounter: Math.max(1001, Number(shopData.orderCounter) || 1001),
+      },
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('{"error":')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.GET, shopPath);
+  }
+}
+
+export interface SyncHashes {
+  shopExists: boolean;
+  shop: string;
+  products: Map<string, string>;
+  orders: Map<string, string>;
+  escalations: Map<string, string>;
+  customers: Map<string, string>;
+  logs: Map<string, string>;
+}
+
+export function createEmptyHashes(): SyncHashes {
+  return {
+    shopExists: false,
+    shop: '',
+    products: new Map(),
+    orders: new Map(),
+    escalations: new Map(),
+    customers: new Map(),
+    logs: new Map(),
+  };
+}
+
+function stableHash(obj: unknown): string {
+  return JSON.stringify(obj);
+}
+
+export function computeHashesFromSnapshot(snap: ShopSnapshot): SyncHashes {
+  const next: SyncHashes = {
+    shopExists: true,
+    shop: stableHash({
+      settings: snap.settings,
+      phoneBridge: snap.phoneBridge,
+      orderCounter: snap.orderCounter,
+    }),
+    products: new Map(),
+    orders: new Map(),
+    escalations: new Map(),
+    customers: new Map(),
+    logs: new Map(),
+  };
+  for (const p of snap.products.slice(0, MAX_SYNC_PRODUCTS)) {
+    next.products.set(safeDocId(p.id), stableHash(p));
+  }
+  for (const o of snap.orders.slice(0, MAX_SYNC_ORDERS)) {
+    next.orders.set(safeDocId(o.id), stableHash(o));
+  }
+  for (const e of snap.escalations.slice(0, MAX_SYNC_ESCALATIONS)) {
+    next.escalations.set(safeDocId(e.id), stableHash(e));
+  }
+  for (const c of snap.customers.slice(0, MAX_SYNC_CUSTOMERS)) {
+    next.customers.set(safeDocId(c.key), stableHash(c));
+  }
+  for (const l of snap.logs.slice(0, MAX_SYNC_LOGS)) {
+    next.logs.set(safeDocId(l.id), stableHash(l));
+  }
+  return next;
+}
+
+export async function pushSnapshotDiffToFirestore(
+  ownerId: string,
+  snap: ShopSnapshot,
+  prev: SyncHashes
+): Promise<{ wroteCount: number; nextHashes: SyncHashes }> {
+  const next: SyncHashes = {
+    shopExists: true,
+    shop: prev.shop,
+    products: new Map(),
+    orders: new Map(),
+    escalations: new Map(),
+    customers: new Map(),
+    logs: new Map(),
+  };
+
+  type BatchOp = { kind: 'set'; path: string[]; data: Record<string, unknown> } | { kind: 'delete'; path: string[] };
+  const ops: BatchOp[] = [];
+
+  const shopHash = stableHash({
+    settings: snap.settings,
+    phoneBridge: snap.phoneBridge,
+    orderCounter: snap.orderCounter,
+  });
+  const isShopCreate = !prev.shopExists;
+  if (isShopCreate || shopHash !== prev.shop) {
+    ops.push({
+      kind: 'set',
+      path: ['shops', ownerId],
+      data: sanitizeShopDoc(ownerId, snap, isShopCreate),
+    });
+    next.shop = shopHash;
+  }
+
+  const syncSub = <T>(
+    sub: string,
+    items: T[],
+    prevMap: Map<string, string>,
+    nextMap: Map<string, string>,
+    toEntry: (item: T) => { id: string; data: Record<string, unknown> }
+  ) => {
+    for (const raw of items) {
+      const hash = stableHash(raw);
+      const { id, data } = toEntry(raw);
+      nextMap.set(id, hash);
+      if (prevMap.get(id) !== hash) {
+        ops.push({ kind: 'set', path: ['shops', ownerId, sub, id], data });
+      }
+    }
+    for (const oldId of prevMap.keys()) {
+      if (!nextMap.has(oldId)) {
+        ops.push({ kind: 'delete', path: ['shops', ownerId, sub, oldId] });
+      }
+    }
+  };
+
+  syncSub('products', snap.products.slice(0, MAX_SYNC_PRODUCTS), prev.products, next.products, (p) =>
+    sanitizeProduct(ownerId, p)
+  );
+  syncSub('orders', snap.orders.slice(0, MAX_SYNC_ORDERS), prev.orders, next.orders, (o) =>
+    sanitizeOrder(ownerId, o)
+  );
+  syncSub(
+    'escalations',
+    snap.escalations.slice(0, MAX_SYNC_ESCALATIONS),
+    prev.escalations,
+    next.escalations,
+    (e) => sanitizeEscalation(ownerId, e)
+  );
+  syncSub(
+    'customers',
+    snap.customers.slice(0, MAX_SYNC_CUSTOMERS),
+    prev.customers,
+    next.customers,
+    (c) => sanitizeCustomer(ownerId, c)
+  );
+  syncSub('logs', snap.logs.slice(0, MAX_SYNC_LOGS), prev.logs, next.logs, (l) =>
+    sanitizeLog(ownerId, l)
+  );
+
+  if (ops.length === 0) {
+    return { wroteCount: 0, nextHashes: next };
+  }
+
+  // Commit in chunks of 350 to stay well under Firestore's 500-write batch limit
+  const CHUNK = 350;
+  for (let i = 0; i < ops.length; i += CHUNK) {
+    const slice = ops.slice(i, i + CHUNK);
+    const batch: WriteBatch = writeBatch(db);
+    for (const op of slice) {
+      const ref = doc(db, op.path[0], ...op.path.slice(1));
+      if (op.kind === 'set') {
+        if (op.path.length === 2 && !isShopCreate) {
+          batch.set(ref, op.data, { merge: true });
+        } else {
+          batch.set(ref, op.data);
+        }
+      } else {
+        batch.delete(ref);
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `shops/${ownerId}`);
+    }
+  }
+
+  return { wroteCount: ops.length, nextHashes: next };
+}

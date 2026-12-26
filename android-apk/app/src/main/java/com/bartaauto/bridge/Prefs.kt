@@ -40,7 +40,8 @@ object Prefs {
     fun ignoredContacts(ctx: Context): String = prefs(ctx).getString(KEY_IGNORED_CONTACTS, "") ?: ""
     fun setIgnoredContacts(ctx: Context, value: String) = prefs(ctx).edit().putString(KEY_IGNORED_CONTACTS, value.trim()).apply()
 
-    fun cooldownMs(ctx: Context): Long = prefs(ctx).getLong(KEY_COOLDOWN_MS, 15000L)
+    fun cooldownMs(ctx: Context): Long = prefs(ctx).getLong(KEY_COOLDOWN_MS, 0L)
+    fun setCooldownMs(ctx: Context, value: Long) = prefs(ctx).edit().putLong(KEY_COOLDOWN_MS, value.coerceAtLeast(0L)).apply()
 
     fun webhookUrl(ctx: Context): String {
         val saved = prefs(ctx).getString(KEY_WEBHOOK_URL, null)
