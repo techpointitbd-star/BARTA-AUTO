@@ -28,14 +28,12 @@ import {
   FONY_BAZAR_BRAND,
   FONY_BAZAR_KNOWLEDGE_PARAGRAPH,
   FONY_BAZAR_PRODUCTS,
+  analyzeMoqInquiry,
   buildMixed10kgAcceptedMessage,
-  extractOrderItemsFromText,
+  buildVerifiedMoqContextForAi,
   formatMoqSummaryReply,
   formatNumberBn,
   formatQtyDisplay,
-  getDynamicMoqConfigFromInstruction,
-  hasExplicitMoqManagedProducts,
-  isNewOrderWithItemsIntent,
   parseProductMoqSpec,
   validateMoqOrder,
 } from './server-moq-engine';
@@ -705,6 +703,10 @@ function normalizeProductList(products: Product[]): string {
       const unitInfo = spec.isMoqManaged
         ? `  প্যাকেজ/MOQ: ${spec.packageLabel} (প্যাকেজ মূল্য: ৳${spec.packagePrice}) | একক মূল্য: ৳${spec.unitPrice}/${spec.unitLabelBn} | ১০ কেজি Mixed ওজন যোগ্য: ${spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার — আলাদা হিসাব)'}`
         : '';
+      const varInfo =
+        spec.variations.length > 0
+          ? `  ভ্যারিয়েশন তালিকা: ${spec.variations.map((v) => (v.price ? `${v.label} (৳${v.price})` : v.label)).join(', ')}`
+          : '';
       return [
         `- ID: ${p.id}`,
         `  নাম: ${p.name}`,
@@ -712,6 +714,7 @@ function normalizeProductList(products: Product[]): string {
         `  ক্যাটাগরি: ${p.category}`,
         `  প্যাকেজ মূল্য: ${p.price} টাকা`,
         unitInfo,
+        varInfo,
         `  অবস্থা: ${stockText}`,
         `  ভ্যারিয়েন্ট: ${p.variants || 'উল্লেখ নেই'}`,
         `  বিবরণ: ${p.shortDescription}`,
@@ -1418,6 +1421,54 @@ async function generateProductReply(
     };
   }
 
+  const moqAnalysis = !hasMediaData
+    ? analyzeMoqInquiry(customerMessage, products, settings)
+    : null;
+
+  // Step A2.5: Instant MOQ Policy FAQ (e.g., "সরিষার তেল কি ১০ কেজিতে ধরা হবে?")
+  if (moqAnalysis?.verdictCode === 'faq' && moqAnalysis.policyFaqReply) {
+    const reply = moqAnalysis.policyFaqReply;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-moq-faq';
+    saveStore();
+    return {
+      reply,
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: 'MOQ নীতিমালা (০ টোকেন)',
+    };
+  }
+
+  // Step A2.6: Ambiguous product variant guard (e.g., "আমন চাল ৩ কেজি" without ফুল/হাফ)
+  if (
+    moqAnalysis?.verdictCode === 'ambiguity' &&
+    moqAnalysis.suggestedReply &&
+    !explicitAddToOrder
+  ) {
+    const reply = moqAnalysis.suggestedReply;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-ambiguity-guard';
+    saveStore();
+    return {
+      reply,
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: 'পণ্য ভ্যারিয়েশন যাচাই',
+    };
+  }
+
   // Step A3: Explicit "add to my existing order" ("এই অর্ডারের সাথে ঘিও দেন")
   if (
     explicitAddToOrder &&
@@ -1454,15 +1505,51 @@ async function generateProductReply(
 
   // Step A4: New separate order using saved address ("ghi daw 1 kg amar thikanay")
   // Never merges into previous order unless customer explicitly said "এই অর্ডারের সাথে"!
+  // Also enforces MOQ rules before creating any order!
   if (
     !explicitAddToOrder &&
     reuseSavedAddr &&
     isNewOrderActionPhrase(customerMessage) &&
     localProductMatch &&
     (savedContact.phone.length >= 8 || savedContact.address.length >= 6) &&
-    options?.autoCreateOrder !== false
+    options?.autoCreateOrder !== false &&
+    !(moqAnalysis?.enabled && moqAnalysis.items.length > 0)
   ) {
     const orderQty = localMsgQty || 1;
+    const targetSpec = parseProductMoqSpec(localProductMatch.product);
+    if (moqAnalysis?.enabled && targetSpec.isMoqManaged && orderQty + 1e-9 < targetSpec.moqQty) {
+      const rejectedValidation = validateMoqOrder(
+        [
+          {
+            product: localProductMatch.product,
+            spec: targetSpec,
+            quantity: orderQty,
+            rawQtyText: formatQtyDisplay(orderQty, targetSpec.unit),
+            unitPrice: targetSpec.unitPrice,
+            lineTotal: Math.round(orderQty * targetSpec.unitPrice),
+            meetsOwnMoq: false,
+          },
+        ],
+        moqAnalysis.thresholdKg
+      );
+      const reply = formatMoqSummaryReply(rejectedValidation, settings);
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, reply, {
+          displayName: senderName || 'কাস্টমার',
+          platform,
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = 'local-moq-guard';
+      saveStore();
+      return {
+        reply,
+        matchedProductId: localProductMatch.product.id,
+        matchedProductName: localProductMatch.product.name,
+        intent: 'MOQ যাচাই (রিজেক্টেড)',
+      };
+    }
+
     const orderKey = `${senderName || 'cust'}|${savedContact.phone || savedContact.address}|${localProductMatch.product.id}|${orderQty}`;
     const lastOrderAt = recentAutoOrderKeys.get(orderKey);
     if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
@@ -1507,6 +1594,7 @@ async function generateProductReply(
   }
 
   // Step B: Smart Quantity Modification on Customer's Main Open Order ONLY when same product or no different product named
+  // Also enforces MOQ rules so customers can't modify an order below MOQ!
   const requestedQty = !hasMediaData ? detectQuantityChange(customerMessage) : null;
   const mentionsDifferentProduct = Boolean(
     latestOpenOrder &&
@@ -1521,6 +1609,61 @@ async function generateProductReply(
     !wrongProductComplaint &&
     options?.autoCreateOrder !== false
   ) {
+    if (moqAnalysis?.enabled) {
+      const baseItems: OrderItem[] =
+        Array.isArray(latestOpenOrder.items) && latestOpenOrder.items.length > 0
+          ? latestOpenOrder.items
+          : [
+              {
+                productId: latestOpenOrder.productId,
+                productName: latestOpenOrder.productName,
+                quantity: latestOpenOrder.quantity,
+                unitPrice: latestOpenOrder.unitPrice,
+              },
+            ];
+      const targetProdId = localProductMatch?.product.id || latestOpenOrder.productId;
+      const simulatedCart = baseItems
+        .map((it) => {
+          const prod = products.find((p) => p.id === it.productId || p.name === it.productName);
+          if (!prod) return null;
+          const spec = parseProductMoqSpec(prod);
+          if (!spec.isMoqManaged) return null;
+          const nextQty = prod.id === targetProdId ? requestedQty : it.quantity;
+          return {
+            product: prod,
+            spec,
+            quantity: nextQty,
+            rawQtyText: formatQtyDisplay(nextQty, spec.unit),
+            unitPrice: spec.unitPrice,
+            lineTotal: Math.round(nextQty * spec.unitPrice),
+            meetsOwnMoq: nextQty + 1e-9 >= spec.moqQty,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      if (simulatedCart.length > 0) {
+        const modCheck = validateMoqOrder(simulatedCart, moqAnalysis.thresholdKg);
+        if (!modCheck.accepted) {
+          const reply = formatMoqSummaryReply(modCheck, settings);
+          if (convKey && options?.recordMemory !== false) {
+            appendConversationTurn(convKey, customerMessage, reply, {
+              displayName: senderName || 'কাস্টমার',
+              platform,
+            });
+          }
+          store.replyStats.localRepliesCount += 1;
+          store.replyStats.lastProvider = 'local-moq-guard';
+          saveStore();
+          return {
+            reply,
+            matchedProductId: targetProdId || null,
+            matchedProductName: localProductMatch?.product.name || latestOpenOrder.productName,
+            intent: 'MOQ যাচাই (রিজেক্টেড)',
+          };
+        }
+      }
+    }
+
     const updatedOrder = updateOrderQuantityRecord(
       latestOpenOrder,
       requestedQty,
@@ -1546,102 +1689,36 @@ async function generateProductReply(
     };
   }
 
-  // Step A5: Smart MOQ & Unit-Price Validation Engine (Fony Bazar single & 10kg mixed order policy)
+  const isInfoOnlyQuestion =
+    /(মেয়াদ|এক্সপায়ার|কোয়ালিটি|উপকারিতা|কিভাবে|কীভাবে|কোথায়\s*থেকে|তৈরি|উপাদান|expiry|quality|benefit|how\s*to|ingredients?)/i.test(
+      customerMessage
+    ) &&
+    extractPhoneFromText(customerMessage).length < 10 &&
+    !reuseSavedAddr &&
+    !/(অর্ডার|order|দাও|দেন|দিন|নিব|নেব|চাই|দাম\s*কত|কত\s*টাকা|মোট\s*কত|বিল\s*কত|price|koto|total|bill)/i.test(
+      customerMessage
+    );
+
+  // Step A5: Smart MOQ & Unit-Price Validation Engine (single-source-of-truth analysis)
   // Dynamically respects the latest saved settings.knowledgeParagraph (threshold edits or MOQ off)!
-  const moqPolicyCfg = getDynamicMoqConfigFromInstruction(settings.knowledgeParagraph);
-  if (!hasMediaData && moqPolicyCfg.enabled && hasExplicitMoqManagedProducts(products) && !explicitAddToOrder && !wrongProductComplaint) {
-    const parsedItems = extractOrderItemsFromText(customerMessage, products);
+  if (
+    moqAnalysis?.enabled &&
+    moqAnalysis.validation &&
+    moqAnalysis.items.length > 0 &&
+    !explicitAddToOrder &&
+    !wrongProductComplaint &&
+    !isInfoOnlyQuestion
+  ) {
+    const parsedItems = moqAnalysis.items;
+    const validation = moqAnalysis.validation;
     const hasPhoneInMsg = extractPhoneFromText(customerMessage).length >= 10;
-    if (
-      parsedItems.length > 0 &&
-      (isNewOrderWithItemsIntent(customerMessage) || hasPhoneInMsg || reuseSavedAddr || parsedItems.length >= 2)
-    ) {
-      const validation = validateMoqOrder(parsedItems, moqPolicyCfg.mixedThresholdKg);
-      const canConfirmNow =
-        options?.autoCreateOrder !== false &&
-        (hasPhoneInMsg || (reuseSavedAddr && (savedContact.phone.length >= 8 || savedContact.address.length >= 6)));
+    const canConfirmNow =
+      options?.autoCreateOrder !== false &&
+      (hasPhoneInMsg || (reuseSavedAddr && (savedContact.phone.length >= 8 || savedContact.address.length >= 6)));
 
-      // If customer tried to confirm an order that violates MOQ rules -> REJECT cleanly, NEVER create order!
-      if (!validation.accepted) {
-        const reply = formatMoqSummaryReply(validation, settings);
-        if (convKey && options?.recordMemory !== false) {
-          appendConversationTurn(convKey, customerMessage, reply, {
-            displayName: senderName || 'কাস্টমার',
-            platform,
-          });
-        }
-        store.replyStats.localRepliesCount += 1;
-        store.replyStats.lastProvider = 'local-moq-guard';
-        saveStore();
-        return {
-          reply,
-          matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
-          matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
-          intent: 'MOQ যাচাই (রিজেক্টেড)',
-        };
-      }
-
-      // If valid AND customer supplied phone/saved address -> CREATE order with exact per-kg/liter prices & decimal qty!
-      if (canConfirmNow) {
-        const phoneToUse = extractPhoneFromText(customerMessage) || savedContact.phone;
-        const addrToUse =
-          (reuseSavedAddr && savedContact.address) ||
-          customerMessage
-            .replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, ' ')
-            .trim()
-            .slice(0, 220);
-        const orderKey = `${senderName || 'cust'}|${phoneToUse}|${parsedItems.map((i) => `${i.product.id}:${i.quantity}`).join(',')}`;
-        const lastOrderAt = recentAutoOrderKeys.get(orderKey);
-        if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
-          recentAutoOrderKeys.set(orderKey, Date.now());
-          const orderItems: OrderItem[] = parsedItems.map((it) => ({
-            productId: it.product.id,
-            productName: it.product.name,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-          }));
-          const newOrder = createOrderRecord({
-            platform,
-            source: options?.source || 'phone_notification',
-            senderName: senderName || 'কাস্টমার',
-            customerName: savedContact.customerName || senderName || 'কাস্টমার',
-            phone: phoneToUse,
-            address: addrToUse || savedContact.address || '',
-            product: parsedItems[0].product,
-            productName: parsedItems[0].product.name,
-            quantity: parsedItems[0].quantity,
-            items: orderItems,
-            deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
-            notes: `স্মার্ট MOQ অর্ডার (${validation.reason}): ${customerMessage.slice(0, 120)}`,
-          });
-          const mixedNote =
-            validation.reason === 'mixed_10kg_rule_ok'
-              ? `${buildMixed10kgAcceptedMessage(validation.eligibleWeightKg)}\n\n`
-              : '';
-          const reply = `${mixedNote}${formatOrderInvoice(newOrder)}`;
-          if (convKey && options?.recordMemory !== false) {
-            appendConversationTurn(convKey, customerMessage, reply, {
-              displayName: senderName || 'কাস্টমার',
-              platform,
-              phone: phoneToUse || undefined,
-              address: addrToUse || undefined,
-            });
-          }
-          store.replyStats.localRepliesCount += 1;
-          store.replyStats.lastProvider = 'local-moq-order';
-          saveStore();
-          return {
-            reply,
-            matchedProductId: newOrder.productId,
-            matchedProductName: newOrder.productName,
-            intent: 'স্মার্ট MOQ অর্ডার কনফার্ম',
-            createdOrder: newOrder,
-          };
-        }
-      }
-
-      // Otherwise show full itemized summary + MOQ status & ask for name/phone/address/confirmation
-      const reply = formatMoqSummaryReply(validation, settings);
+    // If customer requested below MOQ -> REJECT cleanly, NEVER create order!
+    if (!validation.accepted) {
+      const reply = moqAnalysis.suggestedReply || formatMoqSummaryReply(validation, settings);
       if (convKey && options?.recordMemory !== false) {
         appendConversationTurn(convKey, customerMessage, reply, {
           displayName: senderName || 'কাস্টমার',
@@ -1649,15 +1726,92 @@ async function generateProductReply(
         });
       }
       store.replyStats.localRepliesCount += 1;
-      store.replyStats.lastProvider = 'local-moq-summary';
+      store.replyStats.lastProvider = 'local-moq-guard';
       saveStore();
       return {
         reply,
         matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
         matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
-        intent: validation.reason === 'mixed_10kg_rule_ok' ? '১০ কেজি Mixed Order গ্রহণযোগ্য' : 'MOQ ও মূল্য সামারি',
+        intent: 'MOQ যাচাই (রিজেক্টেড)',
       };
     }
+
+    // If valid AND customer supplied phone/saved address -> CREATE order with exact per-kg/liter prices & decimal qty!
+    if (canConfirmNow) {
+      const phoneToUse = extractPhoneFromText(customerMessage) || savedContact.phone;
+      const addrToUse =
+        (reuseSavedAddr && savedContact.address) ||
+        customerMessage
+          .replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, ' ')
+          .trim()
+          .slice(0, 220);
+      const orderKey = `${senderName || 'cust'}|${phoneToUse}|${parsedItems.map((i) => `${i.product.id}:${i.quantity}`).join(',')}`;
+      const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+      if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
+        recentAutoOrderKeys.set(orderKey, Date.now());
+        const orderItems: OrderItem[] = parsedItems.map((it) => ({
+          productId: it.product.id,
+          productName: it.product.name,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+        }));
+        const newOrder = createOrderRecord({
+          platform,
+          source: options?.source || 'phone_notification',
+          senderName: senderName || 'কাস্টমার',
+          customerName: savedContact.customerName || senderName || 'কাস্টমার',
+          phone: phoneToUse,
+          address: addrToUse || savedContact.address || '',
+          product: parsedItems[0].product,
+          productName: parsedItems[0].product.name,
+          quantity: parsedItems[0].quantity,
+          items: orderItems,
+          deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
+          notes: `স্মার্ট MOQ অর্ডার (${validation.reason}): ${customerMessage.slice(0, 120)}`,
+        });
+        const mixedNote =
+          validation.reason === 'mixed_10kg_rule_ok'
+            ? `${buildMixed10kgAcceptedMessage(validation.eligibleWeightKg)}\n\n`
+            : '';
+        const reply = `${mixedNote}${formatOrderInvoice(newOrder)}`;
+        if (convKey && options?.recordMemory !== false) {
+          appendConversationTurn(convKey, customerMessage, reply, {
+            displayName: senderName || 'কাস্টমার',
+            platform,
+            phone: phoneToUse || undefined,
+            address: addrToUse || undefined,
+          });
+        }
+        store.replyStats.localRepliesCount += 1;
+        store.replyStats.lastProvider = 'local-moq-order';
+        saveStore();
+        return {
+          reply,
+          matchedProductId: newOrder.productId,
+          matchedProductName: newOrder.productName,
+          intent: 'স্মার্ট MOQ অর্ডার কনফার্ম',
+          createdOrder: newOrder,
+        };
+      }
+    }
+
+    // Otherwise show full itemized summary + MOQ status & ask for name/phone/address/confirmation
+    const reply = moqAnalysis.suggestedReply || formatMoqSummaryReply(validation, settings);
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || 'কাস্টমার',
+        platform,
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = 'local-moq-summary';
+    saveStore();
+    return {
+      reply,
+      matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
+      matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+      intent: validation.reason === 'mixed_10kg_rule_ok' ? '১০ কেজি Mixed Order গ্রহণযোগ্য' : 'MOQ ও মূল্য সামারি',
+    };
   }
 
   // Step B.5: Auto-refresh live courier tracking when customer asks about order status / tracking
@@ -1767,7 +1921,7 @@ async function generateProductReply(
 - নির্দেশনা: ${settings.fallbackInstruction}${knowledgeBlock}
 
 প্রোডাক্ট ক্যাটালগ:
-${normalizeProductList(products)}${customerOrdersText}${historyText}${mediaHint}
+${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis) : ''}${customerOrdersText}${historyText}${mediaHint}
 
 উত্তরের কঠোর নিয়ম:
 ${greetingRule}
@@ -2531,6 +2685,7 @@ async function startServer() {
       p === '/phone-bridge/rotate-token' ||
       p === '/ai/parse-knowledge' ||
       p === '/ai/reset-memory' ||
+      p === '/ai/debug-moq' ||
       p.startsWith('/integrations') ||
       (p.startsWith('/products') && req.method !== 'GET')
     ) {
@@ -4449,6 +4604,45 @@ class BartaNotificationService : NotificationListenerService() {
     res.json({ ok: true, clearedAt: new Date().toISOString() });
   });
 
+  // Live Smart Product & MOQ Debugger (admin only — zero AI token usage)
+  app.post('/api/ai/debug-moq', (req: Request, res: Response) => {
+    const rawMsg = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 600) : '';
+    if (!rawMsg) {
+      res.status(400).json({ error: 'যাচাই করার জন্য একটি কাস্টমার মেসেজ লিখুন।' });
+      return;
+    }
+    const analysis = analyzeMoqInquiry(rawMsg, store.products, store.settings);
+    const v = analysis.validation;
+    res.json({
+      enabled: analysis.enabled,
+      verdictCode: analysis.verdictCode,
+      thresholdKg: analysis.thresholdKg,
+      items: analysis.items.map((it) => ({
+        productId: it.product.id,
+        productName: it.product.name,
+        rawQtyText: it.rawQtyText,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        unitLabelBn: it.spec.unitLabelBn,
+        lineTotal: it.lineTotal,
+        meetsOwnMoq: it.meetsOwnMoq,
+        moqLabel: it.spec.moqLabel,
+        eligibleForMixedWeight: it.spec.eligibleForMixedWeight,
+      })),
+      eligibleWeightKg: v?.eligibleWeightKg ?? 0,
+      oilLiters: v?.oilLiters ?? 0,
+      subtotal: v?.subtotal ?? 0,
+      remainingKgForMixedRule: v?.remainingKgForMixedRule ?? analysis.thresholdKg,
+      accepted: v?.accepted ?? null,
+      reason: v?.reason ?? null,
+      ambiguities: analysis.ambiguities.map((a) => ({
+        groupLabel: a.groupLabel,
+        options: a.options.map((o) => o.name),
+      })),
+      suggestedReply: analysis.suggestedReply,
+    });
+  });
+
   // 1-click load/reset Fony Bazar complete 14-product catalog & latest Smart MOQ instructions
   app.post('/api/catalog/apply-fony-bazar', (_req: Request, res: Response) => {
     const nowIso = new Date().toISOString();
@@ -5508,8 +5702,22 @@ class BartaNotificationService : NotificationListenerService() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === 'index.html' || base === 'sw.js' || base === 'manifest.webmanifest' || base.startsWith('workbox-')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

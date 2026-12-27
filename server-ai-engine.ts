@@ -5,6 +5,13 @@ import type {
   Product,
   StoreSettings,
 } from './src/types';
+import {
+  detectProductAmbiguity,
+  extractOrderItemsFromText,
+  formatNumberBn,
+  parseProductMoqSpec,
+  tryMoqPolicyFaqReply,
+} from './server-moq-engine';
 
 export function getAiProvidersStatus(): AiProviderStatus[] {
   return [
@@ -364,49 +371,79 @@ export function detectQuantityChange(text: string): number | null {
   return null;
 }
 
+function formatCatalogItemBlock(p: Product, idx?: number): string {
+  const stockText = p.inStock && p.stock > 0 ? 'স্টকে আছে' : 'স্টক আউট';
+  const spec = parseProductMoqSpec(p);
+  const prefix = typeof idx === 'number' ? `${idx + 1}. ` : '';
+
+  if (spec.isMoqManaged) {
+    const unitTag = `৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}`;
+    const mixNote = spec.eligibleForMixedWeight
+      ? '১০ কেজি Mixed Order-এ যোগ্য'
+      : 'লিটারভিত্তিক (১০ কেজি ওজনে যুক্ত নয়)';
+    const varPart =
+      spec.variations.length > 0
+        ? `\n   ভ্যারিয়েশন: ${spec.variations.map((v) => (v.price ? `${v.label} ৳${formatNumberBn(v.price)}` : v.label)).join(', ')}`
+        : '';
+    return `${prefix}${p.name}\n   প্যাকেজ/MOQ: ${spec.packageLabel} = ৳${formatNumberBn(spec.packagePrice)} (${unitTag}) | ${stockText}\n   নিয়ম: MOQ ${spec.moqLabel} · ${mixNote}${varPart}`;
+  }
+
+  const variantPart = p.variants ? ` (${p.variants})` : '';
+  return `${prefix}${p.name}${variantPart}\n   দাম: ৳${formatNumberBn(p.price)} | ${stockText}`;
+}
+
 export function formatSpacedCatalogReply(products: Product[], settings: StoreSettings): string {
   if (products.length === 0) {
     return `${settings.shopName}-এ এখন কোনো প্রোডাক্ট যুক্ত নেই।`;
   }
-  const items = products.slice(0, 30).map((p, idx) => {
-    const stockText = p.inStock && p.stock > 0 ? 'স্টকে আছে' : 'স্টক আউট';
-    const variantPart = p.variants ? ` (${p.variants})` : '';
-    return `${idx + 1}. ${p.name}${variantPart}\n   দাম: ৳${p.price} | ${stockText}`;
-  });
+  const hasMoq = products.some((p) => parseProductMoqSpec(p).isMoqManaged);
+  const items = products.slice(0, 30).map((p, idx) => formatCatalogItemBlock(p, idx));
+  const moqFootnote = hasMoq
+    ? '\nস্মার্ট MOQ নিয়ম: একাধিক ওজনভিত্তিক পণ্য মিলিয়ে মোট ১০ কেজি হলে MOQ-এর কম পরিমাণেও নেওয়া যাবে। সরিষার তেল (লিটার) ১০ কেজি ওজনে যুক্ত হয় না।'
+    : '';
   return [
-    `আমাদের বর্তমান প্রোডাক্ট ও সঠিক দাম:`,
+    `আমাদের বর্তমান প্রোডাক্ট, প্যাকেজ ও সঠিক একক মূল্য:`,
     '',
     items.join('\n\n'),
+    moqFootnote,
     '',
     `ডেলিভারি চার্জ: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka}।`,
     'অর্ডার করতে পণ্যের নাম, পরিমাণ, ঠিকানা ও মোবাইল নম্বর দিন।',
-  ].join('\n');
+  ]
+    .filter((l, i, arr) => (l === '' ? i > 0 && arr[i - 1] !== '' : true))
+    .join('\n');
 }
 
 function formatSingleProductReply(p: Product, settings: StoreSettings): string {
   const stockText = p.inStock && p.stock > 0 ? `স্টকে আছে (${p.stock}টি)` : 'বর্তমানে স্টক আউট';
+  const spec = parseProductMoqSpec(p);
   const lines = [
     p.name,
-    `দাম: ৳${p.price}`,
+    spec.isMoqManaged
+      ? `প্যাকেজ মূল্য: ${spec.packageLabel} = ৳${formatNumberBn(spec.packagePrice)}`
+      : `দাম: ৳${formatNumberBn(p.price)}`,
+    spec.isMoqManaged ? `একক মূল্য: ৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}` : '',
+    spec.isMoqManaged
+      ? `MOQ (সর্বনিম্ন একক অর্ডার): ${spec.moqLabel} · ${spec.eligibleForMixedWeight ? '১০ কেজি Mixed Order-এ যোগ্য' : 'লিটারভিত্তিক (১০ কেজি ওজনে যুক্ত হয় না)'}`
+      : '',
+    spec.variations.length > 0
+      ? `ভ্যারিয়েশন: ${spec.variations.map((v) => (v.price ? `${v.label} ৳${formatNumberBn(v.price)}` : v.label)).join(', ')}`
+      : '',
     `স্ট্যাটাস: ${stockText}`,
-    p.variants ? `ভ্যারিয়েন্ট: ${p.variants}` : '',
+    !spec.isMoqManaged && p.variants ? `ভ্যারিয়েন্ট: ${p.variants}` : '',
     p.shortDescription ? `বিবরণ: ${p.shortDescription}` : '',
     '',
     `ডেলিভারি: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka} (${settings.deliveryTime})`,
-    'অর্ডার করতে আপনার নাম, ঠিকানা ও মোবাইল নম্বর দিন।',
+    'অর্ডার করতে পণ্যের নাম, পরিমাণ, নাম, ঠিকানা ও মোবাইল নম্বর দিন।',
   ].filter((l, i, arr) => (l === '' ? i > 0 && arr[i - 1] !== '' : true));
   return lines.join('\n');
 }
 
 export function formatMultiProductReply(list: Product[], settings: StoreSettings): string {
   if (list.length === 1) return formatSingleProductReply(list[0], settings);
-  const items = list.slice(0, 10).map((p, idx) => {
-    const stockText = p.inStock && p.stock > 0 ? 'স্টকে আছে' : 'স্টক আউট';
-    const variantPart = p.variants ? ` (${p.variants})` : '';
-    return `${idx + 1}. ${p.name}${variantPart}\n   দাম: ৳${p.price} | ${stockText}`;
-  });
+  const items = list.slice(0, 10).map((p, idx) => formatCatalogItemBlock(p, idx));
   return [
-    'আপনার খোঁজা পণ্যের সঠিক দাম ও স্টক:',
+    'আপনার খোঁজা পণ্যের সঠিক প্যাকেজ, একক মূল্য ও স্টক:',
     '',
     items.join('\n\n'),
     '',
@@ -458,6 +495,10 @@ export function tryLocalZeroTokenReply(params: {
   if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address)/i.test(lower)) {
     return null;
   }
+  // Let Smart MOQ Engine handle MOQ policy FAQs, ambiguous variants, and quantity-specific price calculations cleanly
+  if (tryMoqPolicyFaqReply(raw, products)) return null;
+  if (detectProductAmbiguity(raw, products)) return null;
+  if (extractOrderItemsFromText(raw, products).length > 0) return null;
 
   // 1. Custom Merchant Quick-Reply FAQs (highest priority, 0 AI tokens)
   const rules = Array.isArray(settings.quickReplies) ? settings.quickReplies : [];

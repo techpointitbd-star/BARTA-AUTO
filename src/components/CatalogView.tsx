@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Pencil, Trash2, X, AlertCircle, Sparkles, CheckCircle2, Save, RotateCcw } from 'lucide-react';
+import {
+  Plus,
+  Search,
+  Pencil,
+  Trash2,
+  X,
+  AlertCircle,
+  Sparkles,
+  CheckCircle2,
+  Save,
+  RotateCcw,
+  FlaskConical,
+  Send,
+} from 'lucide-react';
 import type { Product, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 import { apiFetch } from '../utils/api';
@@ -99,7 +112,7 @@ function parseVariantsMetadata(raw: string): {
       }
       continue;
     }
-    if (/^একক\s*দর:/i.test(part)) {
+    if (/^একক\s*(?:দর|মূল্য):/i.test(part) || /^লিটারভিত্তিক/i.test(part)) {
       continue;
     }
     remainingParts.push(part);
@@ -108,20 +121,102 @@ function parseVariantsMetadata(raw: string): {
   return { pkgQty, pkgUnit, moqQty, variationRows, extraText: remainingParts.join(' | ') };
 }
 
+function bnToAsciiDigitsLocal(input: string): string {
+  const map: Record<string, string> = {
+    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+  };
+  return (input || '').replace(/[০-৯]/g, (d) => map[d] || d);
+}
+
+function computeNormalizedUnitPrice(
+  price: number,
+  pkgQty: number,
+  pkgUnit: ProductFormState['pkgUnit']
+): { unitPrice: number; baseUnit: 'কেজি' | 'লিটার' | 'পিস'; eligibleForMixed: boolean } {
+  const baseQty = pkgUnit === 'গ্রাম' ? pkgQty / 1000 : pkgQty;
+  const baseUnit: 'কেজি' | 'লিটার' | 'পিস' =
+    pkgUnit === 'গ্রাম' || pkgUnit === 'কেজি'
+      ? 'কেজি'
+      : pkgUnit === 'লিটার'
+        ? 'লিটার'
+        : 'পিস';
+  const safeBase = baseQty > 0 ? baseQty : 1;
+  return {
+    unitPrice: Math.round((price / safeBase) * 100) / 100,
+    baseUnit,
+    eligibleForMixed: baseUnit === 'কেজি',
+  };
+}
+
+function summarizeProductMoq(product: Product): {
+  isManaged: boolean;
+  packageLabel: string;
+  moqLabel: string;
+  unitPriceText: string;
+  eligibleForMixed: boolean;
+  extraNotes: string;
+} {
+  const meta = parseVariantsMetadata(product.variants || '');
+  const asciiRaw = bnToAsciiDigitsLocal(`${product.variants || ''} ${product.shortDescription || ''}`);
+  const pkgMatch = asciiRaw.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)/i);
+  const moqMatch = asciiRaw.match(/MOQ\s*[:\-]\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)/i);
+
+  if (!pkgMatch && !moqMatch) {
+    return {
+      isManaged: false,
+      packageLabel: '',
+      moqLabel: '',
+      unitPriceText: '',
+      eligibleForMixed: false,
+      extraNotes: meta.extraText,
+    };
+  }
+
+  const normalizeUnit = (u?: string): ProductFormState['pkgUnit'] => {
+    const low = (u || '').toLowerCase();
+    if (low === 'গ্রাম' || low === 'g') return 'গ্রাম';
+    if (low === 'লিটার' || low === 'l') return 'লিটার';
+    if (low === 'পিস' || low === 'pcs') return 'পিস';
+    return 'কেজি';
+  };
+
+  const pQty = pkgMatch ? Number(pkgMatch[1]) : Number(moqMatch![1]);
+  const pUnit = normalizeUnit(pkgMatch ? pkgMatch[2] : moqMatch![2]);
+  const mQty = moqMatch ? Number(moqMatch[1]) : pQty;
+  const mUnit = normalizeUnit(moqMatch ? moqMatch[2] : pUnit);
+  const norm = computeNormalizedUnitPrice(Number(product.price) || 0, pQty > 0 ? pQty : 1, pUnit);
+
+  return {
+    isManaged: true,
+    packageLabel: `${pQty} ${pUnit}`,
+    moqLabel: `${mQty} ${mUnit}`,
+    unitPriceText: `৳${norm.unitPrice.toLocaleString('en-US')}/${norm.baseUnit}`,
+    eligibleForMixed: norm.eligibleForMixed,
+    extraNotes: meta.extraText,
+  };
+}
+
 function buildVariantsString(form: ProductFormState): string {
   const tokens: string[] = [];
   const pQty = Number(form.pkgQty);
   const pPrice = Number(form.price);
+  let isLiquid = form.pkgUnit === 'লিটার';
+
   if (Number.isFinite(pQty) && pQty > 0) {
     tokens.push(`প্যাকেজ: ${pQty} ${form.pkgUnit}`);
     if (Number.isFinite(pPrice) && pPrice > 0) {
-      const perUnit = Math.round((pPrice / pQty) * 100) / 100;
-      tokens.push(`একক দর: ৳${perUnit}/${form.pkgUnit}`);
+      const norm = computeNormalizedUnitPrice(pPrice, pQty, form.pkgUnit);
+      tokens.push(`একক মূল্য: ৳${norm.unitPrice}/${norm.baseUnit}`);
+      isLiquid = norm.baseUnit === 'লিটার';
     }
   }
   const mQty = Number(form.moqQty);
   if (Number.isFinite(mQty) && mQty > 0) {
     tokens.push(`MOQ: ${mQty} ${form.pkgUnit}`);
+  }
+  if (isLiquid) {
+    tokens.push('লিটারভিত্তিক (১০ কেজি ওজনে যুক্ত হয় না)');
   }
   const cleanVars = form.variationRows
     .map((r) => ({ label: r.label.trim(), price: r.price.trim() }))
@@ -137,6 +232,60 @@ function buildVariantsString(form: ProductFormState): string {
   }
   return tokens.join(' | ').slice(0, 480);
 }
+
+interface DebugMoqResult {
+  enabled: boolean;
+  verdictCode: 'disabled' | 'no_items' | 'faq' | 'ambiguity' | 'accepted' | 'mixed_10kg_ok' | 'rejected';
+  thresholdKg: number;
+  items: Array<{
+    productId: string;
+    productName: string;
+    rawQtyText: string;
+    quantity: number;
+    unitPrice: number;
+    unitLabelBn: string;
+    lineTotal: number;
+    meetsOwnMoq: boolean;
+    moqLabel: string;
+    eligibleForMixedWeight: boolean;
+  }>;
+  eligibleWeightKg: number;
+  oilLiters: number;
+  subtotal: number;
+  remainingKgForMixedRule: number;
+  accepted: boolean | null;
+  reason: string | null;
+  ambiguities: Array<{ groupLabel: string; options: string[] }>;
+  suggestedReply: string | null;
+}
+
+const VERDICT_META: Record<
+  DebugMoqResult['verdictCode'],
+  { label: string; className: string }
+> = {
+  accepted: { label: 'গ্রহণযোগ্য (MOQ পূরণ)', className: 'text-teal-800 bg-teal-50 border-teal-200' },
+  mixed_10kg_ok: { label: 'গ্রহণযোগ্য (১০ কেজি+ Mixed সুবিধা)', className: 'text-teal-800 bg-teal-50 border-teal-200' },
+  rejected: { label: 'প্রত্যাখ্যাত (MOQ কম)', className: 'text-red-800 bg-red-50 border-red-200' },
+  ambiguity: { label: 'অস্পষ্ট পণ্য (কাস্টমারকে অপশন চাইবে)', className: 'text-amber-900 bg-amber-50 border-amber-200' },
+  faq: { label: 'MOQ নীতিমালা FAQ উত্তর', className: 'text-sky-900 bg-sky-50 border-sky-200' },
+  no_items: { label: 'পরিমাণসহ কোনো পণ্য শনাক্ত হয়নি (AI সামলাবে)', className: 'text-slate-700 bg-slate-100 border-slate-200' },
+  disabled: { label: 'MOQ নিয়ম বর্তমানে বন্ধ', className: 'text-slate-700 bg-slate-100 border-slate-200' },
+};
+
+const QUICK_DEBUG_SAMPLES = [
+  {
+    label: '১০ কেজি Mixed টেস্ট',
+    text: 'আমন ফুল চাল ৪ কেজি আর টেপা বোরো ৩ কেজি আর লাল চিনি ৩ কেজি',
+  },
+  {
+    label: 'তেল আলাদা নিয়ম টেস্ট',
+    text: 'আমন ফুল চাল ৪ কেজি + লাল চিনি ৪ কেজি + সরিষার তেল ৩ লিটার',
+  },
+  {
+    label: 'ফুল/হাফ যাচাই টেস্ট',
+    text: 'আমন চাল ৩ কেজি দাম কত?',
+  },
+];
 
 export function CatalogView({
   products,
@@ -164,6 +313,39 @@ export function CatalogView({
   const [resettingMemory, setResettingMemory] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+
+  // Live Smart Brain (Product & MOQ) Debugger state
+  const [debugInput, setDebugInput] = useState('');
+  const [debugLoading, setDebugLoading] = useState(false);
+  const [debugError, setDebugError] = useState<string | null>(null);
+  const [debugResult, setDebugResult] = useState<DebugMoqResult | null>(null);
+
+  async function runMoqDebug(sampleText?: string) {
+    const msg = (sampleText ?? debugInput).trim();
+    if (!msg) {
+      setDebugError('যাচাই করতে একটি কাস্টমার মেসেজ লিখুন।');
+      return;
+    }
+    if (sampleText) setDebugInput(sampleText);
+    setDebugLoading(true);
+    setDebugError(null);
+    try {
+      const res = await apiFetch('/api/ai/debug-moq', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'টেস্ট করা যায়নি।');
+      }
+      setDebugResult(data as DebugMoqResult);
+    } catch (err) {
+      setDebugError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setDebugLoading(false);
+    }
+  }
 
   // Always show the latest saved AI instruction unless the user is actively editing
   useEffect(() => {
@@ -499,6 +681,134 @@ export function CatalogView({
         </div>
       </section>
 
+      {/* AI Smart Brain Tester (Live Product & MOQ Debugger) */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2">
+              <FlaskConical className="h-4 w-4 text-teal-700" />
+              AI স্মার্ট ব্রেইন টেস্টার (পণ্য, একক মূল্য ও MOQ যাচাই)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              কাস্টমার যেভাবে মেসেজ লিখতে পারে তা লিখে সাথে সাথে দেখুন সিস্টেম কীভাবে পণ্য, একক মূল্য, তেলের আলাদা হিসাব ও MOQ সিদ্ধান্ত নিচ্ছে।
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUICK_DEBUG_SAMPLES.map((s) => (
+              <button
+                key={s.label}
+                type="button"
+                disabled={debugLoading}
+                onClick={() => void runMoqDebug(s.text)}
+                className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer disabled:opacity-50"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runMoqDebug();
+          }}
+          className="flex flex-col sm:flex-row gap-2"
+        >
+          <input
+            type="text"
+            value={debugInput}
+            onChange={(e) => setDebugInput(e.target.value)}
+            placeholder="যেমন: আমন ফুল চাল ৩ কেজি আর লাল চিনি ২ কেজি আর সরিষার তেল ২ লিটার"
+            className="flex-1 h-10 px-3.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+          />
+          <button
+            type="submit"
+            disabled={debugLoading}
+            className="h-10 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {debugLoading ? 'যাচাই হচ্ছে...' : 'যাচাই করুন'}
+          </button>
+        </form>
+
+        {debugError && (
+          <div className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{debugError}</span>
+          </div>
+        )}
+
+        {debugResult && (
+          <div className="border border-slate-200 rounded-lg bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`text-xs font-semibold px-2.5 py-1 border rounded-md ${VERDICT_META[debugResult.verdictCode].className}`}
+              >
+                {VERDICT_META[debugResult.verdictCode].label}
+              </span>
+              {debugResult.items.length > 0 && (
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 tabular-nums">
+                  <span>যোগ্য ওজন: <strong className="text-slate-900">{debugResult.eligibleWeightKg} কেজি</strong></span>
+                  {debugResult.oilLiters > 0 && (
+                    <span>সরিষার তেল (আলাদা): <strong className="text-amber-800">{debugResult.oilLiters} লিটার</strong></span>
+                  )}
+                  <span>সাবটোটাল: <strong className="text-teal-800">৳{debugResult.subtotal.toLocaleString('en-US')}</strong></span>
+                </div>
+              )}
+            </div>
+
+            {debugResult.items.length > 0 && (
+              <div className="overflow-x-auto bg-white border border-slate-200 rounded-md">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                      <th className="py-2 px-3">শনাক্তকৃত পণ্য</th>
+                      <th className="py-2 px-3 whitespace-nowrap">পরিমাণ</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">একক মূল্য</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">মোট</th>
+                      <th className="py-2 px-3 whitespace-nowrap">MOQ ও হিসাব</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {debugResult.items.map((it) => (
+                      <tr key={it.productId}>
+                        <td className="py-2 px-3 font-medium text-slate-900">{it.productName}</td>
+                        <td className="py-2 px-3 tabular-nums text-slate-700">{it.rawQtyText}</td>
+                        <td className="py-2 px-3 tabular-nums text-right text-slate-700">
+                          ৳{it.unitPrice.toLocaleString('en-US')}/{it.unitLabelBn}
+                        </td>
+                        <td className="py-2 px-3 tabular-nums text-right font-semibold text-slate-900">
+                          ৳{it.lineTotal.toLocaleString('en-US')}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span className={it.meetsOwnMoq ? 'text-teal-700' : 'text-amber-700'}>
+                            {it.meetsOwnMoq ? `MOQ পূর্ণ (${it.moqLabel})` : `MOQ কম (${it.moqLabel})`}
+                          </span>
+                          <span className="text-slate-400"> · </span>
+                          <span className={it.eligibleForMixedWeight ? 'text-slate-600' : 'text-amber-800'}>
+                            {it.eligibleForMixedWeight ? 'ওজনে যোগ্য' : 'লিটার (আলাদা)'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {debugResult.suggestedReply && (
+              <div className="bg-white border border-slate-200 rounded-md p-3">
+                <p className="text-[11px] font-medium text-slate-500 mb-1.5">কাস্টমার যে উত্তরটি পাবে:</p>
+                <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                  {debugResult.suggestedReply}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 flex-1">
@@ -592,20 +902,35 @@ export function CatalogView({
               <tbody className="divide-y divide-slate-200 text-sm">
                 {filtered.map((product) => {
                   const available = product.inStock && product.stock > 0;
+                  const moq = summarizeProductMoq(product);
                   return (
                     <tr
                       key={product.id}
                       className="hover:bg-slate-50/70 transition-colors"
                     >
-                      <td className="py-3.5 px-4 min-w-[260px] max-w-[380px]">
+                      <td className="py-3.5 px-4 min-w-[260px] max-w-[400px]">
                         <div className="flex items-start gap-3">
                           <ProductThumbnail src={product.imageUrl} alt={product.name} />
                           <div className="min-w-0">
                             <p className="font-medium text-slate-900 truncate">{product.name}</p>
-                            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                              {product.category}
-                              {product.variants ? ` · ${product.variants}` : ''}
-                            </p>
+                            {moq.isManaged ? (
+                              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed tabular-nums">
+                                <span className="font-medium text-slate-700">{moq.packageLabel}</span>
+                                {' · '}
+                                <span className="font-semibold text-teal-800">{moq.unitPriceText}</span>
+                                {' · '}
+                                <span>MOQ {moq.moqLabel}</span>
+                                {' · '}
+                                <span className={moq.eligibleForMixed ? 'text-slate-500' : 'text-amber-700 font-medium'}>
+                                  {moq.eligibleForMixed ? '১০ কেজি Mixed যোগ্য' : 'লিটার (আলাদা হিসাব)'}
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                                {product.category}
+                                {moq.extraNotes ? ` · ${moq.extraNotes}` : ''}
+                              </p>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -759,11 +1084,15 @@ export function CatalogView({
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-slate-800">প্যাকেজ ও MOQ বিল্ডার</p>
-                  {Number(form.price) > 0 && Number(form.pkgQty) > 0 && (
-                    <span className="text-[11px] font-semibold text-teal-800 tabular-nums">
-                      অটো একক দর: ৳{Math.round((Number(form.price) / Number(form.pkgQty)) * 100) / 100} / {form.pkgUnit}
-                    </span>
-                  )}
+                  {Number(form.price) > 0 && Number(form.pkgQty) > 0 && (() => {
+                    const norm = computeNormalizedUnitPrice(Number(form.price), Number(form.pkgQty), form.pkgUnit);
+                    return (
+                      <span className="text-[11px] font-semibold text-teal-800 tabular-nums">
+                        একক মূল্য: ৳{norm.unitPrice.toLocaleString('en-US')}/{norm.baseUnit}
+                        {norm.baseUnit === 'লিটার' ? ' (ওজনে যুক্ত নয়)' : ''}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>

@@ -2,6 +2,11 @@ import type { Product, StoreSettings } from './src/types';
 
 export type MoqUnit = 'kg' | 'l' | 'pcs';
 
+export interface ProductVariationOption {
+  label: string;
+  price: number | null;
+}
+
 export interface ProductMoqSpec {
   productId: string;
   isMoqManaged: boolean;
@@ -15,6 +20,7 @@ export interface ProductMoqSpec {
   moqLabel: string; // e.g., "৫ কেজি", "৫০০ গ্রাম", "১ লিটার"
   unitPrice: number; // exact price per 1 kg or 1 liter (packagePrice / packageQty)
   unitLabelBn: string; // "কেজি" | "লিটার" | "পিস"
+  variations: ProductVariationOption[];
 }
 
 export interface ParsedCartItem {
@@ -319,6 +325,23 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   const isManaged = Boolean(pkgParsed || moqParsed);
   const resolvedPkg = pkgParsed || moqParsed || fallbackParsed;
 
+  const varMatch = asciiMeta.match(/ভ্যারিয়েশন\s*[:\-]\s*([^|\n]+)/i);
+  const variations: ProductVariationOption[] = [];
+  if (varMatch) {
+    for (const entry of varMatch[1].split(',').map((s) => s.trim()).filter(Boolean)) {
+      const m = entry.match(/^(.+?)\s*(?:৳|tk\.?\s*)([\d,]+(?:\.\d+)?)$/i);
+      if (m) {
+        const parsedPrice = Number(m[2].replace(/,/g, ''));
+        variations.push({
+          label: m[1].trim(),
+          price: Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null,
+        });
+      } else {
+        variations.push({ label: entry, price: null });
+      }
+    }
+  }
+
   if (!isManaged && !resolvedPkg) {
     return {
       productId: p.id,
@@ -332,6 +355,7 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
       moqLabel: '১ পিস',
       unitPrice: Math.max(0, Number(p.price) || 0),
       unitLabelBn: 'পিস',
+      variations,
     };
   }
 
@@ -340,12 +364,18 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   const packagePrice = Math.max(0, Number(p.price) || 0);
   const moqQty = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : packageQty;
 
-  // Exact formula: unitPrice = packagePrice / packageQty
-  const explicitUnitMatch = asciiMeta.match(/একক\s*মূল্য\s*[:\-]\s*৳?\s*([\d,]+(?:\.\d+)?)\s*\/\s*(কেজি|kg|লিটার|l|liter)/i);
+  // Always prefer exact formula: unitPrice = packagePrice / packageQty (per kg / per liter)
+  // Ignore accidentally saved gram-level rates like "৳1.6/গ্রাম" — accept only kg/l/liter explicit matches
+  const explicitUnitMatch = asciiMeta.match(
+    /একক\s*(?:মূল্য|দর)\s*[:\-]\s*৳?\s*([\d,]+(?:\.\d+)?)\s*\/\s*(কেজি|kg|লিটার|l|liter)/i
+  );
+  const exactFormulaPrice = Math.round((packagePrice / packageQty) * 100) / 100;
   const computedUnitPrice =
-    explicitUnitMatch && Number(explicitUnitMatch[1].replace(/,/g, '')) > 0
+    explicitUnitMatch &&
+    Number(explicitUnitMatch[1].replace(/,/g, '')) > 0 &&
+    Math.abs(Number(explicitUnitMatch[1].replace(/,/g, '')) - exactFormulaPrice) <= 2
       ? Number(explicitUnitMatch[1].replace(/,/g, ''))
-      : Math.round((packagePrice / packageQty) * 100) / 100;
+      : exactFormulaPrice;
 
   return {
     productId: p.id,
@@ -359,6 +389,7 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
     moqLabel: formatQtyDisplay(moqQty, unit),
     unitPrice: computedUnitPrice,
     unitLabelBn: unit === 'kg' ? 'কেজি' : unit === 'l' ? 'লিটার' : 'পিস',
+    variations,
   };
 }
 
@@ -450,22 +481,75 @@ function normalizeBanglaOrthography(text: string): string {
 }
 
 const FONY_SPECIFIC_ALIASES: Array<{ keywords: string[]; matchNameIncludes: string }> = [
-  { keywords: ['গাঞ্জিয়া চিকন ফুল', 'গাঞ্জিয়া ফুল', 'ganjia full'], matchNameIncludes: 'গাঞ্জিয়া চিকন ফুল' },
-  { keywords: ['গাঞ্জিয়া চিকন হাফ', 'গাঞ্জিয়া হাফ', 'ganjia half'], matchNameIncludes: 'গাঞ্জিয়া চিকন হাফ' },
-  { keywords: ['আমন ফুল', 'amon full', 'aman full'], matchNameIncludes: 'আমন ফুল ফাইবার' },
-  { keywords: ['আমন হাফ', 'amon half', 'aman half'], matchNameIncludes: 'আমন হাফ ফাইবার' },
-  { keywords: ['আমন লাল চাল', 'আমন চাল', 'amon lal chal', 'amon chal'], matchNameIncludes: 'আমন ফুল ফাইবার' },
-  { keywords: ['টেপা বোরো', 'টেপা চাল', 'বোরো চাল', 'tepa', 'boro chal'], matchNameIncludes: 'টেপা বোরো' },
-  { keywords: ['কাওনের চাল', 'কাওন চাল', 'কাওন', 'kaon', 'kaoner'], matchNameIncludes: 'কাওনের চাল' },
-  { keywords: ['লাল মুড়ি', 'মুড়ি', 'muri'], matchNameIncludes: 'লাল মুড়ি' },
-  { keywords: ['লাল চিড়া', 'চিড়া', 'chira'], matchNameIncludes: 'লাল চিড়া' },
-  { keywords: ['লাল আটা', 'গমের আটা', 'আটা', 'ata', 'atta'], matchNameIncludes: 'লাল আটা' },
-  { keywords: ['জবের ছাতু', 'ছাতু', 'chatu', 'chhatu', 'sattu', 'satu'], matchNameIncludes: 'জবের ছাতু' },
+  { keywords: ['গাঞ্জিয়া চিকন ফুল', 'গাঞ্জিয়া ফুল', 'ganjia full', 'ganziya full', 'ganzia full'], matchNameIncludes: 'গাঞ্জিয়া চিকন ফুল' },
+  { keywords: ['গাঞ্জিয়া চিকন হাফ', 'গাঞ্জিয়া হাফ', 'ganjia half', 'ganziya half', 'ganzia half'], matchNameIncludes: 'গাঞ্জিয়া চিকন হাফ' },
+  { keywords: ['আমন ফুল', 'amon full', 'aman full', 'amorn full'], matchNameIncludes: 'আমন ফুল ফাইবার' },
+  { keywords: ['আমন হাফ', 'amon half', 'aman half', 'amorn half'], matchNameIncludes: 'আমন হাফ ফাইবার' },
+  { keywords: ['টেপা বোরো', 'টেপা চাল', 'বোরো চাল', 'টেপা', 'tepa', 'boro chal'], matchNameIncludes: 'টেপা বোরো' },
+  { keywords: ['কাওনের চাল', 'কাওন চাল', 'কাওন', 'kaon', 'kaoner', 'kawon', 'kaun'], matchNameIncludes: 'কাওনের চাল' },
+  { keywords: ['লাল মুড়ি', 'মুড়ি', 'muri', 'red muri'], matchNameIncludes: 'লাল মুড়ি' },
+  { keywords: ['লাল চিড়া', 'চিড়া', 'chira', 'red chira'], matchNameIncludes: 'লাল চিড়া' },
+  { keywords: ['লাল আটা', 'গমের আটা', 'আটা', 'ata', 'atta', 'red atta'], matchNameIncludes: 'লাল আটা' },
+  { keywords: ['জবের ছাতু', 'যবের ছাতু', 'ছাতু', 'chatu', 'chhatu', 'sattu', 'satu'], matchNameIncludes: 'জবের ছাতু' },
   { keywords: ['ধানের খই', 'খই', 'khoi'], matchNameIncludes: 'ধানের খই' },
   { keywords: ['গাওয়া ঘি', 'ঘি', 'ghi', 'ghe', 'ghee'], matchNameIncludes: 'গাওয়া ঘি' },
-  { keywords: ['সরিষার তেল', 'সরিষা তেল', 'তেল', 'sorisha', 'shorisha', 'mustard', 'oil', 'tel'], matchNameIncludes: 'সরিষার তেল' },
-  { keywords: ['মোটা দানার লাল চিনি', 'লাল চিনি', 'চিনি', 'chini', 'sugar'], matchNameIncludes: 'লাল চিনি' },
+  { keywords: ['সরিষার তেল', 'সরিষা তেল', 'তেল', 'sorisha', 'shorisha', 'sorisa', 'mustard', 'oil', 'tel'], matchNameIncludes: 'সরিষার তেল' },
+  { keywords: ['মোটা দানার লাল চিনি', 'লাল চিনি', 'চিনি', 'chini', 'sugar', 'red sugar'], matchNameIncludes: 'লাল চিনি' },
 ];
+
+export interface AmbiguityClarification {
+  groupLabel: string;
+  options: Product[];
+  message: string;
+}
+
+export function detectProductAmbiguity(clauseOrText: string, products: Product[]): AmbiguityClarification | null {
+  const norm = normalizeBanglaOrthography(clauseOrText).trim();
+  if (!norm || products.length === 0) return null;
+
+  const hasFull = /(ফুল|full)/i.test(norm);
+  const hasHalf = /(হাফ|half)/i.test(norm);
+
+  // If user mentions আমন চাল without ফুল/হাফ -> ask politely instead of guessing!
+  if (!hasFull && !hasHalf && /(আমন|amon|aman|amorn)/i.test(norm) && !/(চিড়া|chira)/i.test(norm)) {
+    const opts = products.filter((p) => {
+      const n = normalizeBanglaOrthography(p.name);
+      return n.includes('আমন') && (n.includes('ফুল ফাইবার') || n.includes('হাফ ফাইবার'));
+    });
+    if (opts.length >= 2) {
+      const lines = opts.map((p, i) => {
+        const s = parseProductMoqSpec(p);
+        return `${i + 1}. ${p.name}\n   প্যাকেজ: ${s.packageLabel} = ৳${formatNumberBn(s.packagePrice)} (৳${formatNumberBn(s.unitPrice)}/${s.unitLabelBn})`;
+      });
+      return {
+        groupLabel: 'আমন লাল চাল (ফুল নাকি হাফ ফাইবার?)',
+        options: opts,
+        message: `আমাদের কাছে আমন লাল চালের দুটি ধরন আছে — আপনি কোনটি নিতে চান?\n\n${lines.join('\n\n')}\n\nফুল ফাইবার নাকি হাফ ফাইবার এবং কত কেজি লাগবে জানালেই সঠিক হিসাব করে দিচ্ছি।`,
+      };
+    }
+  }
+
+  // If user mentions গাঞ্জিয়া চাল without ফুল/হাফ -> ask politely instead of guessing!
+  if (!hasFull && !hasHalf && /(গাঞ্জিয়া|ganjia|ganziya|ganzia)/i.test(norm)) {
+    const opts = products.filter((p) => {
+      const n = normalizeBanglaOrthography(p.name);
+      return n.includes('গাঞ্জিয়া') && (n.includes('ফুল ফাইবার') || n.includes('হাফ ফাইবার'));
+    });
+    if (opts.length >= 2) {
+      const lines = opts.map((p, i) => {
+        const s = parseProductMoqSpec(p);
+        return `${i + 1}. ${p.name}\n   প্যাকেজ: ${s.packageLabel} = ৳${formatNumberBn(s.packagePrice)} (৳${formatNumberBn(s.unitPrice)}/${s.unitLabelBn})`;
+      });
+      return {
+        groupLabel: 'গাঞ্জিয়া চিকন লাল চাল (ফুল নাকি হাফ ফাইবার?)',
+        options: opts,
+        message: `আমাদের কাছে গাঞ্জিয়া চিকন লাল চালের দুটি ধরন আছে — আপনি কোনটি নিতে চান?\n\n${lines.join('\n\n')}\n\nফুল ফাইবার নাকি হাফ ফাইবার এবং কত কেজি লাগবে জানালেই সঠিক হিসাব করে দিচ্ছি।`,
+      };
+    }
+  }
+
+  return null;
+}
 
 export function matchProductInClause(clause: string, products: Product[]): Product | null {
   const normClause = normalizeBanglaOrthography(clause).trim();
@@ -516,19 +600,59 @@ export function matchProductInClause(clause: string, products: Product[]): Produ
   return best ? best.p : null;
 }
 
-export function extractOrderItemsFromText(text: string, products: Product[]): ParsedCartItem[] {
-  if (!text || products.length === 0) return [];
+function splitOrderClauses(text: string): string[] {
   // Strip phone numbers and order codes so digits don't get misread as quantities
-  const cleaned = text
+  let cleaned = (text || '')
     .replace(/ORD[-\s]?\d+/gi, ' ')
     .replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, ' ');
 
-  // Split by newlines, commas, semicolons, "+", "এবং", "আর", "ও" (only when separating items)
-  const rawClauses = cleaned
-    .split(/[\n,;+]+|\s+(?:এবং|ও|and)\s+/gi)
-    .map((c) => c.trim())
-    .filter((c) => c.length >= 3);
+  // Normalize Bengali/Banglish conjunctions as clause separators
+  cleaned = cleaned.replace(
+    /[\n,;+/]+|\s+(?:এবং|আর|সাথে|সহ|আবার|ও|and|plus|with)\s+/gi,
+    ' || '
+  );
 
+  // Also split adjacent unpunctuated "qty unit [product] qty unit" patterns cleanly
+  const firstPass = cleaned
+    .split('||')
+    .map((c) => c.trim())
+    .filter((c) => c.length >= 2);
+
+  const result: string[] = [];
+  const qtyUnitRegex = /(?:[০-৯\d]+(?:\.[০-৯\d]+)?)\s*(?:কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml|পিস|pcs|pc|টা|টি)/gi;
+
+  for (const seg of firstPass) {
+    const matches = Array.from(seg.matchAll(qtyUnitRegex));
+    if (matches.length <= 1) {
+      result.push(seg);
+      continue;
+    }
+    // Check if there are multiple product+qty pairs inside one segment
+    // Decide split strategy based on whether the segment starts with a number or a product word
+    const startsWithQty = matches[0].index !== undefined && matches[0].index <= 2;
+    if (startsWithQty) {
+      for (let i = 0; i < matches.length; i++) {
+        const start = matches[i].index ?? 0;
+        const end = i + 1 < matches.length ? (matches[i + 1].index ?? seg.length) : seg.length;
+        const piece = seg.slice(start, end).trim();
+        if (piece.length >= 2) result.push(piece);
+      }
+    } else {
+      let prevEnd = 0;
+      for (let i = 0; i < matches.length; i++) {
+        const end = (matches[i].index ?? 0) + matches[i][0].length;
+        const piece = seg.slice(prevEnd, end).trim();
+        if (piece.length >= 2) result.push(piece);
+        prevEnd = end;
+      }
+    }
+  }
+  return result.filter((c) => c.length >= 2);
+}
+
+export function extractOrderItemsFromText(text: string, products: Product[]): ParsedCartItem[] {
+  if (!text || products.length === 0) return [];
+  const rawClauses = splitOrderClauses(text);
   const merged = new Map<string, ParsedCartItem>();
 
   for (const clause of rawClauses) {
@@ -768,4 +892,186 @@ export function isNewOrderWithItemsIntent(text: string): boolean {
   return /(অর্ডার|order|দাও|দেন|দিন|নিব|নেব|চাই|লাগবে|পাঠাও|পাঠান|daw|den|din|nibo|nebo|lagbe|chai|hobe|হবে|দাম\s*কত|কত\s*টাকা|মোট\s*কত|বিল\s*কত|price|koto|total|bill|summary)/i.test(
     lower
   );
+}
+
+export function isPurePriceQuestion(text: string): boolean {
+  const lower = (text || '').toLowerCase();
+  const asksPrice = /(দাম\s*কত|কত\s*টাকা|কত\s*পড়বে|মোট\s*কত|বিল\s*কত|হিসাব|price|koto|total|bill)/i.test(lower);
+  const confirmsOrder = /(অর্ডার\s*(করব|কনফার্ম|দাও|দেন|দিন)|পাঠাও|পাঠান|ঠিকানা|thikana|address|01[3-9]\d{8})/i.test(
+    lower.replace(/[\s-]/g, '')
+  );
+  return asksPrice && !confirmsOrder;
+}
+
+export function tryMoqPolicyFaqReply(
+  text: string,
+  products: Product[],
+  thresholdKg = FONY_BAZAR_BRAND.mixedWeightThresholdKg
+): string | null {
+  const norm = normalizeBanglaOrthography(text).toLowerCase();
+  if (!hasExplicitMoqManagedProducts(products)) return null;
+
+  const isOrderAction = /(অর্ডার\s*(করব|কনফার্ম|দাও|দেন|দিন)|পাঠাও|পাঠান|নিব|নেব|01[3-9]\d{8})/i.test(
+    norm.replace(/[\s-]/g, '')
+  );
+  const parsedForFaq = extractOrderItemsFromText(text, products);
+  const asksOilRule =
+    !isOrderAction &&
+    parsedForFaq.length < 2 &&
+    /(তেল|oil|tel|sorisha|shorisha)/i.test(norm) &&
+    /(?:(?:10|১০)\s*(?:কেজি|kg)|মিক্স|mixed|ওজন|ধরা|যুক্ত|যোগ)/i.test(norm) &&
+    /(?:কি|কী|হবে|হয়|ধরা|যুক্ত|যোগ|নিয়ম|rule|count|include|\?)/i.test(norm);
+  if (asksOilRule) {
+    return 'না, ঘানিতে ভাঙানো খাঁটি সরিষার তেল লিটারভিত্তিক পণ্য। তাই সরিষার তেলের লিটার কখনোই ১০ কেজির Mixed Order ওজনে যোগ হয় না — তেলের পরিমাণ ও মূল্য আলাদাভাবে হিসাব করা হয়।';
+  }
+
+  // Don't intercept if customer already gave explicit quantities of products (let calculator handle it!)
+  if (parsedForFaq.length > 0) return null;
+
+  const asksMixedRule =
+    /(মিক্স|mixed|মিশিয়ে|একাধিক\s*পণ্য|একাধিক\s*প্রোডাক্ট|(?:10|১০)\s*(?:কেজি|kg)\s*(?:নিয়ম|rule))/i.test(norm);
+  if (asksMixedRule) {
+    return [
+      `আমাদের Mixed Order (${formatNumberBn(thresholdKg)} কেজি) নিয়ম:`,
+      '',
+      '১. প্রতিটি প্রোডাক্টের নিজস্ব মিনিমাম অর্ডার (MOQ) পূরণ করলে মোট ওজন ১০ কেজির কম হলেও অর্ডার নেওয়া হয়।',
+      `২. কোনো প্রোডাক্ট MOQ-এর কম নিতে চাইলে সব ওজনভিত্তিক প্রোডাক্ট মিলিয়ে মোট কমপক্ষে ${formatNumberBn(thresholdKg)} কেজি হতে হবে।`,
+      '৩. সরিষার তেল লিটারভিত্তিক হওয়ায় তা ১০ কেজির ওজন হিসাবে যুক্ত হয় না।',
+    ].join('\n');
+  }
+
+  const asksGeneralMoq =
+    /(মিনিমাম\s*(কত|অর্ডার|কোয়ান্টিটি)|সর্বনিম্ন\s*(কত|অর্ডার)|moq\s*(কত|কি|কী|নিয়ম)|minimum\s*order)/i.test(norm);
+  if (asksGeneralMoq) {
+    const managed = products.filter((p) => parseProductMoqSpec(p).isMoqManaged);
+    if (managed.length === 0) return null;
+    const rows = managed.slice(0, 14).map((p, i) => {
+      const s = parseProductMoqSpec(p);
+      return `${i + 1}. ${p.name} — MOQ: ${s.moqLabel} (৳${formatNumberBn(s.unitPrice)}/${s.unitLabelBn})`;
+    });
+    return [
+      'প্রতিটি পণ্যের সর্বনিম্ন অর্ডার (MOQ) ও একক দর:',
+      '',
+      rows.join('\n'),
+      '',
+      `বিশেষ সুবিধা: একাধিক ওজনভিত্তিক পণ্য মিলিয়ে মোট ${formatNumberBn(thresholdKg)} কেজি হলে MOQ-এর চেয়ে কম পরিমাণেও নিতে পারবেন (সরিষার তেল ১০ কেজির হিসাবে যুক্ত নয়)।`,
+    ].join('\n');
+  }
+
+  return null;
+}
+
+export interface SmartMoqAnalysis {
+  enabled: boolean;
+  thresholdKg: number;
+  items: ParsedCartItem[];
+  ambiguities: AmbiguityClarification[];
+  validation: MoqValidationResult | null;
+  policyFaqReply: string | null;
+  suggestedReply: string | null;
+  verdictCode: 'disabled' | 'no_items' | 'faq' | 'ambiguity' | 'accepted' | 'mixed_10kg_ok' | 'rejected';
+}
+
+export function analyzeMoqInquiry(
+  message: string,
+  products: Product[],
+  settings: StoreSettings
+): SmartMoqAnalysis {
+  const cfg = getDynamicMoqConfigFromInstruction(settings.knowledgeParagraph);
+  if (!cfg.enabled || !hasExplicitMoqManagedProducts(products)) {
+    return {
+      enabled: false,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: null,
+      suggestedReply: null,
+      verdictCode: 'disabled',
+    };
+  }
+
+  const faq = tryMoqPolicyFaqReply(message, products, cfg.mixedThresholdKg);
+  if (faq) {
+    return {
+      enabled: true,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: faq,
+      suggestedReply: faq,
+      verdictCode: 'faq',
+    };
+  }
+
+  // Inspect each clause for ambiguous rice variants (আমন/গাঞ্জিয়া without ফুল/হাফ)
+  const clauses = splitOrderClauses(message);
+  const ambiguities: AmbiguityClarification[] = [];
+  for (const clause of clauses) {
+    const amb = detectProductAmbiguity(clause, products);
+    if (amb && !ambiguities.some((a) => a.groupLabel === amb.groupLabel)) {
+      ambiguities.push(amb);
+    }
+  }
+
+  const items = extractOrderItemsFromText(message, products);
+  if (ambiguities.length > 0) {
+    return {
+      enabled: true,
+      thresholdKg: cfg.mixedThresholdKg,
+      items,
+      ambiguities,
+      validation: items.length > 0 ? validateMoqOrder(items, cfg.mixedThresholdKg) : null,
+      policyFaqReply: null,
+      suggestedReply: ambiguities[0].message,
+      verdictCode: 'ambiguity',
+    };
+  }
+
+  if (items.length === 0) {
+    return {
+      enabled: true,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: null,
+      suggestedReply: null,
+      verdictCode: 'no_items',
+    };
+  }
+
+  const validation = validateMoqOrder(items, cfg.mixedThresholdKg);
+  const suggestedReply = formatMoqSummaryReply(validation, settings);
+  const verdictCode = validation.accepted
+    ? validation.reason === 'mixed_10kg_rule_ok'
+      ? 'mixed_10kg_ok'
+      : 'accepted'
+    : 'rejected';
+
+  return {
+    enabled: true,
+    thresholdKg: cfg.mixedThresholdKg,
+    items,
+    ambiguities: [],
+    validation,
+    policyFaqReply: null,
+    suggestedReply,
+    verdictCode,
+  };
+}
+
+export function buildVerifiedMoqContextForAi(analysis: SmartMoqAnalysis): string {
+  if (!analysis.enabled) return '';
+  if (analysis.ambiguities.length > 0) {
+    return `\n\n[সার্ভার যাচাইকৃত সতর্কতা — অনুমান করবেন না]:\nকাস্টমার অস্পষ্ট পণ্যের নাম লিখেছেন (${analysis.ambiguities.map((a) => a.groupLabel).join(', ')})। নিজের থেকে অনুমান করে দাম বা অর্ডার তৈরি করবেন না — নম্রভাবে নিচের অপশনগুলো দেখিয়ে জানতে চান:\n${analysis.ambiguities[0].message}`;
+  }
+  if (!analysis.validation || analysis.items.length === 0) return '';
+  const v = analysis.validation;
+  const rows = v.items.map(
+    (it, i) =>
+      `${i + 1}. ${it.product.name} | পরিমাণ: ${it.rawQtyText} | একক দর: ৳${it.unitPrice}/${it.spec.unitLabelBn} | লাইন মোট: ৳${it.lineTotal} | নিজস্ব MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? 'পূরণ হয়েছে' : 'কম হয়েছে'} | ১০ কেজি ওজন যোগ্য: ${it.spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার)'}`
+  );
+  return `\n\n[সার্ভার যাচাইকৃত কার্ট ও MOQ হিসাব — হুবহু এই অঙ্ক ব্যবহার করুন, নিজে গণনা করবেন না]:\n${rows.join('\n')}\nযোগ্য মোট ওজন: ${formatNumberBn(v.eligibleWeightKg)} কেজি | সরিষার তেল (আলাদা): ${formatNumberBn(v.oilLiters)} লিটার | পণ্য সাবটোটাল: ৳${formatNumberBn(v.subtotal)} | MOQ ফলাফল: ${v.accepted ? `গ্রহণযোগ্য (${v.reason})` : `প্রত্যাখ্যাত — আরও ${formatNumberBn(v.remainingKgForMixedRule)} কেজি যোগ্য পণ্য দরকার`}`;
 }
