@@ -16,6 +16,7 @@ import {
   LogOut,
   Lock,
   Link2,
+  Truck,
 } from 'lucide-react';
 import {
   auth,
@@ -71,6 +72,7 @@ import { CatalogView } from './components/CatalogView';
 import { LogsView } from './components/LogsView';
 import { SetupGuideView } from './components/SetupGuideView';
 import { TeamSaasView } from './components/TeamSaasView';
+import { IntegrationsView } from './components/IntegrationsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CloudSyncCard } from './components/CloudSyncCard';
@@ -81,6 +83,7 @@ type TabKey =
   | 'escalations'
   | 'simulator'
   | 'catalog'
+  | 'integrations'
   | 'logs'
   | 'setup'
   | 'team';
@@ -132,6 +135,13 @@ const NAV_ITEMS: {
     label: 'প্রোডাক্ট ও AI সেটআপ',
     title: 'প্রোডাক্ট ক্যাটালগ ও প্যারাগ্রাফ সেটআপ',
     icon: Package,
+    minRole: 'admin',
+  },
+  {
+    key: 'integrations',
+    label: 'কুরিয়ার ও টেলিগ্রাম',
+    title: 'Steadfast, Pathao, RedX API ও টেলিগ্রাম অ্যালার্ট',
+    icon: Truck,
     minRole: 'admin',
   },
   {
@@ -1440,11 +1450,17 @@ export default function App() {
             <CatalogView
               products={products}
               knowledgeParagraph={settings.knowledgeParagraph || ''}
+              settingsUpdatedAt={settings.updatedAt || ''}
               onProductsChange={(nextProducts) => {
                 setProducts(nextProducts);
                 flushSnapshotPatchNow({ products: nextProducts });
               }}
               onDeleteProduct={(id) => handleExplicitCloudDelete('products', id)}
+              onSettingsSaved={(nextSettings) => {
+                setSettings(nextSettings);
+                writeLocalSettingsBackup(nextSettings);
+                flushSnapshotPatchNow({ settings: nextSettings });
+              }}
               onKnowledgeImported={(nextProducts, nextSettings) => {
                 setProducts(nextProducts);
                 setSettings(nextSettings);
@@ -1452,6 +1468,8 @@ export default function App() {
                 flushSnapshotPatchNow({ products: nextProducts, settings: nextSettings });
               }}
             />
+          ) : activeTab === 'integrations' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
+            <IntegrationsView />
           ) : activeTab === 'team' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <TeamSaasView
               settings={settings}

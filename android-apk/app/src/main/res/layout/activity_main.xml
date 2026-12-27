@@ -49,25 +49,25 @@
             android:paddingEnd="10dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="v1.6.8"
+            android:text="v1.7.0"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
 
-    <!-- 5-Tab Bar -->
+    <!-- 6-Tab Bar (includes Full Web Dashboard for 100% Web-to-App Parity) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/surface"
         android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
         android:paddingBottom="10dp">
 
         <Button
             android:id="@+id/tabControl"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginEnd="2dp"
             android:layout_weight="1"
             android:backgroundTint="@color/brand_teal"
@@ -75,26 +75,40 @@
             android:text="নিয়ন্ত্রণ"
             android:textAllCaps="false"
             android:textColor="@color/surface"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/tabDashboard"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="2dp"
+            android:layout_weight="1.15"
+            android:backgroundTint="@color/bg_canvas"
+            android:padding="0dp"
+            android:text="ড্যাশবোর্ড"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/tabOrders"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginStart="2dp"
             android:layout_marginEnd="2dp"
-            android:layout_weight="1"
+            android:layout_weight="0.9"
             android:backgroundTint="@color/bg_canvas"
             android:padding="0dp"
             android:text="অর্ডার"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/tabEscalations"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginStart="2dp"
             android:layout_marginEnd="2dp"
             android:layout_weight="1"
@@ -103,37 +117,103 @@
             android:text="হোলসেল"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/tabProducts"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginStart="2dp"
             android:layout_marginEnd="2dp"
-            android:layout_weight="1"
+            android:layout_weight="0.85"
             android:backgroundTint="@color/bg_canvas"
             android:padding="0dp"
             android:text="পণ্য"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
 
         <Button
             android:id="@+id/tabSettings"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginStart="2dp"
-            android:layout_weight="1"
+            android:layout_weight="0.9"
             android:backgroundTint="@color/bg_canvas"
             android:padding="0dp"
             android:text="সেটিংস"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="11sp" />
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <!-- Full Live Web Dashboard (100% Web-to-App Control Parity) -->
+    <LinearLayout
+        android:id="@+id/sectionWebDashboard"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/surface"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+
+            <Button
+                android:id="@+id/btnWebBack"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/bg_canvas"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="← পিছনে"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/tvWebStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="পূর্ণ ওয়েব ড্যাশবোর্ড"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnWebReload"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/brand_teal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="রিফ্রেশ"
+                android:textAllCaps="false"
+                android:textColor="@color/surface"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <WebView
+            android:id="@+id/webDashboard"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
     </LinearLayout>
 
     <ScrollView
+        android:id="@+id/scrollNative"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"

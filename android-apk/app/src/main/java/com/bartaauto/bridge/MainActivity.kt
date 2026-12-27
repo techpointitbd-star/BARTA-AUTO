@@ -15,6 +15,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
@@ -49,10 +54,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAppVersion: TextView
 
     private lateinit var tabControl: Button
+    private lateinit var tabDashboard: Button
     private lateinit var tabOrders: Button
     private lateinit var tabEscalations: Button
     private lateinit var tabProducts: Button
     private lateinit var tabSettings: Button
+
+    private lateinit var scrollNative: ScrollView
+    private lateinit var sectionWebDashboard: LinearLayout
+    private lateinit var webDashboard: WebView
+    private lateinit var tvWebStatus: TextView
+    private var webDashboardLoaded: Boolean = false
+    private var activeTabIndex: Int = 0
 
     private lateinit var sectionControl: LinearLayout
     private lateinit var sectionOrders: LinearLayout
@@ -137,10 +150,17 @@ class MainActivity : AppCompatActivity() {
         tvAppVersion = findViewById(R.id.tvAppVersion)
 
         tabControl = findViewById(R.id.tabControl)
+        tabDashboard = findViewById(R.id.tabDashboard)
         tabOrders = findViewById(R.id.tabOrders)
         tabEscalations = findViewById(R.id.tabEscalations)
         tabProducts = findViewById(R.id.tabProducts)
         tabSettings = findViewById(R.id.tabSettings)
+
+        scrollNative = findViewById(R.id.scrollNative)
+        sectionWebDashboard = findViewById(R.id.sectionWebDashboard)
+        webDashboard = findViewById(R.id.webDashboard)
+        tvWebStatus = findViewById(R.id.tvWebStatus)
+        initWebDashboard()
 
         sectionControl = findViewById(R.id.sectionControl)
         sectionOrders = findViewById(R.id.sectionOrders)
@@ -206,21 +226,33 @@ class MainActivity : AppCompatActivity() {
         etWebhookUrl.setText(Prefs.webhookUrl(this))
 
         tabControl.setOnClickListener { selectTab(0) }
-        tabOrders.setOnClickListener {
+        tabDashboard.setOnClickListener {
             selectTab(1)
+            ensureWebDashboardLoaded()
+        }
+        tabOrders.setOnClickListener {
+            selectTab(2)
             loadOrdersFromServer()
         }
         tabEscalations.setOnClickListener {
-            selectTab(2)
+            selectTab(3)
             loadEscalationsFromServer()
         }
         tabProducts.setOnClickListener {
-            selectTab(3)
+            selectTab(4)
             loadProductsFromServer()
         }
         tabSettings.setOnClickListener {
-            selectTab(4)
+            selectTab(5)
             loadSettingsFromServer()
+        }
+
+        findViewById<Button>(R.id.btnWebBack).setOnClickListener {
+            if (webDashboard.canGoBack()) webDashboard.goBack()
+        }
+        findViewById<Button>(R.id.btnWebReload).setOnClickListener {
+            webDashboardLoaded = false
+            ensureWebDashboardLoaded(forceReload = true)
         }
 
         swEnabled.setOnCheckedChangeListener { _, isChecked ->
@@ -301,17 +333,102 @@ class MainActivity : AppCompatActivity() {
         loadSettingsFromServer()
     }
 
+    private fun initWebDashboard() {
+        val ws: WebSettings = webDashboard.settings
+        ws.javaScriptEnabled = true
+        ws.domStorageEnabled = true
+        ws.loadWithOverviewMode = true
+        ws.useWideViewPort = true
+        ws.builtInZoomControls = false
+        ws.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webDashboard, true)
+        webDashboard.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url ?: return false
+                val scheme = url.scheme?.lowercase() ?: return false
+                return if (scheme == "https" || scheme == "http") {
+                    false
+                } else {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                    } catch (_: Exception) {
+                    }
+                    true
+                }
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                tvWebStatus.text = "লোড হচ্ছে..."
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                tvWebStatus.text = "পূর্ণ ওয়েব ড্যাশবোর্ড"
+                cookieManager.flush()
+            }
+        }
+    }
+
+    private fun resolveDashboardBaseUrl(): String? {
+        val raw = Prefs.webhookUrl(this).trim()
+        if (!raw.startsWith("https://")) return null
+        return try {
+            val uri = Uri.parse(raw)
+            val authority = uri.authority ?: return null
+            "https://$authority/"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun ensureWebDashboardLoaded(forceReload: Boolean = false) {
+        val baseUrl = resolveDashboardBaseUrl()
+        if (baseUrl == null) {
+            tvWebStatus.text = "সেটিংস ট্যাবে সঠিক https:// সার্ভার লিংক সেভ করুন"
+            return
+        }
+        if (forceReload || !webDashboardLoaded) {
+            webDashboardLoaded = true
+            webDashboard.loadUrl(baseUrl)
+        }
+    }
+
     private fun selectTab(index: Int) {
-        val sections = listOf(sectionControl, sectionOrders, sectionEscalations, sectionProducts, sectionSettings)
-        val buttons = listOf(tabControl, tabOrders, tabEscalations, tabProducts, tabSettings)
-        for (i in sections.indices) {
-            sections[i].visibility = if (i == index) View.VISIBLE else View.GONE
+        activeTabIndex = index
+        val isWeb = index == 1
+        sectionWebDashboard.visibility = if (isWeb) View.VISIBLE else View.GONE
+        scrollNative.visibility = if (isWeb) View.GONE else View.VISIBLE
+
+        val nativeSections = mapOf(
+            0 to sectionControl,
+            2 to sectionOrders,
+            3 to sectionEscalations,
+            4 to sectionProducts,
+            5 to sectionSettings
+        )
+        for ((idx, view) in nativeSections) {
+            view.visibility = if (idx == index) View.VISIBLE else View.GONE
+        }
+
+        val buttons = listOf(tabControl, tabDashboard, tabOrders, tabEscalations, tabProducts, tabSettings)
+        for (i in buttons.indices) {
             val active = i == index
             buttons[i].backgroundTintList = android.content.res.ColorStateList.valueOf(
                 getColor(if (active) R.color.brand_teal else R.color.bg_canvas)
             )
             buttons[i].setTextColor(getColor(if (active) R.color.surface else R.color.text_primary))
         }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (activeTabIndex == 1 && webDashboard.canGoBack()) {
+            webDashboard.goBack()
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     override fun onResume() {

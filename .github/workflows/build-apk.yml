@@ -93,9 +93,9 @@ jobs:
           body: |
             VERSION_CODE:${{ steps.appver.outputs.code }}
             SIGNING_SHA256:${{ steps.ks.outputs.sha256 }}
-            - WhatsApp Business ব্যাকগ্রাউন্ডে সরাসরি Direct Reply-তে নীরবে কাজ করবে (কোনো অ্যাপ খোলে না)
-            - Meta Business Suite পেইজ মেসেজের জন্য Accessibility অটো-ওপেন রিপ্লাই ফিরিয়ে আনা হয়েছে (শুধুমাত্র Meta Business Suite-এর জন্য)
-            - দোকানের তথ্য আপডেটে স্থায়ীভাবে সংরক্ষিত থাকবে এবং ক্যাটালগ থেকে নির্ভুল দাম ও সাইজ অনুযায়ী রিপ্লাই যাবে
+            - অ্যাপের ভেতরেই নতুন "ড্যাশবোর্ড" ট্যাবে ওয়েবের সব কন্ট্রোল (কুরিয়ার API, টেলিগ্রাম, প্রোডাক্ট প্যাকেজ/ভ্যারিয়েশন, অর্ডার এডিট ও ট্র্যাকিং, AI নীতিমালা ও মেমরি রিসেট) হুবহু পাওয়া যাবে
+            - WhatsApp Business ব্যাকগ্রাউন্ডে Direct Reply-তে নীরবে কাজ করবে এবং Meta Business Suite পেইজ মেসেজে Accessibility অটো-ওপেন রিপ্লাই চালু থাকবে
+            - Steadfast, Pathao ও RedX কুরিয়ার API সংযোগ ও লাইভ CN ট্র্যাকিং সাপোর্ট যুক্ত হয়েছে
           files: |
             android-apk/app/build/outputs/apk/debug/barta-auto-latest.apk
             android-apk/app/build/outputs/apk/debug/app-debug.apk

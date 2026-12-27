@@ -24,8 +24,35 @@ import {
   orderContainsProduct,
   tryLocalZeroTokenReply,
 } from './server-ai-engine';
+import {
+  FONY_BAZAR_BRAND,
+  FONY_BAZAR_KNOWLEDGE_PARAGRAPH,
+  FONY_BAZAR_PRODUCTS,
+  buildMixed10kgAcceptedMessage,
+  extractOrderItemsFromText,
+  formatMoqSummaryReply,
+  formatNumberBn,
+  formatQtyDisplay,
+  getDynamicMoqConfigFromInstruction,
+  hasExplicitMoqManagedProducts,
+  isNewOrderWithItemsIntent,
+  parseProductMoqSpec,
+  validateMoqOrder,
+} from './server-moq-engine';
+import {
+  type ExternalIntegrationsStore,
+  createDefaultExternalIntegrations,
+  dispatchOrderViaCourierApi,
+  fetchCourierTrackingStatus,
+  formatTelegramOrderMessage,
+  getPublicIntegrationsStatus,
+  normalizeExternalIntegrations,
+  sendTelegramAlert,
+  testCourierConnection,
+} from './server-integrations';
 import type {
   AiProviderId,
+  CourierProviderId,
   CustomerHistoryMessage,
   CustomerProfile,
   Escalation,
@@ -121,6 +148,7 @@ interface StoreData {
   workspaces: WorkspaceSummary[];
   replyStats: ReplyStats;
   metaCloud: MetaCloudStore;
+  integrations: ExternalIntegrationsStore;
 }
 
 function createDefaultReplyStats(): ReplyStats {
@@ -282,6 +310,7 @@ const DEFAULT_STORE: StoreData = {
   workspaces: createDefaultWorkspaces(),
   replyStats: createDefaultReplyStats(),
   metaCloud: createDefaultMetaCloud(),
+  integrations: createDefaultExternalIntegrations(),
 };
 
 function ensureStoreFile(): StoreData {
@@ -364,6 +393,7 @@ function ensureStoreFile(): StoreData {
             lastWebhookSummary: typeof parsed.metaCloud.lastWebhookSummary === 'string' ? parsed.metaCloud.lastWebhookSummary : null,
           }
         : createDefaultMetaCloud(),
+      integrations: normalizeExternalIntegrations(parsed.integrations),
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -632,6 +662,31 @@ function recordEscalation(params: {
     store.escalations = store.escalations.slice(0, MAX_ESCALATIONS);
   }
   saveStore();
+  if (
+    store.integrations?.telegram?.enabled &&
+    store.integrations.telegram.notifyOnEscalation &&
+    store.integrations.telegram.botToken &&
+    store.integrations.telegram.chatId
+  ) {
+    const catLabel =
+      params.category === 'cancel_request'
+        ? 'অর্ডার ক্যানসেল অনুরোধ'
+        : params.category === 'wholesale'
+          ? 'হোলসেল / পাইকারি অনুরোধ'
+          : params.category === 'discount'
+            ? 'ডিসকাউন্ট / দরদাম'
+            : 'বিশেষ অনুরোধ';
+    const tgText = [
+      `⚠️ ${catLabel} — ${store.settings.shopName}`,
+      `কাস্টমার: ${created.senderName}`,
+      created.phone ? `মোবাইল: ${created.phone}` : '',
+      created.matchedProductName ? `পণ্য: ${created.matchedProductName}` : '',
+      `মেসেজ: ${created.customerMessage.slice(0, 300)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    void sendTelegramAlert(store.integrations, tgText).then(() => saveStore());
+  }
   return created;
 }
 
@@ -646,16 +701,21 @@ function normalizeProductList(products: Product[]): string {
   return products
     .map((p) => {
       const stockText = p.inStock && p.stock > 0 ? `স্টকে আছে (${p.stock} টি)` : 'স্টক আউট (সাময়িকভাবে শেষ)';
+      const spec = parseProductMoqSpec(p);
+      const unitInfo = spec.isMoqManaged
+        ? `  প্যাকেজ/MOQ: ${spec.packageLabel} (প্যাকেজ মূল্য: ৳${spec.packagePrice}) | একক মূল্য: ৳${spec.unitPrice}/${spec.unitLabelBn} | ১০ কেজি Mixed ওজন যোগ্য: ${spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার — আলাদা হিসাব)'}`
+        : '';
       return [
         `- ID: ${p.id}`,
         `  নাম: ${p.name}`,
         `  SKU: ${p.sku}`,
         `  ক্যাটাগরি: ${p.category}`,
-        `  মূল্য: ${p.price} টাকা`,
+        `  প্যাকেজ মূল্য: ${p.price} টাকা`,
+        unitInfo,
         `  অবস্থা: ${stockText}`,
         `  ভ্যারিয়েন্ট: ${p.variants || 'উল্লেখ নেই'}`,
         `  বিবরণ: ${p.shortDescription}`,
-      ].join('\n');
+      ].filter(Boolean).join('\n');
     })
     .join('\n\n');
 }
@@ -853,8 +913,11 @@ function inferDeliveryArea(address: string, explicit?: 'inside_dhaka' | 'outside
 
 function summarizeOrderItems(items: OrderItem[]): { productId: string | null; productName: string; quantity: number; unitPrice: number; subtotal: number } {
   const safe = items.length > 0 ? items : [{ productId: null, productName: 'পণ্য', quantity: 1, unitPrice: 0 }];
-  const subtotal = safe.reduce((sum, it) => sum + Math.max(0, it.unitPrice) * Math.max(1, it.quantity), 0);
-  const totalQty = safe.reduce((sum, it) => sum + Math.max(1, it.quantity), 0);
+  const subtotal = Math.round(
+    safe.reduce((sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.05, Number(it.quantity) || 1), 0)
+  );
+  const totalQty =
+    Math.round(safe.reduce((sum, it) => sum + Math.max(0.05, Number(it.quantity) || 1), 0) * 1000) / 1000;
   const first = safe[0];
   const combinedName =
     safe.length === 1
@@ -864,7 +927,7 @@ function summarizeOrderItems(items: OrderItem[]): { productId: string | null; pr
     productId: first.productId,
     productName: combinedName.slice(0, 120),
     quantity: safe.length === 1 ? first.quantity : totalQty,
-    unitPrice: safe.length === 1 ? first.unitPrice : Math.round(subtotal / Math.max(1, totalQty)),
+    unitPrice: safe.length === 1 ? first.unitPrice : Math.round(subtotal / Math.max(0.05, totalQty)),
     subtotal,
   };
 }
@@ -877,23 +940,38 @@ function formatOrderInvoice(order: Order): string {
           {
             productId: order.productId,
             productName: order.productName || 'পণ্য',
-            quantity: Math.max(1, Number(order.quantity) || 1),
+            quantity: Math.max(0.05, Number(order.quantity) || 1),
             unitPrice: Math.max(0, Number(order.unitPrice) || 0),
           },
         ];
 
-  const subtotal = items.reduce(
-    (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
-    0
+  let eligibleWeightKg = 0;
+  let oilLiters = 0;
+
+  const subtotal = Math.round(
+    items.reduce(
+      (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.05, Number(it.quantity) || 1),
+      0
+    )
   );
   const itemLines = items.map((it, idx) => {
-    const qty = Math.max(1, Number(it.quantity) || 1);
+    const qty = Math.round(Math.max(0.05, Number(it.quantity) || 1) * 1000) / 1000;
     const price = Math.max(0, Number(it.unitPrice) || 0);
-    const lineTotal = price * qty;
-    const pricePart = price > 0 ? `   ${qty} × ৳${price} = ৳${lineTotal}` : `   পরিমাণ: ${qty}টি`;
+    const lineTotal = Math.round(price * qty);
+    const prod = it.productId ? store.products.find((p) => p.id === it.productId) : null;
+    const spec = prod ? parseProductMoqSpec(prod) : null;
+    if (spec?.isMoqManaged) {
+      if (spec.eligibleForMixedWeight) eligibleWeightKg += qty;
+      else if (spec.unit === 'l') oilLiters += qty;
+      const qtyLabel = formatQtyDisplay(qty, spec.unit);
+      return `${idx + 1}. ${it.productName}\n   ${qtyLabel} × ৳${formatNumberBn(price)}/${spec.unitLabelBn} = ৳${formatNumberBn(lineTotal)}`;
+    }
+    const pricePart = price > 0 ? `   ${qty} × ৳${formatNumberBn(price)} = ৳${formatNumberBn(lineTotal)}` : `   পরিমাণ: ${qty}টি`;
     return `${idx + 1}. ${it.productName}\n${pricePart}`;
   });
 
+  eligibleWeightKg = Math.round(eligibleWeightKg * 1000) / 1000;
+  oilLiters = Math.round(oilLiters * 1000) / 1000;
   const areaLabel = order.deliveryArea === 'inside_dhaka' ? 'ঢাকার ভেতরে' : 'ঢাকার বাইরে';
   const lines = [
     `✅ অর্ডার কনফার্ম হয়েছে — ${store.settings.shopName}`,
@@ -908,9 +986,11 @@ function formatOrderInvoice(order: Order): string {
     itemLines.join('\n\n'),
     '',
     '──────────────',
-    subtotal > 0 ? `পণ্যের মূল্য: ৳${subtotal}` : '',
-    order.deliveryCharge > 0 ? `ডেলিভারি চার্জ (${areaLabel}): ৳${order.deliveryCharge}` : '',
-    order.totalAmount > 0 ? `মোট বিল: ৳${order.totalAmount}` : '',
+    eligibleWeightKg > 0 ? `মোট যোগ্য ওজন: ${formatNumberBn(eligibleWeightKg)} কেজি` : '',
+    oilLiters > 0 ? `তেল (আলাদা লিটার হিসাব): ${formatNumberBn(oilLiters)} লিটার` : '',
+    subtotal > 0 ? `পণ্যের মূল্য: ৳${formatNumberBn(subtotal)}` : '',
+    order.deliveryCharge > 0 ? `ডেলিভারি চার্জ (${areaLabel}): ৳${formatNumberBn(order.deliveryCharge)}` : '',
+    order.totalAmount > 0 ? `মোট বিল: ৳${formatNumberBn(order.totalAmount)}` : '',
     `🚚 ডেলিভারি সময়: ${store.settings.deliveryTime}`,
     `💳 পেমেন্ট: ${store.settings.paymentMethods}`,
     '',
@@ -941,15 +1021,16 @@ function createOrderRecord(params: {
   customerProblem?: string;
   notes?: string;
 }): Order {
-  const qty = Math.max(1, Math.min(99, Math.round(params.quantity || 1)));
-  const unitPrice = params.product ? params.product.price : 0;
+  const qty = Math.round(Math.max(0.05, Math.min(500, Number(params.quantity) || 1)) * 1000) / 1000;
+  const spec = params.product ? parseProductMoqSpec(params.product) : null;
+  const unitPrice = spec ? spec.unitPrice : params.product ? params.product.price : 0;
   const items: OrderItem[] =
     Array.isArray(params.items) && params.items.length > 0
       ? params.items.map((it) => ({
           productId: it.productId || null,
           productName: String(it.productName || 'পণ্য').trim().slice(0, 120),
-          quantity: Math.max(1, Math.min(99, Math.round(Number(it.quantity) || 1))),
-          unitPrice: Math.max(0, Math.round(Number(it.unitPrice) || 0)),
+          quantity: Math.round(Math.max(0.05, Math.min(500, Number(it.quantity) || 1)) * 1000) / 1000,
+          unitPrice: Math.max(0, Math.round((Number(it.unitPrice) || 0) * 100) / 100),
         }))
       : [
           {
@@ -1004,6 +1085,15 @@ function createOrderRecord(params: {
     store.orders = store.orders.slice(0, MAX_ORDERS);
   }
   saveStore();
+  if (
+    store.integrations?.telegram?.enabled &&
+    store.integrations.telegram.notifyOnNewOrder &&
+    store.integrations.telegram.botToken &&
+    store.integrations.telegram.chatId
+  ) {
+    const msg = formatTelegramOrderMessage(store.settings.shopName, order);
+    void sendTelegramAlert(store.integrations, msg).then(() => saveStore());
+  }
   return order;
 }
 
@@ -1047,9 +1137,9 @@ function addOrderItemRecord(
   quantity: number,
   customerMessage: string
 ): Order {
-  const qty = Math.max(1, Math.min(99, Math.round(quantity || 1)));
+  const qty = Math.round(Math.max(0.05, Math.min(500, Number(quantity) || 1)) * 1000) / 1000;
   const resolvedName = (product ? product.name : productName || 'পণ্য').trim().slice(0, 120);
-  const resolvedPrice = product ? product.price : 0;
+  const resolvedPrice = product ? parseProductMoqSpec(product).unitPrice : 0;
   const prevItems: OrderItem[] =
     Array.isArray(order.items) && order.items.length > 0
       ? order.items.map((it) => ({ ...it }))
@@ -1057,8 +1147,8 @@ function addOrderItemRecord(
           {
             productId: order.productId,
             productName: order.productName,
-            quantity: Math.max(1, order.quantity),
-            unitPrice: Math.max(0, order.unitPrice),
+            quantity: Math.max(0.05, Number(order.quantity) || 1),
+            unitPrice: Math.max(0, Number(order.unitPrice) || 0),
           },
         ];
 
@@ -1071,7 +1161,7 @@ function addOrderItemRecord(
   if (existingIdx >= 0) {
     prevItems[existingIdx] = {
       ...prevItems[existingIdx],
-      quantity: Math.min(99, prevItems[existingIdx].quantity + qty),
+      quantity: Math.round(Math.min(500, prevItems[existingIdx].quantity + qty) * 1000) / 1000,
       unitPrice: prevItems[existingIdx].unitPrice || resolvedPrice,
     };
   } else {
@@ -1123,7 +1213,7 @@ function updateOrderQuantityRecord(
   customerMessage: string,
   targetProduct?: Product | null
 ): Order {
-  const qty = Math.max(1, Math.min(99, Math.round(newQty)));
+  const qty = Math.round(Math.max(0.05, Math.min(500, Number(newQty) || 1)) * 1000) / 1000;
   const prevItems =
     Array.isArray(order.items) && order.items.length > 0
       ? order.items
@@ -1131,8 +1221,8 @@ function updateOrderQuantityRecord(
           {
             productId: order.productId,
             productName: order.productName,
-            quantity: Math.max(1, order.quantity),
-            unitPrice: Math.max(0, order.unitPrice),
+            quantity: Math.max(0.05, Number(order.quantity) || 1),
+            unitPrice: Math.max(0, Number(order.unitPrice) || 0),
           },
         ];
 
@@ -1149,7 +1239,7 @@ function updateOrderQuantityRecord(
   const oldQty = prevItems[targetIdx].quantity;
   const nextItems: OrderItem[] = prevItems.map((it, idx) => {
     if (idx !== targetIdx) return it;
-    const rescuedPrice = it.unitPrice > 0 ? it.unitPrice : targetProduct?.price || 0;
+    const rescuedPrice = it.unitPrice > 0 ? it.unitPrice : targetProduct ? parseProductMoqSpec(targetProduct).unitPrice : 0;
     return { ...it, quantity: qty, unitPrice: rescuedPrice };
   });
   const summary = summarizeOrderItems(nextItems);
@@ -1456,6 +1546,151 @@ async function generateProductReply(
     };
   }
 
+  // Step A5: Smart MOQ & Unit-Price Validation Engine (Fony Bazar single & 10kg mixed order policy)
+  // Dynamically respects the latest saved settings.knowledgeParagraph (threshold edits or MOQ off)!
+  const moqPolicyCfg = getDynamicMoqConfigFromInstruction(settings.knowledgeParagraph);
+  if (!hasMediaData && moqPolicyCfg.enabled && hasExplicitMoqManagedProducts(products) && !explicitAddToOrder && !wrongProductComplaint) {
+    const parsedItems = extractOrderItemsFromText(customerMessage, products);
+    const hasPhoneInMsg = extractPhoneFromText(customerMessage).length >= 10;
+    if (
+      parsedItems.length > 0 &&
+      (isNewOrderWithItemsIntent(customerMessage) || hasPhoneInMsg || reuseSavedAddr || parsedItems.length >= 2)
+    ) {
+      const validation = validateMoqOrder(parsedItems, moqPolicyCfg.mixedThresholdKg);
+      const canConfirmNow =
+        options?.autoCreateOrder !== false &&
+        (hasPhoneInMsg || (reuseSavedAddr && (savedContact.phone.length >= 8 || savedContact.address.length >= 6)));
+
+      // If customer tried to confirm an order that violates MOQ rules -> REJECT cleanly, NEVER create order!
+      if (!validation.accepted) {
+        const reply = formatMoqSummaryReply(validation, settings);
+        if (convKey && options?.recordMemory !== false) {
+          appendConversationTurn(convKey, customerMessage, reply, {
+            displayName: senderName || 'কাস্টমার',
+            platform,
+          });
+        }
+        store.replyStats.localRepliesCount += 1;
+        store.replyStats.lastProvider = 'local-moq-guard';
+        saveStore();
+        return {
+          reply,
+          matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
+          matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+          intent: 'MOQ যাচাই (রিজেক্টেড)',
+        };
+      }
+
+      // If valid AND customer supplied phone/saved address -> CREATE order with exact per-kg/liter prices & decimal qty!
+      if (canConfirmNow) {
+        const phoneToUse = extractPhoneFromText(customerMessage) || savedContact.phone;
+        const addrToUse =
+          (reuseSavedAddr && savedContact.address) ||
+          customerMessage
+            .replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, ' ')
+            .trim()
+            .slice(0, 220);
+        const orderKey = `${senderName || 'cust'}|${phoneToUse}|${parsedItems.map((i) => `${i.product.id}:${i.quantity}`).join(',')}`;
+        const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+        if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
+          recentAutoOrderKeys.set(orderKey, Date.now());
+          const orderItems: OrderItem[] = parsedItems.map((it) => ({
+            productId: it.product.id,
+            productName: it.product.name,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+          }));
+          const newOrder = createOrderRecord({
+            platform,
+            source: options?.source || 'phone_notification',
+            senderName: senderName || 'কাস্টমার',
+            customerName: savedContact.customerName || senderName || 'কাস্টমার',
+            phone: phoneToUse,
+            address: addrToUse || savedContact.address || '',
+            product: parsedItems[0].product,
+            productName: parsedItems[0].product.name,
+            quantity: parsedItems[0].quantity,
+            items: orderItems,
+            deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
+            notes: `স্মার্ট MOQ অর্ডার (${validation.reason}): ${customerMessage.slice(0, 120)}`,
+          });
+          const mixedNote =
+            validation.reason === 'mixed_10kg_rule_ok'
+              ? `${buildMixed10kgAcceptedMessage(validation.eligibleWeightKg)}\n\n`
+              : '';
+          const reply = `${mixedNote}${formatOrderInvoice(newOrder)}`;
+          if (convKey && options?.recordMemory !== false) {
+            appendConversationTurn(convKey, customerMessage, reply, {
+              displayName: senderName || 'কাস্টমার',
+              platform,
+              phone: phoneToUse || undefined,
+              address: addrToUse || undefined,
+            });
+          }
+          store.replyStats.localRepliesCount += 1;
+          store.replyStats.lastProvider = 'local-moq-order';
+          saveStore();
+          return {
+            reply,
+            matchedProductId: newOrder.productId,
+            matchedProductName: newOrder.productName,
+            intent: 'স্মার্ট MOQ অর্ডার কনফার্ম',
+            createdOrder: newOrder,
+          };
+        }
+      }
+
+      // Otherwise show full itemized summary + MOQ status & ask for name/phone/address/confirmation
+      const reply = formatMoqSummaryReply(validation, settings);
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, reply, {
+          displayName: senderName || 'কাস্টমার',
+          platform,
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = 'local-moq-summary';
+      saveStore();
+      return {
+        reply,
+        matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
+        matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+        intent: validation.reason === 'mixed_10kg_rule_ok' ? '১০ কেজি Mixed Order গ্রহণযোগ্য' : 'MOQ ও মূল্য সামারি',
+      };
+    }
+  }
+
+  // Step B.5: Auto-refresh live courier tracking when customer asks about order status / tracking
+  if (
+    store.integrations?.couriers?.autoTrackSync &&
+    customerOrders.length > 0 &&
+    /(ORD-\d+|আমার\s*অর্ডার|অর্ডারের?\s*(অবস্থা|স্ট্যাটাস|আপডেট)|কোথায়\s*আছে|কুরিয়ার|ট্র্যাকিং|tracking|cn\b|kobe\s*pabo|amar\s*order)/i.test(
+      customerMessage
+    )
+  ) {
+    const codeMatch = customerMessage.match(/ORD-\d+/i);
+    const targetOrder = codeMatch
+      ? customerOrders.find((o) => o.orderCode.toUpperCase() === codeMatch[0].toUpperCase())
+      : customerOrders.find((o) => Boolean(o.trackingCode)) || customerOrders[0];
+    if (targetOrder && targetOrder.trackingCode) {
+      try {
+        const live = await fetchCourierTrackingStatus(store.integrations, targetOrder);
+        const ordIdx = store.orders.findIndex((o) => o.id === targetOrder.id);
+        if (ordIdx >= 0) {
+          store.orders[ordIdx] = {
+            ...store.orders[ordIdx],
+            courierStatus: live.statusText,
+            updatedAt: new Date().toISOString(),
+          };
+          targetOrder.courierStatus = live.statusText;
+          saveStore();
+        }
+      } catch {
+        // Keep last saved courier status gracefully if remote courier API is temporarily unavailable
+      }
+    }
+  }
+
   // Step C: Zero-Token Local Auto-Reply Engine (saves AI quota on FAQs, product list, prices, delivery, tracking!)
   if (!hasMediaData) {
     const localHit = tryLocalZeroTokenReply({
@@ -1493,7 +1728,7 @@ async function generateProductReply(
 
   const customerOrdersText = getCustomerOrdersContext(senderName, convKey);
   const knowledgeBlock = settings.knowledgeParagraph?.trim()
-    ? `\n\nদোকানদারের নিজস্ব প্যারাগ্রাফ ও আচরণবিধি (অবশ্যই অনুসরণ করুন):\n${settings.knowledgeParagraph.trim().slice(0, 4000)}`
+    ? `\n\nদোকানদারের সর্বশেষ সেভ করা AI নির্দেশনা ও নীতিমালা (সর্বোচ্চ অগ্রাধিকার — আপডেট সময়: ${settings.updatedAt || 'সর্বশেষ'}):\n${settings.knowledgeParagraph.trim().slice(0, 5000)}`
     : '';
 
   const platformLabel =
@@ -1521,7 +1756,10 @@ async function generateProductReply(
 
   const systemInstruction = `আপনি "${settings.shopName}" এর স্মার্ট সেলস প্রতিনিধি। প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` (প্রেরক: ${senderName})` : ''}।
 
-দোকানের তথ্য:
+সর্বোচ্চ ও বাধ্যতামূলক নিয়ম (Strict Latest-Only Override):
+আগের কোনো চ্যাট, পুরনো নির্দেশনা, পুরনো দাম বা পুরনো অফিস/ডেলিভারি নীতি সম্পূর্ণ ভুলে যান। শুধুমাত্র নিচের সর্বশেষ সেভ করা দোকানের নীতিমালা, নির্দেশনা (আপডেট: ${settings.updatedAt || 'সর্বশেষ'}) এবং প্রোডাক্ট ক্যাটালগ হুবহু অনুসরণ করুন।
+
+দোকানের সর্বশেষ নীতিমালা ও তথ্য:
 - ডেলিভারি: ঢাকার ভেতরে ${settings.deliveryInsideDhaka} টাকা, বাইরে ${settings.deliveryOutsideDhaka} টাকা (${settings.deliveryTime})
 - পেমেন্ট: ${settings.paymentMethods}
 - ফোন: ${settings.orderPhone}
@@ -2292,6 +2530,8 @@ async function startServer() {
       p === '/phone-bridge' ||
       p === '/phone-bridge/rotate-token' ||
       p === '/ai/parse-knowledge' ||
+      p === '/ai/reset-memory' ||
+      p.startsWith('/integrations') ||
       (p.startsWith('/products') && req.method !== 'GET')
     ) {
       minRole = 'admin';
@@ -4110,6 +4350,15 @@ class BartaNotificationService : NotificationListenerService() {
   // Settings update
   app.put('/api/settings', (req: Request, res: Response) => {
     const b = req.body ?? {};
+    const prevPolicySnapshot = {
+      knowledgeParagraph: store.settings.knowledgeParagraph || '',
+      fallbackInstruction: store.settings.fallbackInstruction,
+      replyTone: store.settings.replyTone,
+      deliveryInsideDhaka: store.settings.deliveryInsideDhaka,
+      deliveryOutsideDhaka: store.settings.deliveryOutsideDhaka,
+      deliveryTime: store.settings.deliveryTime,
+      paymentMethods: store.settings.paymentMethods,
+    };
     const validTones: StoreSettings['replyTone'][] = ['friendly', 'formal', 'concise'];
     const tone: StoreSettings['replyTone'] = validTones.includes(b.replyTone)
       ? b.replyTone
@@ -4143,7 +4392,7 @@ class BartaNotificationService : NotificationListenerService() {
       replyTone: tone,
       fallbackInstruction:
         typeof b.fallbackInstruction === 'string'
-          ? b.fallbackInstruction.trim().slice(0, 600)
+          ? b.fallbackInstruction.trim().slice(0, 1200)
           : store.settings.fallbackInstruction,
       knowledgeParagraph:
         typeof b.knowledgeParagraph === 'string'
@@ -4176,8 +4425,48 @@ class BartaNotificationService : NotificationListenerService() {
       updatedAt: new Date().toISOString(),
     };
 
+    // Detect if policy/instructions changed and reset conversation memory immediately so AI forgets old rules
+    const policyChanged =
+      prevPolicySnapshot.knowledgeParagraph !== (store.settings.knowledgeParagraph || '') ||
+      prevPolicySnapshot.fallbackInstruction !== store.settings.fallbackInstruction ||
+      prevPolicySnapshot.replyTone !== store.settings.replyTone ||
+      prevPolicySnapshot.deliveryInsideDhaka !== store.settings.deliveryInsideDhaka ||
+      prevPolicySnapshot.deliveryOutsideDhaka !== store.settings.deliveryOutsideDhaka ||
+      prevPolicySnapshot.deliveryTime !== store.settings.deliveryTime ||
+      prevPolicySnapshot.paymentMethods !== store.settings.paymentMethods;
+
+    if (policyChanged) {
+      conversationMemory.clear();
+    }
+
     saveStore();
-    res.json(store.settings);
+    res.json({ ...store.settings, memoryReset: policyChanged });
+  });
+
+  // Explicit AI conversation memory reset (enforces latest-only instructions immediately)
+  app.post('/api/ai/reset-memory', (_req: Request, res: Response) => {
+    conversationMemory.clear();
+    res.json({ ok: true, clearedAt: new Date().toISOString() });
+  });
+
+  // 1-click load/reset Fony Bazar complete 14-product catalog & latest Smart MOQ instructions
+  app.post('/api/catalog/apply-fony-bazar', (_req: Request, res: Response) => {
+    const nowIso = new Date().toISOString();
+    store.products = FONY_BAZAR_PRODUCTS.map((p) => ({ ...p }));
+    store.settings = {
+      ...store.settings,
+      shopName: FONY_BAZAR_BRAND.shopName,
+      orderPhone: FONY_BAZAR_BRAND.orderPhone,
+      knowledgeParagraph: FONY_BAZAR_KNOWLEDGE_PARAGRAPH,
+      updatedAt: nowIso,
+    };
+    saveStore();
+    res.json({
+      ok: true,
+      products: store.products,
+      settings: store.settings,
+      count: store.products.length,
+    });
   });
 
   // Smart AI paragraph parser: extracts products, pricing, delivery rules & behavior from plain Bengali/English text
@@ -4370,7 +4659,8 @@ class BartaNotificationService : NotificationListenerService() {
       const catalogMatch = productId ? store.products.find((p) => p.id === productId) : undefined;
       const productName = String(obj.productName || catalogMatch?.name || '').trim().slice(0, 120);
       if (!productName) continue;
-      const quantity = Math.max(1, Math.min(99, Math.round(Number(obj.quantity) || 1)));
+      const rawQty = Number(obj.quantity);
+      const quantity = Math.max(0.05, Math.min(999, Number(((Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1)).toFixed(2))));
       const unitPriceRaw = obj.unitPrice !== undefined ? Number(obj.unitPrice) : catalogMatch?.price ?? 0;
       const unitPrice = Math.max(0, Math.round(Number.isNaN(unitPriceRaw) ? catalogMatch?.price ?? 0 : unitPriceRaw));
       cleaned.push({ productId, productName, quantity, unitPrice });
@@ -4435,7 +4725,7 @@ class BartaNotificationService : NotificationListenerService() {
       typeof b.productName === 'string' && b.productName.trim() ? b.productName.trim().slice(0, 120) : existing.productName;
     let qty =
       b.quantity !== undefined
-        ? Math.max(1, Math.min(99, Math.round(Number(b.quantity) || existing.quantity)))
+        ? Math.max(0.05, Math.min(999, Number((Number(b.quantity) || existing.quantity).toFixed(2))))
         : existing.quantity;
     let unitPrice =
       b.unitPrice !== undefined ? Math.max(0, Math.round(Number(b.unitPrice) || 0)) : existing.unitPrice;
@@ -4551,6 +4841,240 @@ class BartaNotificationService : NotificationListenerService() {
   app.post('/api/orders', handleCreateOrder);
   app.put('/api/orders/:id', handleUpdateOrder);
   app.delete('/api/orders/:id', handleDeleteOrder);
+
+  // Dispatch an order directly to Steadfast / Pathao / RedX API and store real CN/tracking code
+  app.post('/api/orders/:id/dispatch-courier', async (req: Request, res: Response) => {
+    const idx = store.orders.findIndex((o) => o.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
+      return;
+    }
+    const order = store.orders[idx];
+    const requested = String(req.body?.provider || '').trim().toLowerCase();
+    const validProviders: CourierProviderId[] = ['steadfast', 'pathao', 'redx'];
+    const provider: CourierProviderId = validProviders.includes(requested as CourierProviderId)
+      ? (requested as CourierProviderId)
+      : store.integrations.couriers.defaultCourier;
+
+    try {
+      const result = await dispatchOrderViaCourierApi(store.integrations, provider, order);
+      const updated: Order = {
+        ...order,
+        courierName: result.courierName,
+        trackingCode: result.trackingCode,
+        courierStatus: result.courierStatus,
+        status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
+        updatedAt: new Date().toISOString(),
+      };
+      store.orders[idx] = updated;
+      saveStore();
+      if (
+        store.integrations.telegram.enabled &&
+        store.integrations.telegram.notifyOnCourierDispatch &&
+        store.integrations.telegram.botToken &&
+        store.integrations.telegram.chatId
+      ) {
+        const tgMsg = [
+          `🚚 কুরিয়ারে পাঠানো হয়েছে — ${store.settings.shopName}`,
+          `অর্ডার নং: ${updated.orderCode}`,
+          `কাস্টমার: ${updated.customerName} (${updated.phone})`,
+          `কুরিয়ার: ${result.courierName}`,
+          `CN / ট্র্যাকিং কোড: ${result.trackingCode}`,
+          `স্ট্যাটাস: ${result.courierStatus}`,
+          `COD বিল: ৳${updated.totalAmount}`,
+        ].join('\n');
+        void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
+      }
+      res.json({ ok: true, order: updated, dispatch: result });
+    } catch (err) {
+      saveStore();
+      const msg = err instanceof Error ? err.message : 'কুরিয়ারে পাঠাতে সমস্যা হয়েছে।';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // Sync live courier tracking status for a single order
+  app.post('/api/orders/:id/sync-tracking', async (req: Request, res: Response) => {
+    const idx = store.orders.findIndex((o) => o.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
+      return;
+    }
+    const order = store.orders[idx];
+    try {
+      const live = await fetchCourierTrackingStatus(store.integrations, order);
+      const updated: Order = {
+        ...order,
+        courierStatus: live.statusText,
+        updatedAt: new Date().toISOString(),
+      };
+      store.orders[idx] = updated;
+      saveStore();
+      res.json({ ok: true, order: updated, statusText: live.statusText });
+    } catch (err) {
+      saveStore();
+      const msg = err instanceof Error ? err.message : 'ট্র্যাকিং আপডেট আনা যায়নি।';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // External Integrations: Courier APIs (Steadfast, Pathao, RedX) & Telegram Bot (Admin only; secrets masked on GET)
+  app.get('/api/integrations', (_req: Request, res: Response) => {
+    res.json(getPublicIntegrationsStatus(store.integrations));
+  });
+
+  app.put('/api/integrations/couriers', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const validProviders: CourierProviderId[] = ['steadfast', 'pathao', 'redx'];
+    if (validProviders.includes(b.defaultCourier)) {
+      store.integrations.couriers.defaultCourier = b.defaultCourier;
+    }
+    if (b.autoTrackSync !== undefined) {
+      store.integrations.couriers.autoTrackSync = Boolean(b.autoTrackSync);
+    }
+
+    if (b.steadfast && typeof b.steadfast === 'object') {
+      const sf = store.integrations.couriers.steadfast;
+      if (b.steadfast.enabled !== undefined) sf.enabled = Boolean(b.steadfast.enabled);
+      if (typeof b.steadfast.baseUrl === 'string' && b.steadfast.baseUrl.trim()) {
+        sf.baseUrl = b.steadfast.baseUrl.trim().slice(0, 200);
+      }
+      if (typeof b.steadfast.apiKey === 'string' && b.steadfast.apiKey.trim()) {
+        sf.apiKey = b.steadfast.apiKey.trim().slice(0, 240);
+      }
+      if (typeof b.steadfast.secretKey === 'string' && b.steadfast.secretKey.trim()) {
+        sf.secretKey = b.steadfast.secretKey.trim().slice(0, 240);
+      }
+    }
+
+    if (b.pathao && typeof b.pathao === 'object') {
+      const pt = store.integrations.couriers.pathao;
+      if (b.pathao.enabled !== undefined) pt.enabled = Boolean(b.pathao.enabled);
+      if (typeof b.pathao.baseUrl === 'string' && b.pathao.baseUrl.trim()) {
+        pt.baseUrl = b.pathao.baseUrl.trim().slice(0, 200);
+      }
+      if (typeof b.pathao.storeId === 'string') pt.storeId = b.pathao.storeId.trim().slice(0, 60);
+      if (typeof b.pathao.clientId === 'string' && b.pathao.clientId.trim()) {
+        pt.clientId = b.pathao.clientId.trim().slice(0, 240);
+        pt.cachedToken = undefined;
+      }
+      if (typeof b.pathao.clientSecret === 'string' && b.pathao.clientSecret.trim()) {
+        pt.clientSecret = b.pathao.clientSecret.trim().slice(0, 240);
+        pt.cachedToken = undefined;
+      }
+      if (typeof b.pathao.username === 'string' && b.pathao.username.trim()) {
+        pt.username = b.pathao.username.trim().slice(0, 180);
+        pt.cachedToken = undefined;
+      }
+      if (typeof b.pathao.password === 'string' && b.pathao.password.trim()) {
+        pt.password = b.pathao.password.trim().slice(0, 240);
+        pt.cachedToken = undefined;
+      }
+    }
+
+    if (b.redx && typeof b.redx === 'object') {
+      const rx = store.integrations.couriers.redx;
+      if (b.redx.enabled !== undefined) rx.enabled = Boolean(b.redx.enabled);
+      if (typeof b.redx.baseUrl === 'string' && b.redx.baseUrl.trim()) {
+        rx.baseUrl = b.redx.baseUrl.trim().slice(0, 200);
+      }
+      if (typeof b.redx.storeId === 'string') rx.storeId = b.redx.storeId.trim().slice(0, 60);
+      if (typeof b.redx.apiToken === 'string' && b.redx.apiToken.trim()) {
+        rx.apiToken = b.redx.apiToken.trim().slice(0, 600);
+      }
+    }
+
+    saveStore();
+    res.json(getPublicIntegrationsStatus(store.integrations));
+  });
+
+  app.post('/api/integrations/couriers/test', async (req: Request, res: Response) => {
+    const validProviders: CourierProviderId[] = ['steadfast', 'pathao', 'redx'];
+    const provider = String(req.body?.provider || '').trim().toLowerCase() as CourierProviderId;
+    if (!validProviders.includes(provider)) {
+      res.status(400).json({ error: 'সঠিক কুরিয়ার নির্বাচন করুন।' });
+      return;
+    }
+    try {
+      const message = await testCourierConnection(store.integrations, provider);
+      saveStore();
+      res.json({ ok: true, message, status: getPublicIntegrationsStatus(store.integrations) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'কুরিয়ার সংযোগ ব্যর্থ হয়েছে।';
+      store.integrations.couriers[provider].lastError = msg.slice(0, 200);
+      saveStore();
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/integrations/couriers/sync-all', async (_req: Request, res: Response) => {
+    const targets = store.orders.filter(
+      (o) => Boolean(o.trackingCode) && o.status !== 'cancelled' && o.status !== 'delivered'
+    );
+    let updatedCount = 0;
+    const errors: string[] = [];
+    for (const o of targets.slice(0, 30)) {
+      try {
+        const live = await fetchCourierTrackingStatus(store.integrations, o);
+        const idx = store.orders.findIndex((item) => item.id === o.id);
+        if (idx >= 0) {
+          store.orders[idx] = {
+            ...store.orders[idx],
+            courierStatus: live.statusText,
+            updatedAt: new Date().toISOString(),
+          };
+          updatedCount += 1;
+        }
+      } catch (err) {
+        errors.push(`${o.orderCode}: ${err instanceof Error ? err.message : 'এরর'}`);
+      }
+    }
+    saveStore();
+    res.json({
+      ok: true,
+      totalChecked: targets.length,
+      updatedCount,
+      errors: errors.slice(0, 10),
+      status: getPublicIntegrationsStatus(store.integrations),
+    });
+  });
+
+  app.put('/api/integrations/telegram', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const tg = store.integrations.telegram;
+    if (b.enabled !== undefined) tg.enabled = Boolean(b.enabled);
+    if (typeof b.botToken === 'string' && b.botToken.trim()) {
+      tg.botToken = b.botToken.trim().slice(0, 240);
+    }
+    if (typeof b.chatId === 'string') {
+      tg.chatId = b.chatId.trim().slice(0, 80);
+    }
+    if (b.notifyOnNewOrder !== undefined) tg.notifyOnNewOrder = Boolean(b.notifyOnNewOrder);
+    if (b.notifyOnCourierDispatch !== undefined) {
+      tg.notifyOnCourierDispatch = Boolean(b.notifyOnCourierDispatch);
+    }
+    if (b.notifyOnEscalation !== undefined) tg.notifyOnEscalation = Boolean(b.notifyOnEscalation);
+    saveStore();
+    res.json(getPublicIntegrationsStatus(store.integrations));
+  });
+
+  app.post('/api/integrations/telegram/test', async (_req: Request, res: Response) => {
+    const result = await sendTelegramAlert(
+      store.integrations,
+      `✅ টেস্ট নোটিফিকেশন — ${store.settings.shopName}\nটেলিগ্রাম অর্ডার অ্যালার্ট সঠিকভাবে সংযুক্ত হয়েছে!`,
+      { force: true }
+    );
+    saveStore();
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'টেলিগ্রাম মেসেজ পাঠানো যায়নি।' });
+      return;
+    }
+    res.json({
+      ok: true,
+      message: 'টেলিগ্রামে টেস্ট মেসেজ সফলভাবে পাঠানো হয়েছে!',
+      status: getPublicIntegrationsStatus(store.integrations),
+    });
+  });
 
   // Clear logs
   app.delete('/api/logs', (_req: Request, res: Response) => {

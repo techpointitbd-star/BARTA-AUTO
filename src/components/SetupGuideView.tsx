@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, Check, Save, AlertCircle, ChevronDown } from 'lucide-react';
+import { Copy, Check, Save, AlertCircle, ChevronDown, RotateCcw } from 'lucide-react';
 import type { IntegrationReadiness, StoreSettings } from '../types';
 import { apiFetch } from '../utils/api';
 
@@ -14,6 +14,7 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [resettingMemory, setResettingMemory] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
 
@@ -64,11 +65,30 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
       onSettingsSaved(data as StoreSettings);
       setIsDirty(false);
       setForm(data as StoreSettings);
-      setSaveMessage('দোকানের নীতিমালা সংরক্ষণ হয়েছে — পরবর্তী প্রতিটি রিপ্লাইয়ে এটি কার্যকর হবে।');
+      setSaveMessage(
+        data.memoryReset
+          ? 'নতুন নীতিমালা সেভ হয়েছে এবং আগের চ্যাট মেমরি রিসেট করা হয়েছে — এখন থেকে AI শুধুমাত্র এই সর্বশেষ নিয়মটিই অনুসরণ করবে।'
+          : 'দোকানের নীতিমালা সংরক্ষণ হয়েছে — পরবর্তী প্রতিটি রিপ্লাইয়ে এই সর্বশেষ নিয়মটি কার্যকর হবে।'
+      );
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleResetMemory() {
+    setResettingMemory(true);
+    setSaveError(null);
+    setSaveMessage(null);
+    try {
+      const res = await apiFetch('/api/ai/reset-memory', { method: 'POST' });
+      if (!res.ok) throw new Error('মেমরি রিসেট করা যায়নি।');
+      setSaveMessage('আগের সব চ্যাট মেমরি মুছে ফেলা হয়েছে! AI এখন শুধু সর্বশেষ নীতিমালা মেনে উত্তর দেবে।');
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setResettingMemory(false);
     }
   }
 
@@ -238,7 +258,16 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
             </div>
           </div>
 
-          <div className="pt-2 flex justify-end">
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={resettingMemory}
+              onClick={handleResetMemory}
+              className="h-10 px-4 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {resettingMemory ? 'রিসেট হচ্ছে...' : 'আগের চ্যাট মেমরি রিসেট করুন'}
+            </button>
             <button
               type="submit"
               disabled={saving}

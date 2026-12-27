@@ -258,3 +258,37 @@ export interface BootstrapPayload {
   aiProviders?: AiProviderStatus[];
   replyStats?: ReplyStats;
 }
+
+export type CourierProviderId = 'steadfast' | 'pathao' | 'redx';
+
+export interface CourierProviderPublic {
+  id: CourierProviderId;
+  label: string;
+  enabled: boolean;
+  configured: boolean;
+  baseUrl: string;
+  storeId: string;
+  keyLast4: string;
+  lastSyncAt: string | null;
+  lastError: string | null;
+}
+
+export interface TelegramConfigPublic {
+  enabled: boolean;
+  configured: boolean;
+  tokenLast4: string;
+  chatId: string;
+  notifyOnNewOrder: boolean;
+  notifyOnCourierDispatch: boolean;
+  notifyOnEscalation: boolean;
+  lastSentAt: string | null;
+  lastError: string | null;
+}
+
+export interface IntegrationsStatusPayload {
+  defaultCourier: CourierProviderId;
+  autoTrackSync: boolean;
+  couriers: CourierProviderPublic[];
+  telegram: TelegramConfigPublic;
+}
+

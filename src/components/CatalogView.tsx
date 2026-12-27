@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Pencil, Trash2, X, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Plus, Search, Pencil, Trash2, X, AlertCircle, Sparkles, CheckCircle2, Save, RotateCcw } from 'lucide-react';
 import type { Product, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 import { apiFetch } from '../utils/api';
@@ -7,9 +7,16 @@ import { apiFetch } from '../utils/api';
 interface CatalogViewProps {
   products: Product[];
   knowledgeParagraph?: string;
+  settingsUpdatedAt?: string;
   onProductsChange: (next: Product[]) => void;
   onDeleteProduct?: (id: string) => void;
+  onSettingsSaved?: (nextSettings: StoreSettings) => void;
   onKnowledgeImported?: (nextProducts: Product[], nextSettings: StoreSettings) => void;
+}
+
+interface VariationRow {
+  label: string;
+  price: string;
 }
 
 interface ProductFormState {
@@ -21,24 +28,123 @@ interface ProductFormState {
   inStock: boolean;
   variants: string;
   shortDescription: string;
+  pkgQty: string;
+  pkgUnit: 'কেজি' | 'গ্রাম' | 'লিটার' | 'পিস';
+  moqQty: string;
+  variationRows: VariationRow[];
 }
 
 const EMPTY_FORM: ProductFormState = {
   name: '',
   sku: '',
-  category: 'গ্যাজেট ও ইলেকট্রনিক্স',
+  category: 'সাধারণ',
   price: '',
   stock: '10',
   inStock: true,
   variants: '',
   shortDescription: '',
+  pkgQty: '1',
+  pkgUnit: 'কেজি',
+  moqQty: '1',
+  variationRows: [],
 };
+
+function parseVariantsMetadata(raw: string): {
+  pkgQty: string;
+  pkgUnit: 'কেজি' | 'গ্রাম' | 'লিটার' | 'পিস';
+  moqQty: string;
+  variationRows: VariationRow[];
+  extraText: string;
+} {
+  let pkgQty = '1';
+  let pkgUnit: 'কেজি' | 'গ্রাম' | 'লিটার' | 'পিস' = 'কেজি';
+  let moqQty = '1';
+  const variationRows: VariationRow[] = [];
+  const remainingParts: string[] = [];
+
+  const parts = (raw || '')
+    .split('|')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  for (const part of parts) {
+    const pkgMatch = part.match(/^প্যাকেজ:\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)?$/i);
+    if (pkgMatch) {
+      pkgQty = pkgMatch[1];
+      const u = (pkgMatch[2] || '').toLowerCase();
+      if (u === 'গ্রাম' || u === 'g') pkgUnit = 'গ্রাম';
+      else if (u === 'লিটার' || u === 'l') pkgUnit = 'লিটার';
+      else if (u === 'পিস' || u === 'pcs') pkgUnit = 'পিস';
+      else pkgUnit = 'কেজি';
+      continue;
+    }
+    const moqMatch = part.match(/^MOQ:\s*([\d.]+)/i);
+    if (moqMatch) {
+      moqQty = moqMatch[1];
+      continue;
+    }
+    const varMatch = part.match(/^ভ্যারিয়েশন:\s*(.+)$/i);
+    if (varMatch) {
+      const items = varMatch[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const item of items) {
+        const m = item.match(/^(.+?)\s*(?:৳|Tk\.?\s*)([\d.]+)$/i);
+        if (m) {
+          variationRows.push({ label: m[1].trim(), price: m[2].trim() });
+        } else {
+          variationRows.push({ label: item, price: '' });
+        }
+      }
+      continue;
+    }
+    if (/^একক\s*দর:/i.test(part)) {
+      continue;
+    }
+    remainingParts.push(part);
+  }
+
+  return { pkgQty, pkgUnit, moqQty, variationRows, extraText: remainingParts.join(' | ') };
+}
+
+function buildVariantsString(form: ProductFormState): string {
+  const tokens: string[] = [];
+  const pQty = Number(form.pkgQty);
+  const pPrice = Number(form.price);
+  if (Number.isFinite(pQty) && pQty > 0) {
+    tokens.push(`প্যাকেজ: ${pQty} ${form.pkgUnit}`);
+    if (Number.isFinite(pPrice) && pPrice > 0) {
+      const perUnit = Math.round((pPrice / pQty) * 100) / 100;
+      tokens.push(`একক দর: ৳${perUnit}/${form.pkgUnit}`);
+    }
+  }
+  const mQty = Number(form.moqQty);
+  if (Number.isFinite(mQty) && mQty > 0) {
+    tokens.push(`MOQ: ${mQty} ${form.pkgUnit}`);
+  }
+  const cleanVars = form.variationRows
+    .map((r) => ({ label: r.label.trim(), price: r.price.trim() }))
+    .filter((r) => r.label.length > 0);
+  if (cleanVars.length > 0) {
+    const joined = cleanVars
+      .map((r) => (r.price ? `${r.label} ৳${r.price}` : r.label))
+      .join(', ');
+    tokens.push(`ভ্যারিয়েশন: ${joined}`);
+  }
+  if (form.variants.trim()) {
+    tokens.push(form.variants.trim());
+  }
+  return tokens.join(' | ').slice(0, 480);
+}
 
 export function CatalogView({
   products,
   knowledgeParagraph = '',
+  settingsUpdatedAt = '',
   onProductsChange,
   onDeleteProduct,
+  onSettingsSaved,
   onKnowledgeImported,
 }: CatalogViewProps) {
   const [search, setSearch] = useState('');
@@ -51,16 +157,94 @@ export function CatalogView({
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [paragraphText, setParagraphText] = useState(knowledgeParagraph);
+  const [isInstructionDirty, setIsInstructionDirty] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [savingInstruction, setSavingInstruction] = useState(false);
+  const [applyingFony, setApplyingFony] = useState(false);
+  const [resettingMemory, setResettingMemory] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
+  // Always show the latest saved AI instruction unless the user is actively editing
   useEffect(() => {
-    if (knowledgeParagraph && !paragraphText) {
+    if (!isInstructionDirty) {
       setParagraphText(knowledgeParagraph);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [knowledgeParagraph]);
+  }, [knowledgeParagraph, isInstructionDirty]);
+
+  async function handleSaveInstructionOnly() {
+    const clean = paragraphText.trim();
+    setSavingInstruction(true);
+    setImportError(null);
+    setImportStatus(null);
+    try {
+      const res = await apiFetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ knowledgeParagraph: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'নির্দেশনা সেভ করা যায়নি।');
+      }
+      setIsInstructionDirty(false);
+      setParagraphText(data.knowledgeParagraph || '');
+      onSettingsSaved?.(data as StoreSettings);
+      setImportStatus(
+        'সর্বশেষ AI নির্দেশনা সফলভাবে সেভ হয়েছে! এখন থেকে অটো-রিপ্লাই ও অর্ডার যাচাইয়ে এই সর্বশেষ নিয়মটিই কার্যকর হবে।'
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setSavingInstruction(false);
+    }
+  }
+
+  async function handleResetAiMemory() {
+    setResettingMemory(true);
+    setImportError(null);
+    setImportStatus(null);
+    try {
+      const res = await apiFetch('/api/ai/reset-memory', { method: 'POST' });
+      if (!res.ok) throw new Error('মেমরি রিসেট করা যায়নি।');
+      setImportStatus(
+        'আগের সব চ্যাট মেমরি মুছে ফেলা হয়েছে! এখন থেকে AI শুধুমাত্র সর্বশেষ সেভ করা নির্দেশনা ও ক্যাটালগ অনুসরণ করবে।'
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setResettingMemory(false);
+    }
+  }
+
+  async function handleApplyFonyBazar() {
+    setApplyingFony(true);
+    setImportError(null);
+    setImportStatus(null);
+    try {
+      const res = await apiFetch('/api/catalog/apply-fony-bazar', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Fony Bazar ক্যাটালগ লোড করা যায়নি।');
+      }
+      if (onKnowledgeImported && Array.isArray(data.products) && data.settings) {
+        onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
+      } else if (Array.isArray(data.products)) {
+        onProductsChange(data.products as Product[]);
+      }
+      setIsInstructionDirty(false);
+      if (data.settings?.knowledgeParagraph) {
+        setParagraphText(data.settings.knowledgeParagraph);
+      }
+      setImportStatus(
+        `Fony Bazar-এর ${data.count || 14}টি পণ্য, সঠিক একক মূল্য এবং স্মার্ট MOQ নিয়ম সফলভাবে সেভ হয়েছে!`
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setApplyingFony(false);
+    }
+  }
 
   async function handleImportParagraph() {
     const clean = paragraphText.trim();
@@ -81,13 +265,14 @@ export function CatalogView({
       if (!res.ok) {
         throw new Error(data?.error || 'প্যারাগ্রাফ বিশ্লেষণ করা যায়নি।');
       }
+      setIsInstructionDirty(false);
       if (onKnowledgeImported && Array.isArray(data.products) && data.settings) {
         onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
       } else if (Array.isArray(data.products)) {
         onProductsChange(data.products as Product[]);
       }
       setImportStatus(
-        `সফল! নতুন ${data.addedCount || 0} টি পণ্য যোগ হয়েছে, ${data.updatedCount || 0} টি আপডেট হয়েছে এবং আপনার আচরণবিধি ও ডেলিভারি নিয়ম সেভ হয়ে গেছে (ফোন অ্যাপ ও ওয়েবসাইট উভয় জায়গায়)।`
+        `সফল! নতুন ${data.addedCount || 0} টি পণ্য যোগ হয়েছে, ${data.updatedCount || 0} টি আপডেট হয়েছে এবং আপনার সর্বশেষ নির্দেশনা ও ডেলিভারি নিয়ম সেভ হয়ে গেছে।`
       );
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
@@ -125,6 +310,7 @@ export function CatalogView({
 
   function openEditModal(product: Product) {
     setEditingProduct(product);
+    const meta = parseVariantsMetadata(product.variants || '');
     setForm({
       name: product.name,
       sku: product.sku,
@@ -132,8 +318,12 @@ export function CatalogView({
       price: String(product.price),
       stock: String(product.stock),
       inStock: product.inStock,
-      variants: product.variants,
+      variants: meta.extraText,
       shortDescription: product.shortDescription,
+      pkgQty: meta.pkgQty,
+      pkgUnit: meta.pkgUnit,
+      moqQty: meta.moqQty,
+      variationRows: meta.variationRows,
     });
     setError(null);
     setModalOpen(true);
@@ -156,7 +346,7 @@ export function CatalogView({
         price: Number(form.price),
         stock: Number(form.stock || 0),
         inStock: form.inStock,
-        variants: form.variants.trim(),
+        variants: buildVariantsString(form),
         shortDescription: form.shortDescription.trim(),
       };
 
@@ -217,25 +407,40 @@ export function CatalogView({
 
   return (
     <div className="space-y-5">
-      {/* Smart Paragraph Import */}
+      {/* Latest Saved AI Instruction & Smart Paragraph Setup */}
       <section className="bg-white border border-teal-200 rounded-xl p-5 space-y-3">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
             <h2 className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-teal-700" />
-              এক প্যারাগ্রাফে সব পণ্য ও নিয়ম সেটআপ করুন
+              AI-এর সর্বশেষ সেভ করা নির্দেশনা ও নিয়ম
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              আলাদা করে ফর্ম পূরণের দরকার নেই — আপনার পণ্য, দাম, স্টক, সাইজ/কালার, ডেলিভারি চার্জ ও কাস্টমারের সাথে কথা বলার ধরন সাধারণ বাংলায় লিখে দিন।
+              এখানে সর্বশেষ যে নিয়মটি সেভ করবেন, AI এবং অর্ডার সিস্টেম ঠিক সেই সর্বশেষ নিয়মটিই স্থায়ীভাবে অনুসরণ করবে। পরে যেকোনো সময় পরিবর্তন করে সেভ করলেই নতুন নিয়ম চালু হবে।
             </p>
+          </div>
+          <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
+            <span className="text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded px-2 py-0.5">
+              {isInstructionDirty
+                ? 'অসংরক্ষিত পরিবর্তন আছে'
+                : knowledgeParagraph.trim()
+                  ? settingsUpdatedAt
+                    ? `সর্বশেষ সেভ: ${new Date(settingsUpdatedAt).toLocaleString('bn-BD')}`
+                    : 'সর্বশেষ নির্দেশনা সক্রিয়'
+                  : 'এখনো নির্দেশনা সেভ হয়নি'}
+            </span>
           </div>
         </div>
         <textarea
-          rows={4}
+          rows={8}
           value={paragraphText}
-          onChange={(e) => setParagraphText(e.target.value)}
-          placeholder="আপনার দোকানের নাম, সব পণ্যের নাম, দাম, সাইজ/ওজন, স্টক, ডেলিভারি চার্জ এবং কাস্টমারের সাথে কথা বলার নিয়ম একসাথে বাংলায় লিখে দিন।"
-          className="w-full p-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y"
+          onChange={(e) => {
+            setParagraphText(e.target.value);
+            setIsInstructionDirty(true);
+            setImportStatus(null);
+          }}
+          placeholder="আপনার দোকানের নিয়ম, MOQ নীতিমালা, ডেলিভারি চার্জ ও কাস্টমারের সাথে কথা বলার নির্দেশনা এখানে লিখে সেভ করুন..."
+          className="w-full p-3 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
         />
         {importError && (
           <div className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
@@ -249,16 +454,48 @@ export function CatalogView({
             <span>{importStatus}</span>
           </div>
         )}
-        <div className="flex justify-end">
-          <button
-            type="button"
-            disabled={importing}
-            onClick={handleImportParagraph}
-            className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {importing ? 'বিশ্লেষণ করা হচ্ছে...' : 'অটোমেটিক সাজিয়ে সেভ করুন'}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={applyingFony}
+              onClick={handleApplyFonyBazar}
+              className="h-9 px-3.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {applyingFony ? 'লোড হচ্ছে...' : 'Fony Bazar ১৪টি পণ্য ও MOQ লোড করুন'}
+            </button>
+            <button
+              type="button"
+              disabled={resettingMemory}
+              onClick={handleResetAiMemory}
+              className="h-9 px-3.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 disabled:opacity-50 text-amber-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {resettingMemory ? 'রিসেট হচ্ছে...' : 'আগের চ্যাট মেমরি ভুলে নতুন নিয়ম চালু'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={savingInstruction}
+              onClick={handleSaveInstructionOnly}
+              className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingInstruction ? 'সেভ হচ্ছে...' : 'শুধু নির্দেশনা সেভ করুন'}
+            </button>
+            <button
+              type="button"
+              disabled={importing}
+              onClick={handleImportParagraph}
+              className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {importing ? 'বিশ্লেষণ করা হচ্ছে...' : 'অটোমেটিক সাজিয়ে সেভ করুন'}
+            </button>
+          </div>
         </div>
       </section>
 
@@ -365,7 +602,7 @@ export function CatalogView({
                           <ProductThumbnail src={product.imageUrl} alt={product.name} />
                           <div className="min-w-0">
                             <p className="font-medium text-slate-900 truncate">{product.name}</p>
-                            <p className="text-xs text-slate-500 mt-0.5 truncate">
+                            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
                               {product.category}
                               {product.variants ? ` · ${product.variants}` : ''}
                             </p>
@@ -518,15 +755,136 @@ export function CatalogView({
                 </div>
               </div>
 
+              {/* Structured Package & MOQ Builder */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-800">প্যাকেজ ও MOQ বিল্ডার</p>
+                  {Number(form.price) > 0 && Number(form.pkgQty) > 0 && (
+                    <span className="text-[11px] font-semibold text-teal-800 tabular-nums">
+                      অটো একক দর: ৳{Math.round((Number(form.price) / Number(form.pkgQty)) * 100) / 100} / {form.pkgUnit}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">প্যাকেজ পরিমাণ</label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0.05"
+                      value={form.pkgQty}
+                      onChange={(e) => setForm({ ...form, pkgQty: e.target.value })}
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">একক</label>
+                    <select
+                      value={form.pkgUnit}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          pkgUnit: e.target.value as ProductFormState['pkgUnit'],
+                        })
+                      }
+                      className="w-full h-9 px-2 text-xs bg-white border border-slate-200 rounded-lg"
+                    >
+                      <option value="কেজি">কেজি</option>
+                      <option value="গ্রাম">গ্রাম</option>
+                      <option value="লিটার">লিটার</option>
+                      <option value="পিস">পিস</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">সর্বনিম্ন অর্ডার (MOQ)</label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0.05"
+                      value={form.moqQty}
+                      onChange={(e) => setForm({ ...form, moqQty: e.target.value })}
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Dynamic Variation Rows Builder */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-800">ভ্যারিয়েশন (প্যাকেজ / সাইজ / ওজন)</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        variationRows: [...form.variationRows, { label: '', price: '' }],
+                      })
+                    }
+                    className="h-7 px-2.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium rounded-md inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    ভ্যারিয়েশন যোগ
+                  </button>
+                </div>
+                {form.variationRows.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    একাধিক সাইজ/প্যাকেজ/কালার থাকলে “ভ্যারিয়েশন যোগ” বাটনে ক্লিক করে আলাদা দামসহ যুক্ত করুন।
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {form.variationRows.map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          type="text"
+                          value={row.label}
+                          onChange={(e) => {
+                            const next = [...form.variationRows];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            setForm({ ...form, variationRows: next });
+                          }}
+                          placeholder="যেমন: ২ কেজি / ৫০০ গ্রাম / লাল"
+                          className="col-span-6 h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-md"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          value={row.price}
+                          onChange={(e) => {
+                            const next = [...form.variationRows];
+                            next[idx] = { ...next[idx], price: e.target.value };
+                            setForm({ ...form, variationRows: next });
+                          }}
+                          placeholder="দাম (৳)"
+                          className="col-span-4 h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-md tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              variationRows: form.variationRows.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="col-span-2 h-8 text-[11px] text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
+                        >
+                          বাদ
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  কালার / সাইজ / ভ্যারিয়েন্ট
+                  অতিরিক্ত নোট / কালার / বিবরণী (ঐচ্ছিক)
                 </label>
                 <input
                   type="text"
                   value={form.variants}
                   onChange={(e) => setForm({ ...form, variants: e.target.value })}
-                  placeholder="যেমন: কালার: কালো, সাদা | সাইজ: M, L, XL"
+                  placeholder="যেমন: খাঁটি দেশি / প্রিমিয়াম প্যাকেট"
                   className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
               </div>

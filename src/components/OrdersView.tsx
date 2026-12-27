@@ -98,6 +98,10 @@ export function OrdersView({
   const [savingEdit, setSavingEdit] = useState(false);
   const [savedOrderId, setSavedOrderId] = useState<string | null>(null);
   const [expandedCustomerKey, setExpandedCustomerKey] = useState<string | null>(null);
+  const [dispatchProvider, setDispatchProvider] = useState<'steadfast' | 'pathao' | 'redx'>('steadfast');
+  const [dispatchingOrderId, setDispatchingOrderId] = useState<string | null>(null);
+  const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
+  const [courierActionMsg, setCourierActionMsg] = useState<{ id: string; text: string; isError?: boolean } | null>(null);
 
   const [form, setForm] = useState({
     customerName: '',
@@ -231,7 +235,7 @@ export function OrdersView({
           ? editDraft.items.filter((it) => it.productName.trim())
           : getEffectiveOrderItems(order);
       const subtotal = safeItems.reduce(
-        (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
+        (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.05, Number(it.quantity) || 1),
         0
       );
       const deliveryCharge =
@@ -291,6 +295,78 @@ export function OrdersView({
     setEditingCourierId(null);
     setSavedOrderId(updated.id);
     setTimeout(() => setSavedOrderId(null), 2000);
+  }
+
+  async function handleDispatchToCourierApi(order: Order) {
+    setDispatchingOrderId(order.id);
+    setCourierActionMsg(null);
+    try {
+      const res = await apiFetch(`/api/orders/${order.id}/dispatch-courier`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: dispatchProvider }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'কুরিয়ারে পাঠাতে সমস্যা হয়েছে।');
+      }
+      if (data.order) {
+        const updated = data.order as Order;
+        onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+        setCourierDraft({
+          courierName: updated.courierName || '',
+          trackingCode: updated.trackingCode || '',
+          courierStatus: updated.courierStatus || '',
+        });
+        setCourierActionMsg({
+          id: order.id,
+          text: `সফলভাবে ${updated.courierName}-এ পাঠানো হয়েছে! CN / ট্র্যাকিং কোড: ${updated.trackingCode}`,
+        });
+      }
+    } catch (err) {
+      setCourierActionMsg({
+        id: order.id,
+        text: err instanceof Error ? err.message : 'কুরিয়ারে পাঠাতে ব্যর্থ হয়েছে।',
+        isError: true,
+      });
+    } finally {
+      setDispatchingOrderId(null);
+    }
+  }
+
+  async function handleSyncOrderTracking(order: Order) {
+    setSyncingOrderId(order.id);
+    setCourierActionMsg(null);
+    try {
+      const res = await apiFetch(`/api/orders/${order.id}/sync-tracking`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'ট্র্যাকিং স্ট্যাটাস আনা যায়নি।');
+      }
+      if (data.order) {
+        const updated = data.order as Order;
+        onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+        setCourierDraft({
+          courierName: updated.courierName || '',
+          trackingCode: updated.trackingCode || '',
+          courierStatus: updated.courierStatus || '',
+        });
+        setCourierActionMsg({
+          id: order.id,
+          text: `লাইভ ট্র্যাকিং আপডেট হয়েছে: ${updated.courierStatus}`,
+        });
+      }
+    } catch (err) {
+      setCourierActionMsg({
+        id: order.id,
+        text: err instanceof Error ? err.message : 'ট্র্যাকিং আপডেট ব্যর্থ হয়েছে।',
+        isError: true,
+      });
+    } finally {
+      setSyncingOrderId(null);
+    }
   }
 
   async function handleDelete(orderId: string) {
@@ -854,16 +930,17 @@ export function OrdersView({
                                 />
                                 <input
                                   type="number"
-                                  min={1}
-                                  max={99}
+                                  step="0.05"
+                                  min={0.05}
+                                  max={999}
                                   value={it.quantity}
                                   onChange={(e) =>
                                     updateDraftItem(idx, {
-                                      quantity: Math.max(1, Number(e.target.value) || 1),
+                                      quantity: Math.max(0.05, Number(e.target.value) || 0.05),
                                     })
                                   }
                                   className="col-span-2 h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
-                                  placeholder="সংখ্যা"
+                                  placeholder="পরিমাণ"
                                 />
                                 <input
                                   type="number"
@@ -962,41 +1039,90 @@ export function OrdersView({
                     )}
 
                     {isCourierOpen && (
-                      <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                        <input
-                          type="text"
-                          placeholder="কুরিয়ারের নাম (Steadfast / Pathao / RedX)"
-                          value={courierDraft.courierName}
-                          onChange={(e) =>
-                            setCourierDraft({ ...courierDraft, courierName: e.target.value })
-                          }
-                          className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
-                        />
-                        <input
-                          type="text"
-                          placeholder="ট্র্যাকিং কোড / কনসাইনমেন্ট আইডি"
-                          value={courierDraft.trackingCode}
-                          onChange={(e) =>
-                            setCourierDraft({ ...courierDraft, trackingCode: e.target.value })
-                          }
-                          className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
-                        />
-                        <input
-                          type="text"
-                          placeholder="স্ট্যাটাস (যেমন: ট্রানজিটে আছে)"
-                          value={courierDraft.courierStatus}
-                          onChange={(e) =>
-                            setCourierDraft({ ...courierDraft, courierStatus: e.target.value })
-                          }
-                          className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleSaveCourier(order)}
-                          className="h-9 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg cursor-pointer"
-                        >
-                          কুরিয়ার তথ্য সেভ করুন
-                        </button>
+                      <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-slate-800">এক ক্লিকে কুরিয়ার API:</span>
+                            <select
+                              value={dispatchProvider}
+                              onChange={(e) =>
+                                setDispatchProvider(e.target.value as 'steadfast' | 'pathao' | 'redx')
+                              }
+                              className="h-8 px-2.5 bg-white border border-slate-200 rounded-md text-xs"
+                            >
+                              <option value="steadfast">Steadfast</option>
+                              <option value="pathao">Pathao</option>
+                              <option value="redx">RedX</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={dispatchingOrderId === order.id}
+                              onClick={() => handleDispatchToCourierApi(order)}
+                              className="h-8 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-md inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Truck className="h-3.5 w-3.5" />
+                              {dispatchingOrderId === order.id ? 'পাঠানো হচ্ছে...' : 'কুরিয়ারে পাঠান (API)'}
+                            </button>
+                          </div>
+                          {order.trackingCode && (
+                            <button
+                              type="button"
+                              disabled={syncingOrderId === order.id}
+                              onClick={() => handleSyncOrderTracking(order)}
+                              className="h-8 px-3 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-medium rounded-md inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RefreshCw className={`h-3.5 w-3.5 ${syncingOrderId === order.id ? 'animate-spin' : ''}`} />
+                              {syncingOrderId === order.id ? 'আপডেট হচ্ছে...' : 'ট্র্যাকিং সিঙ্ক'}
+                            </button>
+                          )}
+                        </div>
+                        {courierActionMsg?.id === order.id && (
+                          <div
+                            className={`text-xs p-2 rounded-md border ${
+                              courierActionMsg.isError
+                                ? 'bg-red-50 border-red-200 text-red-800'
+                                : 'bg-teal-50 border-teal-200 text-teal-800'
+                            }`}
+                          >
+                            {courierActionMsg.text}
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                          <input
+                            type="text"
+                            placeholder="কুরিয়ারের নাম (Steadfast / Pathao / RedX)"
+                            value={courierDraft.courierName}
+                            onChange={(e) =>
+                              setCourierDraft({ ...courierDraft, courierName: e.target.value })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                          />
+                          <input
+                            type="text"
+                            placeholder="CN / ট্র্যাকিং কোড"
+                            value={courierDraft.trackingCode}
+                            onChange={(e) =>
+                              setCourierDraft({ ...courierDraft, trackingCode: e.target.value })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                          />
+                          <input
+                            type="text"
+                            placeholder="স্ট্যাটাস (যেমন: ট্রানজিটে আছে)"
+                            value={courierDraft.courierStatus}
+                            onChange={(e) =>
+                              setCourierDraft({ ...courierDraft, courierStatus: e.target.value })
+                            }
+                            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveCourier(order)}
+                            className="h-9 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg cursor-pointer"
+                          >
+                            কুরিয়ার তথ্য সেভ করুন
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>

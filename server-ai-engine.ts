@@ -489,16 +489,20 @@ export function tryLocalZeroTokenReply(params: {
       ? customerOrders.find((o) => o.orderCode.toUpperCase() === orderCodeMatch[0].toUpperCase())
       : customerOrders[0];
     if (target) {
+      const itemsText =
+        Array.isArray(target.items) && target.items.length > 0
+          ? target.items.map((it) => `${it.productName} × ${it.quantity}`).join(', ')
+          : `${target.productName} × ${target.quantity}`;
       const lines = [
         `আপনার অর্ডারের সর্বশেষ তথ্য:`,
         '',
         `অর্ডার নং: ${target.orderCode}`,
         `স্ট্যাটাস: ${ORDER_STATUS_BN[target.status]}`,
-        `পণ্য: ${target.productName} (${target.quantity}টি)`,
+        `পণ্য: ${itemsText}`,
         `মোট বিল: ৳${target.totalAmount}`,
         target.courierName ? `কুরিয়ার: ${target.courierName}` : '',
-        target.trackingCode ? `ট্র্যাকিং কোড: ${target.trackingCode}` : '',
-        target.courierStatus ? `আপডেট: ${target.courierStatus}` : '',
+        target.trackingCode ? `CN / ট্র্যাকিং কোড: ${target.trackingCode}` : '',
+        target.courierStatus ? `কুরিয়ার আপডেট: ${target.courierStatus}` : '',
       ].filter((l, i, arr) => (l === '' ? i > 0 && arr[i - 1] !== '' : true));
       return {
         reply: lines.join('\n'),
