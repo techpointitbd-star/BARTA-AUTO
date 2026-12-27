@@ -105,8 +105,10 @@ export function PhoneBridgeView({
         };
         if (!active) return;
         setLocalBridge(data.phoneBridge);
-        onPhoneBridgeChange(data.phoneBridge);
         setLivePhoneLogs(data.recentPhoneLogs);
+        if (JSON.stringify(data.phoneBridge) !== JSON.stringify(phoneBridge)) {
+          onPhoneBridgeChange(data.phoneBridge);
+        }
       } catch {
         // ignore transient poll failure
       }
@@ -116,7 +118,7 @@ export function PhoneBridgeView({
       active = false;
       clearInterval(timer);
     };
-  }, [onPhoneBridgeChange]);
+  }, [onPhoneBridgeChange, phoneBridge]);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -298,8 +300,18 @@ export function PhoneBridgeView({
         </div>
       </section>
 
-      {/* 24/7 Cloud Auto-Reply for Meta Business Suite / Facebook Pages (Zero phone unlock needed!) */}
-      <MetaCloudCard />
+      {/* Optional future cloud setup (collapsed while Meta app is still in review) */}
+      <details className="bg-white border border-slate-200 rounded-xl p-5 group">
+        <summary className="list-none flex items-center justify-between gap-3 cursor-pointer text-sm font-medium text-slate-700">
+          <span>
+            ঐচ্ছিক (ভবিষ্যতের জন্য): Meta অ্যাপ রিভিউ শেষ হলে ২৪/৭ ক্লাউড API সংযোগ
+          </span>
+          <span className="text-xs text-slate-500 shrink-0 group-open:hidden">খুলতে চাপুন</span>
+        </summary>
+        <div className="mt-4 pt-4 border-t border-slate-100">
+          <MetaCloudCard />
+        </div>
+      </details>
 
       {/* Status summary */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

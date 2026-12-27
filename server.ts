@@ -83,12 +83,28 @@ interface MetaStoredPage {
 interface MetaCloudStore {
   verifyToken: string;
   pages: MetaStoredPage[];
+  lastVerifyAt: string | null;
+  verifyCount: number;
+  lastVerifyError: string | null;
+  lastWebhookAt: string | null;
+  webhookCount: number;
+  lastWebhookObject: string | null;
+  lastWebhookPageId: string | null;
+  lastWebhookSummary: string | null;
 }
 
 function createDefaultMetaCloud(): MetaCloudStore {
   return {
     verifyToken: `barta_${crypto.randomBytes(12).toString('hex')}`,
     pages: [],
+    lastVerifyAt: null,
+    verifyCount: 0,
+    lastVerifyError: null,
+    lastWebhookAt: null,
+    webhookCount: 0,
+    lastWebhookObject: null,
+    lastWebhookPageId: null,
+    lastWebhookSummary: null,
   };
 }
 
@@ -200,7 +216,7 @@ function createDefaultWorkspaces(): WorkspaceSummary[] {
   return [
     normalizeWorkspace({
       id: DEFAULT_WORKSPACE_ID,
-      name: 'টেকপয়েন্ট শপ বিডি',
+      name: 'মূল শপ',
       ownerEmail: PRIMARY_OWNER_EMAIL,
       createdAt: '2025-01-01T00:00:00.000Z',
       updatedAt: '',
@@ -240,7 +256,7 @@ const DEFAULT_STORE: StoreData = {
   // Never ship hardcoded demo products — real catalog data always restores from permanent cloud storage
   products: [],
   settings: {
-    shopName: 'টেকপয়েন্ট শপ বিডি',
+    shopName: 'বার্তা অটো',
     deliveryInsideDhaka: 70,
     deliveryOutsideDhaka: 130,
     deliveryTime: 'ঢাকার ভেতরে ২৪ ঘণ্টা এবং ঢাকার বাইরে ২–৩ কার্যদিবস',
@@ -338,6 +354,14 @@ function ensureStoreFile(): StoreData {
             pages: Array.isArray(parsed.metaCloud.pages)
               ? parsed.metaCloud.pages.filter((p): p is MetaStoredPage => Boolean(p && p.id && p.accessToken))
               : [],
+            lastVerifyAt: typeof parsed.metaCloud.lastVerifyAt === 'string' ? parsed.metaCloud.lastVerifyAt : null,
+            verifyCount: typeof parsed.metaCloud.verifyCount === 'number' ? parsed.metaCloud.verifyCount : 0,
+            lastVerifyError: typeof parsed.metaCloud.lastVerifyError === 'string' ? parsed.metaCloud.lastVerifyError : null,
+            lastWebhookAt: typeof parsed.metaCloud.lastWebhookAt === 'string' ? parsed.metaCloud.lastWebhookAt : null,
+            webhookCount: typeof parsed.metaCloud.webhookCount === 'number' ? parsed.metaCloud.webhookCount : 0,
+            lastWebhookObject: typeof parsed.metaCloud.lastWebhookObject === 'string' ? parsed.metaCloud.lastWebhookObject : null,
+            lastWebhookPageId: typeof parsed.metaCloud.lastWebhookPageId === 'string' ? parsed.metaCloud.lastWebhookPageId : null,
+            lastWebhookSummary: typeof parsed.metaCloud.lastWebhookSummary === 'string' ? parsed.metaCloud.lastWebhookSummary : null,
           }
         : createDefaultMetaCloud(),
     };
@@ -411,6 +435,14 @@ function getPublicMetaCloudStatus() {
       process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
     ),
     envMessengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN),
+    lastVerifyAt: store.metaCloud.lastVerifyAt,
+    verifyCount: store.metaCloud.verifyCount,
+    lastVerifyError: store.metaCloud.lastVerifyError,
+    lastWebhookAt: store.metaCloud.lastWebhookAt,
+    webhookCount: store.metaCloud.webhookCount,
+    lastWebhookObject: store.metaCloud.lastWebhookObject,
+    lastWebhookPageId: store.metaCloud.lastWebhookPageId,
+    lastWebhookSummary: store.metaCloud.lastWebhookSummary,
     pages: store.metaCloud.pages.map((p) => ({
       id: p.id,
       name: p.name,
@@ -1115,9 +1147,11 @@ function updateOrderQuantityRecord(
   }
 
   const oldQty = prevItems[targetIdx].quantity;
-  const nextItems: OrderItem[] = prevItems.map((it, idx) =>
-    idx === targetIdx ? { ...it, quantity: qty } : it
-  );
+  const nextItems: OrderItem[] = prevItems.map((it, idx) => {
+    if (idx !== targetIdx) return it;
+    const rescuedPrice = it.unitPrice > 0 ? it.unitPrice : targetProduct?.price || 0;
+    return { ...it, quantity: qty, unitPrice: rescuedPrice };
+  });
   const summary = summarizeOrderItems(nextItems);
   const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
   const deliveryCharge =
@@ -1501,13 +1535,13 @@ ${normalizeProductList(products)}${customerOrdersText}${historyText}${mediaHint}
 ${greetingRule}
 ২. সাধারণ ছোট প্রশ্নের উত্তর ১–২ লাইনে সরাসরি ও প্রাকৃতিক রাখুন। একই তথ্য বা একই বাক্য বারবার বলবেন না।
 ৩. প্রোডাক্ট লিস্ট, দাম বা একাধিক তথ্য কখনোই এক লাইনে গাদাগাদি (ঘি-মিচি) করে লিখবেন না। অবশ্যই পরিষ্কার নাম্বারড লিস্ট (১., ২., ৩.) ব্যবহার করুন এবং প্রতিটি আইটেমের মাঝখানে একটি ফাঁকা লাইন (blank line) দিন। উদাহরণ:
-১. পণ্যের নাম
-   দাম: ২৪৫০ টাকা | স্টক: আছে
+১. পণ্যের সঠিক নাম (ভ্যারিয়েন্ট থাকলে লিখুন)
+   দাম: ৳<ক্যাটালগের সঠিক দাম> | স্টক: আছে
 
-২. পণ্যের নাম
-   দাম: ১৬৫০ টাকা | স্টক: আছে
+২. পণ্যের সঠিক নাম
+   দাম: ৳<ক্যাটালগের সঠিক দাম> | স্টক: আছে
 ৪. অর্ডার কনফার্ম করলে বা অর্ডারের বিস্তারিত জানালে নাম, মোবাইল, ঠিকানা, পণ্যের তালিকা, ডেলিভারি চার্জ ও মোট বিল — প্রতিটি তথ্য আলাদা আলাদা লাইনে পরিষ্কার স্পেস দিয়ে ইনভয়েস আকারে লিখুন।
-৫. শুধু ক্যাটালগের সঠিক দাম ও স্টক তথ্য দিন। কাস্টমার আগের অর্ডার বা কুরিয়ার সম্পর্কে জানতে চাইলে উপরের অর্ডার ইতিহাস থেকে সঠিক অর্ডার কোড, কুরিয়ারের নাম, ট্র্যাকিং কোড ও স্ট্যাটাস আলাদা লাইনে সুন্দর করে লিখুন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
+৫. মূল্যের কঠোর নিয়ম: দামের একমাত্র সঠিক উৎস হলো উপরের "প্রোডাক্ট ক্যাটালগ"। দোকানের প্যারাগ্রাফ বা আগের কথোপকথনে ভিন্ন দাম থাকলেও কখনোই পুরনো দাম, অনুমানের দাম বা অন্য পণ্যের দাম বলবেন না—সবসময় ক্যাটালগের হুবহু সঠিক "মূল্য" বলবেন। একই ধরনের একাধিক সাইজ/ওজন থাকলে সবগুলোর আলাদা আলাদা সঠিক দাম দেখান। কোনো পণ্যের দাম ক্যাটালগে না থাকলে নিজে দাম বানাবেন না। কাস্টমার আগের অর্ডার বা কুরিয়ার সম্পর্কে জানতে চাইলে উপরের অর্ডার ইতিহাস থেকে সঠিক অর্ডার কোড, কুরিয়ারের নাম, ট্র্যাকিং কোড ও স্ট্যাটাস আলাদা লাইনে সুন্দর করে লিখুন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
 ৬. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
 ৭. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের মোবাইল নম্বর বা পূর্ণ ঠিকানা দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
 ৮. কাস্টমার যদি দাম কমানো / ডিসকাউন্ট / দরদাম চায় তবে escalationCategory = "discount" দিন; হোলসেল / পাইকারি / বেশি পিস নিতে চাইলে escalationCategory = "wholesale" দিন; দুটোই হলে "both" দিন; অর্ডার বাতিল করতে চাইলে escalationCategory = "cancel_request" এবং orderDraft.action = "cancel_request" দিন (কখনোই নিজে অর্ডার বাতিল হয়েছে বলবেন না—জানান যে অর্ডারটি পেন্ডিং রেখে অ্যাডমিন/মডারেটরকে জানানো হয়েছে)।
@@ -1909,21 +1943,65 @@ async function sendWhatsAppReply(toPhone: string, text: string): Promise<{ ok: b
 async function subscribeMetaPageWebhook(
   pageId: string,
   pageAccessToken: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; fields?: string[]; error?: string }> {
+  const attempts = ['messages,messaging_postbacks', 'messages'];
+  let lastError = 'Subscribe failed';
+  for (const fields of attempts) {
+    try {
+      const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/subscribed_apps?subscribed_fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(pageAccessToken)}`;
+      const resp = await fetch(url, { method: 'POST' });
+      const data = (await resp.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: { message?: string };
+      };
+      if (resp.ok && !data.error) {
+        return { ok: true, fields: fields.split(',') };
+      }
+      lastError = data.error?.message || `Subscribe HTTP ${resp.status}`;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error';
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
+async function inspectMetaPageSubscription(
+  pageId: string,
+  pageAccessToken: string
+): Promise<{ ok: boolean; subscribedFields: string[]; appCount: number; error?: string }> {
   try {
-    const fields = 'messages,messaging_postbacks,message_reads,message_deliveries';
-    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/subscribed_apps?subscribed_fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(pageAccessToken)}`;
-    const resp = await fetch(url, { method: 'POST' });
-    const data = (await resp.json().catch(() => ({}))) as { success?: boolean; error?: { message?: string } };
+    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/subscribed_apps?access_token=${encodeURIComponent(pageAccessToken)}`;
+    const resp = await fetch(url);
+    const data = (await resp.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string; name?: string; subscribed_fields?: string[] }>;
+      error?: { message?: string };
+    };
     if (!resp.ok || data.error) {
       return {
         ok: false,
-        error: data.error?.message || `Subscribe HTTP ${resp.status}`,
+        subscribedFields: [],
+        appCount: 0,
+        error: data.error?.message || `Check HTTP ${resp.status}`,
       };
     }
-    return { ok: true };
+    const apps = Array.isArray(data.data) ? data.data : [];
+    const fields = Array.from(
+      new Set(
+        apps.flatMap((a) => (Array.isArray(a.subscribed_fields) ? a.subscribed_fields : []))
+      )
+    );
+    return {
+      ok: fields.includes('messages'),
+      subscribedFields: fields,
+      appCount: apps.length,
+    };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+    return {
+      ok: false,
+      subscribedFields: [],
+      appCount: 0,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
   }
 }
 
@@ -1950,26 +2028,35 @@ async function sendMessengerReply(
   if (!token) {
     return { ok: false, error: 'Page Access Token সেট করা নেই।' };
   }
-  const targetEndpoint = pageId
-    ? `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/messages`
-    : 'https://graph.facebook.com/v21.0/me/messages';
-  const resp = await fetch(targetEndpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      recipient: { id: recipientId },
-      messaging_type: 'RESPONSE',
-      message: { text },
-    }),
-  });
-  if (!resp.ok) {
+  const endpoints = pageId
+    ? [
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/messages`,
+        'https://graph.facebook.com/v21.0/me/messages',
+      ]
+    : ['https://graph.facebook.com/v21.0/me/messages'];
+
+  let lastErr = '';
+  for (const targetEndpoint of endpoints) {
+    const resp = await fetch(targetEndpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        recipient: { id: recipientId },
+        messaging_type: 'RESPONSE',
+        message: { text },
+      }),
+    });
+    if (resp.ok) {
+      return { ok: true };
+    }
     const errText = await resp.text();
-    return { ok: false, error: `Meta Graph API error (${resp.status}): ${errText.slice(0, 180)}` };
+    lastErr = `Meta Graph API error (${resp.status}): ${errText.slice(0, 220)}`;
+    if (resp.status !== 400 && resp.status !== 404) break;
   }
-  return { ok: true };
+  return { ok: false, error: lastErr || 'Meta Graph API থেকে রিপ্লাই পাঠানো যায়নি।' };
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -2595,17 +2682,41 @@ async function startServer() {
       const localUpdatedAt = String(store.settings.updatedAt || '');
       const cloudUpdatedAt = String(incomingSettings.updatedAt || '');
 
-      // ALWAYS trust saved cloud settings over fresh Publish defaults (empty updatedAt)
-      // Only keep local settings when the user made a STRICTLY newer edit locally!
+      const isDefaultShopName = (v: unknown) => {
+        const s = String(v || '').trim();
+        return !s || s === 'টেকপয়েন্ট শপ বিডি' || s === 'বার্তা অটো' || s === 'বার্তা অটো শপ';
+      };
+      const isDefaultPhone = (v: unknown) => {
+        const s = String(v || '').trim();
+        return !s || s === '01700-000000';
+      };
+      const localNameIsDefault = isDefaultShopName(store.settings.shopName);
+      const cloudNameIsReal = !isDefaultShopName(incomingSettings.shopName);
+      const localPhoneIsDefault = isDefaultPhone(store.settings.orderPhone);
+      const cloudPhoneIsReal = !isDefaultPhone(incomingSettings.orderPhone);
+
+      // ALWAYS trust saved cloud settings over fresh Publish defaults (empty updatedAt or default shopName/phone)
+      // Only keep local settings when the user made a STRICTLY newer REAL edit locally!
       const useCloudSettings =
         mode === 'restore' ||
         !localUpdatedAt ||
+        (localNameIsDefault && cloudNameIsReal) ||
         cloudUpdatedAt >= localUpdatedAt;
 
       if (useCloudSettings) {
         store.settings = {
           ...store.settings,
           ...incomingSettings,
+          shopName: cloudNameIsReal
+            ? String(incomingSettings.shopName).trim()
+            : localNameIsDefault
+              ? store.settings.shopName
+              : store.settings.shopName,
+          orderPhone: cloudPhoneIsReal
+            ? String(incomingSettings.orderPhone).trim()
+            : localPhoneIsDefault
+              ? String(incomingSettings.orderPhone || '').trim()
+              : store.settings.orderPhone,
           knowledgeParagraph: cloudKnowledge || localKnowledge,
           quickReplies:
             cloudQuickCount > 0
@@ -2625,9 +2736,15 @@ async function startServer() {
           updatedAt: cloudUpdatedAt || localUpdatedAt || new Date().toISOString(),
         };
       } else {
-        // Keep strictly newer local edits while rescuing any cloud knowledge/FAQs if missing locally
+        // Keep strictly newer local edits while rescuing ANY real cloud fields if still missing/default locally
         store.settings = {
           ...store.settings,
+          shopName: localNameIsDefault && cloudNameIsReal
+            ? String(incomingSettings.shopName).trim()
+            : store.settings.shopName,
+          orderPhone: localPhoneIsDefault && cloudPhoneIsReal
+            ? String(incomingSettings.orderPhone).trim()
+            : store.settings.orderPhone,
           knowledgeParagraph: localKnowledge || cloudKnowledge,
           quickReplies:
             localQuickCount > 0
@@ -3378,13 +3495,24 @@ class BartaNotificationService : NotificationListenerService() {
     if (typeof req.body?.enabled === 'boolean') {
       page.enabled = req.body.enabled;
     }
+    let syncNote: string | undefined;
     if (req.body?.resubscribe) {
       const sub = await subscribeMetaPageWebhook(page.id, page.accessToken);
-      page.subscribed = sub.ok;
-      page.lastError = sub.ok ? null : sub.error || 'সাবস্ক্রাইব করা যায়নি';
+      const check = await inspectMetaPageSubscription(page.id, page.accessToken);
+      page.subscribed = sub.ok || check.ok;
+      if (sub.ok && check.ok) {
+        page.lastError = null;
+        syncNote = `সাবস্ক্রাইব সক্রিয় (${check.subscribedFields.join(', ')})।`;
+      } else if (sub.ok) {
+        page.lastError = null;
+        syncNote = `পেইজ সাবস্ক্রাইব হয়েছে (${(sub.fields || ['messages']).join(', ')})। এখন Meta Webhooks-এ Callback URL ও Verify Token ভেরিফাই করা আছে কিনা নিশ্চিত করুন।`;
+      } else {
+        page.lastError = sub.error || check.error || 'সাবস্ক্রাইব করা যায়নি';
+        syncNote = page.lastError;
+      }
     }
     saveStore();
-    res.json(getPublicMetaCloudStatus());
+    res.json({ ...getPublicMetaCloudStatus(), syncNote });
   });
 
   app.delete('/api/meta-cloud/pages/:pageId', (req: Request, res: Response) => {
@@ -3411,10 +3539,17 @@ class BartaNotificationService : NotificationListenerService() {
     }
 
     if (mode === 'subscribe' && safeCompare(token, expectedToken)) {
+      store.metaCloud.lastVerifyAt = new Date().toISOString();
+      store.metaCloud.verifyCount = (store.metaCloud.verifyCount || 0) + 1;
+      store.metaCloud.lastVerifyError = null;
+      saveStore();
       res.status(200).send(challenge);
       return;
     }
 
+    store.metaCloud.lastVerifyError =
+      'Meta থেকে Verify request এসেছে, কিন্তু Verify Token মেলেনি। ড্যাশবোর্ডের Verify Token কপি করে আবার Verify and Save করুন।';
+    saveStore();
     res.sendStatus(403);
   });
 
@@ -3429,9 +3564,22 @@ class BartaNotificationService : NotificationListenerService() {
     // Acknowledge Meta immediately so webhook delivery never times out or retries unnecessarily
     res.sendStatus(200);
 
+    const firstEntryId =
+      Array.isArray(body.entry) && body.entry[0]?.id ? String(body.entry[0].id) : null;
+    store.metaCloud.lastWebhookAt = new Date().toISOString();
+    store.metaCloud.webhookCount = (store.metaCloud.webhookCount || 0) + 1;
+    store.metaCloud.lastWebhookObject = body.object ? String(body.object) : 'unknown';
+    store.metaCloud.lastWebhookPageId = firstEntryId;
+
     if (!store.settings.autoReplyEnabled) {
+      store.metaCloud.lastWebhookSummary =
+        'Meta থেকে ইভেন্ট এসেছে, কিন্তু ড্যাশবোর্ডে অটো-রিপ্লাই সুইচ বন্ধ আছে।';
+      saveStore();
       return;
     }
+
+    store.metaCloud.lastWebhookSummary = `ইভেন্ট রিসিভ হয়েছে (${store.metaCloud.lastWebhookObject}${firstEntryId ? ` · ID ${firstEntryId}` : ''})`;
+    saveStore();
 
     const nowMs = Date.now();
     for (const [mid, seenAt] of recentMetaMessageIds) {
@@ -3509,22 +3657,55 @@ class BartaNotificationService : NotificationListenerService() {
         const connectedPage = entryPageId
           ? store.metaCloud.pages.find((p) => p.id === entryPageId)
           : undefined;
+        if (!connectedPage && !process.env.MESSENGER_PAGE_ACCESS_TOKEN) {
+          store.metaCloud.lastWebhookSummary = `পেইজ ID (${entryPageId || 'অজানা'}) ড্যাশবোর্ডের কোনো সংযুক্ত পেইজের সাথে মেলেনি।`;
+          saveStore();
+          continue;
+        }
         if (connectedPage && !connectedPage.enabled) {
+          store.metaCloud.lastWebhookSummary = `${connectedPage.name} পেইজটি ড্যাশবোর্ডে বন্ধ রাখা আছে।`;
+          saveStore();
           continue;
         }
         const effectivePageToken = connectedPage?.accessToken || process.env.MESSENGER_PAGE_ACCESS_TOKEN || '';
 
-        const events = Array.isArray(entry?.messaging) ? entry.messaging : [];
-        for (const event of events) {
-          if (event?.message?.is_echo) continue;
+        const messagingEvents = Array.isArray(entry?.messaging)
+          ? entry.messaging.map((ev: unknown) => ({ ev, viaStandby: false }))
+          : [];
+        const standbyEvents = Array.isArray(entry?.standby)
+          ? entry.standby.map((ev: unknown) => ({ ev, viaStandby: true }))
+          : [];
+        const events = [...messagingEvents, ...standbyEvents];
+
+        for (const item of events) {
+          const event = item.ev as {
+            message?: { is_echo?: boolean; mid?: string; text?: string };
+            sender?: { id?: string };
+          };
+          if (event?.message?.is_echo) {
+            store.metaCloud.lastWebhookSummary = 'পেইজের ইকো ইভেন্ট এসেছে (Webhook সংযোগ সচল আছে)।';
+            saveStore();
+            continue;
+          }
           const mid = event?.message?.mid ? String(event.message.mid) : '';
           if (mid && recentMetaMessageIds.has(mid)) continue;
           if (mid) recentMetaMessageIds.set(mid, Date.now());
 
           const senderId = event?.sender?.id ? String(event.sender.id) : '';
           const textBody = event?.message?.text ? String(event.message.text).slice(0, 1000) : '';
-          if (!senderId || !textBody) continue;
+          if (!senderId || !textBody) {
+            if (item.viaStandby) {
+              store.metaCloud.lastWebhookSummary = 'Standby ইভেন্ট এসেছে (Meta Business Suite Handover Protocol)।';
+              saveStore();
+            }
+            continue;
+          }
           if (connectedPage && senderId === connectedPage.id) continue;
+
+          if (connectedPage) {
+            connectedPage.lastEventAt = new Date().toISOString();
+            saveStore();
+          }
 
           const startedAt = Date.now();
           const customerName = effectivePageToken
@@ -3545,11 +3726,14 @@ class BartaNotificationService : NotificationListenerService() {
               effectivePageToken,
               connectedPage?.id
             );
+            store.metaCloud.lastWebhookSummary = sendRes.ok
+              ? `সর্বশেষ রিপ্লাই পাঠানো হয়েছে: ${customerName}${item.viaStandby ? ' (standby)' : ''}`
+              : `রিপ্লাই ব্যর্থ (${customerName}${item.viaStandby ? ', standby' : ''}): ${sendRes.error || 'অজানা ত্রুটি'}`;
             if (connectedPage) {
               connectedPage.lastEventAt = new Date().toISOString();
               connectedPage.lastError = sendRes.ok ? null : sendRes.error || null;
-              saveStore();
             }
+            saveStore();
             appendLog({
               id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: new Date().toISOString(),
@@ -3568,10 +3752,11 @@ class BartaNotificationService : NotificationListenerService() {
           } catch (err) {
             console.error('Meta Page webhook processing error:', err);
             const { message: errMsg } = formatGeminiError(err);
+            store.metaCloud.lastWebhookSummary = `উত্তর তৈরিতে ত্রুটি: ${errMsg}`;
             if (connectedPage) {
               connectedPage.lastError = errMsg;
-              saveStore();
             }
+            saveStore();
             appendLog({
               id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: new Date().toISOString(),

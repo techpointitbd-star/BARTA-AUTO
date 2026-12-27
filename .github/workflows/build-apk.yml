@@ -93,9 +93,9 @@ jobs:
           body: |
             VERSION_CODE:${{ steps.appver.outputs.code }}
             SIGNING_SHA256:${{ steps.ks.outputs.sha256 }}
-            - সম্পূর্ণ নিরাপদ: ফোন থেকে কোনো অ্যাপ অটো খোলা হয় না এবং Accessibility পারমিশনের প্রয়োজন নেই
-            - WhatsApp Business ব্যাকগ্রাউন্ডে সরাসরি Direct Reply-তে ২৪/৭ কাজ করবে
-            - Meta Business Suite পেইজের জন্য অফিসিয়াল Cloud API (Meta Access Token) সমর্থন ও ডাবল-রিপ্লাই সুরক্ষা
+            - WhatsApp Business ব্যাকগ্রাউন্ডে সরাসরি Direct Reply-তে নীরবে কাজ করবে (কোনো অ্যাপ খোলে না)
+            - Meta Business Suite পেইজ মেসেজের জন্য Accessibility অটো-ওপেন রিপ্লাই ফিরিয়ে আনা হয়েছে (শুধুমাত্র Meta Business Suite-এর জন্য)
+            - দোকানের তথ্য আপডেটে স্থায়ীভাবে সংরক্ষিত থাকবে এবং ক্যাটালগ থেকে নির্ভুল দাম ও সাইজ অনুযায়ী রিপ্লাই যাবে
           files: |
             android-apk/app/build/outputs/apk/debug/barta-auto-latest.apk
             android-apk/app/build/outputs/apk/debug/app-debug.apk

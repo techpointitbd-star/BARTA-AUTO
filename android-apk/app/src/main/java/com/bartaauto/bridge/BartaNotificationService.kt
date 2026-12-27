@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
@@ -55,10 +56,7 @@ class BartaNotificationService : NotificationListenerService() {
         val pkg = sbn.packageName ?: return
         val pkgLower = pkg.lowercase(Locale.ROOT)
         val isWhatsappBusiness = pkgLower == "com.whatsapp.w4b"
-        val isMetaBusiness = pkgLower == "com.facebook.pages.app" ||
-            pkgLower == "com.facebook.biz.suite" ||
-            (pkgLower.startsWith("com.facebook.") &&
-                (pkgLower.contains("pages") || pkgLower.contains("business") || pkgLower.contains("suite")))
+        val isMetaBusiness = MetaReplyBridge.isMetaPackage(pkg)
 
         if (!isWhatsappBusiness && !isMetaBusiness) return
         if (isWhatsappBusiness && !Prefs.allowWhatsappBusiness(this)) return
@@ -128,6 +126,7 @@ class BartaNotificationService : NotificationListenerService() {
         if (lastSent != null && now - lastSent < 30_000L) return
 
         val replyAction = findReplyAction(notification)
+        var useMetaAutoOpen = false
         if (replyAction == null) {
             if (isMetaBusiness) {
                 val cloudRaw = Prefs.cloudMetaPages(this)
@@ -137,14 +136,22 @@ class BartaNotificationService : NotificationListenerService() {
                     .filter { it.isNotEmpty() }
                     .any { contextLower.contains(it) }
                 if (handledByCloud) {
-                    recordStatus("ক্লাউড API চালু আছে ($sender · Business Suite) — সার্ভার থেকেই নিরাপদ অটো-রিপ্লাই যাবে")
-                } else {
-                    recordStatus("নিরাপত্তার জন্য ফোন থেকে অ্যাপ খোলা হয় না ($sender · Business Suite)। ২৪/৭ ব্যাকগ্রাউন্ড রিপ্লাইয়ের জন্য ড্যাশবোর্ডে Meta Access Token যুক্ত করুন।")
+                    recordStatus("ক্লাউড API চালু আছে ($sender · Business Suite) — সার্ভার থেকেই অটো-রিপ্লাই যাবে")
+                    return
                 }
+                if (!isAccessibilityServiceEnabled()) {
+                    recordStatus("Meta Business Suite অটো-রিপ্লাইয়ের জন্য অ্যাপ থেকে Accessibility চালু করুন ($sender)")
+                    return
+                }
+                if (notification.contentIntent == null) {
+                    recordStatus("স্কিপ ($sender · Business Suite): নোটিফিকেশন ওপেন করার লিংক পাওয়া যায়নি")
+                    return
+                }
+                useMetaAutoOpen = true
             } else {
                 recordStatus("স্কিপ ($sender · $pkg): এই নোটিফিকেশনে Direct Reply বাটন নেই")
+                return
             }
-            return
         }
 
         // Avoid duplicate notifications fired by Android within 3s (different messages reply immediately)
@@ -243,12 +250,24 @@ class BartaNotificationService : NotificationListenerService() {
                     if (replyText.isNotEmpty()) {
                         sentReplies[replyText] = System.currentTimeMillis()
                         senderCooldowns[senderKey] = System.currentTimeMillis()
-                        val sentOk = sendDirectReply(replyAction, replyText)
-                        if (sentOk) {
-                            recordStatus("সফল ($sender · ${if (isMetaBusiness) "Business Suite" else "WA Business"})\nমেসেজ: $message\nরিপ্লাই: $replyText")
-                        } else {
-                            recentMessages.remove(dedupKey)
-                            recordStatus("ত্রুটি ($sender · $pkg): Direct Reply পাঠানো যায়নি (নোটিফিকেশনটি বন্ধ হয়ে গেছে বা অনুমতি নেই)")
+                        if (replyAction != null) {
+                            val sentOk = sendDirectReply(replyAction, replyText)
+                            if (sentOk) {
+                                recordStatus("সফল ($sender · ${if (isMetaBusiness) "Business Suite" else "WA Business"})\nমেসেজ: $message\nরিপ্লাই: $replyText")
+                            } else {
+                                recentMessages.remove(dedupKey)
+                                recordStatus("ত্রুটি ($sender · $pkg): Direct Reply পাঠানো যায়নি (নোটিফিকেশনটি বন্ধ হয়ে গেছে বা অনুমতি নেই)")
+                            }
+                        } else if (useMetaAutoOpen && notification.contentIntent != null) {
+                            try {
+                                MetaReplyBridge.enqueue(pkg, sender, message, replyText)
+                                notification.contentIntent.send()
+                                recordStatus("Business Suite ওপেন করে রিপ্লাই পাঠানো হচ্ছে ($sender)...")
+                            } catch (e: Exception) {
+                                MetaReplyBridge.clear()
+                                recentMessages.remove(dedupKey)
+                                recordStatus("ত্রুটি ($sender · Business Suite): চ্যাট ওপেন করা যায়নি (${e.message ?: "অজানা সমস্যা"})")
+                            }
                         }
                     } else {
                         recentMessages.remove(dedupKey)
@@ -362,6 +381,17 @@ class BartaNotificationService : NotificationListenerService() {
 
         return allActions.firstOrNull { action ->
             !action.remoteInputs.isNullOrEmpty()
+        }
+    }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        if (MetaReplyBridge.isServiceConnected()) return true
+        return try {
+            val cn = ComponentName(this, BartaAccessibilityService::class.java)
+            val flat = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            flat != null && (flat.contains(cn.flattenToString()) || flat.contains(cn.flattenToShortString()))
+        } catch (_: Exception) {
+            false
         }
     }
 

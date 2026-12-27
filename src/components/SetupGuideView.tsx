@@ -15,10 +15,27 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+
+  const settingsDigest = JSON.stringify({
+    shopName: settings.shopName,
+    deliveryInsideDhaka: settings.deliveryInsideDhaka,
+    deliveryOutsideDhaka: settings.deliveryOutsideDhaka,
+    deliveryTime: settings.deliveryTime,
+    paymentMethods: settings.paymentMethods,
+    orderPhone: settings.orderPhone,
+    replyTone: settings.replyTone,
+    fallbackInstruction: settings.fallbackInstruction,
+    autoReplyEnabled: settings.autoReplyEnabled,
+    updatedAt: settings.updatedAt || '',
+  });
 
   useEffect(() => {
-    setForm(settings);
-  }, [settings]);
+    if (!isDirty) {
+      setForm(settings);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsDigest, isDirty]);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const metaWebhookUrl = `${origin}/api/webhooks/meta`;
@@ -45,6 +62,8 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
         throw new Error(data?.error || 'নীতিমালা সংরক্ষণ করা যায়নি।');
       }
       onSettingsSaved(data as StoreSettings);
+      setIsDirty(false);
+      setForm(data as StoreSettings);
       setSaveMessage('দোকানের নীতিমালা সংরক্ষণ হয়েছে — পরবর্তী প্রতিটি রিপ্লাইয়ে এটি কার্যকর হবে।');
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
@@ -71,7 +90,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
             <input
               type="checkbox"
               checked={form.autoReplyEnabled}
-              onChange={(e) => setForm({ ...form, autoReplyEnabled: e.target.checked })}
+              onChange={(e) => {
+                setIsDirty(true);
+                setForm({ ...form, autoReplyEnabled: e.target.checked });
+              }}
               className="h-4 w-4 accent-teal-700 rounded"
             />
             <span>অটো-রিপ্লাই চালু রাখুন</span>
@@ -97,7 +119,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
               <input
                 type="text"
                 value={form.shopName}
-                onChange={(e) => setForm({ ...form, shopName: e.target.value })}
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, shopName: e.target.value });
+                }}
                 className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               />
             </div>
@@ -109,9 +134,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
                 type="number"
                 min="0"
                 value={form.deliveryInsideDhaka}
-                onChange={(e) =>
-                  setForm({ ...form, deliveryInsideDhaka: Number(e.target.value) })
-                }
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, deliveryInsideDhaka: Number(e.target.value) });
+                }}
                 className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               />
             </div>
@@ -123,9 +149,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
                 type="number"
                 min="0"
                 value={form.deliveryOutsideDhaka}
-                onChange={(e) =>
-                  setForm({ ...form, deliveryOutsideDhaka: Number(e.target.value) })
-                }
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, deliveryOutsideDhaka: Number(e.target.value) });
+                }}
                 className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               />
             </div>
@@ -137,7 +164,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
               <input
                 type="text"
                 value={form.deliveryTime}
-                onChange={(e) => setForm({ ...form, deliveryTime: e.target.value })}
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, deliveryTime: e.target.value });
+                }}
                 className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               />
             </div>
@@ -148,7 +178,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
               <input
                 type="text"
                 value={form.paymentMethods}
-                onChange={(e) => setForm({ ...form, paymentMethods: e.target.value })}
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, paymentMethods: e.target.value });
+                }}
                 className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               />
             </div>
@@ -159,7 +192,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
               <input
                 type="text"
                 value={form.orderPhone}
-                onChange={(e) => setForm({ ...form, orderPhone: e.target.value })}
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, orderPhone: e.target.value });
+                }}
                 className="w-full h-10 px-3 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               />
             </div>
@@ -172,12 +208,13 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
               </label>
               <select
                 value={form.replyTone}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setIsDirty(true);
                   setForm({
                     ...form,
                     replyTone: e.target.value as StoreSettings['replyTone'],
-                  })
-                }
+                  });
+                }}
                 className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               >
                 <option value="friendly">বন্ধুত্বপূর্ণ ও আন্তরিক</option>
@@ -192,7 +229,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
               <input
                 type="text"
                 value={form.fallbackInstruction}
-                onChange={(e) => setForm({ ...form, fallbackInstruction: e.target.value })}
+                onChange={(e) => {
+                  setIsDirty(true);
+                  setForm({ ...form, fallbackInstruction: e.target.value });
+                }}
                 className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
               />
             </div>

@@ -2,6 +2,8 @@
 <resources>
     <string name="app_name">বার্তা অটো</string>
     <string name="service_label">বার্তা অটো নোটিফিকেশন রিপ্লাই</string>
+    <string name="accessibility_service_label">বার্তা অটো — Meta Business Suite রিপ্লাই</string>
+    <string name="accessibility_service_description">শুধুমাত্র Meta Business Suite-এ অটো-রিপ্লাই পাঠাতে ব্যবহৃত হয়। WhatsApp Business বা অন্য কোনো অ্যাপে এটি কাজ করে না।</string>
     <string name="default_shop_name">বার্তা অটো</string>
     <string name="default_webhook_url"></string>
 </resources>

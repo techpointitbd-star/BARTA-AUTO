@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCheckUpdateStatus: TextView
 
     private lateinit var tvPermissionStatus: TextView
+    private lateinit var tvAccessibilityStatus: TextView
     private lateinit var tvLastReply: TextView
     private lateinit var tvTestResult: TextView
     private lateinit var etWebhookUrl: EditText
@@ -156,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         tvCheckUpdateStatus = findViewById(R.id.tvCheckUpdateStatus)
 
         tvPermissionStatus = findViewById(R.id.tvPermissionStatus)
+        tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)
         tvLastReply = findViewById(R.id.tvLastReply)
         tvTestResult = findViewById(R.id.tvTestResult)
         etWebhookUrl = findViewById(R.id.etWebhookUrl)
@@ -250,6 +252,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnBatterySettings).setOnClickListener {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+
+        findViewById<Button>(R.id.btnOpenAccessibility).setOnClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } catch (_: Exception) {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
             }
@@ -1565,6 +1575,13 @@ class MainActivity : AppCompatActivity() {
         return flat != null && flat.contains(cn.flattenToString())
     }
 
+    private fun isAccessibilityEnabled(): Boolean {
+        if (MetaReplyBridge.isServiceConnected()) return true
+        val cn = ComponentName(this, BartaAccessibilityService::class.java)
+        val flat = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        return flat != null && (flat.contains(cn.flattenToString()) || flat.contains(cn.flattenToShortString()))
+    }
+
     private fun refreshPermissionStatus() {
         if (isNotificationAccessGranted()) {
             tvPermissionStatus.text = "চালু আছে — অটো-রিপ্লাইয়ের জন্য প্রস্তুত"
@@ -1572,6 +1589,14 @@ class MainActivity : AppCompatActivity() {
         } else {
             tvPermissionStatus.text = "বন্ধ আছে — নিচের বাটনে চাপ দিয়ে চালু করুন"
             tvPermissionStatus.setTextColor(getColor(R.color.status_warn))
+        }
+
+        if (isAccessibilityEnabled()) {
+            tvAccessibilityStatus.text = "চালু আছে — Meta Business Suite অটো-ওপেন প্রস্তুত"
+            tvAccessibilityStatus.setTextColor(getColor(R.color.brand_teal))
+        } else {
+            tvAccessibilityStatus.text = "বন্ধ আছে — Meta Business Suite-এ অটো-রিপ্লাই চাইলে চালু করুন"
+            tvAccessibilityStatus.setTextColor(getColor(R.color.status_warn))
         }
     }
 

@@ -164,6 +164,44 @@ const ROLE_RANK: Record<UserRole, number> = {
   owner: 4,
 };
 
+const LOCAL_SETTINGS_BACKUP_KEY = 'barta_auto_saved_settings_v1';
+
+function isDefaultShopName(name: string | undefined): boolean {
+  const s = (name || '').trim();
+  return !s || s === 'টেকপয়েন্ট শপ বিডি' || s === 'বার্তা অটো' || s === 'বার্তা অটো শপ';
+}
+
+function isCustomizedSettings(s: StoreSettings | null | undefined): boolean {
+  if (!s) return false;
+  return Boolean(
+    !isDefaultShopName(s.shopName) ||
+      (s.orderPhone && s.orderPhone.trim() && s.orderPhone.trim() !== '01700-000000') ||
+      (s.knowledgeParagraph && s.knowledgeParagraph.trim()) ||
+      (Array.isArray(s.quickReplies) && s.quickReplies.length > 0)
+  );
+}
+
+function readLocalSettingsBackup(): StoreSettings | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(LOCAL_SETTINGS_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoreSettings;
+    return isCustomizedSettings(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalSettingsBackup(s: StoreSettings): void {
+  try {
+    if (typeof window === 'undefined' || !isCustomizedSettings(s)) return;
+    window.localStorage.setItem(LOCAL_SETTINGS_BACKUP_KEY, JSON.stringify(s));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('phone');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -346,6 +384,8 @@ export default function App() {
         }
         const data = (await res.json()) as BootstrapPayload;
         if (!active) return;
+        // CRITICAL SAFETY: Never let an in-flight bootstrap poll overwrite freshly hydrated/saved settings!
+        if (isBackground && (hydratingRef.current || pushInFlightRef.current)) return;
         setAccessDeniedMessage(null);
         setCloudError(null);
         if (data.authViaShopLink && data.workspaceId) {
@@ -355,8 +395,27 @@ export default function App() {
             ownerEmail: data.authEmail || '',
           });
         }
+        const localBackup = readLocalSettingsBackup();
+        const serverIsDefault = !isCustomizedSettings(data.settings);
+        const effectiveSettings =
+          serverIsDefault && localBackup ? localBackup : data.settings;
+        if (isCustomizedSettings(data.settings)) {
+          writeLocalSettingsBackup(data.settings);
+        }
         setProducts(data.products);
-        setSettings(data.settings);
+        setSettings((prev) => {
+          const prevCustom = isCustomizedSettings(prev);
+          const nextCustom = isCustomizedSettings(effectiveSettings);
+          if (prevCustom && !nextCustom) return prev;
+          if (
+            prev.updatedAt &&
+            effectiveSettings.updatedAt &&
+            prev.updatedAt > effectiveSettings.updatedAt
+          ) {
+            return prev;
+          }
+          return effectiveSettings;
+        });
         setLogs(data.logs);
         if (Array.isArray(data.orders)) {
           setOrders(data.orders);
@@ -393,7 +452,7 @@ export default function App() {
         setServerRevision(nextRev);
         latestSnapshotRef.current = {
           products: data.products,
-          settings: data.settings,
+          settings: effectiveSettings,
           orders: Array.isArray(data.orders) ? data.orders : [],
           escalations: Array.isArray(data.escalations) ? data.escalations : [],
           customers: Array.isArray(data.customers) ? data.customers : [],
@@ -616,6 +675,9 @@ export default function App() {
             throw new Error('ক্লাউড ডাটা সার্ভারে রিস্টোর করা যায়নি।');
           }
           const hydrated = (await hydrateRes.json()) as BootstrapPayload;
+          if (isCustomizedSettings(hydrated.settings)) {
+            writeLocalSettingsBackup(hydrated.settings);
+          }
           setProducts(hydrated.products);
           setSettings(hydrated.settings);
           setLogs(hydrated.logs);
@@ -1386,6 +1448,7 @@ export default function App() {
               onKnowledgeImported={(nextProducts, nextSettings) => {
                 setProducts(nextProducts);
                 setSettings(nextSettings);
+                writeLocalSettingsBackup(nextSettings);
                 flushSnapshotPatchNow({ products: nextProducts, settings: nextSettings });
               }}
             />
@@ -1400,6 +1463,7 @@ export default function App() {
               isShopLinkSession={isShopLinkSession}
               onSettingsSaved={(nextSettings) => {
                 setSettings(nextSettings);
+                writeLocalSettingsBackup(nextSettings);
                 flushSnapshotPatchNow({ settings: nextSettings });
               }}
               onTeamMembersChange={(nextTeam) => {
@@ -1425,6 +1489,7 @@ export default function App() {
               readiness={readiness}
               onSettingsSaved={(nextSettings) => {
                 setSettings(nextSettings);
+                writeLocalSettingsBackup(nextSettings);
                 flushSnapshotPatchNow({ settings: nextSettings });
               }}
             />

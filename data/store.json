@@ -1,12 +1,12 @@
 {
   "products": [],
   "settings": {
-    "shopName": "টেকপয়েন্ট শপ বিডি",
+    "shopName": "বার্তা অটো",
     "deliveryInsideDhaka": 70,
     "deliveryOutsideDhaka": 130,
     "deliveryTime": "ঢাকার ভেতরে ২৪ ঘণ্টা এবং ঢাকার বাইরে ২–৩ কার্যদিবস",
     "paymentMethods": "ক্যাশ অন ডেলিভারি (পণ্য দেখে পেমেন্ট), বিকাশ এবং নগদ",
-    "orderPhone": "01700-000000",
+    "orderPhone": "",
     "replyTone": "friendly",
     "fallbackInstruction": "অর্ডার কনফার্ম করতে কাস্টমারের নাম, পূর্ণ ঠিকানা এবং মোবাইল নম্বর চাইতে হবে। কোনো প্রোডাক্ট স্টকে না থাকলে তা নম্রভাবে জানিয়ে প্রি-অর্ডার বা বিকল্প প্রোডাক্টের কথা বলবেন।",
     "knowledgeParagraph": "",
@@ -19,7 +19,8 @@
       "groq",
       "openai",
       "deepseek"
-    ]
+    ],
+    "updatedAt": ""
   },
   "logs": [],
   "orders": [],
@@ -31,13 +32,55 @@
     "pairingToken": "ceb78233cbea921025ced044",
     "ignoreGroups": true,
     "cooldownSeconds": 0,
-    "allowWhatsapp": true,
+    "allowWhatsapp": false,
     "allowWhatsappBusiness": true,
-    "allowMessenger": true,
+    "allowMessenger": false,
+    "allowMetaBusiness": true,
     "allowedPages": "",
     "ignoredContacts": "",
     "lastPingAt": null,
     "lastSender": null,
-    "lastApp": null
+    "lastApp": null,
+    "updatedAt": ""
+  },
+  "teamMembers": [
+    {
+      "email": "techpointitbd@gmail.com",
+      "displayName": "মূল অ্যাডমিন",
+      "role": "owner",
+      "active": true,
+      "addedBy": "techpointitbd@gmail.com",
+      "createdAt": "2025-01-01T00:00:00.000Z"
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "main-shop",
+      "name": "মূল শপ",
+      "ownerEmail": "techpointitbd@gmail.com",
+      "createdAt": "2025-01-01T00:00:00.000Z",
+      "active": true,
+      "phone": "",
+      "planName": "মূল মালিক (লাইফটাইম)",
+      "monthlyFee": 0,
+      "balanceDue": 0,
+      "totalPaid": 0,
+      "expiresAt": "",
+      "reminderDaysBefore": 7,
+      "autoSuspendOnExpiry": false,
+      "status": "active",
+      "notes": "",
+      "updatedAt": ""
+    }
+  ],
+  "replyStats": {
+    "localRepliesCount": 0,
+    "aiRepliesCount": 0,
+    "fallbackRepliesCount": 0,
+    "lastProvider": "gemini"
+  },
+  "metaCloud": {
+    "verifyToken": "barta_c476340227f4c969b508dee5",
+    "pages": []
   }
 }

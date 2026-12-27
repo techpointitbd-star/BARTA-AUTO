@@ -35,7 +35,7 @@ export function MetaCloudCard() {
       if (!res.ok) return;
       const data = (await res.json()) as MetaCloudStatusPayload;
       setStatus(data);
-      if (data.pages.length === 0) {
+      if (data.pages.length === 0 || (!data.lastVerifyAt && !data.lastWebhookAt)) {
         setShowWebhookDetails(true);
       }
     } catch {
@@ -125,8 +125,9 @@ export function MetaCloudCard() {
         body: JSON.stringify({ resubscribe: true }),
       });
       if (res.ok) {
-        setStatus((await res.json()) as MetaCloudStatusPayload);
-        setNotice('ওয়েবহুক অটো-সাবস্ক্রিপশন পুনরায় যাচাই করা হয়েছে।');
+        const data = (await res.json()) as MetaCloudStatusPayload & { syncNote?: string };
+        setStatus(data);
+        setNotice(data.syncNote || 'ওয়েবহুক অটো-সাবস্ক্রিপশন পুনরায় যাচাই করা হয়েছে।');
       }
     } finally {
       setBusyPageId(null);
@@ -292,6 +293,42 @@ export function MetaCloudCard() {
         </div>
       )}
 
+      {/* Real-time Webhook Handshake & Delivery Diagnostics */}
+      {status && status.pages.length > 0 && (
+        <div
+          className={`p-3.5 rounded-lg border text-xs space-y-1.5 ${
+            status.lastWebhookAt
+              ? 'bg-teal-50/60 border-teal-200 text-teal-950'
+              : status.lastVerifyAt
+                ? 'bg-slate-50 border-slate-200 text-slate-800'
+                : 'bg-amber-50 border-amber-200 text-amber-950'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">
+              {status.lastVerifyAt
+                ? `Webhook ভেরিফাই সম্পন্ন (${new Date(status.lastVerifyAt).toLocaleTimeString('bn-BD')})`
+                : 'Webhook এখনো Meta থেকে ভেরিফাই হয়নি'}
+            </span>
+            <button
+              type="button"
+              onClick={loadStatus}
+              className="text-[11px] font-medium underline cursor-pointer"
+            >
+              রিফ্রেশ
+            </button>
+          </div>
+          {status.lastVerifyError && (
+            <p className="text-[11px] text-red-700 font-medium">{status.lastVerifyError}</p>
+          )}
+          <p className="text-[11px] leading-relaxed">
+            {status.lastWebhookAt
+              ? `সর্বশেষ Meta ইভেন্ট (${new Date(status.lastWebhookAt).toLocaleTimeString('bn-BD')}, মোট ${status.webhookCount}টি): ${status.lastWebhookSummary || 'রিসিভ হয়েছে'}`
+              : 'এখনো Meta থেকে এই সার্ভারে কোনো মেসেজ Webhook আসেনি। নিচের Callback URL ও Verify Token Meta → Messenger → Webhooks-এ সেভ করে messages চালু করুন।'}
+          </p>
+        </div>
+      )}
+
       {/* Connected Pages List */}
       {status && status.pages.length > 0 && (
         <div className="space-y-2.5 pt-2 border-t border-slate-100">
@@ -302,7 +339,7 @@ export function MetaCloudCard() {
                 key={page.id}
                 className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50"
               >
-                <div className="min-w-0 space-y-0.5">
+                <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-slate-900 truncate">
                       {page.name}
@@ -310,12 +347,19 @@ export function MetaCloudCard() {
                     <span className="text-[11px] font-mono text-slate-500">ID: {page.id}</span>
                   </div>
                   <p className="text-xs text-slate-600">
-                    {page.enabled && page.subscribed
-                      ? 'সক্রিয় · ফোন লক থাকলেও ২৪/৭ অটো-রিপ্লাই চালু'
-                      : !page.enabled
-                        ? 'বন্ধ রাখা হয়েছে'
-                        : `সাবস্ক্রাইব অসম্পূর্ণ${page.lastError ? ` — ${page.lastError}` : ''}`}
+                    {!page.enabled
+                      ? 'বন্ধ রাখা হয়েছে'
+                      : !page.subscribed
+                        ? `সাবস্ক্রাইব অসম্পূর্ণ${page.lastError ? ` — ${page.lastError}` : ''}`
+                        : page.lastEventAt
+                          ? `সক্রিয় · সর্বশেষ মেসেজ: ${new Date(page.lastEventAt).toLocaleString('bn-BD')}`
+                          : 'পেইজ সাবস্ক্রাইব করা আছে — Meta থেকে প্রথম মেসেজ Webhook-এর অপেক্ষায়'}
                   </p>
+                  {page.subscribed && page.lastError && (
+                    <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
+                      সর্বশেষ ত্রুটি: {page.lastError}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -419,9 +463,17 @@ export function MetaCloudCard() {
               </div>
             </div>
 
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              সার্ভারের `.env` ফাইলে কিছু লেখার দরকার নেই। Meta App Dashboard → Webhooks-এ শুধু উপরের দুটি মান বসিয়ে <strong>messages</strong> ও <strong>messaging_postbacks</strong> চালু করে দিন, আর উপরের বক্সে Page/User Token পেস্ট করুন — ব্যস, ফোন লক বা বন্ধ থাকলেও ২৪ ঘণ্টা অটো-রিপ্লাই চলবে।
-            </p>
+            <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600 leading-relaxed pt-1">
+              <li>
+                Meta App Dashboard → <strong>Messenger → Webhooks</strong>-এ উপরের <strong>Callback URL</strong> ও <strong>Verify Token</strong> বসিয়ে <strong>Verify and Save</strong> করুন এবং <strong>messages</strong> ফিল্ড চালু করুন।
+              </li>
+              <li>
+                আপনার <strong>Published / Shared</strong> লাইভ URL-এই Callback URL সেট করা আছে কিনা নিশ্চিত করুন।
+              </li>
+              <li>
+                Meta অ্যাপ <strong>Development Mode</strong>-এ থাকলে শুধু <strong>App Roles (Admin / Developer / Tester)</strong>-এ থাকা Facebook অ্যাকাউন্ট থেকে মেসেজ দিলে অটো-রিপ্লাই আসবে; অন্য সব কাস্টমারের জন্য অ্যাপ <strong>Live Mode</strong> করতে হবে।
+              </li>
+            </ul>
           </div>
         )}
       </div>

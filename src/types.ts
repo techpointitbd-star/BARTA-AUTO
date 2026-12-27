@@ -149,6 +149,14 @@ export interface MetaCloudStatusPayload {
   webhookPath: string;
   whatsappConfigured: boolean;
   envMessengerConfigured: boolean;
+  lastVerifyAt: string | null;
+  verifyCount: number;
+  lastVerifyError: string | null;
+  lastWebhookAt: string | null;
+  webhookCount: number;
+  lastWebhookObject: string | null;
+  lastWebhookPageId: string | null;
+  lastWebhookSummary: string | null;
   pages: MetaConnectedPagePublic[];
 }
 

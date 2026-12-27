@@ -105,6 +105,36 @@ const PRODUCT_SYNONYM_GROUPS: string[][] = [
   ['জুতা', 'juta', 'shoe', 'shoes'],
 ];
 
+const PRODUCT_GENERIC_WORDS = new Set([
+  'pro', 'lite', 'new', 'and', 'for', 'the', 'pure', 'organic', 'special', 'original',
+  'premium', 'combo', 'pack', 'best', 'fresh', 'real', 'natural', 'gm', 'g', 'kg', 'ml', 'l',
+  'ltr', 'liter', 'pc', 'pcs', 'size', 'এর', 'ও', 'বা', 'কেজি', 'গ্রাম', 'পিস', 'লিটার', 'মিলি',
+  'খাঁটি', 'খাটি', 'অরগানিক', 'অর্গানিক', 'স্পেশাল', 'দেশি', 'প্রাকৃতিক', 'নতুন', 'ভালো', 'আসল',
+  'প্রিমিয়াম', 'প্রিমিয়াম', 'পিওর', 'কম্বো', 'প্যাক', 'দাম', 'কত', 'price', 'dam', 'koto',
+]);
+
+// Generic category nouns that should NOT uniquely identify a product on their own
+const WEAK_SYNONYM_INDICES = new Set<number>([
+  PRODUCT_SYNONYM_GROUPS.findIndex((g) => g.includes('তেল') && g.includes('oil')),
+]);
+
+function normalizeSizeTokens(input: string): string[] {
+  const ascii = bnDigitsToAscii(input || '').toLowerCase();
+  const out = new Set<string>();
+  const re = /(\d+(?:\.\d+)?)\s*(kg|কেজি|k\.?g\.?|gm|g|গ্রাম|gram|ml|মিলি|liter|ltr|লিটার|l|pcs|pc|পিস)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(ascii)) !== null) {
+    const num = m[1];
+    const u = m[2];
+    if (/^(kg|কেজি|k\.?g\.?)$/.test(u)) out.add(`${num}kg`);
+    else if (/^(gm|g|গ্রাম|gram)$/.test(u)) out.add(`${num}g`);
+    else if (/^(ml|মিলি)$/.test(u)) out.add(`${num}ml`);
+    else if (/^(liter|ltr|লিটার|l)$/.test(u)) out.add(`${num}l`);
+    else if (/^(pcs|pc|পিস)$/.test(u)) out.add(`${num}pcs`);
+  }
+  return Array.from(out);
+}
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -130,62 +160,77 @@ function getSynonymGroupsForText(textLower: string): number[] {
   return hits;
 }
 
+function scoreProductAgainstText(rawLower: string, queryGroups: Set<number>, querySizes: Set<string>, p: Product): number {
+  let score = 0;
+  const pNameLower = (p.name || '').toLowerCase().trim();
+  const pSkuLower = (p.sku || '').toLowerCase().trim();
+  const pMetaLower = `${pNameLower} ${(p.variants || '').toLowerCase()}`;
+
+  if (pSkuLower && pSkuLower.length >= 2 && tokenInText(rawLower, pSkuLower)) {
+    score += 14;
+  }
+  if (pNameLower && pNameLower.length >= 2 && tokenInText(rawLower, pNameLower)) {
+    score += 14;
+  }
+
+  const words = pNameLower
+    .split(/[\s\-_|/,()]+/)
+    .filter((w) => w.length >= 2 && !PRODUCT_GENERIC_WORDS.has(w) && !/^\d+$/.test(w));
+  for (const w of words) {
+    if (tokenInText(rawLower, w)) {
+      score += w.length >= 3 ? 5 : 3;
+    }
+  }
+
+  // Synonym group overlap (weaker bonus for generic category nouns like "oil"/"তেল")
+  const productGroups = getSynonymGroupsForText(pMetaLower);
+  for (const gIdx of productGroups) {
+    if (queryGroups.has(gIdx)) {
+      score += WEAK_SYNONYM_INDICES.has(gIdx) ? 2 : 7;
+    }
+  }
+
+  // Exact weight/size/variant match bonus (prevents 500g vs 1kg price mix-ups!)
+  if (querySizes.size > 0) {
+    const pSizes = normalizeSizeTokens(pMetaLower);
+    const hasExactSize = pSizes.some((sz) => querySizes.has(sz));
+    if (hasExactSize && score > 0) {
+      score += 6;
+    }
+  }
+
+  return score;
+}
+
+export function findAllMatchingProducts(
+  text: string,
+  products: Product[],
+  minScore = 5
+): Array<{ product: Product; score: number }> {
+  const rawLower = bnDigitsToAscii(text || '').toLowerCase().trim();
+  if (!rawLower || products.length === 0) return [];
+
+  const queryGroups = new Set(getSynonymGroupsForText(rawLower));
+  const querySizes = new Set(normalizeSizeTokens(rawLower));
+
+  const scored = products
+    .map((product) => ({
+      product,
+      score: scoreProductAgainstText(rawLower, queryGroups, querySizes, product),
+    }))
+    .filter((x) => x.score >= minScore)
+    .sort((a, b) => b.score - a.score);
+
+  return scored;
+}
+
 export function findBestMatchingProduct(
   text: string,
   products: Product[],
-  minScore = 4
+  minScore = 5
 ): { product: Product; score: number } | null {
-  const rawLower = (text || '').toLowerCase().trim();
-  if (!rawLower || products.length === 0) return null;
-
-  const queryGroups = new Set(getSynonymGroupsForText(rawLower));
-  let bestProduct: Product | null = null;
-  let bestScore = 0;
-
-  for (const p of products) {
-    let score = 0;
-    const pNameLower = (p.name || '').toLowerCase().trim();
-    const pSkuLower = (p.sku || '').toLowerCase().trim();
-    const pMetaLower = `${pNameLower} ${(p.variants || '').toLowerCase()}`;
-
-    if (pSkuLower && pSkuLower.length >= 2 && tokenInText(rawLower, pSkuLower)) {
-      score += 12;
-    }
-    if (pNameLower && pNameLower.length >= 2 && tokenInText(rawLower, pNameLower)) {
-      score += 12;
-    }
-
-    const words = pNameLower
-      .split(/[\s\-_|/,()]+/)
-      .filter(
-        (w) =>
-          w.length >= 2 &&
-          !['pro', 'lite', 'new', 'and', 'for', 'the', 'এর', 'ও', 'বা', 'কেজি', 'গ্রাম', 'পিস'].includes(w)
-      );
-    for (const w of words) {
-      if (tokenInText(rawLower, w)) {
-        score += w.length >= 3 ? 4 : 3;
-      }
-    }
-
-    // Synonym group overlap (e.g., "ghi"/"ghe" <-> "ঘি", "chhatu" <-> "ছাতু")
-    const productGroups = getSynonymGroupsForText(pMetaLower);
-    for (const gIdx of productGroups) {
-      if (queryGroups.has(gIdx)) {
-        score += 7;
-      }
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestProduct = p;
-    }
-  }
-
-  if (bestProduct && bestScore >= minScore) {
-    return { product: bestProduct, score: bestScore };
-  }
-  return null;
+  const matches = findAllMatchingProducts(text, products, minScore);
+  return matches.length > 0 ? matches[0] : null;
 }
 
 export function isExplicitAddToExistingOrder(text: string): boolean {
@@ -323,12 +368,13 @@ export function formatSpacedCatalogReply(products: Product[], settings: StoreSet
   if (products.length === 0) {
     return `${settings.shopName}-এ এখন কোনো প্রোডাক্ট যুক্ত নেই।`;
   }
-  const items = products.slice(0, 12).map((p, idx) => {
+  const items = products.slice(0, 30).map((p, idx) => {
     const stockText = p.inStock && p.stock > 0 ? 'স্টকে আছে' : 'স্টক আউট';
-    return `${idx + 1}. ${p.name}\n   দাম: ৳${p.price} | ${stockText}`;
+    const variantPart = p.variants ? ` (${p.variants})` : '';
+    return `${idx + 1}. ${p.name}${variantPart}\n   দাম: ৳${p.price} | ${stockText}`;
   });
   return [
-    `আমাদের বর্তমান প্রোডাক্ট ও দাম:`,
+    `আমাদের বর্তমান প্রোডাক্ট ও সঠিক দাম:`,
     '',
     items.join('\n\n'),
     '',
@@ -350,6 +396,23 @@ function formatSingleProductReply(p: Product, settings: StoreSettings): string {
     'অর্ডার করতে আপনার নাম, ঠিকানা ও মোবাইল নম্বর দিন।',
   ].filter((l, i, arr) => (l === '' ? i > 0 && arr[i - 1] !== '' : true));
   return lines.join('\n');
+}
+
+export function formatMultiProductReply(list: Product[], settings: StoreSettings): string {
+  if (list.length === 1) return formatSingleProductReply(list[0], settings);
+  const items = list.slice(0, 10).map((p, idx) => {
+    const stockText = p.inStock && p.stock > 0 ? 'স্টকে আছে' : 'স্টক আউট';
+    const variantPart = p.variants ? ` (${p.variants})` : '';
+    return `${idx + 1}. ${p.name}${variantPart}\n   দাম: ৳${p.price} | ${stockText}`;
+  });
+  return [
+    'আপনার খোঁজা পণ্যের সঠিক দাম ও স্টক:',
+    '',
+    items.join('\n\n'),
+    '',
+    `ডেলিভারি: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka} (${settings.deliveryTime})`,
+    'অর্ডার করতে পণ্যের নাম, পরিমাণ, ঠিকানা ও মোবাইল নম্বর দিন।',
+  ].join('\n');
 }
 
 const ORDER_STATUS_BN: Record<Order['status'], string> = {
@@ -485,18 +548,25 @@ export function tryLocalZeroTokenReply(params: {
     };
   }
 
-  // 5. Specific product name / SKU lookup (requires distinctive word match)
+  // 5. Specific product name / SKU lookup — list ALL matching sizes/products with EXACT catalog prices!
   const isPriceOrStockQuery =
     /(দাম|প্রাইস|কত|price|dam|koto|স্টক|আছে|stock|ache|available|বিস্তারিত|ডিটেইল|details)/i.test(
       lower
     );
   if (isPriceOrStockQuery && products.length > 0) {
-    const match = findBestMatchingProduct(lower, products, 4);
-    if (match) {
+    const matches = findAllMatchingProducts(lower, products, 5);
+    if (matches.length > 0) {
+      const topScore = matches[0].score;
+      const closeMatches = matches.filter((m) => m.score >= Math.max(5, topScore - 3)).map((m) => m.product);
+      // If one clear winner (score significantly ahead) return single detailed card; otherwise list ALL matching sizes/items!
+      const selected =
+        closeMatches.length === 1 || (matches.length >= 2 && matches[0].score - matches[1].score >= 5)
+          ? [matches[0].product]
+          : closeMatches;
       return {
-        reply: formatSingleProductReply(match.product, settings),
-        matchedProductId: match.product.id,
-        matchedProductName: match.product.name,
+        reply: formatMultiProductReply(selected, settings),
+        matchedProductId: selected.length === 1 ? selected[0].id : null,
+        matchedProductName: selected.length === 1 ? selected[0].name : null,
         intent: 'দাম ও স্টক (০ টোকেন)',
       };
     }
@@ -586,7 +656,7 @@ export async function callOpenAiCompatibleProvider(params: {
       },
       body: JSON.stringify({
         model: target.model,
-        temperature: 0.3,
+        temperature: 0.1,
         response_format: { type: 'json_object' },
         messages: [
           {
