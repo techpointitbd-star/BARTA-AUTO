@@ -37,8 +37,9 @@ export interface ParsedCartItem {
   spec: ProductMoqSpec;
   quantity: number; // in base unit (kg or l; e.g., 500g => 0.5, 750g => 0.75, 1.5kg => 1.5)
   rawQtyText: string; // e.g., "৫০০ গ্রাম", "৩ কেজি", "২ লিটার"
-  unitPrice: number; // per kg or per l
-  lineTotal: number; // exact Math.round(quantity * unitPrice)
+  unitPrice: number; // effective price per unit (accounts for matched variant price!)
+  lineTotal: number; // exact matched variant total OR Math.round(quantity * unitPrice)
+  matchedVariantLabel?: string;
   meetsOwnMoq: boolean;
 }
 
@@ -702,6 +703,107 @@ function splitOrderClauses(text: string): string[] {
   return result.filter((c) => c.length >= 2);
 }
 
+function parseVariantQtyUnit(label: string): { qtyBase: number; unit: MoqUnit } | null {
+  const weightOrLiquid = parseQtyUnitPhrase(label);
+  if (weightOrLiquid) return { qtyBase: weightOrLiquid.qtyBase, unit: weightOrLiquid.unit };
+  const ascii = bnToAsciiDigits(label || '').toLowerCase();
+  const countMatch = ascii.match(/(\d+(?:\.\d+)?)\s*(?:পিস|pcs|pc|টা|টি|বোতল|bottle|প্যাকেট|packet|বক্স|box)/i);
+  if (countMatch) {
+    const qty = Number(countMatch[1]);
+    if (Number.isFinite(qty) && qty > 0) return { qtyBase: qty, unit: 'pcs' };
+  }
+  const dozMatch = ascii.match(/(\d+(?:\.\d+)?)\s*(?:ডজন|dozen)/i);
+  if (dozMatch) {
+    const qty = Number(dozMatch[1]);
+    if (Number.isFinite(qty) && qty > 0) return { qtyBase: qty * 12, unit: 'pcs' };
+  }
+  return null;
+}
+
+/**
+ * Resolves exact variant pricing for a product + requested quantity + clause text.
+ * Priority:
+ *  1) Exact quantity+unit match (e.g., 5 kg matches variant "5 কেজি ৳600" instead of 5 × ৳130 = ৳650)
+ *  2) Text label match (e.g., "বড় বোতল" / "ফুল ফাইবার")
+ *  3) Exact integer multiple of a larger discounted variant (e.g., 10 kg uses 2 × "5 কেজি ৳600" = ৳1200)
+ *  4) Base unit price fallback
+ */
+export function resolveVariantPriceForCartItem(
+  spec: ProductMoqSpec,
+  quantity: number,
+  clauseText = ''
+): { unitPrice: number; lineTotal: number; matchedVariantLabel?: string } {
+  const safeQty = Math.max(0.05, Number(quantity) || 1);
+  const pricedVars = (spec.variations || []).filter(
+    (v) => typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0
+  );
+
+  if (pricedVars.length > 0) {
+    // 1. Exact quantity + unit match
+    for (const v of pricedVars) {
+      const parsed = parseVariantQtyUnit(v.label);
+      if (parsed && parsed.unit === spec.unit && Math.abs(parsed.qtyBase - safeQty) < 1e-6) {
+        const lineTotal = Math.round(v.price!);
+        const unitPrice = Math.round((lineTotal / safeQty) * 100) / 100;
+        return { unitPrice, lineTotal, matchedVariantLabel: v.label };
+      }
+    }
+
+    // 2. Non-numeric text variant match (e.g., "বড় বোতল", "ফুল ফাইবার")
+    const normClause = normalizeBanglaOrthography(clauseText || '').toLowerCase();
+    if (normClause) {
+      for (const v of pricedVars) {
+        const parsed = parseVariantQtyUnit(v.label);
+        if (parsed) continue;
+        const normLabel = normalizeBanglaOrthography(v.label).toLowerCase();
+        if (normLabel.length >= 2 && normClause.includes(normLabel)) {
+          const lineTotal = Math.round(v.price! * safeQty);
+          return {
+            unitPrice: Math.round(v.price! * 100) / 100,
+            lineTotal,
+            matchedVariantLabel: v.label,
+          };
+        }
+      }
+    }
+
+    // 3. Exact integer multiple of a matching larger pack variant (e.g., 10kg = 2 × 5kg pack)
+    let bestMultiple: { unitPrice: number; lineTotal: number; label: string; qtyBase: number } | null = null;
+    for (const v of pricedVars) {
+      const parsed = parseVariantQtyUnit(v.label);
+      if (!parsed || parsed.unit !== spec.unit || parsed.qtyBase <= 0 || parsed.qtyBase >= safeQty) continue;
+      const ratio = safeQty / parsed.qtyBase;
+      if (Math.abs(ratio - Math.round(ratio)) < 1e-6 && Math.round(ratio) >= 2) {
+        const lineTotal = Math.round(v.price! * Math.round(ratio));
+        const effUnitPrice = Math.round((lineTotal / safeQty) * 100) / 100;
+        if (
+          effUnitPrice < spec.unitPrice - 1e-6 &&
+          (!bestMultiple || lineTotal < bestMultiple.lineTotal)
+        ) {
+          bestMultiple = {
+            unitPrice: effUnitPrice,
+            lineTotal,
+            label: `${Math.round(ratio)} × ${v.label}`,
+            qtyBase: parsed.qtyBase,
+          };
+        }
+      }
+    }
+    if (bestMultiple) {
+      return {
+        unitPrice: bestMultiple.unitPrice,
+        lineTotal: bestMultiple.lineTotal,
+        matchedVariantLabel: bestMultiple.label,
+      };
+    }
+  }
+
+  return {
+    unitPrice: spec.unitPrice,
+    lineTotal: Math.round(safeQty * spec.unitPrice),
+  };
+}
+
 export function extractOrderItemsFromText(text: string, products: Product[]): ParsedCartItem[] {
   if (!text || products.length === 0) return [];
   const rawClauses = splitOrderClauses(text);
@@ -717,21 +819,26 @@ export function extractOrderItemsFromText(text: string, products: Product[]): Pa
     const existing = merged.get(prod.id);
     if (existing) {
       const nextQty = Math.round((existing.quantity + qtyInfo.quantity) * 1000) / 1000;
+      const priced = resolveVariantPriceForCartItem(spec, nextQty, clause);
       merged.set(prod.id, {
         ...existing,
         quantity: nextQty,
         rawQtyText: formatQtyDisplay(nextQty, spec.unit),
-        lineTotal: Math.round(nextQty * spec.unitPrice),
+        unitPrice: priced.unitPrice,
+        lineTotal: priced.lineTotal,
+        matchedVariantLabel: priced.matchedVariantLabel,
         meetsOwnMoq: nextQty + 1e-9 >= spec.moqQty,
       });
     } else {
+      const priced = resolveVariantPriceForCartItem(spec, qtyInfo.quantity, clause);
       merged.set(prod.id, {
         product: prod,
         spec,
         quantity: qtyInfo.quantity,
         rawQtyText: qtyInfo.rawQtyText,
-        unitPrice: spec.unitPrice,
-        lineTotal: Math.round(qtyInfo.quantity * spec.unitPrice),
+        unitPrice: priced.unitPrice,
+        lineTotal: priced.lineTotal,
+        matchedVariantLabel: priced.matchedVariantLabel,
         meetsOwnMoq: qtyInfo.quantity + 1e-9 >= spec.moqQty,
       });
     }
@@ -1151,7 +1258,7 @@ export function buildVerifiedMoqContextForAi(
   const v = analysis.validation;
   const rows = v.items.map(
     (it, i) =>
-      `${i + 1}. ${it.product.name} | ধরন: ${it.spec.pricingMode === 'package' ? 'প্যাকেজ' : 'একক'} | পরিমাণ: ${it.rawQtyText} | একক দর: ৳${it.unitPrice}/${it.spec.unitLabelBn} | লাইন মোট: ৳${it.lineTotal} | ডেলিভারি: ${it.spec.freeDelivery ? 'ফ্রি ডেলিভারি' : 'নিয়ম অনুযায়ী'} | নিজস্ব MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? 'পূরণ হয়েছে' : 'কম হয়েছে'} | ১০ কেজি ওজন যোগ্য: ${it.spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার)'}`
+      `${i + 1}. ${it.product.name} | ধরন: ${it.spec.pricingMode === 'package' ? 'প্যাকেজ' : 'একক'} | পরিমাণ: ${it.rawQtyText}${it.matchedVariantLabel ? ` | নির্বাচিত ভেরিয়েন্ট: ${it.matchedVariantLabel} = ৳${it.lineTotal} (অবশ্যই এই ভেরিয়েন্টের দামটাই বলবেন, প্রতি কেজি গুণ করে বাড়তি দাম বলবেন না!)` : ''} | একক দর: ৳${it.unitPrice}/${it.spec.unitLabelBn} | লাইন মোট: ৳${it.lineTotal} | ডেলিভারি: ${it.spec.freeDelivery ? 'ফ্রি ডেলিভারি' : 'নিয়ম অনুযায়ী'} | নিজস্ব MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? 'পূরণ হয়েছে' : 'কম হয়েছে'} | ১০ কেজি ওজন যোগ্য: ${it.spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার)'}`
   );
   let deliveryInfo = '';
   if (settings) {

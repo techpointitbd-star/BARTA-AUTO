@@ -35,6 +35,7 @@ import {
   formatNumberBn,
   formatQtyDisplay,
   parseProductMoqSpec,
+  resolveVariantPriceForCartItem,
   validateMoqOrder,
 } from './server-moq-engine';
 import {
@@ -1047,69 +1048,31 @@ function formatOrderInvoice(order: Order): string {
           },
         ];
 
-  let eligibleWeightKg = 0;
-  let oilLiters = 0;
+  const productSummary = items
+    .map((it) => {
+      const qty = Math.round(Math.max(0.05, Number(it.quantity) || 1) * 1000) / 1000;
+      const prod = it.productId ? store.products.find((p) => p.id === it.productId) : null;
+      const spec = prod ? parseProductMoqSpec(prod) : null;
+      const qtyLabel = spec ? formatQtyDisplay(qty, spec.unit) : `${formatNumberBn(qty)}টি`;
+      return `${it.productName} (${qtyLabel})`;
+    })
+    .join(', ');
 
-  const subtotal = Math.round(
-    items.reduce(
-      (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.05, Number(it.quantity) || 1),
-      0
-    )
-  );
-  const itemLines = items.map((it, idx) => {
-    const qty = Math.round(Math.max(0.05, Number(it.quantity) || 1) * 1000) / 1000;
-    const price = Math.max(0, Number(it.unitPrice) || 0);
-    const lineTotal = Math.round(price * qty);
-    const prod = it.productId ? store.products.find((p) => p.id === it.productId) : null;
-    const spec = prod ? parseProductMoqSpec(prod) : null;
-    if (spec?.isMoqManaged) {
-      if (spec.eligibleForMixedWeight) eligibleWeightKg += qty;
-      else if (spec.unit === 'l') oilLiters += qty;
-      const qtyLabel = formatQtyDisplay(qty, spec.unit);
-      return `${idx + 1}. ${it.productName}\n   ${qtyLabel} × ৳${formatNumberBn(price)}/${spec.unitLabelBn} = ৳${formatNumberBn(lineTotal)}`;
-    }
-    const pricePart = price > 0 ? `   ${qty} × ৳${formatNumberBn(price)} = ৳${formatNumberBn(lineTotal)}` : `   পরিমাণ: ${qty}টি`;
-    return `${idx + 1}. ${it.productName}\n${pricePart}`;
-  });
+  const deliveryChargeText =
+    order.deliveryCharge > 0 ? `৳${formatNumberBn(order.deliveryCharge)}` : 'ফ্রি';
 
-  eligibleWeightKg = Math.round(eligibleWeightKg * 1000) / 1000;
-  oilLiters = Math.round(oilLiters * 1000) / 1000;
-  const areaLabel = order.deliveryArea === 'inside_dhaka' ? 'ঢাকার ভেতরে' : 'ঢাকার বাইরে';
   const lines = [
-    `✅ অর্ডার কনফার্ম হয়েছে — ${store.settings.shopName}`,
-    '',
-    `🧾 অর্ডার নং: ${order.orderCode}`,
-    `👤 নাম: ${order.customerName}`,
-    order.phone ? `📞 মোবাইল: ${order.phone}` : '',
-    order.address ? `📍 ঠিকানা: ${order.address}` : '',
-    '',
-    '📦 অর্ডারকৃত পণ্য:',
-    '',
-    itemLines.join('\n\n'),
-    '',
-    '──────────────',
-    eligibleWeightKg > 0 ? `মোট যোগ্য ওজন: ${formatNumberBn(eligibleWeightKg)} কেজি` : '',
-    oilLiters > 0 ? `তেল (আলাদা লিটার হিসাব): ${formatNumberBn(oilLiters)} লিটার` : '',
-    subtotal > 0 ? `পণ্যের মূল্য: ৳${formatNumberBn(subtotal)}` : '',
-    order.deliveryCharge > 0
-      ? `ডেলিভারি চার্জ (${areaLabel}): ৳${formatNumberBn(order.deliveryCharge)}`
-      : subtotal > 0
-        ? `ডেলিভারি চার্জ: ফ্রি (৳0)`
-        : '',
-    order.totalAmount > 0 ? `মোট বিল: ৳${formatNumberBn(order.totalAmount)}` : '',
-    `🚚 ডেলিভারি সময়: ${store.settings.deliveryTime}`,
-    `💳 পেমেন্ট: ${store.settings.paymentMethods}`,
-    '',
-    'কোনো পরিবর্তন বা প্রশ্ন থাকলে রিপ্লাই করুন। ধন্যবাদ!',
+    `অর্ডার আইডি: ${order.orderCode}`,
+    `নাম: ${order.customerName}`,
+    order.phone ? `ফোন: ${order.phone}` : '',
+    order.address ? `ঠিকানা: ${order.address}` : '',
+    `অর্ডারকৃত পণ্য: ${productSummary}`,
+    `ডেলিভারি চার্জ: ${deliveryChargeText}`,
+    order.totalAmount > 0 ? `টোটাল বিল: ৳${formatNumberBn(order.totalAmount)}` : '',
+    store.settings.deliveryTime ? `ডেলিভারি সময়: ${store.settings.deliveryTime}` : '',
   ];
 
-  return lines.filter((line, idx, arr) => {
-    if (line === '') {
-      // Avoid consecutive blank lines
-      return idx > 0 && arr[idx - 1] !== '';
-    }
-    return true;
-  }).join('\n').trim();
+  return lines.filter(Boolean).join('\n').trim();
 }
 
 function createOrderRecord(params: {
@@ -1129,7 +1092,11 @@ function createOrderRecord(params: {
 }): Order {
   const qty = Math.round(Math.max(0.05, Math.min(500, Number(params.quantity) || 1)) * 1000) / 1000;
   const spec = params.product ? parseProductMoqSpec(params.product) : null;
-  const unitPrice = spec ? spec.unitPrice : params.product ? params.product.price : 0;
+  const unitPrice = spec
+    ? resolveVariantPriceForCartItem(spec, qty, `${params.notes || ''} ${params.productName || ''}`).unitPrice
+    : params.product
+      ? params.product.price
+      : 0;
   const items: OrderItem[] =
     Array.isArray(params.items) && params.items.length > 0
       ? params.items.map((it) => ({
@@ -1957,11 +1924,7 @@ async function generateProductReply(
           deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
           notes: `স্মার্ট MOQ অর্ডার (${validation.reason}): ${customerMessage.slice(0, 120)}`,
         });
-        const mixedNote =
-          validation.reason === 'mixed_10kg_rule_ok'
-            ? `${buildMixed10kgAcceptedMessage(validation.eligibleWeightKg)}\n\n`
-            : '';
-        const reply = `${mixedNote}${formatOrderInvoice(newOrder)}`;
+        const reply = formatOrderInvoice(newOrder);
         if (convKey && options?.recordMemory !== false) {
           appendConversationTurn(convKey, customerMessage, reply, {
             displayName: senderName || 'কাস্টমার',
@@ -2117,8 +2080,8 @@ ${greetingRule}
 ৩. কাস্টমার যে একটি প্রোডাক্টের কথা বলবে, শুধুমাত্র সেই একটি প্রোডাক্টের দাম ও প্রয়োজনীয় কথাই বলুন — অযথা অন্য প্রোডাক্টের নাম বা পুরো লিস্ট দেবেন না।
 ৪. কঠোরভাবে নিষিদ্ধ (কখনোই লিখবেন না): "আপনার খোঁজা পণ্যের সঠিক দাম ও স্টক", "স্টকে আছে", "স্ট্যাটাস:", "নিয়ম:", "MOQ", "Mixed Order-এ যোগ্য", "ডিফল্ট:" — কোনো ইন্টারনাল নিয়ম বা নির্দেশনার ভাষা কাস্টমারকে বলবেন না। স্টক শুধু তখনই বলবেন যখন পণ্যটি স্টকে নেই।
 ৫. কাস্টমার যদি নিজে জিজ্ঞেস করে "মিনিমাম কত নিতে হয়?" অথবা কম পরিমাণে অর্ডার করতে চায়, কেবল তখনই সহজ মানুষের ভাষায় কমপক্ষে কতটুকু নিতে হবে বলবেন (টেকনিক্যাল শব্দ ছাড়াই)।
-৬. শুধুমাত্র একাধিক প্রোডাক্ট জানতে চাইলে বা লিস্ট চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম লিখুন। অর্ডার কনফার্ম করলে সংক্ষেপে ইনভয়েস আকারে নাম, ফোন, ঠিকানা, পণ্য ও মোট বিল দিন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
-৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ"। নিজে কোনো দাম বানাবেন না।
+৬. শুধুমাত্র একাধিক প্রোডাক্ট জানতে চাইলে বা লিস্ট চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম লিখুন। অর্ডার কনফার্ম করলে শুধুমাত্র এই কয়টি তথ্য দিন: অর্ডার আইডি, নাম, ফোন, ঠিকানা, অর্ডারকৃত পণ্য, ডেলিভারি চার্জ, টোটাল বিল এবং ডেলিভারি সময় — বাড়তি কোনো কথা বা মার্কডাউন (**) লিখবেন না।
+৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ" ও সার্ভার যাচাইকৃত হিসাব। কোনো পণ্যে ভেরিয়েন্টের আলাদা/কম দাম থাকলে অবশ্যই সেই ভেরিয়েন্টের দামই বলবেন — প্রতি কেজি × পরিমাণ করে বেশি দাম বলবেন না। নিজে কোনো দাম বানাবেন না।
 ৮. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
 ৯. কাস্টমার অর্ডার কনফার্ম করার জন্য মোবাইল নম্বর বা পূর্ণ ঠিকানা দিলে তখনই orderDraft.shouldCreateOrder = true দিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
 ১০. দাম কমানো / ডিসকাউন্ট চাইলে escalationCategory = "discount"; হোলসেল / পাইকারি চাইলে "wholesale"; দুটোই হলে "both"; অর্ডার বাতিল করতে চাইলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
