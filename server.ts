@@ -1188,6 +1188,7 @@ function createOrderRecord(params: {
   if (store.orders.length > MAX_ORDERS) {
     store.orders = store.orders.slice(0, MAX_ORDERS);
   }
+  autoTagCustomerOnOrder(order);
   saveStore();
   if (
     store.integrations?.telegram?.enabled &&
@@ -1199,6 +1200,90 @@ function createOrderRecord(params: {
     void sendTelegramAlert(store.integrations, msg).then(() => saveStore());
   }
   return order;
+}
+
+function autoTagCustomerOnOrder(order: Order): void {
+  const cleanPhone = normalizeBdPhoneLocal(order.phone || '');
+  const normSender = (order.senderName || order.customerName || '').trim().toLowerCase();
+
+  let targetKey: string | null = null;
+  if (cleanPhone) {
+    for (const [k, c] of Object.entries(store.customers)) {
+      if (normalizeBdPhoneLocal(c.phone || '') === cleanPhone) {
+        targetKey = k;
+        break;
+      }
+    }
+  }
+  if (!targetKey && normSender) {
+    for (const [k, c] of Object.entries(store.customers)) {
+      if ((c.displayName || '').trim().toLowerCase() === normSender) {
+        targetKey = k;
+        break;
+      }
+    }
+  }
+  if (!targetKey) {
+    targetKey = cleanPhone
+      ? `phone:${cleanPhone}`
+      : normalizeCustomerKey(order.customerName || order.senderName || order.orderCode);
+  }
+
+  const existing = store.customers[targetKey];
+  const nowIso = new Date().toISOString();
+
+  // Count ALL active (non-cancelled) orders for this customer including the newly created one
+  const matchedOrders = store.orders.filter((o) => {
+    if (o.status === 'cancelled') return false;
+    const op = normalizeBdPhoneLocal(o.phone || '');
+    if (cleanPhone && op && op === cleanPhone) return true;
+    const on = (o.customerName || '').trim().toLowerCase();
+    const os = (o.senderName || '').trim().toLowerCase();
+    return Boolean(normSender && (on === normSender || os === normSender));
+  });
+  const activeCount = Math.max(1, matchedOrders.length);
+  const totalSpent = matchedOrders.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+
+  const nextTags = new Set<string>(Array.isArray(existing?.tags) ? existing!.tags : []);
+  // Remove generic "নতুন" / stale status label before applying accurate tier
+  nextTags.delete('নতুন');
+  if (activeCount >= 2) {
+    nextTags.delete('নতুন কাস্টমার');
+    nextTags.add('রিপিট কাস্টমার');
+  } else {
+    nextTags.delete('রিপিট কাস্টমার');
+    nextTags.add('নতুন কাস্টমার');
+  }
+  if (activeCount >= 4 || totalSpent >= 5000) {
+    nextTags.add('VIP');
+  }
+
+  const prevLogs = Array.isArray(existing?.interactionLog) ? existing!.interactionLog : [];
+  const logEntry: CustomerInteractionLog = {
+    id: `ordlog-${crypto.randomUUID().slice(0, 8)}`,
+    text: `অর্ডার ${order.orderCode} (${order.productName}) — ৳${order.totalAmount}`,
+    createdAt: nowIso,
+    channel: 'order',
+  };
+
+  store.customers[targetKey] = {
+    ...existing,
+    key: targetKey,
+    displayName: existing?.displayName || order.customerName || order.senderName || 'কাস্টমার',
+    platform: existing?.platform || order.platform || 'whatsapp',
+    phone: cleanPhone || existing?.phone || order.phone || '',
+    address: order.address || existing?.address || '',
+    firstSeenAt: existing?.firstSeenAt || nowIso,
+    lastSeenAt: nowIso,
+    totalMessages: existing?.totalMessages || 0,
+    messages: existing?.messages || [],
+    notes: existing?.notes || '',
+    tags: Array.from(nextTags).slice(0, 10),
+    followUpDate: existing?.followUpDate || '',
+    followUpNote: existing?.followUpNote || '',
+    lastContactedAt: nowIso,
+    interactionLog: [logEntry, ...prevLogs].slice(0, 100),
+  };
 }
 
 function getCustomerOrdersList(senderName?: string, convKey?: string): Order[] {
@@ -2008,41 +2093,36 @@ async function generateProductReply(
             ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। অডিওটি মনোযোগ দিয়ে শুনে তার প্রশ্নের সঠিক ও সংক্ষিপ্ত বাংলা উত্তর দিন।'
             : '';
 
-  const systemInstruction = `আপনি "${settings.shopName}" এর স্মার্ট সেলস প্রতিনিধি। প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` (প্রেরক: ${senderName})` : ''}।
+  const systemInstruction = `আপনি "${settings.shopName}" এর একজন আন্তরিক, বাস্তব মানুষ সেলস এক্সিকিউটিভ (WhatsApp/Messenger চ্যাট)। প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` (প্রেরক: ${senderName})` : ''}।
 
-সর্বোচ্চ ও বাধ্যতামূলক নিয়ম (Strict Latest-Only Override):
-আগের কোনো চ্যাট, পুরনো নির্দেশনা, পুরনো দাম বা পুরনো অফিস/ডেলিভারি নীতি সম্পূর্ণ ভুলে যান। শুধুমাত্র নিচের সর্বশেষ সেভ করা দোকানের নীতিমালা, নির্দেশনা (আপডেট: ${settings.updatedAt || 'সর্বশেষ'}) এবং প্রোডাক্ট ক্যাটালগ হুবহু অনুসরণ করুন।
+সর্বোচ্চ নিয়ম:
+আগের কোনো চ্যাট, পুরনো নির্দেশনা বা পুরনো দাম ভুলে যান। নিচের সর্বশেষ তথ্য ও ক্যাটালগ (আপডেট: ${settings.updatedAt || 'সর্বশেষ'}) মেনে চলুন।
 
-দোকানের সর্বশেষ নীতিমালা ও তথ্য:
-- ডেলিভারি চার্জ নীতিমালা:
-${formatDeliveryPolicySummaryBn(settings)}
-  সময়: ${settings.deliveryTime}
+দোকানের তথ্য (শুধু জানার জন্য — কাস্টমারের কাছে হুবহু কপি করবেন না):
+- ডেলিভারি: ${formatDeliveryPolicySummaryBn(settings)} (সময়: ${settings.deliveryTime})
 - পেমেন্ট: ${settings.paymentMethods}
 - ফোন: ${settings.orderPhone}
 - ধরণ: ${TONE_MAP[settings.replyTone]}
 - নির্দেশনা: ${settings.fallbackInstruction}${knowledgeBlock}
 
-প্রোডাক্ট ক্যাটালগ:
+প্রোডাক্ট ক্যাটালগ (শুধু আপনার জানার জন্য):
 ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ''}${customerOrdersText}${historyText}${mediaHint}
 
-উত্তরের কঠোর নিয়ম:
+কথা বলার নিয়ম (খুবই গুরুত্বপূর্ণ):
 ${greetingRule}
-২. সাধারণ ছোট প্রশ্নের উত্তর ১–২ লাইনে সরাসরি ও প্রাকৃতিক রাখুন। একই তথ্য বা একই বাক্য বারবার বলবেন না।
-৩. প্রোডাক্ট লিস্ট, দাম বা একাধিক তথ্য কখনোই এক লাইনে গাদাগাদি (ঘি-মিচি) করে লিখবেন না। অবশ্যই পরিষ্কার নাম্বারড লিস্ট (১., ২., ৩.) ব্যবহার করুন এবং প্রতিটি আইটেমের মাঝখানে একটি ফাঁকা লাইন (blank line) দিন। উদাহরণ:
-১. পণ্যের সঠিক নাম (ভ্যারিয়েন্ট থাকলে লিখুন)
-   দাম: ৳<ক্যাটালগের সঠিক দাম> | স্টক: আছে
-
-২. পণ্যের সঠিক নাম
-   দাম: ৳<ক্যাটালগের সঠিক দাম> | স্টক: আছে
-৪. অর্ডার কনফার্ম করলে বা অর্ডারের বিস্তারিত জানালে নাম, মোবাইল, ঠিকানা, পণ্যের তালিকা, ডেলিভারি চার্জ ও মোট বিল — প্রতিটি তথ্য আলাদা আলাদা লাইনে পরিষ্কার স্পেস দিয়ে ইনভয়েস আকারে লিখুন।
-৫. মূল্যের কঠোর নিয়ম: দামের একমাত্র সঠিক উৎস হলো উপরের "প্রোডাক্ট ক্যাটালগ"। দোকানের প্যারাগ্রাফ বা আগের কথোপকথনে ভিন্ন দাম থাকলেও কখনোই পুরনো দাম, অনুমানের দাম বা অন্য পণ্যের দাম বলবেন না—সবসময় ক্যাটালগের হুবহু সঠিক "মূল্য" বলবেন। একই ধরনের একাধিক সাইজ/ওজন থাকলে সবগুলোর আলাদা আলাদা সঠিক দাম দেখান। কোনো পণ্যের দাম ক্যাটালগে না থাকলে নিজে দাম বানাবেন না। কাস্টমার আগের অর্ডার বা কুরিয়ার সম্পর্কে জানতে চাইলে উপরের অর্ডার ইতিহাস থেকে সঠিক অর্ডার কোড, কুরিয়ারের নাম, ট্র্যাকিং কোড ও স্ট্যাটাস আলাদা লাইনে সুন্দর করে লিখুন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
-৬. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
-৭. কাস্টমার যদি অর্ডার কনফার্ম করার জন্য নিজের মোবাইল নম্বর বা পূর্ণ ঠিকানা দেয়, তখনই orderDraft.shouldCreateOrder = true দিন এবং তথ্যগুলো আলাদা করে নিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
-৮. কাস্টমার যদি দাম কমানো / ডিসকাউন্ট / দরদাম চায় তবে escalationCategory = "discount" দিন; হোলসেল / পাইকারি / বেশি পিস নিতে চাইলে escalationCategory = "wholesale" দিন; দুটোই হলে "both" দিন; অর্ডার বাতিল করতে চাইলে escalationCategory = "cancel_request" এবং orderDraft.action = "cancel_request" দিন (কখনোই নিজে অর্ডার বাতিল হয়েছে বলবেন না—জানান যে অর্ডারটি পেন্ডিং রেখে অ্যাডমিন/মডারেটরকে জানানো হয়েছে)।
-৯. কাস্টমার যদি তার আগের অর্ডারের **একই পণ্যের** পরিমাণ/কেজি বদলাতে বলে (যেমন "৫ কেজি না ৩ কেজি নিব"), তবে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
-১০. কাস্টমার যদি **স্পষ্টভাবে বলে** "আমার এই অর্ডারের সাথে [অন্য পণ্য]ও দেন / অ্যাড করেন", তখনই orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
-১১. কাস্টমার যদি **আগের অর্ডারের বাইরে অন্য কোনো পণ্যের নাম বলে অর্ডার চায়** (যেমন "ঘি দাও ১ কেজি আমার ঠিকানায়" / "ghi daw 1 kg amar thikanay") এবং "এই অর্ডারের সাথে" না বলে, তবে কখনোই আগের অর্ডার modify করবেন না—বরং orderDraft.action = "create" এবং shouldCreateOrder = true দিন (প্রয়োজনে কাস্টমারের আগের ফোন ও ঠিকানা ব্যবহার করুন)।
-১২. কাস্টমার যদি ভুল পণ্যের অভিযোগ করে (যেমন "আমি তো ঘি চাইছি তুমি তো ছাতু দিলে"), তবে কখনোই action = "modify" দেবেন না—নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।`;
+২. একদম একজন আসল মানুষের মতো সহজ, আন্তরিক ও খুব সংক্ষিপ্ত (১–৩ লাইনে) উত্তর দিন — যেমন একজন অভিজ্ঞ সেলস এক্সিকিউটিভ "ভাইয়া" বলে সংক্ষেপে বোঝায়।
+৩. কাস্টমার যে একটি প্রোডাক্টের কথা বলবে, শুধুমাত্র সেই একটি প্রোডাক্টের দাম ও প্রয়োজনীয় কথাই বলুন — অযথা অন্য প্রোডাক্টের নাম বা পুরো লিস্ট দেবেন না।
+৪. কঠোরভাবে নিষিদ্ধ (কখনোই লিখবেন না): "আপনার খোঁজা পণ্যের সঠিক দাম ও স্টক", "স্টকে আছে", "স্ট্যাটাস:", "নিয়ম:", "MOQ", "Mixed Order-এ যোগ্য", "ডিফল্ট:" — কোনো ইন্টারনাল নিয়ম বা নির্দেশনার ভাষা কাস্টমারকে বলবেন না। স্টক শুধু তখনই বলবেন যখন পণ্যটি স্টকে নেই।
+৫. কাস্টমার যদি নিজে জিজ্ঞেস করে "মিনিমাম কত নিতে হয়?" অথবা কম পরিমাণে অর্ডার করতে চায়, কেবল তখনই সহজ মানুষের ভাষায় কমপক্ষে কতটুকু নিতে হবে বলবেন (টেকনিক্যাল শব্দ ছাড়াই)।
+৬. শুধুমাত্র একাধিক প্রোডাক্ট জানতে চাইলে বা লিস্ট চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম লিখুন। অর্ডার কনফার্ম করলে সংক্ষেপে ইনভয়েস আকারে নাম, ফোন, ঠিকানা, পণ্য ও মোট বিল দিন। মার্কডাউন চিহ্ন (**) ব্যবহার করবেন না।
+৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ"। নিজে কোনো দাম বানাবেন না।
+৮. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
+৯. কাস্টমার অর্ডার কনফার্ম করার জন্য মোবাইল নম্বর বা পূর্ণ ঠিকানা দিলে তখনই orderDraft.shouldCreateOrder = true দিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
+১০. দাম কমানো / ডিসকাউন্ট চাইলে escalationCategory = "discount"; হোলসেল / পাইকারি চাইলে "wholesale"; দুটোই হলে "both"; অর্ডার বাতিল করতে চাইলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
+১১. আগের অর্ডারের একই পণ্যের পরিমাণ বদলাতে বললে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
+১২. স্পষ্টভাবে "এই অর্ডারের সাথে [অন্য পণ্য]ও দেন" বললে orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
+১৩. আগের অর্ডারের বাইরে অন্য পণ্যের নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন।
+১৪. ভুল পণ্যের অভিযোগ করলে কখনোই action = "modify" দেবেন না — নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।`;
 
   const interactionInput = hasMediaData
     ? options!.mediaMimeType!.startsWith('image/')

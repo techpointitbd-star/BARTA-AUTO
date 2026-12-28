@@ -53,7 +53,15 @@ interface CrmViewProps {
 
 type CrmFilter = 'all' | 'overdue' | 'today' | 'upcoming' | 'ordered' | 'vip';
 
-const TAG_PRESETS = ['VIP', 'নিয়মিত', 'হোলসেল', 'ফলোআপ', 'নতুন'];
+const TAG_PRESETS = ['নতুন কাস্টমার', 'রিপিট কাস্টমার', 'VIP', 'হোলসেল', 'ফলোআপ'];
+
+const TAG_BADGE_STYLE: Record<string, string> = {
+  'নতুন কাস্টমার': 'bg-sky-50 text-sky-800 border-sky-200',
+  'রিপিট কাস্টমার': 'bg-teal-50 text-teal-800 border-teal-200',
+  VIP: 'bg-amber-50 text-amber-900 border-amber-300',
+  'হোলসেল': 'bg-purple-50 text-purple-800 border-purple-200',
+  'ফলোআপ': 'bg-rose-50 text-rose-800 border-rose-200',
+};
 
 function getDhakaTodayKey(): string {
   return new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -208,7 +216,10 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
       if (filter === 'ordered' && !(c.orderCount > 0)) return false;
       if (
         filter === 'vip' &&
-        !((c.tags || []).some((t) => t === 'VIP' || t === 'নিয়মিত') || c.orderCount >= 2)
+        !(
+          (c.tags || []).some((t) => t === 'VIP' || t === 'নিয়মিত' || t === 'রিপিট কাস্টমার') ||
+          c.orderCount >= 2
+        )
       ) {
         return false;
       }
@@ -708,7 +719,9 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                         {(cust.tags || []).map((t) => (
                           <span
                             key={t}
-                            className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200 rounded"
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded ${
+                              TAG_BADGE_STYLE[t] || 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
                           >
                             {t}
                           </span>

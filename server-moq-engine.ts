@@ -564,14 +564,16 @@ export function detectProductAmbiguity(clauseOrText: string, products: Product[]
       return n.includes('আমন') && (n.includes('ফুল ফাইবার') || n.includes('হাফ ফাইবার'));
     });
     if (opts.length >= 2) {
-      const lines = opts.map((p, i) => {
-        const s = parseProductMoqSpec(p);
-        return `${i + 1}. ${p.name}\n   প্যাকেজ: ${s.packageLabel} = ৳${formatNumberBn(s.packagePrice)} (৳${formatNumberBn(s.unitPrice)}/${s.unitLabelBn})`;
-      });
+      const first = parseProductMoqSpec(opts[0]);
+      const second = parseProductMoqSpec(opts[1]);
+      const priceNote =
+        first.packagePrice === second.packagePrice
+          ? `দুটোই ${first.packageLabel} ৳${formatNumberBn(first.packagePrice)}`
+          : `ফুল ৳${formatNumberBn(first.packagePrice)}, হাফ ৳${formatNumberBn(second.packagePrice)}`;
       return {
         groupLabel: 'আমন লাল চাল (ফুল নাকি হাফ ফাইবার?)',
         options: opts,
-        message: `আমাদের কাছে আমন লাল চালের দুটি ধরন আছে — আপনি কোনটি নিতে চান?\n\n${lines.join('\n\n')}\n\nফুল ফাইবার নাকি হাফ ফাইবার এবং কত কেজি লাগবে জানালেই সঠিক হিসাব করে দিচ্ছি।`,
+        message: `ভাইয়া, আমন লাল চালে ফুল ফাইবার ও হাফ ফাইবার দুটোই আছে (${priceNote})। আপনার কোনটা লাগবে আর কতটুকু?`,
       };
     }
   }
@@ -583,14 +585,16 @@ export function detectProductAmbiguity(clauseOrText: string, products: Product[]
       return n.includes('গাঞ্জিয়া') && (n.includes('ফুল ফাইবার') || n.includes('হাফ ফাইবার'));
     });
     if (opts.length >= 2) {
-      const lines = opts.map((p, i) => {
-        const s = parseProductMoqSpec(p);
-        return `${i + 1}. ${p.name}\n   প্যাকেজ: ${s.packageLabel} = ৳${formatNumberBn(s.packagePrice)} (৳${formatNumberBn(s.unitPrice)}/${s.unitLabelBn})`;
-      });
+      const first = parseProductMoqSpec(opts[0]);
+      const second = parseProductMoqSpec(opts[1]);
+      const priceNote =
+        first.packagePrice === second.packagePrice
+          ? `দুটোই ${first.packageLabel} ৳${formatNumberBn(first.packagePrice)}`
+          : `ফুল ৳${formatNumberBn(first.packagePrice)}, হাফ ৳${formatNumberBn(second.packagePrice)}`;
       return {
         groupLabel: 'গাঞ্জিয়া চিকন লাল চাল (ফুল নাকি হাফ ফাইবার?)',
         options: opts,
-        message: `আমাদের কাছে গাঞ্জিয়া চিকন লাল চালের দুটি ধরন আছে — আপনি কোনটি নিতে চান?\n\n${lines.join('\n\n')}\n\nফুল ফাইবার নাকি হাফ ফাইবার এবং কত কেজি লাগবে জানালেই সঠিক হিসাব করে দিচ্ছি।`,
+        message: `ভাইয়া, গাঞ্জিয়া চিকন লাল চালে ফুল ফাইবার ও হাফ ফাইবার দুটোই আছে (${priceNote})। আপনার কোনটা লাগবে আর কতটুকু?`,
       };
     }
   }
@@ -862,25 +866,6 @@ export function formatMoqSummaryReply(
   validation: MoqValidationResult,
   settings: StoreSettings
 ): string {
-  const itemLines = validation.items.map((it, idx) => {
-    const freeTag = it.spec.freeDelivery ? ' · ফ্রি ডেলিভারি' : '';
-    const statusNote = it.meetsOwnMoq
-      ? ''
-      : validation.accepted
-        ? ' (১০ কেজি Mixed সুবিধায় গ্রহণযোগ্য)'
-        : ` (MOQ: ${it.spec.moqLabel} — কম হয়েছে)`;
-    return `${idx + 1}. ${it.product.name}${statusNote}${freeTag}\n   ${it.rawQtyText} × ৳${formatNumberBn(it.unitPrice)}/${it.spec.unitLabelBn} = ৳${formatNumberBn(it.lineTotal)}`;
-  });
-
-  const weightLine =
-    validation.eligibleWeightKg > 0
-      ? `মোট যোগ্য ওজন (Mixed Order হিসাব): ${formatNumberBn(validation.eligibleWeightKg)} কেজি`
-      : '';
-  const oilLine =
-    validation.oilLiters > 0
-      ? `সরিষার তেল (আলাদা লিটার হিসাব, ১০ কেজি ওজনে যুক্ত নয়): ${formatNumberBn(validation.oilLiters)} লিটার`
-      : '';
-
   const deliveryPair = computeDeliveryChargePair({
     items: validation.items.map((it) => ({
       productId: it.product.id,
@@ -894,31 +879,42 @@ export function formatMoqSummaryReply(
     settings,
   });
 
-  const deliveryLine = deliveryPair.isFree
-    ? `ডেলিভারি চার্জ: ফ্রি (৳0)${deliveryPair.reasonLabel ? ` — ${deliveryPair.reasonLabel}` : ''}`
-    : `ডেলিভারি চার্জ (${deliveryPair.reasonLabel || 'আলাদা'}): ঢাকার ভেতরে ${deliveryPair.inside.charge === 0 ? 'ফ্রি' : `৳${formatNumberBn(deliveryPair.inside.charge)}`}, ঢাকার বাইরে ${deliveryPair.outside.charge === 0 ? 'ফ্রি' : `৳${formatNumberBn(deliveryPair.outside.charge)}`}`;
+  if (!validation.accepted) {
+    const shortItems = validation.belowMoqItems
+      .map((it) => `${it.product.name} কমপক্ষে ${it.spec.moqLabel}`)
+      .join(', ');
+    const mixedHint =
+      validation.productCount > 1 && validation.remainingKgForMixedRule > 0
+        ? ` আর ${formatNumberBn(validation.remainingKgForMixedRule)} কেজি যোগ করলে মোট ১০ কেজিতে কম পরিমাণেও নিতে পারবেন।`
+        : '';
+    return `ভাইয়া, ${shortItems} নিতে হয়।${mixedHint} কতটুকু দেবো জানাবেন?`;
+  }
 
-  const lines = [
-    validation.accepted ? 'অর্ডার সামারি:' : 'MOQ যাচাই ফলাফল:',
-    '',
-    itemLines.join('\n\n'),
-    '',
-    '──────────────',
-    weightLine,
-    oilLine,
-    `মোট পণ্যমূল্য: ৳${formatNumberBn(validation.subtotal)}`,
-    deliveryLine,
-    !validation.accepted && validation.productCount > 1 && validation.remainingKgForMixedRule > 0
-      ? `১০ কেজি Mixed Order সুবিধার জন্য আরও ${formatNumberBn(validation.remainingKgForMixedRule)} কেজি যোগ্য পণ্য যোগ করুন।`
-      : '',
-    '',
-    validation.policyMessage,
-  ];
+  if (validation.items.length === 1) {
+    const it = validation.items[0];
+    const deliveryText = deliveryPair.isFree
+      ? 'ডেলিভারি ফ্রি।'
+      : `ডেলিভারি ঢাকার ভেতরে ৳${formatNumberBn(deliveryPair.inside.charge)}, বাইরে ৳${formatNumberBn(deliveryPair.outside.charge)}।`;
+    return [
+      `জি ভাইয়া, ${it.product.name} ${it.rawQtyText} মোট ৳${formatNumberBn(it.lineTotal)}। ${deliveryText}`,
+      'অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নাম্বারটা দিন।',
+    ].join('\n');
+  }
 
-  return lines
-    .filter((l, i, arr) => (l === '' ? i > 0 && arr[i - 1] !== '' : true))
-    .join('\n')
-    .trim();
+  const itemLines = validation.items.map((it) => {
+    return `• ${it.product.name} ${it.rawQtyText} — ৳${formatNumberBn(it.lineTotal)}`;
+  });
+
+  const deliveryText = deliveryPair.isFree
+    ? 'ডেলিভারি ফ্রি।'
+    : `ডেলিভারি ঢাকার ভেতরে ৳${formatNumberBn(deliveryPair.inside.charge)}, বাইরে ৳${formatNumberBn(deliveryPair.outside.charge)}।`;
+
+  return [
+    'জি ভাইয়া, আপনার হিসাব:',
+    itemLines.join('\n'),
+    `মোট ৳${formatNumberBn(validation.subtotal)}। ${deliveryText}`,
+    'কনফার্ম করতে নাম, ঠিকানা আর ফোন নাম্বারটা দিন।',
+  ].join('\n');
 }
 
 export function hasExplicitMoqManagedProducts(products: Product[]): boolean {

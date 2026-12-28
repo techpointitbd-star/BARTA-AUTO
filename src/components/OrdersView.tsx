@@ -59,6 +59,14 @@ const FILTER_OPTIONS: { key: 'all' | OrderStatus; label: string }[] = [
   { key: 'cancelled', label: 'বাতিল' },
 ];
 
+const LABEL_BADGE_CLASS: Record<string, string> = {
+  'নতুন কাস্টমার': 'bg-sky-50 text-sky-800 border-sky-200',
+  'রিপিট কাস্টমার': 'bg-teal-50 text-teal-800 border-teal-200',
+  VIP: 'bg-amber-50 text-amber-900 border-amber-300',
+  'হোলসেল': 'bg-purple-50 text-purple-800 border-purple-200',
+  'ফলোআপ': 'bg-rose-50 text-rose-800 border-rose-200',
+};
+
 interface OrderEditDraft {
   customerName: string;
   phone: string;
@@ -973,35 +981,74 @@ export function OrdersView({
                           )}
                         </div>
 
-                        {/* Customer name, phone & instant Call / WhatsApp buttons */}
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold text-slate-900">
-                            {order.customerName}
-                            {order.phone ? ` · ${order.phone}` : ''}
-                          </p>
-                          {telUrl && (
-                            <a
-                              href={telUrl}
-                              title="সরাসরি কল করুন"
-                              className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1 text-[11px] font-medium"
-                            >
-                              <Phone className="h-3.5 w-3.5" />
-                              কল
-                            </a>
-                          )}
-                          {waUrl && (
-                            <a
-                              href={waUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="WhatsApp-এ অর্ডারের ডিটেইলস পাঠান"
-                              className="h-7 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 inline-flex items-center gap-1 text-[11px] font-medium"
-                            >
-                              <MessageCircle className="h-3.5 w-3.5" />
-                              WhatsApp
-                            </a>
-                          )}
-                        </div>
+                        {/* Customer name, auto-labels, phone & instant Call / WhatsApp buttons */}
+                        {(() => {
+                          const orderPhone = normalizeBdPhoneLocal(order.phone || '');
+                          const matchedCust = customers.find(
+                            (c) =>
+                              (orderPhone && normalizeBdPhoneLocal(c.phone || '') === orderPhone) ||
+                              (c.displayName || '').trim().toLowerCase() ===
+                                (order.customerName || '').trim().toLowerCase()
+                          );
+                          const sameCustOrderCount = orders.filter((o) => {
+                            if (o.status === 'cancelled') return false;
+                            const op = normalizeBdPhoneLocal(o.phone || '');
+                            if (orderPhone && op && op === orderPhone) return true;
+                            return (
+                              (o.customerName || '').trim().toLowerCase() ===
+                              (order.customerName || '').trim().toLowerCase()
+                            );
+                          }).length;
+                          const labels = new Set<string>(
+                            Array.isArray(matchedCust?.tags) ? matchedCust!.tags : []
+                          );
+                          if (order.status !== 'cancelled' && labels.size === 0) {
+                            labels.add(sameCustOrderCount >= 2 ? 'রিপিট কাস্টমার' : 'নতুন কাস্টমার');
+                          }
+                          if (sameCustOrderCount >= 4) labels.add('VIP');
+                          const labelList = Array.from(labels).slice(0, 3);
+                          return (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-semibold text-slate-900">
+                                {order.customerName}
+                                {order.phone ? ` · ${order.phone}` : ''}
+                              </p>
+                              {labelList.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded ${
+                                    LABEL_BADGE_CLASS[tag] ||
+                                    'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                              {telUrl && (
+                                <a
+                                  href={telUrl}
+                                  title="সরাসরি কল করুন"
+                                  className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1 text-[11px] font-medium"
+                                >
+                                  <Phone className="h-3.5 w-3.5" />
+                                  কল
+                                </a>
+                              )}
+                              {waUrl && (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="WhatsApp-এ অর্ডারের ডিটেইলস পাঠান"
+                                  className="h-7 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 inline-flex items-center gap-1 text-[11px] font-medium"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  WhatsApp
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* Line items list */}
                         <div className="space-y-0.5 text-xs text-slate-700">

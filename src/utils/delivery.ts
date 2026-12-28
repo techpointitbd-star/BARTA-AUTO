@@ -327,19 +327,19 @@ export function formatDeliveryPolicySummaryBn(
 ): string {
   const policy = parseDeliveryPolicy(settings.knowledgeParagraph);
   const lines: string[] = [
-    `• ডিফল্ট: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, ঢাকার বাইরে ৳${settings.deliveryOutsideDhaka}`,
+    `ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, ঢাকার বাইরে ৳${settings.deliveryOutsideDhaka}`,
   ];
   for (const t of policy.tiers) {
     const range = t.maxKg === null ? `${t.minKg}+ কেজি` : `${t.minKg}–${t.maxKg} কেজি`;
     lines.push(
-      `• ${range}: ঢাকার ভেতরে ${t.insideDhaka === 0 ? 'ফ্রি' : `৳${t.insideDhaka}`}, বাইরে ${t.outsideDhaka === 0 ? 'ফ্রি' : `৳${t.outsideDhaka}`}`
+      `${range}: ঢাকার ভেতরে ${t.insideDhaka === 0 ? 'ফ্রি' : `৳${t.insideDhaka}`}, বাইরে ${t.outsideDhaka === 0 ? 'ফ্রি' : `৳${t.outsideDhaka}`}`
     );
   }
   if (policy.freeMinWeightKg !== null) {
-    lines.push(`• ${policy.freeMinWeightKg} কেজি বা তার বেশি অর্ডারে ডেলিভারি ফ্রি`);
+    lines.push(`${policy.freeMinWeightKg} কেজি বা তার বেশি অর্ডারে ডেলিভারি ফ্রি`);
   }
   if (policy.freeMinAmount !== null) {
-    lines.push(`• ৳${policy.freeMinAmount} বা তার বেশি অর্ডারে ডেলিভারি ফ্রি`);
+    lines.push(`৳${policy.freeMinAmount} বা তার বেশি অর্ডারে ডেলিভারি ফ্রি`);
   }
   return lines.join('\n');
 }
