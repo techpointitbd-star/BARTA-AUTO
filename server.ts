@@ -57,6 +57,9 @@ import {
   computeDeliveryCharge,
   computeDeliveryChargePair,
   formatDeliveryPolicySummaryBn,
+  parseFreeformDeliveryPolicy,
+  upsertDeliveryPolicyInParagraph,
+  upsertDeliveryPolicyParagraph,
 } from './src/utils/delivery';
 import type {
   AiProviderId,
@@ -800,7 +803,7 @@ function normalizeProductList(products: Product[]): string {
       const freeLine = spec.freeDelivery ? '  ডেলিভারি: ফ্রি ডেলিভারি (এই পণ্য অর্ডারে ডেলিভারি চার্জ ৳0)' : '';
       const varInfo =
         spec.variations.length > 0
-          ? `  ভ্যারিয়েশন তালিকা: ${spec.variations.map((v) => (v.price ? `${v.label} (৳${v.price})` : v.label)).join(', ')}`
+          ? `  উপলব্ধ ভেরিয়েন্ট (কাস্টমার জিজ্ঞেস করলে এগুলো অবশ্যই বলে দিন যে এই প্রোডাক্টের এই এই ভেরিয়েন্ট আছে): ${spec.variations.map((v) => (v.price ? `${v.label} (৳${v.price})` : v.label)).join(', ')}`
           : '';
       return [
         `- ID: ${p.id}`,
@@ -811,7 +814,7 @@ function normalizeProductList(products: Product[]): string {
         freeLine,
         varInfo,
         `  অবস্থা: ${stockText}`,
-        `  ভ্যারিয়েন্ট: ${p.variants || 'উল্লেখ নেই'}`,
+        `  তথ্য: ${p.variants || 'উল্লেখ নেই'}`,
         `  বিবরণ: ${p.shortDescription}`,
       ].filter(Boolean).join('\n');
     })
@@ -2866,6 +2869,7 @@ async function startServer() {
       p === '/phone-bridge' ||
       p === '/phone-bridge/rotate-token' ||
       p === '/ai/parse-knowledge' ||
+      p === '/ai/apply-delivery-policy' ||
       p === '/ai/reset-memory' ||
       p === '/ai/debug-moq' ||
       p.startsWith('/integrations') ||
@@ -4795,7 +4799,7 @@ class BartaNotificationService : NotificationListenerService() {
           : store.settings.fallbackInstruction,
       knowledgeParagraph:
         typeof b.knowledgeParagraph === 'string'
-          ? b.knowledgeParagraph.trim().slice(0, 6000)
+          ? b.knowledgeParagraph.trim().slice(0, 10000)
           : store.settings.knowledgeParagraph || '',
       autoReplyEnabled:
         b.autoReplyEnabled !== undefined
@@ -4846,6 +4850,55 @@ class BartaNotificationService : NotificationListenerService() {
   app.post('/api/ai/reset-memory', (_req: Request, res: Response) => {
     conversationMemory.clear();
     res.json({ ok: true, clearedAt: new Date().toISOString() });
+  });
+
+  // Save/apply free-form delivery policy paragraph (parses rates/tiers/thresholds + saves raw paragraph verbatim for AI & zero-token replies)
+  app.post('/api/ai/apply-delivery-policy', (req: Request, res: Response) => {
+    if (typeof req.body?.text !== 'string') {
+      res.status(400).json({ error: 'ডেলিভারি পলিসি টেক্সট পাঠাতে হবে।' });
+      return;
+    }
+    const cleanText = req.body.text.trim().slice(0, 4000);
+    const parsed = parseFreeformDeliveryPolicy(cleanText);
+
+    if (parsed.insideDhaka !== null) {
+      store.settings.deliveryInsideDhaka = parsed.insideDhaka;
+    }
+    if (parsed.outsideDhaka !== null) {
+      store.settings.deliveryOutsideDhaka = parsed.outsideDhaka;
+    }
+    if (parsed.deliveryTime) {
+      store.settings.deliveryTime = parsed.deliveryTime.slice(0, 140);
+    }
+
+    let nextParagraph = upsertDeliveryPolicyParagraph(
+      store.settings.knowledgeParagraph || '',
+      cleanText
+    );
+    if (
+      parsed.tiers.length > 0 ||
+      parsed.freeMinWeightKg !== null ||
+      parsed.freeMinAmount !== null
+    ) {
+      nextParagraph = upsertDeliveryPolicyInParagraph(nextParagraph, {
+        tiers: parsed.tiers,
+        freeMinWeightKg: parsed.freeMinWeightKg,
+        freeMinAmount: parsed.freeMinAmount,
+      });
+    } else if (!cleanText) {
+      nextParagraph = upsertDeliveryPolicyInParagraph(nextParagraph, {
+        tiers: [],
+        freeMinWeightKg: null,
+        freeMinAmount: null,
+      });
+    }
+
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 10000);
+    store.settings.updatedAt = new Date().toISOString();
+    conversationMemory.clear();
+    saveStore();
+
+    res.json({ ok: true, settings: store.settings, parsed });
   });
 
   // Live Smart Product & MOQ Debugger (admin only — zero AI token usage)

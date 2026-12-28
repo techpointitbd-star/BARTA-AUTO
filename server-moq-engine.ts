@@ -323,7 +323,7 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   const meta = `${p.variants || ''} ${p.shortDescription || ''} ${p.name || ''}`;
   const asciiMeta = bnToAsciiDigits(meta);
   const freeDelivery = isProductFreeDelivery(p);
-  const explicitUnitModeMatch = asciiMeta.match(/(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|পিস|kg|gm|g|gram|liter|ltr|l|pcs)/i);
+  const explicitUnitModeMatch = asciiMeta.match(/(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|gm|g|gram|liter|ltr|l|ml|pcs|bottle|packet)/i);
   const pkgMode = isProductPackageMode(p);
   const pricingMode: 'unit' | 'package' = pkgMode ? 'package' : 'unit';
 
@@ -335,8 +335,8 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   let unitModeUnit: MoqUnit | null = null;
   if (explicitUnitModeMatch) {
     const rawU = explicitUnitModeMatch[1].toLowerCase();
-    if (/^(লিটার|liter|ltr|l)$/.test(rawU)) unitModeUnit = 'l';
-    else if (/^(পিস|pcs)$/.test(rawU)) unitModeUnit = 'pcs';
+    if (/^(লিটার|মিলি|liter|ltr|l|ml)$/.test(rawU)) unitModeUnit = 'l';
+    else if (/^(পিস|বোতল|প্যাকেট|pcs|bottle|packet)$/.test(rawU)) unitModeUnit = 'pcs';
     else unitModeUnit = 'kg';
   }
 
@@ -347,15 +347,17 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   const isManaged = Boolean(pkgParsed || moqParsed);
   const resolvedPkg = pkgParsed || moqParsed || fallbackParsed;
 
-  const varMatch = asciiMeta.match(/ভ্যারিয়েশন\s*[:\-]\s*([^|\n]+)/i);
+  const asciiVariantsOnly = bnToAsciiDigits(p.variants || '');
+  const varRegex = /(?:ভ্যারিয়েশন|ভেরিয়েন্ট|ভ্যারিয়েন্ট|variants?)\s*[:\-]\s*([^|\n]+)/i;
+  const varMatch = asciiVariantsOnly.match(varRegex) || asciiMeta.match(varRegex);
   const variations: ProductVariationOption[] = [];
   if (varMatch) {
     for (const entry of varMatch[1].split(',').map((s) => s.trim()).filter(Boolean)) {
-      const m = entry.match(/^(.+?)\s*(?:৳|tk\.?\s*)([\d,]+(?:\.\d+)?)$/i);
+      const m = entry.match(/^(.+?)\s*(?:৳|tk\.?\s*|=\s*৳?)\s*([\d,]+(?:\.\d+)?)\s*(?:টাকা|taka|tk)?$/i);
       if (m) {
         const parsedPrice = Number(m[2].replace(/,/g, ''));
         variations.push({
-          label: m[1].trim(),
+          label: m[1].replace(/[-–—:\s]+$/, '').trim(),
           price: Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null,
         });
       } else {

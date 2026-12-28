@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,14 +12,18 @@ import {
   Sparkles,
   Trash2,
   Truck,
+  Upload,
 } from 'lucide-react';
 import type { Product, StoreSettings } from '../types';
 import { apiFetch } from '../utils/api';
 import { normalizeBdPhoneLocal } from '../utils/contact';
 import {
   type DeliveryTierRule,
+  extractDeliveryPolicyParagraph,
   parseDeliveryPolicy,
+  parseFreeformDeliveryPolicy,
   upsertDeliveryPolicyInParagraph,
+  upsertDeliveryPolicyParagraph,
 } from '../utils/delivery';
 
 interface AiPolicyViewProps {
@@ -137,6 +141,9 @@ const INSTRUCTION_SNIPPETS = [
   },
 ];
 
+const SAMPLE_DELIVERY_POLICY_PARAGRAPH =
+  'ঢাকার ভেতরে ডেলিভারি চার্জ ৭০ টাকা এবং ঢাকার বাইরে ১৩০ টাকা। ০ থেকে ২ কেজি পর্যন্ত ঢাকা ৭০ টাকা ও বাইরে ১৩০ টাকা। ২.০১ থেকে ৫ কেজি হলে ঢাকা ১০০ টাকা ও বাইরে ১৬০ টাকা। ৫ কেজির বেশি হলে ঢাকা ১৪০ টাকা ও বাইরে ২০০ টাকা। ১৫ কেজি বা তার বেশি অথবা ৩০০০ টাকা বা তার বেশি অর্ডারে ডেলিভারি সম্পূর্ণ ফ্রি। ঢাকার ভেতরে ২৪ ঘণ্টায় এবং ঢাকার বাইরে ২-৩ কার্যদিবসের মধ্যে ডেলিভারি পৌঁছে যাবে।';
+
 const HOW_IT_WORKS_ITEMS = [
   {
     title: '১. বাংলা ও এলোমেলো ফোন নম্বর অটো-ইংরেজি',
@@ -174,6 +181,13 @@ export function AiPolicyView({
   const [paragraphText, setParagraphText] = useState(settings.knowledgeParagraph || '');
   const [isDirty, setIsDirty] = useState(false);
 
+  const [deliveryParagraph, setDeliveryParagraph] = useState(() =>
+    extractDeliveryPolicyParagraph(settings.knowledgeParagraph)
+  );
+  const [deliveryParaDirty, setDeliveryParaDirty] = useState(false);
+  const [savingDeliveryPara, setSavingDeliveryPara] = useState(false);
+  const deliveryFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const initialDeliveryPolicy = parseDeliveryPolicy(settings.knowledgeParagraph);
   const [deliveryTiers, setDeliveryTiers] = useState<DeliveryTierRule[]>(initialDeliveryPolicy.tiers);
   const [freeMinWeightKg, setFreeMinWeightKg] = useState(
@@ -181,6 +195,11 @@ export function AiPolicyView({
   );
   const [freeMinAmount, setFreeMinAmount] = useState(
     initialDeliveryPolicy.freeMinAmount !== null ? String(initialDeliveryPolicy.freeMinAmount) : ''
+  );
+
+  const parsedDeliveryPreview = useMemo(
+    () => parseFreeformDeliveryPolicy(deliveryParagraph),
+    [deliveryParagraph]
   );
 
   const [policyForm, setPolicyForm] = useState({
@@ -221,6 +240,12 @@ export function AiPolicyView({
   }, [settings.knowledgeParagraph, isDirty]);
 
   useEffect(() => {
+    if (!deliveryParaDirty) {
+      setDeliveryParagraph(extractDeliveryPolicyParagraph(settings.knowledgeParagraph));
+    }
+  }, [settings.knowledgeParagraph, deliveryParaDirty]);
+
+  useEffect(() => {
     if (!isPolicyDirty) {
       setPolicyForm({
         shopName: settings.shopName || '',
@@ -240,11 +265,87 @@ export function AiPolicyView({
   function buildMergedKnowledgeParagraph(): string {
     const parsedMinW = Number(freeMinWeightKg);
     const parsedMinA = Number(freeMinAmount);
-    return upsertDeliveryPolicyInParagraph(paragraphText, {
+    const withDeliveryPara = deliveryParaDirty
+      ? upsertDeliveryPolicyParagraph(paragraphText, deliveryParagraph)
+      : paragraphText;
+    return upsertDeliveryPolicyInParagraph(withDeliveryPara, {
       tiers: deliveryTiers,
       freeMinWeightKg: Number.isFinite(parsedMinW) && parsedMinW > 0 ? parsedMinW : null,
       freeMinAmount: Number.isFinite(parsedMinA) && parsedMinA > 0 ? parsedMinA : null,
     });
+  }
+
+  async function handleDeliveryFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 200 * 1024) {
+      setErrorMsg('ফাইলটি অনেক বড়। অনুগ্রহ করে ২০০ KB-এর নিচের .txt বা .md ফাইল আপলোড করুন।');
+      return;
+    }
+    try {
+      const content = (await file.text()).trim().slice(0, 4000);
+      if (!content) {
+        setErrorMsg('আপলোড করা ফাইলটি খালি।');
+        return;
+      }
+      setDeliveryParagraph(content);
+      setDeliveryParaDirty(true);
+      setErrorMsg(null);
+      setStatusMsg(
+        `“${file.name}” লোড হয়েছে। নিচের বিশ্লেষণ দেখে “ডেলিভারি পলিসি সেভ ও চালু করুন” বাটনে ক্লিক করুন।`
+      );
+    } catch {
+      setErrorMsg('ফাইলটি পড়া যায়নি। অনুগ্রহ করে সাধারণ টেক্সট (.txt) ফাইল ব্যবহার করুন।');
+    }
+  }
+
+  async function handleApplyDeliveryParagraph() {
+    setSavingDeliveryPara(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await apiFetch('/api/ai/apply-delivery-policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: deliveryParagraph.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'ডেলিভারি পলিসি সেভ করা যায়নি।');
+      const nextSettings = data.settings as StoreSettings;
+      const syncedDeliveryPara = extractDeliveryPolicyParagraph(nextSettings.knowledgeParagraph);
+      const syncedStructured = parseDeliveryPolicy(nextSettings.knowledgeParagraph);
+
+      setDeliveryParaDirty(false);
+      setIsDirty(false);
+      setIsPolicyDirty(false);
+      setDeliveryParagraph(syncedDeliveryPara);
+      setParagraphText(nextSettings.knowledgeParagraph || '');
+      setDeliveryTiers(syncedStructured.tiers);
+      setFreeMinWeightKg(
+        syncedStructured.freeMinWeightKg !== null ? String(syncedStructured.freeMinWeightKg) : ''
+      );
+      setFreeMinAmount(
+        syncedStructured.freeMinAmount !== null ? String(syncedStructured.freeMinAmount) : ''
+      );
+      setPolicyForm((prev) => ({
+        ...prev,
+        deliveryInsideDhaka: String(nextSettings.deliveryInsideDhaka ?? prev.deliveryInsideDhaka),
+        deliveryOutsideDhaka: String(nextSettings.deliveryOutsideDhaka ?? prev.deliveryOutsideDhaka),
+        deliveryTime: nextSettings.deliveryTime || prev.deliveryTime,
+      }));
+      onSettingsSaved(nextSettings);
+
+      setStatusMsg(
+        deliveryParagraph.trim()
+          ? 'ডেলিভারি পলিসি প্যারাগ্রাফ সেভ ও চালু হয়েছে! এখন থেকে কাস্টমারদের ডেলিভারি সংক্রান্ত সব রিপ্লাই ও চার্জ হিসাব সরাসরি এই প্যারাগ্রাফ অনুযায়ী হবে।'
+          : 'ডেলিভারি পলিসি প্যারাগ্রাফ মুছে ফেলা হয়েছে। এখন থেকে ডিফল্ট ডেলিভারি সেটিংস কার্যকর থাকবে।'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setSavingDeliveryPara(false);
+    }
   }
 
   async function handleSaveAllPolicyAndInstruction(e?: React.FormEvent) {
@@ -277,7 +378,9 @@ export function AiPolicyView({
       if (!res.ok) throw new Error(data?.error || 'পলিসি সেভ করা যায়নি।');
       setIsDirty(false);
       setIsPolicyDirty(false);
+      setDeliveryParaDirty(false);
       setParagraphText(data.knowledgeParagraph || '');
+      setDeliveryParagraph(extractDeliveryPolicyParagraph(data.knowledgeParagraph));
       setPolicyForm((prev) => ({ ...prev, orderPhone: data.orderPhone || normalizedHotline }));
       onSettingsSaved(data as StoreSettings);
       setStatusMsg(
@@ -304,7 +407,9 @@ export function AiPolicyView({
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'নির্দেশনা সেভ করা যায়নি।');
       setIsDirty(false);
+      setDeliveryParaDirty(false);
       setParagraphText(data.knowledgeParagraph || '');
+      setDeliveryParagraph(extractDeliveryPolicyParagraph(data.knowledgeParagraph));
       onSettingsSaved(data as StoreSettings);
       setStatusMsg(
         'সর্বশেষ AI নির্দেশনা সেভ হয়েছে! এখন থেকে অটো-রিপ্লাই ও অর্ডার যাচাইয়ে ঠিক এই নিয়মটিই কার্যকর হবে।'
@@ -501,6 +606,145 @@ export function AiPolicyView({
             >
               <Sparkles className="h-3.5 w-3.5" />
               {parsingInstruction ? 'সাজানো হচ্ছে...' : 'প্যারাগ্রাফ সাজিয়ে পণ্য ও নিয়ম সেভ'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 1.5 Dedicated Free-Form Delivery Policy Paragraph Editor & Upload */}
+      <section className="bg-white border border-teal-200 rounded-xl p-5 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Truck className="h-4.5 w-4.5 text-teal-700" />
+              ডেলিভারি পলিসি (প্যারাগ্রাফ লিখে বা আপলোড করুন)
+            </h2>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              আপনার ডেলিভারি চার্জ, ওজনভিত্তিক নিয়ম, ফ্রি ডেলিভারি শর্ত, সাব-আরবান/অগ্রিম পেমেন্ট বা সময় প্যারাগ্রাফ আকারে লিখুন বা .txt ফাইল আপলোড করুন। সেভ করলেই AI ও অটো-রিপ্লাই সরাসরি এই প্যারাগ্রাফ অনুযায়ী উত্তর দেওয়া শুরু করবে।
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={deliveryFileInputRef}
+              type="file"
+              accept=".txt,.md,text/plain"
+              onChange={(e) => void handleDeliveryFileUpload(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => deliveryFileInputRef.current?.click()}
+              className="h-8 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              .txt আপলোড
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeliveryParagraph(SAMPLE_DELIVERY_POLICY_PARAGRAPH);
+                setDeliveryParaDirty(true);
+                setErrorMsg(null);
+              }}
+              className="h-8 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium rounded-lg cursor-pointer"
+            >
+              নমুনা বসান
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          rows={5}
+          value={deliveryParagraph}
+          onChange={(e) => {
+            setDeliveryParagraph(e.target.value);
+            setDeliveryParaDirty(true);
+            setStatusMsg(null);
+          }}
+          placeholder="যেমন: ঢাকার ভেতরে ডেলিভারি চার্জ ৭০ টাকা, ঢাকার বাইরে ১৩০ টাকা। ০-২ কেজি ঢাকা ৭০ ও বাইরে ১৩০ টাকা। ২-৫ কেজি ঢাকা ১০০ ও বাইরে ১৬০ টাকা। ৩০০০ টাকা বা ১৫ কেজির বেশি অর্ডারে ডেলিভারি ফ্রি। ঢাকায় ২৪ ঘণ্টা ও বাইরে ২-৩ দিনে ডেলিভারি হয়।"
+          className="w-full p-3.5 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
+        />
+
+        {deliveryParagraph.trim() && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+            <p className="text-[11px] font-medium text-slate-600">
+              প্যারাগ্রাফ থেকে অটো-শনাক্তকৃত হিসাব (এছাড়া পুরো প্যারাগ্রাফটি হুবহু AI রিপ্লাইতে ব্যবহৃত হবে):
+            </p>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              {parsedDeliveryPreview.insideDhaka !== null && (
+                <span className="px-2 py-0.5 bg-white border border-slate-200 rounded text-slate-800 tabular-nums">
+                  ঢাকার ভেতরে: ৳{parsedDeliveryPreview.insideDhaka}
+                </span>
+              )}
+              {parsedDeliveryPreview.outsideDhaka !== null && (
+                <span className="px-2 py-0.5 bg-white border border-slate-200 rounded text-slate-800 tabular-nums">
+                  ঢাকার বাইরে: ৳{parsedDeliveryPreview.outsideDhaka}
+                </span>
+              )}
+              {parsedDeliveryPreview.tiers.length > 0 && (
+                <span className="px-2 py-0.5 bg-teal-50 border border-teal-200 rounded text-teal-800 tabular-nums">
+                  ওজনভিত্তিক ধাপ: {parsedDeliveryPreview.tiers.length}টি
+                </span>
+              )}
+              {parsedDeliveryPreview.freeMinWeightKg !== null && (
+                <span className="px-2 py-0.5 bg-teal-50 border border-teal-200 rounded text-teal-800 tabular-nums">
+                  ফ্রি ডেলিভারি: {parsedDeliveryPreview.freeMinWeightKg}+ কেজি
+                </span>
+              )}
+              {parsedDeliveryPreview.freeMinAmount !== null && (
+                <span className="px-2 py-0.5 bg-teal-50 border border-teal-200 rounded text-teal-800 tabular-nums">
+                  ফ্রি ডেলিভারি: ৳{parsedDeliveryPreview.freeMinAmount}+
+                </span>
+              )}
+              {parsedDeliveryPreview.deliveryTime && (
+                <span className="px-2 py-0.5 bg-white border border-slate-200 rounded text-slate-800">
+                  সময়: {parsedDeliveryPreview.deliveryTime}
+                </span>
+              )}
+              {parsedDeliveryPreview.insideDhaka === null &&
+                parsedDeliveryPreview.outsideDhaka === null &&
+                parsedDeliveryPreview.tiers.length === 0 &&
+                parsedDeliveryPreview.freeMinWeightKg === null &&
+                parsedDeliveryPreview.freeMinAmount === null &&
+                !parsedDeliveryPreview.deliveryTime && (
+                  <span className="text-slate-500">
+                    সংখ্যাভিত্তিক রেট পাওয়া যায়নি, তবে সম্পূর্ণ প্যারাগ্রাফটি হুবহু কাস্টমার রিপ্লাইতে ব্যবহৃত হবে।
+                  </span>
+                )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] text-slate-500">
+            {deliveryParaDirty
+              ? 'অসংরক্ষিত পরিবর্তন আছে — সেভ করলেই চালু হবে।'
+              : deliveryParagraph.trim()
+                ? 'এই প্যারাগ্রাফটি এখন অটো-রিপ্লাইতে সক্রিয় আছে।'
+                : 'বর্তমানে আলাদা ডেলিভারি প্যারাগ্রাফ নেই; নিচের ডিফল্ট নিয়ম চলছে।'}
+          </span>
+          <div className="flex items-center gap-2">
+            {deliveryParagraph.trim() && (
+              <button
+                type="button"
+                disabled={savingDeliveryPara}
+                onClick={() => {
+                  setDeliveryParagraph('');
+                  setDeliveryParaDirty(true);
+                }}
+                className="h-9 px-3 bg-white hover:bg-red-50 border border-slate-200 text-red-700 text-xs font-medium rounded-lg cursor-pointer"
+              >
+                মুছুন
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={savingDeliveryPara}
+              onClick={() => void handleApplyDeliveryParagraph()}
+              className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingDeliveryPara ? 'সেভ হচ্ছে...' : 'ডেলিভারি পলিসি সেভ ও চালু করুন'}
             </button>
           </div>
         </div>

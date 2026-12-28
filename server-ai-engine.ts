@@ -13,7 +13,10 @@ import {
   tryMoqPolicyFaqReply,
 } from './server-moq-engine';
 import { extractBdPhoneFromText, stripBdPhonesFromText } from './src/utils/contact';
-import { formatDeliveryPolicySummaryBn } from './src/utils/delivery';
+import {
+  extractDeliveryPolicyParagraph,
+  formatDeliveryPolicySummaryBn,
+} from './src/utils/delivery';
 
 export function getAiProvidersStatus(): AiProviderStatus[] {
   return [
@@ -407,6 +410,22 @@ function formatSingleProductReply(p: Product, settings: StoreSettings): string {
     return `দুঃখিত ভাইয়া, ${p.name} এখন শেষ হয়ে গেছে। এলেই জানিয়ে দেবো।`;
   }
 
+  const deliveryPart = spec.freeDelivery
+    ? 'সাথে ডেলিভারি একদম ফ্রি।'
+    : `ডেলিভারি ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka}।`;
+
+  if (spec.variations.length > 0) {
+    const varLines = spec.variations.map((v) =>
+      v.price ? `• ${v.label} — ৳${formatNumberBn(v.price)}` : `• ${v.label}`
+    );
+    return [
+      `জি ভাইয়া, ${p.name}-এর এই ভেরিয়েন্টগুলো আছে:`,
+      ...varLines,
+      deliveryPart,
+      'কোনটা নেবেন, পরিমাণ, ঠিকানা আর ফোন নাম্বারটা জানালেই অর্ডার করে দিচ্ছি।',
+    ].join('\n');
+  }
+
   const pricePart =
     spec.pricingMode === 'package' && spec.isMoqManaged
       ? spec.packageQty === 1
@@ -414,17 +433,8 @@ function formatSingleProductReply(p: Product, settings: StoreSettings): string {
         : `${spec.packageLabel} ৳${formatNumberBn(spec.packagePrice)} (প্রতি ${spec.unitLabelBn} ৳${formatNumberBn(spec.unitPrice)})`
       : `প্রতি ${spec.unitLabelBn} ৳${formatNumberBn(spec.unitPrice)}`;
 
-  const varPart =
-    spec.variations.length > 0
-      ? ` (${spec.variations.map((v) => (v.price ? `${v.label} ৳${formatNumberBn(v.price)}` : v.label)).join(', ')})`
-      : '';
-
-  const deliveryPart = spec.freeDelivery
-    ? 'সাথে ডেলিভারি একদম ফ্রি।'
-    : `ডেলিভারি ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka}।`;
-
   return [
-    `জি ভাইয়া, ${p.name} ${pricePart}${varPart}। ${deliveryPart}`,
+    `জি ভাইয়া, ${p.name} ${pricePart}। ${deliveryPart}`,
     'নিতে চাইলে পরিমাণ, ঠিকানা আর ফোন নাম্বারটা দিন।',
   ].join('\n');
 }
@@ -611,6 +621,19 @@ export function tryLocalZeroTokenReply(params: {
 
   // 6. Delivery charge / time / payment / phone number
   if (/(ডেলিভারি\s*(চার্জ|ফি|খরচ|কত|সময়)|delivery\s*(charge|fee|cost|time)|ঢাকার\s*(ভেতরে|বাইরে)|কবে\s*পাব)/i.test(lower)) {
+    const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
+    // If customer asks about a specific area/condition/weight while a custom paragraph exists, let AI read the full paragraph and answer naturally!
+    if (freePara && (freePara.length > 180 || /(কেজি|kg|অগ্রিম|advance|সাব|গাজীপুর|সাভার|কেরানীগঞ্জ|শুক্রবার|রিটার্ন|চেক)/i.test(lower))) {
+      return null;
+    }
+    if (freePara) {
+      return {
+        reply: freePara,
+        matchedProductId: null,
+        matchedProductName: null,
+        intent: 'ডেলিভারি তথ্য (০ টোকেন)',
+      };
+    }
     const summary = formatDeliveryPolicySummaryBn(settings);
     return {
       reply: `ভাইয়া, ডেলিভারি ${summary}। সময় লাগে ${settings.deliveryTime}।`,

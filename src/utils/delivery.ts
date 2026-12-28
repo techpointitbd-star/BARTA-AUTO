@@ -41,6 +41,177 @@ export interface DeliveryChargePairResult {
 
 export const DELIVERY_BLOCK_START = '[ওজনভিত্তিক ডেলিভারি নিয়ম]';
 export const DELIVERY_BLOCK_END = '[/ওজনভিত্তিক ডেলিভারি নিয়ম]';
+export const DELIVERY_PARA_START = '[ডেলিভারি পলিসি প্যারাগ্রাফ]';
+export const DELIVERY_PARA_END = '[/ডেলিভারি পলিসি প্যারাগ্রাফ]';
+
+export interface ParsedFreeformDeliveryPolicy {
+  insideDhaka: number | null;
+  outsideDhaka: number | null;
+  deliveryTime: string | null;
+  tiers: DeliveryTierRule[];
+  freeMinWeightKg: number | null;
+  freeMinAmount: number | null;
+}
+
+/** Extracts the raw merchant-written delivery policy paragraph (if saved). */
+export function extractDeliveryPolicyParagraph(knowledgeParagraph?: string): string {
+  if (!knowledgeParagraph) return '';
+  const startIdx = knowledgeParagraph.indexOf(DELIVERY_PARA_START);
+  const endIdx = knowledgeParagraph.indexOf(DELIVERY_PARA_END);
+  if (startIdx >= 0 && endIdx > startIdx) {
+    return knowledgeParagraph.slice(startIdx + DELIVERY_PARA_START.length, endIdx).trim();
+  }
+  return '';
+}
+
+/** Stores or removes the free-form delivery policy paragraph inside knowledgeParagraph (keeps Firestore schema unchanged). */
+export function upsertDeliveryPolicyParagraph(
+  knowledgeParagraph: string,
+  deliveryParagraph: string
+): string {
+  const raw = (knowledgeParagraph || '').trim();
+  const blockRegex = /\[ডেলিভারি পলিসি প্যারাগ্রাফ\][\s\S]*?\[\/ডেলিভারি পলিসি প্যারাগ্রাফ\]/g;
+  const stripped = raw.replace(blockRegex, '').replace(/\n{3,}/g, '\n\n').trim();
+  const clean = (deliveryParagraph || '').trim();
+  if (!clean) return stripped;
+  const wrapped = `${DELIVERY_PARA_START}\n${clean}\n${DELIVERY_PARA_END}`;
+  return stripped ? `${stripped}\n\n${wrapped}` : wrapped;
+}
+
+function parseMoneyValue(raw: string): number | null {
+  const clean = digitsToEnglish(raw || '').replace(/,/g, '').trim();
+  if (/^(ফ্রি|বিনামূল্যে|free|০|0)$/i.test(clean)) return 0;
+  const n = Number(clean);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+
+/**
+ * Deterministically parses a free-form Bengali/English delivery policy paragraph
+ * into structured inside/outside Dhaka charges, weight tiers, free-delivery thresholds, and delivery time.
+ */
+export function parseFreeformDeliveryPolicy(text: string): ParsedFreeformDeliveryPolicy {
+  const result: ParsedFreeformDeliveryPolicy = {
+    insideDhaka: null,
+    outsideDhaka: null,
+    deliveryTime: null,
+    tiers: [],
+    freeMinWeightKg: null,
+    freeMinAmount: null,
+  };
+  const raw = (text || '').trim();
+  if (!raw) return result;
+
+  // Split by newlines, Bangla danda (।), or semicolons while keeping original text for deliveryTime
+  const rawClauses = raw
+    .split(/[\n।;]+/)
+    .map((s) => s.replace(/^[•\-*]\s*/, '').trim())
+    .filter(Boolean);
+
+  for (let i = 0; i < rawClauses.length; i++) {
+    const origClause = rawClauses[i];
+    const clause = digitsToEnglish(origClause);
+    const low = clause.toLowerCase();
+
+    // 1. Free delivery by minimum order amount (e.g., "৩০০০ টাকা বা তার বেশি অর্ডারে ডেলিভারি সম্পূর্ণ ফ্রি")
+    const freeAmtMatch = clause.match(
+      /(?:৳|tk\.?\s*)?([\d,]+)\s*(?:টাকা|taka|tk|৳)(?:\s*(?:বা\s*তার\s*বেশি|এর\s*বেশি|বা\s*বেশি|উপরে|\+|or\s*more|above))?[^।\n]{0,35}(?:ফ্রি\s*ডেলিভারি|ডেলিভারি(?:\s*চার্জ)?\s*(?:সম্পূর্ণ\s*|একদম\s*|পুরোপুরি\s*)?ফ্রি|free\s*delivery)/i
+    );
+    let matchedFreeThreshold = false;
+    if (freeAmtMatch) {
+      const amt = Number(freeAmtMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(amt) && amt >= 100 && (result.freeMinAmount === null || amt < result.freeMinAmount)) {
+        result.freeMinAmount = Math.round(amt);
+        matchedFreeThreshold = true;
+      }
+    }
+
+    // 2. Free delivery by minimum weight (e.g., "১৫ কেজি বা তার বেশি অর্ডারে ডেলিভারি সম্পূর্ণ ফ্রি")
+    const freeWtMatch = clause.match(
+      /([\d.]+)\s*(?:কেজি|kg)(?:\s*(?:বা\s*তার\s*বেশি|এর\s*বেশি|বা\s*বেশি|উপরে|\+|or\s*more|above))?[^।\n]{0,55}(?:ফ্রি\s*ডেলিভারি|ডেলিভারি(?:\s*চার্জ)?\s*(?:সম্পূর্ণ\s*|একদম\s*|পুরোপুরি\s*)?(?:ফ্রি|০|0|নেই)|free\s*delivery)/i
+    );
+    if (freeWtMatch && !/(ঢাকা|বাইরে|inside|outside)/i.test(clause)) {
+      const kg = Number(freeWtMatch[1]);
+      if (Number.isFinite(kg) && kg > 0 && kg <= 200) {
+        result.freeMinWeightKg = Math.round(kg * 1000) / 1000;
+        matchedFreeThreshold = true;
+      }
+    }
+    if (matchedFreeThreshold) continue;
+
+    // 3. Weight-range tier (e.g. "০-২ কেজি: ঢাকা ৭০, বাইরে ১৩০", "2 থেকে 5 কেজি হলে ঢাকার ভেতরে ১০০ ও বাইরে ১৬০ টাকা", "5 কেজির বেশি হলে ঢাকায় ১৪০, বাইরে ২০০")
+    const rangeMatch = clause.match(
+      /([\d.]+)\s*(?:কেজি|kg)?\s*(?:-|–|—|থেকে|to)\s*([\d.]+)\s*(?:কেজি|kg)/i
+    );
+    const upToMatch = !rangeMatch
+      ? clause.match(/([\d.]+)\s*(?:কেজি|kg)\s*(?:পর্যন্ত|up\s*to|নিচে|কম)/i)
+      : null;
+    const plusMatch =
+      !rangeMatch && !upToMatch
+        ? clause.match(/([\d.]+)\s*(?:কেজি|kg)র?\s*(?:\+|এর\s*বেশি|বা\s*তার\s*বেশি|বেশি|উপরে|above|plus)/i) ||
+          clause.match(/([\d.]+)\s*\+\s*(?:কেজি|kg)/i)
+        : null;
+
+    const insideInClause = clause.match(
+      /(?:ঢাকার\s*ভেতরে|ঢাকা\s*সিটি(?:র\s*ভেতরে)?|ঢাকা\s*মেট্রো|ঢাকায়|ঢাকায়|ঢাকা|inside\s*dhaka|dhaka)\s*[:\-]?\s*(?:ডেলিভারি\s*(?:চার্জ|ফি|খরচ)\s*)?(?:হলে\s*)?(?:৳|tk\.?\s*)?(ফ্রি|বিনামূল্যে|free|[\d,]+)(?!\s*(?:-|–|—)?\s*(?:[\d.]+\s*)?(?:ঘণ্টা|ঘন্টা|দিন|কার্যদিবস|hours?|days?|কেজি|kg|গ্রাম|gm))\s*(?:টাকা|taka|tk|৳)?/i
+    );
+    const outsideInClause = clause.match(
+      /(?:ঢাকার\s*বাইরে|বাইরে|outside\s*dhaka|outside)\s*[:\-]?\s*(?:ডেলিভারি\s*(?:চার্জ|ফি|খরচ)\s*)?(?:হলে\s*)?(?:৳|tk\.?\s*)?(ফ্রি|বিনামূল্যে|free|[\d,]+)(?!\s*(?:-|–|—)?\s*(?:[\d.]+\s*)?(?:ঘণ্টা|ঘন্টা|দিন|কার্যদিবস|hours?|days?|কেজি|kg|গ্রাম|gm))\s*(?:টাকা|taka|tk|৳)?/i
+    );
+
+    if ((rangeMatch || upToMatch || plusMatch) && (insideInClause || outsideInClause)) {
+      const minKg = rangeMatch
+        ? Math.max(0, Number(rangeMatch[1]) || 0)
+        : upToMatch
+          ? 0
+          : Math.max(0, Number(plusMatch![1]) || 0);
+      const maxKg = rangeMatch
+        ? Number(rangeMatch[2])
+        : upToMatch
+          ? Number(upToMatch[1])
+          : null;
+      const inVal = insideInClause ? parseMoneyValue(insideInClause[1]) : null;
+      const outVal = outsideInClause ? parseMoneyValue(outsideInClause[1]) : null;
+      if (inVal !== null || outVal !== null) {
+        result.tiers.push({
+          id: `para-tier-${i + 1}`,
+          minKg: Math.round(minKg * 1000) / 1000,
+          maxKg: maxKg !== null && Number.isFinite(maxKg) ? Math.round(maxKg * 1000) / 1000 : null,
+          insideDhaka: inVal ?? outVal ?? 0,
+          outsideDhaka: outVal ?? inVal ?? 0,
+        });
+        continue;
+      }
+    }
+
+    // 4. General default Dhaka inside / outside charges (when not a weight tier and not a pure delivery-time clause!)
+    const isTimeOnlyClause =
+      /(ঘণ্টা|ঘন্টা|দিন|days?|hours?|কার্যদিবস|পৌঁছে|পৌছাবে|পাবেন)/i.test(low) &&
+      !/(৳|টাকা|taka|tk|ফ্রি|free)/i.test(clause);
+
+    if (!rangeMatch && !upToMatch && !plusMatch && !isTimeOnlyClause) {
+      if (insideInClause && result.insideDhaka === null) {
+        const val = parseMoneyValue(insideInClause[1]);
+        if (val !== null) result.insideDhaka = val;
+      }
+      if (outsideInClause && result.outsideDhaka === null) {
+        const val = parseMoneyValue(outsideInClause[1]);
+        if (val !== null) result.outsideDhaka = val;
+      }
+    }
+
+    // 5. Delivery time extraction
+    if (
+      result.deliveryTime === null &&
+      /(ঘণ্টা|ঘন্টা|দিন|days?|hours?|কার্যদিবস|পৌঁছে|পৌছাবে|পাবেন)/i.test(low) &&
+      !/(ফ্রি\s*ডেলিভারি|৳|টাকা)/i.test(clause)
+    ) {
+      result.deliveryTime = origClause.replace(/^সময়\s*[:\-]\s*/i, '').trim().slice(0, 140);
+    }
+  }
+
+  result.tiers.sort((a, b) => a.minKg - b.minKg);
+  return result;
+}
 
 export function isProductFreeDelivery(p?: Pick<Product, 'variants' | 'shortDescription'> | null): boolean {
   if (!p) return false;
@@ -54,7 +225,7 @@ export function isProductFreeDelivery(p?: Pick<Product, 'variants' | 'shortDescr
 export function isProductPackageMode(p?: Pick<Product, 'variants' | 'shortDescription'> | null): boolean {
   if (!p) return false;
   const hay = digitsToEnglish(`${p.variants || ''} ${p.shortDescription || ''}`);
-  if (/(?:^|\|\s*|\s)একক\s*[:\-]\s*(?:কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)/i.test(hay)) {
+  if (/(?:^|\|\s*|\s)একক\s*[:\-]\s*(?:কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|g|l|ml|pcs|bottle|packet)/i.test(hay)) {
     return false;
   }
   return /প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*[\d.]+/i.test(hay);
@@ -71,16 +242,16 @@ export function parseDeliveryPolicy(knowledgeParagraph?: string): DeliveryPolicy
       ? knowledgeParagraph.slice(startIdx + DELIVERY_BLOCK_START.length, endIdx)
       : '';
 
-  if (!section.trim()) return empty;
-
   const tiers: DeliveryTierRule[] = [];
   let freeMinWeightKg: number | null = null;
   let freeMinAmount: number | null = null;
 
-  const lines = section
-    .split('\n')
-    .map((l) => digitsToEnglish(l).replace(/^[•\-*]\s*/, '').trim())
-    .filter(Boolean);
+  const lines = section.trim()
+    ? section
+        .split('\n')
+        .map((l) => digitsToEnglish(l).replace(/^[•\-*]\s*/, '').trim())
+        .filter(Boolean)
+    : [];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -119,6 +290,17 @@ export function parseDeliveryPolicy(knowledgeParagraph?: string): DeliveryPolicy
   }
 
   tiers.sort((a, b) => a.minKg - b.minKg);
+
+  // If no explicit tier/threshold in structured block, fall back seamlessly to the free-form delivery paragraph!
+  const freePara = extractDeliveryPolicyParagraph(knowledgeParagraph);
+  if (freePara) {
+    const parsedFree = parseFreeformDeliveryPolicy(freePara);
+    return {
+      tiers: tiers.length > 0 ? tiers : parsedFree.tiers,
+      freeMinWeightKg: freeMinWeightKg ?? parsedFree.freeMinWeightKg,
+      freeMinAmount: freeMinAmount ?? parsedFree.freeMinAmount,
+    };
+  }
   return { tiers, freeMinWeightKg, freeMinAmount };
 }
 
@@ -325,6 +507,10 @@ export function computeDeliveryChargePair(params: {
 export function formatDeliveryPolicySummaryBn(
   settings: Pick<StoreSettings, 'deliveryInsideDhaka' | 'deliveryOutsideDhaka' | 'knowledgeParagraph'>
 ): string {
+  const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
+  if (freePara) {
+    return freePara;
+  }
   const policy = parseDeliveryPolicy(settings.knowledgeParagraph);
   const lines: string[] = [
     `ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, ঢাকার বাইরে ৳${settings.deliveryOutsideDhaka}`,
