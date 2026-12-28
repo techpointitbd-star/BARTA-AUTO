@@ -48,10 +48,23 @@ import {
   sendTelegramAlert,
   testCourierConnection,
 } from './server-integrations';
+import {
+  extractBdPhoneFromText,
+  normalizeBdPhoneLocal,
+  stripBdPhonesFromText,
+} from './src/utils/contact';
+import {
+  computeDeliveryCharge,
+  computeDeliveryChargePair,
+  formatDeliveryPolicySummaryBn,
+} from './src/utils/delivery';
 import type {
   AiProviderId,
   CourierProviderId,
+  BackupSnapshotInfo,
+  BackupStatusPayload,
   CustomerHistoryMessage,
+  CustomerInteractionLog,
   CustomerProfile,
   Escalation,
   EscalationCategory,
@@ -81,10 +94,12 @@ const DEFAULT_WORKSPACE_ID = 'main-shop';
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
+const STORE_BACKUP_FILE = path.join(DATA_DIR, 'store.backup.json');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const MAX_LOGS = 200;
-const MAX_ORDERS = 500;
+const MAX_ORDERS = 2500;
 const MAX_ESCALATIONS = 300;
-const MAX_CUSTOMERS = 400;
+const MAX_CUSTOMERS = 5000;
 const MAX_CUSTOMER_MESSAGES = 40;
 const CONVERSATION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days persistent memory
 const MAX_CONVERSATION_TURNS = 20;
@@ -317,13 +332,32 @@ function ensureStoreFile(): StoreData {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (!fs.existsSync(STORE_FILE)) {
-      const fresh = structuredClone(DEFAULT_STORE);
-      fresh.phoneBridge = createDefaultPhoneBridge();
-      fs.writeFileSync(STORE_FILE, JSON.stringify(fresh, null, 2), 'utf-8');
-      return fresh;
+      if (fs.existsSync(STORE_BACKUP_FILE)) {
+        const backupRaw = fs.readFileSync(STORE_BACKUP_FILE, 'utf-8');
+        JSON.parse(backupRaw); // validate JSON before restoring
+        fs.writeFileSync(STORE_FILE, backupRaw, 'utf-8');
+      } else {
+        const fresh = structuredClone(DEFAULT_STORE);
+        fresh.phoneBridge = createDefaultPhoneBridge();
+        fs.writeFileSync(STORE_FILE, JSON.stringify(fresh, null, 2), 'utf-8');
+        fs.writeFileSync(STORE_BACKUP_FILE, JSON.stringify(fresh, null, 2), 'utf-8');
+        return fresh;
+      }
     }
-    const raw = fs.readFileSync(STORE_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<StoreData>;
+    let raw = fs.readFileSync(STORE_FILE, 'utf-8');
+    let parsed: Partial<StoreData>;
+    try {
+      parsed = JSON.parse(raw) as Partial<StoreData>;
+    } catch {
+      if (fs.existsSync(STORE_BACKUP_FILE)) {
+        console.error('Primary store.json corrupted; recovering automatically from store.backup.json');
+        raw = fs.readFileSync(STORE_BACKUP_FILE, 'utf-8');
+        parsed = JSON.parse(raw) as Partial<StoreData>;
+        fs.writeFileSync(STORE_FILE, raw, 'utf-8');
+      } else {
+        throw new Error('store.json corrupted and no backup copy found');
+      }
+    }
     const bridge = parsed.phoneBridge
       ? {
           ...createDefaultPhoneBridge(),
@@ -429,13 +463,54 @@ const recentAutoOrderKeys = new Map<string, number>();
 
 let storeRevision = 1;
 
+let lastDailyBackupDate = '';
+
+function writeDailySnapshot(serialized: string, forceNewName = false): string {
+  if (!fs.existsSync(BACKUP_DIR)) {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  }
+  const now = new Date();
+  const dateStr = now.toISOString().slice(0, 10);
+  const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const fileName = forceNewName ? `store-manual-${stamp}.json` : `store-${dateStr}.json`;
+  const target = path.join(BACKUP_DIR, fileName);
+  fs.writeFileSync(target, serialized, 'utf-8');
+  lastDailyBackupDate = dateStr;
+
+  // Retain last 30 backup snapshot files automatically
+  const files = fs
+    .readdirSync(BACKUP_DIR)
+    .filter((f) => f.endsWith('.json') && f.startsWith('store-'))
+    .sort()
+    .reverse();
+  for (const old of files.slice(30)) {
+    try {
+      fs.unlinkSync(path.join(BACKUP_DIR, old));
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+  return fileName;
+}
+
 function saveStore(): void {
   storeRevision += 1;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), 'utf-8');
+    const serialized = JSON.stringify(store, null, 2);
+    const tmpFile = `${STORE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, serialized, 'utf-8');
+    fs.renameSync(tmpFile, STORE_FILE);
+    // Always maintain a synchronized backup copy on disk
+    const tmpBackup = `${STORE_BACKUP_FILE}.tmp`;
+    fs.writeFileSync(tmpBackup, serialized, 'utf-8');
+    fs.renameSync(tmpBackup, STORE_BACKUP_FILE);
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (lastDailyBackupDate !== todayStr) {
+      writeDailySnapshot(serialized, false);
+    }
   } catch (err) {
     console.error('Failed to persist store.json:', err);
   }
@@ -448,8 +523,18 @@ function getEffectiveMetaVerifyToken(): string {
 }
 
 function getEnabledCloudMetaPageNames(): string[] {
+  // Only suppress the phone's Meta Business Suite auto-open fallback when Cloud API
+  // has VERIFIED live webhook traffic in the last 24h without errors.
+  // In-review / unverified Meta apps must NOT block phone auto-reply!
+  const now = Date.now();
+  const maxAgeMs = 24 * 60 * 60 * 1000;
   return store.metaCloud.pages
-    .filter((p) => p.enabled && p.subscribed)
+    .filter((p) => {
+      if (!p.enabled || !p.subscribed || p.lastError) return false;
+      if (!p.lastEventAt) return false;
+      const lastTs = Date.parse(p.lastEventAt);
+      return Number.isFinite(lastTs) && now - lastTs <= maxAgeMs;
+    })
     .map((p) => p.name.trim())
     .filter(Boolean);
 }
@@ -596,8 +681,16 @@ function mergeEscalationCategories(
 }
 
 function extractPhoneFromText(text: string): string {
-  const m = (text || '').match(/(?:\+?88)?01[3-9]\d{8}/);
-  return m ? m[0] : '';
+  return extractBdPhoneFromText(text || '');
+}
+
+function normalizePhoneField(raw: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  const extracted = extractBdPhoneFromText(clean);
+  if (extracted) return extracted;
+  const local = normalizeBdPhoneLocal(clean);
+  return local ? local.slice(0, 20) : clean.slice(0, 30);
 }
 
 function recordEscalation(params: {
@@ -647,7 +740,7 @@ function recordEscalation(params: {
     platform: params.platform,
     source: params.source,
     senderName: params.senderName.trim().slice(0, 80) || 'কাস্টমার',
-    phone: extractedPhone.slice(0, 30),
+    phone: normalizePhoneField(extractedPhone),
     category: params.category,
     customerMessage: params.customerMessage.slice(0, 600),
     replyMessage: params.replyMessage.slice(0, 450),
@@ -700,9 +793,11 @@ function normalizeProductList(products: Product[]): string {
     .map((p) => {
       const stockText = p.inStock && p.stock > 0 ? `স্টকে আছে (${p.stock} টি)` : 'স্টক আউট (সাময়িকভাবে শেষ)';
       const spec = parseProductMoqSpec(p);
-      const unitInfo = spec.isMoqManaged
-        ? `  প্যাকেজ/MOQ: ${spec.packageLabel} (প্যাকেজ মূল্য: ৳${spec.packagePrice}) | একক মূল্য: ৳${spec.unitPrice}/${spec.unitLabelBn} | ১০ কেজি Mixed ওজন যোগ্য: ${spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার — আলাদা হিসাব)'}`
-        : '';
+      const priceLine =
+        spec.pricingMode === 'package' && spec.isMoqManaged
+          ? `  প্যাকেজ মূল্য: ${spec.packageLabel} = ৳${spec.packagePrice} | একক মূল্য: ৳${spec.unitPrice}/${spec.unitLabelBn} | MOQ: ${spec.moqLabel} | ১০ কেজি Mixed ওজন যোগ্য: ${spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার — আলাদা হিসাব)'}`
+          : `  একক মূল্য: ৳${spec.unitPrice}/${spec.unitLabelBn}${spec.moqQty > 0 ? ` | MOQ: ${spec.moqLabel}` : ' | MOQ: নেই'}`;
+      const freeLine = spec.freeDelivery ? '  ডেলিভারি: ফ্রি ডেলিভারি (এই পণ্য অর্ডারে ডেলিভারি চার্জ ৳0)' : '';
       const varInfo =
         spec.variations.length > 0
           ? `  ভ্যারিয়েশন তালিকা: ${spec.variations.map((v) => (v.price ? `${v.label} (৳${v.price})` : v.label)).join(', ')}`
@@ -712,8 +807,8 @@ function normalizeProductList(products: Product[]): string {
         `  নাম: ${p.name}`,
         `  SKU: ${p.sku}`,
         `  ক্যাটাগরি: ${p.category}`,
-        `  প্যাকেজ মূল্য: ${p.price} টাকা`,
-        unitInfo,
+        priceLine,
+        freeLine,
         varInfo,
         `  অবস্থা: ${stockText}`,
         `  ভ্যারিয়েন্ট: ${p.variants || 'উল্লেখ নেই'}`,
@@ -778,10 +873,11 @@ function appendConversationTurn(
   ].slice(-MAX_CUSTOMER_MESSAGES);
 
   store.customers[norm] = {
+    ...existing,
     key: norm,
     displayName: (meta?.displayName || existing?.displayName || key).slice(0, 80),
     platform: meta?.platform || existing?.platform || 'whatsapp',
-    phone: (meta?.phone || existing?.phone || '').slice(0, 30),
+    phone: normalizePhoneField(meta?.phone || existing?.phone || '') || (meta?.phone || existing?.phone || '').slice(0, 30),
     address: (meta?.address || existing?.address || '').slice(0, 260),
     firstSeenAt: existing?.firstSeenAt || nowIso,
     lastSeenAt: nowIso,
@@ -992,7 +1088,11 @@ function formatOrderInvoice(order: Order): string {
     eligibleWeightKg > 0 ? `মোট যোগ্য ওজন: ${formatNumberBn(eligibleWeightKg)} কেজি` : '',
     oilLiters > 0 ? `তেল (আলাদা লিটার হিসাব): ${formatNumberBn(oilLiters)} লিটার` : '',
     subtotal > 0 ? `পণ্যের মূল্য: ৳${formatNumberBn(subtotal)}` : '',
-    order.deliveryCharge > 0 ? `ডেলিভারি চার্জ (${areaLabel}): ৳${formatNumberBn(order.deliveryCharge)}` : '',
+    order.deliveryCharge > 0
+      ? `ডেলিভারি চার্জ (${areaLabel}): ৳${formatNumberBn(order.deliveryCharge)}`
+      : subtotal > 0
+        ? `ডেলিভারি চার্জ: ফ্রি (৳0)`
+        : '',
     order.totalAmount > 0 ? `মোট বিল: ৳${formatNumberBn(order.totalAmount)}` : '',
     `🚚 ডেলিভারি সময়: ${store.settings.deliveryTime}`,
     `💳 পেমেন্ট: ${store.settings.paymentMethods}`,
@@ -1046,12 +1146,13 @@ function createOrderRecord(params: {
 
   const summary = summarizeOrderItems(items);
   const deliveryArea = inferDeliveryArea(params.address, params.deliveryArea);
-  const deliveryCharge =
-    summary.subtotal > 0
-      ? deliveryArea === 'inside_dhaka'
-        ? store.settings.deliveryInsideDhaka
-        : store.settings.deliveryOutsideDhaka
-      : 0;
+  const deliveryCalc = computeDeliveryCharge({
+    items,
+    products: store.products,
+    deliveryArea,
+    settings: store.settings,
+  });
+  const deliveryCharge = deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
 
   const codeNumber = store.orderCounter;
@@ -1065,7 +1166,7 @@ function createOrderRecord(params: {
     source: params.source,
     senderName: params.senderName.slice(0, 80),
     customerName: (params.customerName || params.senderName).trim().slice(0, 80),
-    phone: params.phone.trim().slice(0, 30),
+    phone: normalizePhoneField(params.phone),
     address: params.address.trim().slice(0, 260),
     productId: summary.productId,
     productName: summary.productName,
@@ -1178,12 +1279,13 @@ function addOrderItemRecord(
 
   const summary = summarizeOrderItems(prevItems);
   const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
-  const deliveryCharge =
-    summary.subtotal > 0
-      ? deliveryArea === 'inside_dhaka'
-        ? store.settings.deliveryInsideDhaka
-        : store.settings.deliveryOutsideDhaka
-      : 0;
+  const deliveryCalc = computeDeliveryCharge({
+    items: prevItems,
+    products: store.products,
+    deliveryArea,
+    settings: store.settings,
+  });
+  const deliveryCharge = deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
   const noteText = `আগের অর্ডারের সাথে যুক্ত: ${resolvedName} × ${qty} (${customerMessage.slice(0, 80)})`;
 
@@ -1247,12 +1349,13 @@ function updateOrderQuantityRecord(
   });
   const summary = summarizeOrderItems(nextItems);
   const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
-  const deliveryCharge =
-    summary.subtotal > 0
-      ? deliveryArea === 'inside_dhaka'
-        ? store.settings.deliveryInsideDhaka
-        : store.settings.deliveryOutsideDhaka
-      : 0;
+  const deliveryCalc = computeDeliveryCharge({
+    items: nextItems,
+    products: store.products,
+    deliveryArea,
+    settings: store.settings,
+  });
+  const deliveryCharge = deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
   const noteText = `কাস্টমারের অনুরোধে পরিমাণ আপডেট (${prevItems[targetIdx].productName}): আগে ${oldQty} → এখন ${qty} (${customerMessage.slice(0, 70)})`;
 
@@ -1738,13 +1841,10 @@ async function generateProductReply(
 
     // If valid AND customer supplied phone/saved address -> CREATE order with exact per-kg/liter prices & decimal qty!
     if (canConfirmNow) {
-      const phoneToUse = extractPhoneFromText(customerMessage) || savedContact.phone;
+      const phoneToUse = extractPhoneFromText(customerMessage) || normalizePhoneField(savedContact.phone);
       const addrToUse =
         (reuseSavedAddr && savedContact.address) ||
-        customerMessage
-          .replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, ' ')
-          .trim()
-          .slice(0, 220);
+        stripBdPhonesFromText(customerMessage).slice(0, 220);
       const orderKey = `${senderName || 'cust'}|${phoneToUse}|${parsedItems.map((i) => `${i.product.id}:${i.quantity}`).join(',')}`;
       const lastOrderAt = recentAutoOrderKeys.get(orderKey);
       if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
@@ -1914,14 +2014,16 @@ async function generateProductReply(
 আগের কোনো চ্যাট, পুরনো নির্দেশনা, পুরনো দাম বা পুরনো অফিস/ডেলিভারি নীতি সম্পূর্ণ ভুলে যান। শুধুমাত্র নিচের সর্বশেষ সেভ করা দোকানের নীতিমালা, নির্দেশনা (আপডেট: ${settings.updatedAt || 'সর্বশেষ'}) এবং প্রোডাক্ট ক্যাটালগ হুবহু অনুসরণ করুন।
 
 দোকানের সর্বশেষ নীতিমালা ও তথ্য:
-- ডেলিভারি: ঢাকার ভেতরে ${settings.deliveryInsideDhaka} টাকা, বাইরে ${settings.deliveryOutsideDhaka} টাকা (${settings.deliveryTime})
+- ডেলিভারি চার্জ নীতিমালা:
+${formatDeliveryPolicySummaryBn(settings)}
+  সময়: ${settings.deliveryTime}
 - পেমেন্ট: ${settings.paymentMethods}
 - ফোন: ${settings.orderPhone}
 - ধরণ: ${TONE_MAP[settings.replyTone]}
 - নির্দেশনা: ${settings.fallbackInstruction}${knowledgeBlock}
 
 প্রোডাক্ট ক্যাটালগ:
-${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis) : ''}${customerOrdersText}${historyText}${mediaHint}
+${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ''}${customerOrdersText}${historyText}${mediaHint}
 
 উত্তরের কঠোর নিয়ম:
 ${greetingRule}
@@ -2676,7 +2778,7 @@ async function startServer() {
     } else if (p.startsWith('/team')) {
       minRole = 'admin';
       blockShopLink = true;
-    } else if (p === '/sync/hydrate') {
+    } else if (p === '/sync/hydrate' || p.startsWith('/backup')) {
       minRole = 'admin';
       blockShopLink = true;
     } else if (
@@ -2693,6 +2795,7 @@ async function startServer() {
     } else if (
       p === '/simulate' ||
       p === '/logs' ||
+      p === '/orders/bulk-delete' ||
       (p.startsWith('/orders') && req.method === 'DELETE') ||
       (p.startsWith('/escalations') && req.method === 'DELETE')
     ) {
@@ -4502,6 +4605,67 @@ class BartaNotificationService : NotificationListenerService() {
     res.json({ ok: true });
   });
 
+  // Bulk delete products
+  app.post('/api/products/bulk-delete', (req: Request, res: Response) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: 'মুছতে অন্তত একটি প্রোডাক্ট সিলেক্ট করুন।' });
+      return;
+    }
+    const deletedIds = store.products.filter((p) => idSet.has(p.id)).map((p) => p.id);
+    store.products = store.products.filter((p) => !idSet.has(p.id));
+    saveStore();
+    res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, products: store.products });
+  });
+
+  // Bulk update products (category, stock status, free delivery toggle)
+  app.post('/api/products/bulk-update', (req: Request, res: Response) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: 'আপডেট করতে অন্তত একটি প্রোডাক্ট সিলেক্ট করুন।' });
+      return;
+    }
+    const nextCategory =
+      typeof req.body?.category === 'string' && req.body.category.trim()
+        ? req.body.category.trim().slice(0, 60)
+        : null;
+    const nextInStock = typeof req.body?.inStock === 'boolean' ? req.body.inStock : null;
+    const nextFreeDelivery = typeof req.body?.freeDelivery === 'boolean' ? req.body.freeDelivery : null;
+
+    if (nextCategory === null && nextInStock === null && nextFreeDelivery === null) {
+      res.status(400).json({ error: 'পরিবর্তনের জন্য কোনো অপশন নির্বাচন করা হয়নি।' });
+      return;
+    }
+
+    let updatedCount = 0;
+    store.products = store.products.map((p) => {
+      if (!idSet.has(p.id)) return p;
+      updatedCount += 1;
+      let nextVariants = p.variants || '';
+      if (nextFreeDelivery !== null) {
+        const parts = nextVariants
+          .split('|')
+          .map((s) => s.trim())
+          .filter((s) => s && !/^(ফ্রি\s*ডেলিভারি|ডেলিভারি\s*ফ্রি|free\s*delivery)$/i.test(s));
+        if (nextFreeDelivery) {
+          parts.unshift('ফ্রি ডেলিভারি');
+        }
+        nextVariants = parts.join(' | ').slice(0, 200);
+      }
+      return {
+        ...p,
+        category: nextCategory !== null ? nextCategory : p.category,
+        inStock: nextInStock !== null ? nextInStock : p.inStock,
+        stock: nextInStock === true && p.stock <= 0 ? 5 : p.stock,
+        variants: nextVariants,
+      };
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, products: store.products });
+  });
+
   // Settings update
   app.put('/api/settings', (req: Request, res: Response) => {
     const b = req.body ?? {};
@@ -4542,7 +4706,7 @@ class BartaNotificationService : NotificationListenerService() {
           : store.settings.paymentMethods,
       orderPhone:
         typeof b.orderPhone === 'string'
-          ? b.orderPhone.trim().slice(0, 40)
+          ? normalizePhoneField(b.orderPhone)
           : store.settings.orderPhone,
       replyTone: tone,
       fallbackInstruction:
@@ -4613,10 +4777,28 @@ class BartaNotificationService : NotificationListenerService() {
     }
     const analysis = analyzeMoqInquiry(rawMsg, store.products, store.settings);
     const v = analysis.validation;
+    const normalizedPhone = extractPhoneFromText(rawMsg);
+    const deliveryPair =
+      analysis.items.length > 0
+        ? computeDeliveryChargePair({
+            items: analysis.items.map((it) => ({
+              productId: it.product.id,
+              productName: it.product.name,
+              quantity: it.quantity,
+              unitPrice: it.unitPrice,
+              unit: it.spec.unit,
+              freeDelivery: it.spec.freeDelivery,
+            })),
+            products: store.products,
+            settings: store.settings,
+          })
+        : null;
     res.json({
       enabled: analysis.enabled,
       verdictCode: analysis.verdictCode,
       thresholdKg: analysis.thresholdKg,
+      normalizedPhone,
+      cleanedAddressPreview: normalizedPhone ? stripBdPhonesFromText(rawMsg).slice(0, 220) : '',
       items: analysis.items.map((it) => ({
         productId: it.product.id,
         productName: it.product.name,
@@ -4628,10 +4810,16 @@ class BartaNotificationService : NotificationListenerService() {
         meetsOwnMoq: it.meetsOwnMoq,
         moqLabel: it.spec.moqLabel,
         eligibleForMixedWeight: it.spec.eligibleForMixedWeight,
+        pricingMode: it.spec.pricingMode,
+        freeDelivery: it.spec.freeDelivery,
       })),
       eligibleWeightKg: v?.eligibleWeightKg ?? 0,
       oilLiters: v?.oilLiters ?? 0,
       subtotal: v?.subtotal ?? 0,
+      deliveryChargeInside: deliveryPair?.inside.charge ?? null,
+      deliveryChargeOutside: deliveryPair?.outside.charge ?? null,
+      deliveryIsFree: deliveryPair?.isFree ?? false,
+      deliveryReasonLabel: deliveryPair?.reasonLabel ?? '',
       remainingKgForMixedRule: v?.remainingKgForMixedRule ?? analysis.thresholdKg,
       accepted: v?.accepted ?? null,
       reason: v?.reason ?? null,
@@ -4938,12 +5126,12 @@ class BartaNotificationService : NotificationListenerService() {
       qty = summary.quantity;
       unitPrice = summary.unitPrice;
       if (b.deliveryCharge === undefined && (b.deliveryArea !== undefined || summary.subtotal > 0)) {
-        deliveryCharge =
-          summary.subtotal > 0
-            ? nextArea === 'inside_dhaka'
-              ? store.settings.deliveryInsideDhaka
-              : store.settings.deliveryOutsideDhaka
-            : 0;
+        deliveryCharge = computeDeliveryCharge({
+          items: nextItems,
+          products: store.products,
+          deliveryArea: nextArea,
+          settings: store.settings,
+        }).charge;
       }
       totalAmount = summary.subtotal + deliveryCharge;
     } else if (
@@ -4952,14 +5140,7 @@ class BartaNotificationService : NotificationListenerService() {
       b.deliveryCharge !== undefined ||
       b.deliveryArea !== undefined
     ) {
-      if (b.deliveryCharge === undefined && b.deliveryArea !== undefined && unitPrice > 0) {
-        deliveryCharge =
-          nextArea === 'inside_dhaka'
-            ? store.settings.deliveryInsideDhaka
-            : store.settings.deliveryOutsideDhaka;
-      }
-      totalAmount = unitPrice > 0 ? unitPrice * qty + deliveryCharge : deliveryCharge;
-      itemsToSave = [
+      const singleItems: OrderItem[] = [
         {
           productId,
           productName,
@@ -4967,6 +5148,16 @@ class BartaNotificationService : NotificationListenerService() {
           unitPrice,
         },
       ];
+      if (b.deliveryCharge === undefined && b.deliveryArea !== undefined && unitPrice > 0) {
+        deliveryCharge = computeDeliveryCharge({
+          items: singleItems,
+          products: store.products,
+          deliveryArea: nextArea,
+          settings: store.settings,
+        }).charge;
+      }
+      totalAmount = unitPrice > 0 ? unitPrice * qty + deliveryCharge : deliveryCharge;
+      itemsToSave = singleItems;
     }
 
     const updated: Order = {
@@ -4977,7 +5168,7 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.customerName === 'string' && b.customerName.trim()
           ? b.customerName.trim().slice(0, 80)
           : existing.customerName,
-      phone: typeof b.phone === 'string' ? b.phone.trim().slice(0, 30) : existing.phone,
+      phone: typeof b.phone === 'string' ? normalizePhoneField(b.phone) : existing.phone,
       address: nextAddress,
       productId,
       productName,
@@ -5035,6 +5226,126 @@ class BartaNotificationService : NotificationListenerService() {
   app.post('/api/orders', handleCreateOrder);
   app.put('/api/orders/:id', handleUpdateOrder);
   app.delete('/api/orders/:id', handleDeleteOrder);
+
+  // Bulk order status update
+  app.post('/api/orders/bulk-status', (req: Request, res: Response) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean));
+    const status = String(req.body?.status || '') as OrderStatus;
+    if (idSet.size === 0 || !VALID_ORDER_STATUSES.includes(status)) {
+      res.status(400).json({ error: 'সঠিক অর্ডার এবং স্ট্যাটাস নির্বাচন করুন।' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    let updatedCount = 0;
+    store.orders = store.orders.map((o) => {
+      if (!idSet.has(o.id)) return o;
+      updatedCount += 1;
+      return {
+        ...o,
+        status,
+        cancelRequested: status === 'cancelled' ? false : o.cancelRequested,
+        updatedAt: nowIso,
+      };
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, orders: store.orders });
+  });
+
+  // Bulk delete orders
+  app.post('/api/orders/bulk-delete', (req: Request, res: Response) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: 'মুছতে অন্তত একটি অর্ডার সিলেক্ট করুন।' });
+      return;
+    }
+    const deletedIds = store.orders.filter((o) => idSet.has(o.id)).map((o) => o.id);
+    store.orders = store.orders.filter((o) => !idSet.has(o.id));
+    saveStore();
+    res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, orders: store.orders });
+  });
+
+  // Bulk dispatch selected orders to Steadfast / Pathao / RedX courier API
+  app.post('/api/orders/bulk-dispatch-courier', async (req: Request, res: Response) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const uniqueIds = Array.from(
+      new Set(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean))
+    ) as string[];
+    if (uniqueIds.length === 0) {
+      res.status(400).json({ error: 'কুরিয়ারে পাঠাতে অন্তত একটি অর্ডার সিলেক্ট করুন।' });
+      return;
+    }
+    const requested = String(req.body?.provider || '').trim().toLowerCase();
+    const validProviders: CourierProviderId[] = ['steadfast', 'pathao', 'redx'];
+    const provider: CourierProviderId = validProviders.includes(requested as CourierProviderId)
+      ? (requested as CourierProviderId)
+      : store.integrations.couriers.defaultCourier;
+
+    const succeeded: Array<{ orderCode: string; trackingCode: string; courierName: string }> = [];
+    const skipped: Array<{ orderCode: string; reason: string }> = [];
+    const failed: Array<{ orderCode: string; error: string }> = [];
+
+    for (const id of uniqueIds.slice(0, 50)) {
+      const idx = store.orders.findIndex((o) => o.id === id);
+      if (idx === -1) continue;
+      const order = store.orders[idx];
+      if (order.status === 'cancelled') {
+        skipped.push({ orderCode: order.orderCode, reason: 'বাতিল অর্ডার' });
+        continue;
+      }
+      if (order.trackingCode?.trim()) {
+        skipped.push({ orderCode: order.orderCode, reason: `ইতিমধ্যে পাঠানো (${order.trackingCode})` });
+        continue;
+      }
+      try {
+        const result = await dispatchOrderViaCourierApi(store.integrations, provider, order);
+        const updated: Order = {
+          ...order,
+          courierName: result.courierName,
+          trackingCode: result.trackingCode,
+          courierStatus: result.courierStatus,
+          status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
+          updatedAt: new Date().toISOString(),
+        };
+        store.orders[idx] = updated;
+        succeeded.push({
+          orderCode: updated.orderCode,
+          trackingCode: result.trackingCode,
+          courierName: result.courierName,
+        });
+      } catch (err) {
+        failed.push({
+          orderCode: order.orderCode,
+          error: err instanceof Error ? err.message : 'কুরিয়ার ত্রুটি',
+        });
+      }
+    }
+
+    saveStore();
+    if (
+      succeeded.length > 0 &&
+      store.integrations.telegram.enabled &&
+      store.integrations.telegram.notifyOnCourierDispatch &&
+      store.integrations.telegram.botToken &&
+      store.integrations.telegram.chatId
+    ) {
+      const summaryMsg = [
+        `🚚 বাল্ক কুরিয়ার ডিসপ্যাচ — ${store.settings.shopName}`,
+        `সফল: ${succeeded.length}টি | স্কিপ: ${skipped.length}টি | ব্যর্থ: ${failed.length}টি`,
+        ...succeeded.slice(0, 12).map((s) => `• ${s.orderCode} → ${s.trackingCode} (${s.courierName})`),
+      ].join('\n');
+      void sendTelegramAlert(store.integrations, summaryMsg).then(() => saveStore());
+    }
+
+    res.json({
+      ok: true,
+      succeeded,
+      skipped,
+      failed,
+      orders: store.orders,
+    });
+  });
 
   // Dispatch an order directly to Steadfast / Pathao / RedX API and store real CN/tracking code
   app.post('/api/orders/:id/dispatch-courier', async (req: Request, res: Response) => {
@@ -5398,11 +5709,424 @@ class BartaNotificationService : NotificationListenerService() {
 
   app.post('/api/mobile/parse-knowledge', requireMobileToken, handleParseKnowledge);
 
+  function buildMergedCrmCustomers(): Array<
+    CustomerProfile & {
+      orderCount: number;
+      deliveredCount: number;
+      undeliveredCount: number;
+      totalSpent: number;
+      lastOrderAt: string | null;
+    }
+  > {
+    const map = new Map<
+      string,
+      CustomerProfile & {
+        orderCount: number;
+        deliveredCount: number;
+        undeliveredCount: number;
+        totalSpent: number;
+        lastOrderAt: string | null;
+      }
+    >();
+
+    for (const c of Object.values(store.customers)) {
+      const cleanPhone = normalizeBdPhoneLocal(c.phone || '') || (c.phone || '').trim();
+      map.set(c.key, {
+        ...c,
+        phone: cleanPhone,
+        tags: Array.isArray(c.tags) ? c.tags : [],
+        notes: c.notes || '',
+        followUpDate: c.followUpDate || '',
+        followUpNote: c.followUpNote || '',
+        lastContactedAt: c.lastContactedAt || '',
+        interactionLog: Array.isArray(c.interactionLog) ? c.interactionLog : [],
+        orderCount: 0,
+        deliveredCount: 0,
+        undeliveredCount: 0,
+        totalSpent: 0,
+        lastOrderAt: null,
+      });
+    }
+
+    const findKeyForOrder = (o: Order): string => {
+      const orderPhone = normalizeBdPhoneLocal(o.phone || '');
+      if (orderPhone) {
+        for (const [k, v] of map.entries()) {
+          if (normalizeBdPhoneLocal(v.phone || '') === orderPhone) return k;
+        }
+      }
+      const byName = normalizeCustomerKey(o.senderName || o.customerName || '');
+      if (byName && map.has(byName)) return byName;
+      return orderPhone ? `phone:${orderPhone}` : byName || `ord:${o.id}`;
+    };
+
+    for (const o of store.orders) {
+      const k = findKeyForOrder(o);
+      const cleanPhone = normalizeBdPhoneLocal(o.phone || '') || (o.phone || '').trim();
+      if (!map.has(k)) {
+        map.set(k, {
+          key: k,
+          displayName: (o.customerName || o.senderName || 'কাস্টমার').slice(0, 80),
+          platform: o.platform,
+          phone: cleanPhone,
+          address: o.address || '',
+          firstSeenAt: o.createdAt,
+          lastSeenAt: o.updatedAt || o.createdAt,
+          totalMessages: 0,
+          messages: [],
+          tags: [],
+          notes: '',
+          followUpDate: '',
+          followUpNote: '',
+          lastContactedAt: '',
+          interactionLog: [],
+          orderCount: 0,
+          deliveredCount: 0,
+          undeliveredCount: 0,
+          totalSpent: 0,
+          lastOrderAt: null,
+        });
+      }
+      const entry = map.get(k)!;
+      if (!entry.phone && cleanPhone) entry.phone = cleanPhone;
+      if (!entry.address && o.address) entry.address = o.address;
+      entry.orderCount += 1;
+      if (o.status === 'delivered') entry.deliveredCount += 1;
+      if (o.status === 'pending' || o.status === 'confirmed' || o.status === 'shipped') {
+        entry.undeliveredCount += 1;
+      }
+      if (o.status !== 'cancelled') {
+        entry.totalSpent += Math.max(0, Number(o.totalAmount) || 0);
+      }
+      if (!entry.lastOrderAt || o.createdAt > entry.lastOrderAt) {
+        entry.lastOrderAt = o.createdAt;
+      }
+      if (o.createdAt > entry.lastSeenAt) {
+        entry.lastSeenAt = o.createdAt;
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) =>
+      String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || ''))
+    );
+  }
+
+  function csvCell(val: unknown): string {
+    const s = String(val ?? '').replace(/\r?\n/g, ' ');
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
   app.get('/api/customers', (_req: Request, res: Response) => {
     res.json({ customers: getSortedCustomersList() });
   });
   app.get('/api/mobile/customers', requireMobileToken, (_req: Request, res: Response) => {
     res.json({ customers: getSortedCustomersList() });
+  });
+
+  app.get('/api/crm/customers', (_req: Request, res: Response) => {
+    const list = buildMergedCrmCustomers();
+    const today = new Date().toISOString().slice(0, 10);
+    const overdue = list.filter((c) => c.followUpDate && c.followUpDate < today).length;
+    const dueToday = list.filter((c) => c.followUpDate && c.followUpDate === today).length;
+    const upcoming = list.filter((c) => c.followUpDate && c.followUpDate > today).length;
+    res.json({
+      customers: list,
+      summary: { total: list.length, overdue, dueToday, upcoming },
+    });
+  });
+
+  app.post('/api/crm/customers', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const displayName = String(b.displayName || '').trim().slice(0, 80);
+    const rawPhone = String(b.phone || '').trim();
+    const phone = normalizeBdPhoneLocal(rawPhone) || rawPhone.slice(0, 30);
+    if (!displayName) {
+      res.status(400).json({ error: 'কাস্টমারের নাম অবশ্যই দিন।' });
+      return;
+    }
+    const key = phone ? `phone:${phone}` : normalizeCustomerKey(displayName);
+    const nowIso = new Date().toISOString();
+    const existing = store.customers[key];
+    const tags = Array.isArray(b.tags)
+      ? b.tags.map((t: unknown) => String(t || '').trim().slice(0, 30)).filter(Boolean).slice(0, 10)
+      : existing?.tags || [];
+    store.customers[key] = {
+      ...existing,
+      key,
+      displayName,
+      platform: existing?.platform || 'whatsapp',
+      phone,
+      address: typeof b.address === 'string' ? b.address.trim().slice(0, 260) : existing?.address || '',
+      firstSeenAt: existing?.firstSeenAt || nowIso,
+      lastSeenAt: nowIso,
+      totalMessages: existing?.totalMessages || 0,
+      messages: existing?.messages || [],
+      notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 800) : existing?.notes || '',
+      tags,
+      followUpDate:
+        typeof b.followUpDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.followUpDate.trim())
+          ? b.followUpDate.trim()
+          : existing?.followUpDate || '',
+      followUpNote:
+        typeof b.followUpNote === 'string' ? b.followUpNote.trim().slice(0, 300) : existing?.followUpNote || '',
+      lastContactedAt: existing?.lastContactedAt || '',
+      interactionLog: existing?.interactionLog || [],
+    };
+    saveStore();
+    res.status(201).json({ ok: true, customer: store.customers[key] });
+  });
+
+  app.put('/api/crm/customers/:key', (req: Request, res: Response) => {
+    const rawKey = decodeURIComponent(req.params.key || '').trim();
+    if (!rawKey) {
+      res.status(400).json({ error: 'সঠিক কাস্টমার কী পাওয়া যায়নি।' });
+      return;
+    }
+    const b = req.body ?? {};
+    const existing = store.customers[rawKey];
+    const nowIso = new Date().toISOString();
+    const rawPhone = typeof b.phone === 'string' ? b.phone.trim() : existing?.phone || '';
+    const cleanPhone = normalizeBdPhoneLocal(rawPhone) || rawPhone.slice(0, 30);
+    const updated: CustomerProfile = {
+      key: rawKey,
+      displayName:
+        typeof b.displayName === 'string' && b.displayName.trim()
+          ? b.displayName.trim().slice(0, 80)
+          : existing?.displayName || 'কাস্টমার',
+      platform: existing?.platform || 'whatsapp',
+      phone: cleanPhone,
+      address: typeof b.address === 'string' ? b.address.trim().slice(0, 260) : existing?.address || '',
+      firstSeenAt: existing?.firstSeenAt || nowIso,
+      lastSeenAt: existing?.lastSeenAt || nowIso,
+      totalMessages: existing?.totalMessages || 0,
+      messages: existing?.messages || [],
+      notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 800) : existing?.notes || '',
+      tags: Array.isArray(b.tags)
+        ? b.tags.map((t: unknown) => String(t || '').trim().slice(0, 30)).filter(Boolean).slice(0, 10)
+        : existing?.tags || [],
+      followUpDate:
+        b.followUpDate === ''
+          ? ''
+          : typeof b.followUpDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.followUpDate.trim())
+            ? b.followUpDate.trim()
+            : existing?.followUpDate || '',
+      followUpNote:
+        typeof b.followUpNote === 'string' ? b.followUpNote.trim().slice(0, 300) : existing?.followUpNote || '',
+      lastContactedAt:
+        typeof b.lastContactedAt === 'string' ? b.lastContactedAt.trim().slice(0, 40) : existing?.lastContactedAt || '',
+      interactionLog: Array.isArray(existing?.interactionLog) ? existing!.interactionLog : [],
+    };
+    store.customers[rawKey] = updated;
+    saveStore();
+    res.json({ ok: true, customer: updated });
+  });
+
+  app.post('/api/crm/customers/:key/log', (req: Request, res: Response) => {
+    const rawKey = decodeURIComponent(req.params.key || '').trim();
+    const text = String(req.body?.text || '').trim().slice(0, 400);
+    const channelRaw = String(req.body?.channel || 'note').toLowerCase();
+    const channel: CustomerInteractionLog['channel'] =
+      channelRaw === 'call' || channelRaw === 'whatsapp' || channelRaw === 'order' ? channelRaw : 'note';
+    if (!rawKey || !text) {
+      res.status(400).json({ error: 'কথা বলার বিবরণ বা নোট লিখুন।' });
+      return;
+    }
+    const existing = store.customers[rawKey];
+    const nowIso = new Date().toISOString();
+    const entry: CustomerInteractionLog = {
+      id: `log-${crypto.randomUUID().slice(0, 8)}`,
+      text,
+      createdAt: nowIso,
+      channel,
+    };
+    const prevLogs = Array.isArray(existing?.interactionLog) ? existing!.interactionLog : [];
+    store.customers[rawKey] = {
+      key: rawKey,
+      displayName: existing?.displayName || String(req.body?.displayName || 'কাস্টমার').slice(0, 80),
+      platform: existing?.platform || 'whatsapp',
+      phone: existing?.phone || normalizeBdPhoneLocal(String(req.body?.phone || '')) || '',
+      address: existing?.address || String(req.body?.address || '').slice(0, 260),
+      firstSeenAt: existing?.firstSeenAt || nowIso,
+      lastSeenAt: nowIso,
+      totalMessages: existing?.totalMessages || 0,
+      messages: existing?.messages || [],
+      notes: existing?.notes || '',
+      tags: existing?.tags || [],
+      followUpDate:
+        typeof req.body?.followUpDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.followUpDate.trim())
+          ? req.body.followUpDate.trim()
+          : existing?.followUpDate || '',
+      followUpNote: existing?.followUpNote || '',
+      lastContactedAt: nowIso,
+      interactionLog: [entry, ...prevLogs].slice(0, 100),
+    };
+    saveStore();
+    res.status(201).json({ ok: true, customer: store.customers[rawKey], entry });
+  });
+
+  app.get('/api/crm/export', (_req: Request, res: Response) => {
+    const list = buildMergedCrmCustomers();
+    const header = [
+      'নাম',
+      'ফোন',
+      'ঠিকানা',
+      'মোট অর্ডার',
+      'ডেলিভার্ড',
+      'চলমান/পেন্ডিং',
+      'মোট খরচ (৳)',
+      'ট্যাগ',
+      'ফলোআপ তারিখ',
+      'ফলোআপ নোট',
+      'শেষ যোগাযোগ',
+      'নোট',
+    ].map(csvCell).join(',');
+    const rows = list.map((c) =>
+      [
+        c.displayName,
+        c.phone,
+        c.address,
+        c.orderCount,
+        c.deliveredCount,
+        c.undeliveredCount,
+        c.totalSpent,
+        (c.tags || []).join(' | '),
+        c.followUpDate || '',
+        c.followUpNote || '',
+        c.lastContactedAt || c.lastSeenAt || '',
+        c.notes || '',
+      ].map(csvCell).join(',')
+    );
+    const csv = '\uFEFF' + [header, ...rows].join('\n');
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="crm-customers-${dateStr}.csv"`);
+    res.send(csv);
+  });
+
+  // Server Backup & Snapshot Recovery Endpoints (Admin only)
+  function getBackupStatus(): BackupStatusPayload {
+    const primaryStat = fs.existsSync(STORE_FILE) ? fs.statSync(STORE_FILE) : null;
+    const backupStat = fs.existsSync(STORE_BACKUP_FILE) ? fs.statSync(STORE_BACKUP_FILE) : null;
+    let snapshots: BackupSnapshotInfo[] = [];
+    if (fs.existsSync(BACKUP_DIR)) {
+      snapshots = fs
+        .readdirSync(BACKUP_DIR)
+        .filter((f) => f.endsWith('.json') && f.startsWith('store-'))
+        .map((filename) => {
+          const st = fs.statSync(path.join(BACKUP_DIR, filename));
+          return {
+            filename,
+            createdAt: st.mtime.toISOString(),
+            sizeBytes: st.size,
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 30);
+    }
+    return {
+      primaryExists: Boolean(primaryStat),
+      primarySizeBytes: primaryStat?.size || 0,
+      primaryUpdatedAt: primaryStat?.mtime.toISOString() || null,
+      backupCopyExists: Boolean(backupStat),
+      backupCopySizeBytes: backupStat?.size || 0,
+      backupCopyUpdatedAt: backupStat?.mtime.toISOString() || null,
+      counts: {
+        products: store.products.length,
+        orders: store.orders.length,
+        customers: buildMergedCrmCustomers().length,
+        escalations: store.escalations.length,
+      },
+      snapshots,
+    };
+  }
+
+  app.get('/api/backup/status', (_req: Request, res: Response) => {
+    res.json(getBackupStatus());
+  });
+
+  app.post('/api/backup/create-snapshot', (_req: Request, res: Response) => {
+    try {
+      const serialized = JSON.stringify(store, null, 2);
+      fs.writeFileSync(STORE_BACKUP_FILE, serialized, 'utf-8');
+      const fileName = writeDailySnapshot(serialized, true);
+      res.json({ ok: true, filename: fileName, status: getBackupStatus() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'ব্যাকআপ তৈরি করা যায়নি।' });
+    }
+  });
+
+  app.get('/api/backup/download', (_req: Request, res: Response) => {
+    const safeBackup = {
+      exportedAt: new Date().toISOString(),
+      app: 'বার্তা অটো',
+      products: store.products,
+      settings: store.settings,
+      orders: store.orders,
+      escalations: store.escalations,
+      customers: store.customers,
+      orderCounter: store.orderCounter,
+    };
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="barta-auto-backup-${dateStr}.json"`);
+    res.send(JSON.stringify(safeBackup, null, 2));
+  });
+
+  app.post('/api/backup/restore', (req: Request, res: Response) => {
+    try {
+      let incoming: Partial<StoreData> | null = null;
+      if (typeof req.body?.snapshotFile === 'string' && req.body.snapshotFile.trim()) {
+        const cleanName = path.basename(req.body.snapshotFile.trim());
+        if (!/^store-[a-zA-Z0-9._-]+\.json$/.test(cleanName)) {
+          res.status(400).json({ error: 'সঠিক ব্যাকআপ ফাইলের নাম নয়।' });
+          return;
+        }
+        const targetPath = path.join(BACKUP_DIR, cleanName);
+        if (!fs.existsSync(targetPath)) {
+          res.status(404).json({ error: 'ব্যাকআপ ফাইলটি পাওয়া যায়নি।' });
+          return;
+        }
+        incoming = JSON.parse(fs.readFileSync(targetPath, 'utf-8')) as Partial<StoreData>;
+      } else if (req.body?.data && typeof req.body.data === 'object') {
+        incoming = req.body.data as Partial<StoreData>;
+      } else {
+        res.status(400).json({ error: 'রিস্টোর করার জন্য ব্যাকআপ ফাইল বা JSON দিন।' });
+        return;
+      }
+
+      if (!incoming || (!Array.isArray(incoming.products) && !Array.isArray(incoming.orders) && typeof incoming.customers !== 'object')) {
+        res.status(400).json({ error: 'ব্যাকআপ ফাইলের গঠন সঠিক নয়।' });
+        return;
+      }
+
+      // Safety snapshot before restoring
+      writeDailySnapshot(JSON.stringify(store, null, 2), true);
+
+      if (Array.isArray(incoming.products)) store.products = incoming.products;
+      if (incoming.settings && typeof incoming.settings === 'object') {
+        store.settings = { ...store.settings, ...incoming.settings };
+      }
+      if (Array.isArray(incoming.orders)) store.orders = incoming.orders;
+      if (Array.isArray(incoming.escalations)) store.escalations = incoming.escalations;
+      if (incoming.customers && typeof incoming.customers === 'object' && !Array.isArray(incoming.customers)) {
+        store.customers = incoming.customers;
+      }
+      if (typeof incoming.orderCounter === 'number' && incoming.orderCounter >= 1001) {
+        store.orderCounter = incoming.orderCounter;
+      }
+      saveStore();
+      res.json({
+        ok: true,
+        status: getBackupStatus(),
+        products: store.products,
+        settings: store.settings,
+        orders: store.orders,
+        escalations: store.escalations,
+        customers: getSortedCustomersList(),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'রিস্টোর করতে সমস্যা হয়েছে।' });
+    }
   });
 
   // Bargaining / Discount / Wholesale Team Escalations CRUD
@@ -5428,7 +6152,7 @@ class BartaNotificationService : NotificationListenerService() {
       ...existing,
       updatedAt: new Date().toISOString(),
       status,
-      phone: typeof b.phone === 'string' ? b.phone.trim().slice(0, 30) : existing.phone,
+      phone: typeof b.phone === 'string' ? normalizePhoneField(b.phone) : existing.phone,
       teamNote: typeof b.teamNote === 'string' ? b.teamNote.trim().slice(0, 400) : existing.teamNote,
     };
     store.escalations[idx] = updated;

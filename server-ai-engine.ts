@@ -12,6 +12,8 @@ import {
   parseProductMoqSpec,
   tryMoqPolicyFaqReply,
 } from './server-moq-engine';
+import { extractBdPhoneFromText, stripBdPhonesFromText } from './src/utils/contact';
+import { formatDeliveryPolicySummaryBn } from './src/utils/delivery';
 
 export function getAiProvidersStatus(): AiProviderStatus[] {
   return [
@@ -285,11 +287,10 @@ export function findRequestedProductInComplaint(
 }
 
 export function extractRequestedQuantity(text: string): number | null {
-  // Strip phone numbers and order codes so digits inside them are never mistaken for quantity
-  const cleaned = bnDigitsToAscii(text || '')
+  // Strip messy/Bengali phone numbers and order codes so digits inside them are never mistaken for quantity
+  const cleaned = bnDigitsToAscii(stripBdPhonesFromText(text || ''))
     .toLowerCase()
-    .replace(/ord[-\s]?\d+/gi, ' ')
-    .replace(/(\+?88)?01[3-9]\d{8}/g, ' ');
+    .replace(/ord[-\s]?\d+/gi, ' ');
   const unitMatch = cleaned.match(
     /(\d{1,2})\s*(?:কেজি|kg|k\.?g\.?|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জার|jar|জোড়া|জোড়া|pair|ডজন|প্যাক|pack|লিটার|liter|ltr)/i
   );
@@ -345,10 +346,9 @@ export function detectQuantityChange(text: string): number | null {
   if (isWrongProductComplaint(text) || isExplicitAddToExistingOrder(text)) {
     return null;
   }
-  const ascii = bnDigitsToAscii(text || '')
+  const ascii = bnDigitsToAscii(stripBdPhonesFromText(text || ''))
     .toLowerCase()
-    .replace(/ord[-\s]?\d+/gi, ' ')
-    .replace(/(\+?88)?01[3-9]\d{8}/g, ' ');
+    .replace(/ord[-\s]?\d+/gi, ' ');
   // Match explicit correction like "5 kg na 3 kg", "3 ta kore den", "change kore 2 kg", "update to 4"
   const replaceMatch = ascii.match(
     /(?:না|na|নয়|নয়|noy|বদলে|bodole|পরিবর্তে|instead|change\s*(?:to|kore)?|update\s*(?:to|kore)?|make\s*it)\s*[^\d]{0,12}(\d{1,2})\s*(?:কেজি|kg|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জোড়া|জোড়া|pair|ডজন)?/i
@@ -375,39 +375,43 @@ function formatCatalogItemBlock(p: Product, idx?: number): string {
   const stockText = p.inStock && p.stock > 0 ? 'স্টকে আছে' : 'স্টক আউট';
   const spec = parseProductMoqSpec(p);
   const prefix = typeof idx === 'number' ? `${idx + 1}. ` : '';
+  const freeBadge = spec.freeDelivery ? ' | ফ্রি ডেলিভারি' : '';
+  const varPart =
+    spec.variations.length > 0
+      ? `\n   ভ্যারিয়েশন: ${spec.variations.map((v) => (v.price ? `${v.label} ৳${formatNumberBn(v.price)}` : v.label)).join(', ')}`
+      : '';
 
-  if (spec.isMoqManaged) {
+  if (spec.pricingMode === 'package' && spec.isMoqManaged) {
     const unitTag = `৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}`;
     const mixNote = spec.eligibleForMixedWeight
       ? '১০ কেজি Mixed Order-এ যোগ্য'
       : 'লিটারভিত্তিক (১০ কেজি ওজনে যুক্ত নয়)';
-    const varPart =
-      spec.variations.length > 0
-        ? `\n   ভ্যারিয়েশন: ${spec.variations.map((v) => (v.price ? `${v.label} ৳${formatNumberBn(v.price)}` : v.label)).join(', ')}`
-        : '';
-    return `${prefix}${p.name}\n   প্যাকেজ/MOQ: ${spec.packageLabel} = ৳${formatNumberBn(spec.packagePrice)} (${unitTag}) | ${stockText}\n   নিয়ম: MOQ ${spec.moqLabel} · ${mixNote}${varPart}`;
+    return `${prefix}${p.name}\n   প্যাকেজ: ${spec.packageLabel} = ৳${formatNumberBn(spec.packagePrice)} (${unitTag}) | ${stockText}${freeBadge}\n   নিয়ম: MOQ ${spec.moqLabel} · ${mixNote}${varPart}`;
   }
 
-  const variantPart = p.variants ? ` (${p.variants})` : '';
-  return `${prefix}${p.name}${variantPart}\n   দাম: ৳${formatNumberBn(p.price)} | ${stockText}`;
+  const moqSuffix = spec.moqQty > 0 ? ` | MOQ: ${spec.moqLabel}` : '';
+  return `${prefix}${p.name}\n   দাম: ৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn} | ${stockText}${freeBadge}${moqSuffix}${varPart}`;
 }
 
 export function formatSpacedCatalogReply(products: Product[], settings: StoreSettings): string {
   if (products.length === 0) {
     return `${settings.shopName}-এ এখন কোনো প্রোডাক্ট যুক্ত নেই।`;
   }
-  const hasMoq = products.some((p) => parseProductMoqSpec(p).isMoqManaged);
+  const hasPkg = products.some((p) => {
+    const s = parseProductMoqSpec(p);
+    return s.pricingMode === 'package' && s.isMoqManaged;
+  });
   const items = products.slice(0, 30).map((p, idx) => formatCatalogItemBlock(p, idx));
-  const moqFootnote = hasMoq
+  const moqFootnote = hasPkg
     ? '\nস্মার্ট MOQ নিয়ম: একাধিক ওজনভিত্তিক পণ্য মিলিয়ে মোট ১০ কেজি হলে MOQ-এর কম পরিমাণেও নেওয়া যাবে। সরিষার তেল (লিটার) ১০ কেজি ওজনে যুক্ত হয় না।'
     : '';
   return [
-    `আমাদের বর্তমান প্রোডাক্ট, প্যাকেজ ও সঠিক একক মূল্য:`,
+    `আমাদের বর্তমান প্রোডাক্ট, দাম ও স্টক:`,
     '',
     items.join('\n\n'),
     moqFootnote,
     '',
-    `ডেলিভারি চার্জ: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka}।`,
+    `ডেলিভারি চার্জ:\n${formatDeliveryPolicySummaryBn(settings)}`,
     'অর্ডার করতে পণ্যের নাম, পরিমাণ, ঠিকানা ও মোবাইল নম্বর দিন।',
   ]
     .filter((l, i, arr) => (l === '' ? i > 0 && arr[i - 1] !== '' : true))
@@ -417,23 +421,29 @@ export function formatSpacedCatalogReply(products: Product[], settings: StoreSet
 function formatSingleProductReply(p: Product, settings: StoreSettings): string {
   const stockText = p.inStock && p.stock > 0 ? `স্টকে আছে (${p.stock}টি)` : 'বর্তমানে স্টক আউট';
   const spec = parseProductMoqSpec(p);
+  const deliveryLine = spec.freeDelivery
+    ? `ডেলিভারি: এই প্রোডাক্টে সম্পূর্ণ ফ্রি ডেলিভারি! (${settings.deliveryTime})`
+    : `ডেলিভারি: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka} (${settings.deliveryTime})`;
+
   const lines = [
     p.name,
-    spec.isMoqManaged
+    spec.pricingMode === 'package' && spec.isMoqManaged
       ? `প্যাকেজ মূল্য: ${spec.packageLabel} = ৳${formatNumberBn(spec.packagePrice)}`
-      : `দাম: ৳${formatNumberBn(p.price)}`,
-    spec.isMoqManaged ? `একক মূল্য: ৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}` : '',
-    spec.isMoqManaged
-      ? `MOQ (সর্বনিম্ন একক অর্ডার): ${spec.moqLabel} · ${spec.eligibleForMixedWeight ? '১০ কেজি Mixed Order-এ যোগ্য' : 'লিটারভিত্তিক (১০ কেজি ওজনে যুক্ত হয় না)'}`
+      : `দাম: ৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}`,
+    spec.pricingMode === 'package' && spec.isMoqManaged
+      ? `একক মূল্য: ৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}`
       : '',
+    spec.moqQty > 0
+      ? `MOQ (সর্বনিম্ন অর্ডার): ${spec.moqLabel}${spec.pricingMode === 'package' ? ` · ${spec.eligibleForMixedWeight ? '১০ কেজি Mixed Order-এ যোগ্য' : 'লিটারভিত্তিক (১০ কেজি ওজনে যুক্ত হয় না)'}` : ''}`
+      : '',
+    spec.freeDelivery ? 'ডেলিভারি সুবিধা: ফ্রি ডেলিভারি' : '',
     spec.variations.length > 0
       ? `ভ্যারিয়েশন: ${spec.variations.map((v) => (v.price ? `${v.label} ৳${formatNumberBn(v.price)}` : v.label)).join(', ')}`
       : '',
     `স্ট্যাটাস: ${stockText}`,
-    !spec.isMoqManaged && p.variants ? `ভ্যারিয়েন্ট: ${p.variants}` : '',
     p.shortDescription ? `বিবরণ: ${p.shortDescription}` : '',
     '',
-    `ডেলিভারি: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka} (${settings.deliveryTime})`,
+    deliveryLine,
     'অর্ডার করতে পণ্যের নাম, পরিমাণ, নাম, ঠিকানা ও মোবাইল নম্বর দিন।',
   ].filter((l, i, arr) => (l === '' ? i > 0 && arr[i - 1] !== '' : true));
   return lines.join('\n');
@@ -443,11 +453,11 @@ export function formatMultiProductReply(list: Product[], settings: StoreSettings
   if (list.length === 1) return formatSingleProductReply(list[0], settings);
   const items = list.slice(0, 10).map((p, idx) => formatCatalogItemBlock(p, idx));
   return [
-    'আপনার খোঁজা পণ্যের সঠিক প্যাকেজ, একক মূল্য ও স্টক:',
+    'আপনার খোঁজা পণ্যের সঠিক দাম ও স্টক:',
     '',
     items.join('\n\n'),
     '',
-    `ডেলিভারি: ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka} (${settings.deliveryTime})`,
+    `ডেলিভারি চার্জ:\n${formatDeliveryPolicySummaryBn(settings)}`,
     'অর্ডার করতে পণ্যের নাম, পরিমাণ, ঠিকানা ও মোবাইল নম্বর দিন।',
   ].join('\n');
 }
@@ -481,8 +491,8 @@ export function tryLocalZeroTokenReply(params: {
   if (!raw || raw.length > 260) return null;
   const lower = raw.toLowerCase();
 
-  // Do NOT intercept messages with a phone number (likely ordering!), cancel requests, quantity updates, complaints, add-to-order, saved-address orders, or bargaining/wholesale
-  if (/01[3-9]\d{8}/.test(raw.replace(/[\s-]/g, ''))) return null;
+  // Do NOT intercept messages with a phone number (even Bangla/spaced/messy!), cancel requests, quantity updates, complaints, add-to-order, saved-address orders, or bargaining/wholesale
+  if (extractBdPhoneFromText(raw).length >= 10) return null;
   if (detectCancelRequest(raw)) return null;
   if (detectQuantityChange(raw) !== null) return null;
   if (isWrongProductComplaint(raw)) return null;
@@ -622,8 +632,7 @@ export function tryLocalZeroTokenReply(params: {
     return {
       reply: [
         'ডেলিভারি চার্জ ও সময়:',
-        `• ঢাকার ভেতরে: ৳${settings.deliveryInsideDhaka}`,
-        `• ঢাকার বাইরে: ৳${settings.deliveryOutsideDhaka}`,
+        formatDeliveryPolicySummaryBn(settings),
         `• সময়: ${settings.deliveryTime}`,
       ].join('\n'),
       matchedProductId: null,

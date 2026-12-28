@@ -17,6 +17,9 @@ import {
   Lock,
   Link2,
   Truck,
+  Sparkles,
+  BarChart3,
+  ContactRound,
 } from 'lucide-react';
 import {
   auth,
@@ -69,10 +72,13 @@ import { OrdersView } from './components/OrdersView';
 import { EscalationsView } from './components/EscalationsView';
 import { SimulatorView } from './components/SimulatorView';
 import { CatalogView } from './components/CatalogView';
+import { AiPolicyView } from './components/AiPolicyView';
 import { LogsView } from './components/LogsView';
 import { SetupGuideView } from './components/SetupGuideView';
 import { TeamSaasView } from './components/TeamSaasView';
 import { IntegrationsView } from './components/IntegrationsView';
+import { ReportsView } from './components/ReportsView';
+import { CrmView } from './components/CrmView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { CloudSyncCard } from './components/CloudSyncCard';
@@ -80,9 +86,12 @@ import { CloudSyncCard } from './components/CloudSyncCard';
 type TabKey =
   | 'phone'
   | 'orders'
+  | 'reports'
+  | 'crm'
   | 'escalations'
   | 'simulator'
   | 'catalog'
+  | 'ai-policy'
   | 'integrations'
   | 'logs'
   | 'setup'
@@ -117,6 +126,20 @@ const NAV_ITEMS: {
     minRole: 'staff',
   },
   {
+    key: 'reports',
+    label: 'রিপোর্ট ও বাকি',
+    title: 'দৈনিক/মাসিক রিপোর্ট, বাকি ডেলিভারি ও কল তালিকা',
+    icon: BarChart3,
+    minRole: 'staff',
+  },
+  {
+    key: 'crm',
+    label: 'কাস্টমার CRM',
+    title: 'কাস্টমার CRM, ফলোআপ ও সার্ভার ব্যাকআপ',
+    icon: ContactRound,
+    minRole: 'staff',
+  },
+  {
     key: 'escalations',
     label: 'দামাদামি ও ক্যানসেল',
     title: 'ক্যানসেল অনুরোধ, দামাদামি ও হোলসেল ফলো-আপ',
@@ -132,9 +155,16 @@ const NAV_ITEMS: {
   },
   {
     key: 'catalog',
-    label: 'প্রোডাক্ট ও AI সেটআপ',
-    title: 'প্রোডাক্ট ক্যাটালগ ও প্যারাগ্রাফ সেটআপ',
+    label: 'প্রোডাক্ট ক্যাটালগ',
+    title: 'প্রোডাক্ট ক্যাটালগ, প্যাকেজ, MOQ ও ভ্যারিয়েশন',
     icon: Package,
+    minRole: 'admin',
+  },
+  {
+    key: 'ai-policy',
+    label: 'AI নির্দেশনা ও পলিসি',
+    title: 'AI নির্দেশনা, ডেলিভারি চার্জ ও স্মার্ট টেস্টার',
+    icon: Sparkles,
     minRole: 'admin',
   },
   {
@@ -1205,6 +1235,15 @@ export default function App() {
                     {escalations.filter((e) => e.status === 'open').length}
                   </span>
                 )}
+                {item.key === 'crm' && (() => {
+                  const todayDhaka = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+                  const dueCount = customers.filter((c) => c.followUpDate && c.followUpDate <= todayDhaka).length;
+                  return dueCount > 0 ? (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-teal-700 text-white rounded-full tabular-nums">
+                      {dueCount}
+                    </span>
+                  ) : null;
+                })()}
                 {item.key === 'team' && userRole === 'owner' && !isShopLinkSession && (() => {
                   const todayDhaka = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
                   const [ty, tm, td] = todayDhaka.split('-').map(Number);
@@ -1426,6 +1465,38 @@ export default function App() {
               }}
               onDeleteOrder={(id) => handleExplicitCloudDelete('orders', id)}
             />
+          ) : activeTab === 'reports' ? (
+            <ReportsView
+              orders={orders}
+              products={products}
+              escalations={escalations}
+              customers={customers}
+              shopName={settings.shopName}
+              onNavigateTab={(tab) => handleSelectTab(tab)}
+            />
+          ) : activeTab === 'crm' ? (
+            <CrmView
+              userRole={userRole}
+              onCustomersUpdated={(nextCustomers) => {
+                setCustomers(nextCustomers);
+              }}
+              onBackupRestored={(payload) => {
+                setProducts(payload.products);
+                setSettings(payload.settings);
+                writeLocalSettingsBackup(payload.settings);
+                setOrders(payload.orders);
+                setEscalations(payload.escalations);
+                setCustomers(payload.customers);
+                flushSnapshotPatchNow({
+                  products: payload.products,
+                  settings: payload.settings,
+                  orders: payload.orders,
+                  escalations: payload.escalations,
+                  customers: payload.customers,
+                });
+                setServerRevision((r) => r + 1);
+              }}
+            />
           ) : activeTab === 'escalations' ? (
             <EscalationsView
               escalations={escalations}
@@ -1449,13 +1520,23 @@ export default function App() {
           ) : activeTab === 'catalog' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <CatalogView
               products={products}
-              knowledgeParagraph={settings.knowledgeParagraph || ''}
-              settingsUpdatedAt={settings.updatedAt || ''}
               onProductsChange={(nextProducts) => {
                 setProducts(nextProducts);
                 flushSnapshotPatchNow({ products: nextProducts });
               }}
               onDeleteProduct={(id) => handleExplicitCloudDelete('products', id)}
+              onKnowledgeImported={(nextProducts, nextSettings) => {
+                setProducts(nextProducts);
+                setSettings(nextSettings);
+                writeLocalSettingsBackup(nextSettings);
+                flushSnapshotPatchNow({ products: nextProducts, settings: nextSettings });
+              }}
+              onNavigateAiPolicy={() => handleSelectTab('ai-policy')}
+            />
+          ) : activeTab === 'ai-policy' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
+            <AiPolicyView
+              products={products}
+              settings={settings}
               onSettingsSaved={(nextSettings) => {
                 setSettings(nextSettings);
                 writeLocalSettingsBackup(nextSettings);
@@ -1467,6 +1548,7 @@ export default function App() {
                 writeLocalSettingsBackup(nextSettings);
                 flushSnapshotPatchNow({ products: nextProducts, settings: nextSettings });
               }}
+              onNavigateCatalog={() => handleSelectTab('catalog')}
             />
           ) : activeTab === 'integrations' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <IntegrationsView />

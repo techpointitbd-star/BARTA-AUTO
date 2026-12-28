@@ -29,6 +29,7 @@ import {
   buildWhatsAppOrderUrl,
   getEffectiveOrderItems,
   normalizeBdPhone,
+  normalizeBdPhoneLocal,
 } from '../utils/contact';
 import { apiFetch } from '../utils/api';
 
@@ -102,6 +103,19 @@ export function OrdersView({
   const [dispatchingOrderId, setDispatchingOrderId] = useState<string | null>(null);
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
   const [courierActionMsg, setCourierActionMsg] = useState<{ id: string; text: string; isError?: boolean } | null>(null);
+
+  // Bulk order actions state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkStatus, setBulkStatus] = useState<OrderStatus>('confirmed');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkSummary, setBulkSummary] = useState<{
+    title: string;
+    isError?: boolean;
+    succeeded?: Array<{ orderCode: string; trackingCode: string; courierName: string }>;
+    skipped?: Array<{ orderCode: string; reason: string }>;
+    failed?: Array<{ orderCode: string; error: string }>;
+  } | null>(null);
 
   const [form, setForm] = useState({
     customerName: '',
@@ -234,26 +248,14 @@ export function OrdersView({
         editDraft.items.length > 0
           ? editDraft.items.filter((it) => it.productName.trim())
           : getEffectiveOrderItems(order);
-      const subtotal = safeItems.reduce(
-        (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.05, Number(it.quantity) || 1),
-        0
-      );
-      const deliveryCharge =
-        subtotal > 0
-          ? editDraft.deliveryArea === 'inside_dhaka'
-            ? insideCharge
-            : outsideCharge
-          : 0;
-
       const res = await apiFetch(`/api/orders/${order.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerName: editDraft.customerName.trim() || order.customerName,
-          phone: editDraft.phone.trim(),
+          phone: normalizeBdPhoneLocal(editDraft.phone.trim()) || editDraft.phone.trim(),
           address: editDraft.address.trim(),
           deliveryArea: editDraft.deliveryArea,
-          deliveryCharge,
           status: editDraft.status,
           customerProblem: editDraft.customerProblem.trim(),
           notes: editDraft.notes.trim(),
@@ -374,6 +376,140 @@ export function OrdersView({
     if (!res.ok) return;
     onOrdersChange(orders.filter((o) => o.id !== orderId));
     onDeleteOrder?.(orderId);
+    setSelectedIds((prev) => {
+      if (!prev.has(orderId)) return prev;
+      const next = new Set(prev);
+      next.delete(orderId);
+      return next;
+    });
+  }
+
+  function toggleSelectOrder(id: string) {
+    setConfirmBulkDelete(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAllFiltered(list: Order[]) {
+    setConfirmBulkDelete(false);
+    const allSelected = list.length > 0 && list.every((o) => selectedIds.has(o.id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const o of list) next.delete(o.id);
+      } else {
+        for (const o of list) next.add(o.id);
+      }
+      return next;
+    });
+  }
+
+  async function handleBulkDispatchCourier() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setBulkSummary(null);
+    setConfirmBulkDelete(false);
+    try {
+      const res = await apiFetch('/api/orders/bulk-dispatch-courier', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, provider: dispatchProvider }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'বাল্ক কুরিয়ারে পাঠানো যায়নি।');
+      if (Array.isArray(data.orders)) {
+        onOrdersChange(data.orders as Order[]);
+      }
+      const succeeded = Array.isArray(data.succeeded) ? data.succeeded : [];
+      const skipped = Array.isArray(data.skipped) ? data.skipped : [];
+      const failed = Array.isArray(data.failed) ? data.failed : [];
+      setBulkSummary({
+        title: `বাল্ক কুরিয়ার ফলাফল: সফল ${succeeded.length}টি · স্কিপ ${skipped.length}টি · ব্যর্থ ${failed.length}টি`,
+        isError: failed.length > 0 && succeeded.length === 0,
+        succeeded,
+        skipped,
+        failed,
+      });
+      setSelectedIds(new Set());
+    } catch (err) {
+      setBulkSummary({
+        title: err instanceof Error ? err.message : 'বাল্ক কুরিয়ারে পাঠানো যায়নি।',
+        isError: true,
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkStatusChange() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setBulkSummary(null);
+    setConfirmBulkDelete(false);
+    try {
+      const res = await apiFetch('/api/orders/bulk-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, status: bulkStatus }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'স্ট্যাটাস আপডেট করা যায়নি।');
+      if (Array.isArray(data.orders)) {
+        onOrdersChange(data.orders as Order[]);
+      }
+      setBulkSummary({
+        title: `${data.updatedCount || ids.length}টি অর্ডারের স্ট্যাটাস "${STATUS_META[bulkStatus].label}" করা হয়েছে।`,
+      });
+      setSelectedIds(new Set());
+    } catch (err) {
+      setBulkSummary({
+        title: err instanceof Error ? err.message : 'স্ট্যাটাস আপডেট করা যায়নি।',
+        isError: true,
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkDeleteOrders() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setBulkSummary(null);
+    try {
+      const res = await apiFetch('/api/orders/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'অর্ডার মুছতে ব্যর্থ হয়েছে।');
+      const deletedIds: string[] = Array.isArray(data.deletedIds) ? data.deletedIds : ids;
+      if (Array.isArray(data.orders)) {
+        onOrdersChange(data.orders as Order[]);
+      }
+      for (const delId of deletedIds) {
+        onDeleteOrder?.(delId);
+      }
+      setSelectedIds(new Set());
+      setConfirmBulkDelete(false);
+      setBulkSummary({
+        title: `${data.deletedCount ?? deletedIds.length}টি অর্ডার মুছে ফেলা হয়েছে।`,
+      });
+    } catch (err) {
+      setBulkSummary({
+        title: err instanceof Error ? err.message : 'অর্ডার মুছতে ব্যর্থ হয়েছে।',
+        isError: true,
+      });
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   async function handleCreateSubmit(e: React.FormEvent) {
@@ -387,7 +523,7 @@ export function OrdersView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerName: form.customerName.trim(),
-          phone: form.phone.trim(),
+          phone: normalizeBdPhoneLocal(form.phone.trim()) || form.phone.trim(),
           address: form.address.trim(),
           productId: chosenProduct?.id || null,
           productName: form.productName.trim() || chosenProduct?.name || 'পণ্য',
@@ -590,6 +726,172 @@ export function OrdersView({
             </form>
           )}
 
+          {bulkSummary && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                bulkSummary.isError
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : 'bg-teal-50 border-teal-200 text-teal-900'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-semibold">{bulkSummary.title}</p>
+                <button
+                  type="button"
+                  onClick={() => setBulkSummary(null)}
+                  className="text-current/70 hover:text-current cursor-pointer"
+                  aria-label="বন্ধ করুন"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {bulkSummary.succeeded && bulkSummary.succeeded.length > 0 && (
+                <div className="text-[11px] space-y-0.5 text-emerald-900">
+                  {bulkSummary.succeeded.slice(0, 8).map((s, i) => (
+                    <p key={i}>
+                      ✓ {s.orderCode} → {s.courierName} (CN: {s.trackingCode})
+                    </p>
+                  ))}
+                  {bulkSummary.succeeded.length > 8 && (
+                    <p>...আরো {bulkSummary.succeeded.length - 8}টি সফল হয়েছে।</p>
+                  )}
+                </div>
+              )}
+              {bulkSummary.skipped && bulkSummary.skipped.length > 0 && (
+                <div className="text-[11px] space-y-0.5 text-amber-900">
+                  {bulkSummary.skipped.slice(0, 5).map((s, i) => (
+                    <p key={i}>
+                      • স্কিপ {s.orderCode}: {s.reason}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {bulkSummary.failed && bulkSummary.failed.length > 0 && (
+                <div className="text-[11px] space-y-0.5 text-red-800">
+                  {bulkSummary.failed.slice(0, 5).map((f, i) => (
+                    <p key={i}>
+                      ✗ {f.orderCode}: {f.error}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Bulk Order Toolbar */}
+          {filtered.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={filtered.length > 0 && filtered.every((o) => selectedIds.has(o.id))}
+                  onChange={() => toggleSelectAllFiltered(filtered)}
+                  className="h-4 w-4 accent-teal-700 rounded cursor-pointer"
+                />
+                <span>
+                  {selectedIds.size > 0
+                    ? `${selectedIds.size}টি অর্ডার সিলেক্ট করা আছে`
+                    : `সব সিলেক্ট করুন (${filtered.length}টি)`}
+                </span>
+              </label>
+
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedIds(new Set());
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="text-[11px] text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  সিলেকশন মুছুন
+                </button>
+              )}
+            </div>
+          )}
+
+          {selectedIds.size > 0 && (
+            <div className="bg-slate-900 text-white rounded-xl p-3 flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={dispatchProvider}
+                  onChange={(e) =>
+                    setDispatchProvider(e.target.value as 'steadfast' | 'pathao' | 'redx')
+                  }
+                  className="h-8 px-2 bg-white text-slate-900 rounded-lg text-xs"
+                >
+                  <option value="steadfast">Steadfast</option>
+                  <option value="pathao">Pathao</option>
+                  <option value="redx">RedX</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkDispatchCourier()}
+                  className="h-8 px-3 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Truck className="h-3.5 w-3.5" />
+                  {bulkBusy ? 'প্রসেস হচ্ছে...' : `বাল্ক কুরিয়ারে পাঠান (${selectedIds.size})`}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={bulkStatus}
+                  onChange={(e) => setBulkStatus(e.target.value as OrderStatus)}
+                  className="h-8 px-2 bg-white text-slate-900 rounded-lg text-xs"
+                >
+                  <option value="pending">পেন্ডিং</option>
+                  <option value="confirmed">কনফার্মড</option>
+                  <option value="shipped">কুরিয়ারে</option>
+                  <option value="delivered">ডেলিভার্ড</option>
+                  <option value="cancelled">বাতিল</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkStatusChange()}
+                  className="h-8 px-3 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-xs font-medium rounded-lg cursor-pointer"
+                >
+                  স্ট্যাটাস বদলান
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:ml-auto">
+                {confirmBulkDelete ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => void handleBulkDeleteOrders()}
+                      className="h-8 px-3 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                    >
+                      নিশ্চিত মুছুন ({selectedIds.size})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => setConfirmBulkDelete(false)}
+                      className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 text-white text-xs rounded-lg cursor-pointer"
+                    >
+                      না
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="h-8 px-3 bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    ডিলিট
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {filtered.length === 0 ? (
             <div className="py-12 text-center space-y-2 text-slate-500">
               <ShoppingBag className="h-8 w-8 mx-auto text-slate-300" />
@@ -627,10 +929,22 @@ export function OrdersView({
                 const draftTotal = draftSubtotal + draftDelivery;
 
                 return (
-                  <div key={order.id} className="py-4 space-y-3">
+                  <div
+                    key={order.id}
+                    className={`py-4 space-y-3 rounded-lg transition-colors ${
+                      selectedIds.has(order.id) ? 'bg-teal-50/40 px-2 -mx-2' : ''
+                    }`}
+                  >
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                       <div className="space-y-1.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(order.id)}
+                            onChange={() => toggleSelectOrder(order.id)}
+                            aria-label={`${order.orderCode} সিলেক্ট করুন`}
+                            className="h-4 w-4 accent-teal-700 rounded cursor-pointer shrink-0"
+                          />
                           <span className="text-xs font-bold text-slate-900 tabular-nums">
                             {order.orderCode}
                           </span>
@@ -701,7 +1015,7 @@ export function OrdersView({
                             <p className="font-semibold text-slate-900 pt-0.5 tabular-nums">
                               মোট: ৳{order.totalAmount}{' '}
                               <span className="font-normal text-slate-500">
-                                (ডেলিভারি ৳{order.deliveryCharge}
+                                ({order.deliveryCharge === 0 ? 'ফ্রি ডেলিভারি' : `ডেলিভারি ৳${order.deliveryCharge}`}
                                 {order.deliveryArea === 'inside_dhaka'
                                   ? ' · ঢাকার ভেতরে'
                                   : order.deliveryArea === 'outside_dhaka'

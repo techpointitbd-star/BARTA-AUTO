@@ -5,6 +5,7 @@ import type {
   Order,
   TelegramConfigPublic,
 } from './src/types';
+import { normalizeBdPhoneLocal } from './src/utils/contact';
 
 export interface CourierStoreConfig {
   steadfast: {
@@ -219,10 +220,9 @@ function cleanBaseUrl(url: string, fallback: string): string {
 }
 
 function safePhoneForCourier(phone: string): string {
-  const digits = (phone || '').replace(/\D+/g, '');
-  if (digits.startsWith('880') && digits.length >= 13) return digits.slice(2);
-  if (digits.length === 10 && digits.startsWith('1')) return `0${digits}`;
-  return digits.slice(-11);
+  const normalized = normalizeBdPhoneLocal(phone);
+  if (/^01[3-9]\d{8}$/.test(normalized)) return normalized;
+  return normalized.slice(-11);
 }
 
 async function fetchJsonWithTimeout(
@@ -612,7 +612,7 @@ export function formatTelegramOrderMessage(shopName: string, order: Order): stri
     `🛒 নতুন অর্ডার — ${shopName}`,
     `অর্ডার নং: ${order.orderCode}`,
     `নাম: ${order.customerName}`,
-    order.phone ? `মোবাইল: ${order.phone}` : '',
+    order.phone ? `মোবাইল: ${normalizeBdPhoneLocal(order.phone) || order.phone}` : '',
     order.address ? `ঠিকানা: ${order.address}` : '',
     '',
     'পণ্যসমূহ:',

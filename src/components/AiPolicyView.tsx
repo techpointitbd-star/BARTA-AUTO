@@ -1,0 +1,1071 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  FlaskConical,
+  PhoneCall,
+  Plus,
+  RotateCcw,
+  Save,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Truck,
+} from 'lucide-react';
+import type { Product, StoreSettings } from '../types';
+import { apiFetch } from '../utils/api';
+import { normalizeBdPhoneLocal } from '../utils/contact';
+import {
+  type DeliveryTierRule,
+  parseDeliveryPolicy,
+  upsertDeliveryPolicyInParagraph,
+} from '../utils/delivery';
+
+interface AiPolicyViewProps {
+  products: Product[];
+  settings: StoreSettings;
+  onSettingsSaved: (nextSettings: StoreSettings) => void;
+  onKnowledgeImported: (nextProducts: Product[], nextSettings: StoreSettings) => void;
+  onNavigateCatalog?: () => void;
+}
+
+interface DebugMoqResult {
+  enabled: boolean;
+  verdictCode:
+    | 'disabled'
+    | 'no_items'
+    | 'faq'
+    | 'ambiguity'
+    | 'accepted'
+    | 'mixed_10kg_ok'
+    | 'rejected';
+  thresholdKg: number;
+  normalizedPhone?: string;
+  cleanedAddressPreview?: string;
+  items: Array<{
+    productId: string;
+    productName: string;
+    rawQtyText: string;
+    quantity: number;
+    unitPrice: number;
+    unitLabelBn: string;
+    lineTotal: number;
+    meetsOwnMoq: boolean;
+    moqLabel: string;
+    eligibleForMixedWeight: boolean;
+  }>;
+  eligibleWeightKg: number;
+  oilLiters: number;
+  subtotal: number;
+  deliveryChargeInside?: number | null;
+  deliveryChargeOutside?: number | null;
+  deliveryIsFree?: boolean;
+  deliveryReasonLabel?: string;
+  remainingKgForMixedRule: number;
+  accepted: boolean | null;
+  reason: string | null;
+  ambiguities: Array<{ groupLabel: string; options: string[] }>;
+  suggestedReply: string | null;
+}
+
+const VERDICT_META: Record<
+  DebugMoqResult['verdictCode'],
+  { label: string; className: string }
+> = {
+  accepted: {
+    label: 'গ্রহণযোগ্য (MOQ পূরণ)',
+    className: 'text-teal-800 bg-teal-50 border-teal-200',
+  },
+  mixed_10kg_ok: {
+    label: 'গ্রহণযোগ্য (১০ কেজি+ Mixed সুবিধা)',
+    className: 'text-teal-800 bg-teal-50 border-teal-200',
+  },
+  rejected: {
+    label: 'প্রত্যাখ্যাত (MOQ কম)',
+    className: 'text-red-800 bg-red-50 border-red-200',
+  },
+  ambiguity: {
+    label: 'অস্পষ্ট পণ্য (কাস্টমারকে অপশন চাইবে)',
+    className: 'text-amber-900 bg-amber-50 border-amber-200',
+  },
+  faq: {
+    label: 'MOQ নীতিমালা FAQ উত্তর',
+    className: 'text-sky-900 bg-sky-50 border-sky-200',
+  },
+  no_items: {
+    label: 'পরিমাণসহ কোনো পণ্য শনাক্ত হয়নি (AI সামলাবে)',
+    className: 'text-slate-700 bg-slate-100 border-slate-200',
+  },
+  disabled: {
+    label: 'MOQ নিয়ম বর্তমানে বন্ধ',
+    className: 'text-slate-700 bg-slate-100 border-slate-200',
+  },
+};
+
+const QUICK_DEBUG_SAMPLES = [
+  {
+    label: 'বাংলা ফোন নাম্বার টেস্ট',
+    text: 'আমন ফুল চাল ৫ কেজি, আমার নাম রহিম, ০১৮৫৫-৬৬৩ ৮৪৫ মিরপুর ১০ ঢাকা',
+  },
+  {
+    label: '১০ কেজি Mixed টেস্ট',
+    text: 'আমন ফুল চাল ৪ কেজি আর টেপা বোরো ৩ কেজি আর লাল চিনি ৩ কেজি',
+  },
+  {
+    label: 'তেল আলাদা নিয়ম টেস্ট',
+    text: 'আমন ফুল চাল ৪ কেজি + লাল চিনি ৪ কেজি + সরিষার তেল ৩ লিটার',
+  },
+  {
+    label: 'ফুল/হাফ যাচাই টেস্ট',
+    text: 'আমন চাল ৩ কেজি দাম কত?',
+  },
+];
+
+const INSTRUCTION_SNIPPETS = [
+  {
+    label: '+ কঠোর ডিসকাউন্ট নিষেধ',
+    text: 'কাস্টমার দাম কমাতে বললে অনুমোদন ছাড়া কোনো ডিসকাউন্ট দেবেন না। নম্রভাবে বলুন আমাদের দাম নির্ধারিত এবং বেশি পরিমাণে নিলে টিম যোগাযোগ করবে।',
+  },
+  {
+    label: '+ ১০ কেজি Mixed নিয়ম',
+    text: 'একাধিক ওজনভিত্তিক প্রোডাক্ট মিলিয়ে মোট ১০ কেজি হলে প্রতিটি প্রোডাক্ট MOQ-এর কম পরিমাণেও দেওয়া যাবে। সরিষার তেল লিটারভিত্তিক তাই ১০ কেজি ওজনে যুক্ত হবে না।',
+  },
+  {
+    label: '+ সম্পূর্ণ ঠিকানা সংগ্রহ',
+    text: 'অর্ডার নিশ্চিত করার আগে অবশ্যই কাস্টমারের নাম, ইংরেজি ফরম্যাটে সঠিক ১১ সংখ্যার মোবাইল নম্বর, সম্পূর্ণ ঠিকানা, জেলা ও থানা সংগ্রহ করুন।',
+  },
+];
+
+const HOW_IT_WORKS_ITEMS = [
+  {
+    title: '১. বাংলা ও এলোমেলো ফোন নম্বর অটো-ইংরেজি',
+    desc: 'কাস্টমার ০১৮৫৫-৬৬৩৮৪৫, +৮৮০ ১৮৫৫ ৬৬৩ ৮৪৫ বা কথায় লিখলেও সিস্টেম নিজে থেকেই 01855663845 করে কুরিয়ার ও টেলিগ্রামে পাঠায়।',
+  },
+  {
+    title: '২. একক মূল্য ও প্যাকেজ হিসাব (ভুলমুক্ত)',
+    desc: 'প্যাকেজ মূল্য ÷ প্যাকেজ পরিমাণ অনুযায়ী প্রতি কেজি/লিটার দর হিসাব হয়। যেমন ৫০০ গ্রাম ঘি ৳৮০০ মানে সবসময় ৳১,৬০০/কেজি।',
+  },
+  {
+    title: '৩. স্মার্ট MOQ ও ১০ কেজি Mixed রুল',
+    desc: 'একক পণ্যে MOQ পূরণ না হলে অর্ডার হবে না; একাধিক ওজনভিত্তিক পণ্য মিলিয়ে ১০ কেজি হলে কম পরিমাণেও অর্ডার নেওয়া হয়।',
+  },
+  {
+    title: '৪. সরিষার তেল (লিটার) আলাদা হিসাব',
+    desc: 'তেলের লিটার কখনোই ১০ কেজি ওজনে যোগ করা হয় না—সার্ভার নিজেই তেলের পরিমাণ ও মূল্য আলাদাভাবে দেখায়।',
+  },
+  {
+    title: '৫. ফুল/হাফ ফাইবার অস্পষ্টতা যাচাই',
+    desc: 'কাস্টমার শুধু “আমন চাল” বা “গাঞ্জিয়া চাল” লিখলে AI অনুমান না করে দুটি অপশন দামসহ দেখিয়ে নিশ্চিত করে নেয়।',
+  },
+  {
+    title: '৬. কুরিয়ার ট্র্যাকিং ও সর্বশেষ নিয়ম অগ্রাধিকার',
+    desc: 'নতুন কোনো নির্দেশনা সেভ করলে আগের চ্যাট মেমরি অটো-রিসেট হয় এবং অর্ডার পাঠানো হলে CN ট্র্যাকিং অনুযায়ী AI আপডেট জানায়।',
+  },
+];
+
+export function AiPolicyView({
+  products,
+  settings,
+  onSettingsSaved,
+  onKnowledgeImported,
+  onNavigateCatalog,
+}: AiPolicyViewProps) {
+  const [paragraphText, setParagraphText] = useState(settings.knowledgeParagraph || '');
+  const [isDirty, setIsDirty] = useState(false);
+
+  const initialDeliveryPolicy = parseDeliveryPolicy(settings.knowledgeParagraph);
+  const [deliveryTiers, setDeliveryTiers] = useState<DeliveryTierRule[]>(initialDeliveryPolicy.tiers);
+  const [freeMinWeightKg, setFreeMinWeightKg] = useState(
+    initialDeliveryPolicy.freeMinWeightKg !== null ? String(initialDeliveryPolicy.freeMinWeightKg) : ''
+  );
+  const [freeMinAmount, setFreeMinAmount] = useState(
+    initialDeliveryPolicy.freeMinAmount !== null ? String(initialDeliveryPolicy.freeMinAmount) : ''
+  );
+
+  const [policyForm, setPolicyForm] = useState({
+    shopName: settings.shopName || '',
+    deliveryInsideDhaka: String(settings.deliveryInsideDhaka ?? 70),
+    deliveryOutsideDhaka: String(settings.deliveryOutsideDhaka ?? 130),
+    deliveryTime: settings.deliveryTime || '',
+    paymentMethods: settings.paymentMethods || '',
+    orderPhone: settings.orderPhone || '',
+    replyTone: settings.replyTone || 'friendly',
+    fallbackInstruction: settings.fallbackInstruction || '',
+    autoReplyEnabled: settings.autoReplyEnabled !== false,
+    zeroTokenEnabled: settings.zeroTokenEnabled !== false,
+  });
+  const [isPolicyDirty, setIsPolicyDirty] = useState(false);
+
+  const [savingInstruction, setSavingInstruction] = useState(false);
+  const [parsingInstruction, setParsingInstruction] = useState(false);
+  const [resettingMemory, setResettingMemory] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [debugInput, setDebugInput] = useState('');
+  const [debugLoading, setDebugLoading] = useState(false);
+  const [debugError, setDebugError] = useState<string | null>(null);
+  const [debugResult, setDebugResult] = useState<DebugMoqResult | null>(null);
+
+  useEffect(() => {
+    if (!isDirty) {
+      setParagraphText(settings.knowledgeParagraph || '');
+      const parsed = parseDeliveryPolicy(settings.knowledgeParagraph);
+      setDeliveryTiers(parsed.tiers);
+      setFreeMinWeightKg(parsed.freeMinWeightKg !== null ? String(parsed.freeMinWeightKg) : '');
+      setFreeMinAmount(parsed.freeMinAmount !== null ? String(parsed.freeMinAmount) : '');
+    }
+  }, [settings.knowledgeParagraph, isDirty]);
+
+  useEffect(() => {
+    if (!isPolicyDirty) {
+      setPolicyForm({
+        shopName: settings.shopName || '',
+        deliveryInsideDhaka: String(settings.deliveryInsideDhaka ?? 70),
+        deliveryOutsideDhaka: String(settings.deliveryOutsideDhaka ?? 130),
+        deliveryTime: settings.deliveryTime || '',
+        paymentMethods: settings.paymentMethods || '',
+        orderPhone: settings.orderPhone || '',
+        replyTone: settings.replyTone || 'friendly',
+        fallbackInstruction: settings.fallbackInstruction || '',
+        autoReplyEnabled: settings.autoReplyEnabled !== false,
+        zeroTokenEnabled: settings.zeroTokenEnabled !== false,
+      });
+    }
+  }, [settings, isPolicyDirty]);
+
+  function buildMergedKnowledgeParagraph(): string {
+    const parsedMinW = Number(freeMinWeightKg);
+    const parsedMinA = Number(freeMinAmount);
+    return upsertDeliveryPolicyInParagraph(paragraphText, {
+      tiers: deliveryTiers,
+      freeMinWeightKg: Number.isFinite(parsedMinW) && parsedMinW > 0 ? parsedMinW : null,
+      freeMinAmount: Number.isFinite(parsedMinA) && parsedMinA > 0 ? parsedMinA : null,
+    });
+  }
+
+  async function handleSaveAllPolicyAndInstruction(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    setSavingPolicy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const normalizedHotline =
+        normalizeBdPhoneLocal(policyForm.orderPhone) || policyForm.orderPhone.trim();
+      const mergedParagraph = buildMergedKnowledgeParagraph();
+      const res = await apiFetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shopName: policyForm.shopName.trim(),
+          deliveryInsideDhaka: Number(policyForm.deliveryInsideDhaka) || 0,
+          deliveryOutsideDhaka: Number(policyForm.deliveryOutsideDhaka) || 0,
+          deliveryTime: policyForm.deliveryTime.trim(),
+          paymentMethods: policyForm.paymentMethods.trim(),
+          orderPhone: normalizedHotline,
+          replyTone: policyForm.replyTone,
+          fallbackInstruction: policyForm.fallbackInstruction.trim(),
+          knowledgeParagraph: mergedParagraph,
+          autoReplyEnabled: policyForm.autoReplyEnabled,
+          zeroTokenEnabled: policyForm.zeroTokenEnabled,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'পলিসি সেভ করা যায়নি।');
+      setIsDirty(false);
+      setIsPolicyDirty(false);
+      setParagraphText(data.knowledgeParagraph || '');
+      setPolicyForm((prev) => ({ ...prev, orderPhone: data.orderPhone || normalizedHotline }));
+      onSettingsSaved(data as StoreSettings);
+      setStatusMsg(
+        'সব ডেলিভারি চার্জ, ওজনভিত্তিক নিয়ম ও সর্বশেষ AI নির্দেশনা সফলভাবে সেভ হয়েছে! আগের চ্যাট মেমরি রিসেট করে নতুন নিয়ম কার্যকর করা হয়েছে।'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+
+  async function handleSaveInstructionOnly() {
+    setSavingInstruction(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const mergedParagraph = buildMergedKnowledgeParagraph();
+      const res = await apiFetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ knowledgeParagraph: mergedParagraph }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'নির্দেশনা সেভ করা যায়নি।');
+      setIsDirty(false);
+      setParagraphText(data.knowledgeParagraph || '');
+      onSettingsSaved(data as StoreSettings);
+      setStatusMsg(
+        'সর্বশেষ AI নির্দেশনা সেভ হয়েছে! এখন থেকে অটো-রিপ্লাই ও অর্ডার যাচাইয়ে ঠিক এই নিয়মটিই কার্যকর হবে।'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setSavingInstruction(false);
+    }
+  }
+
+  async function handleParseKnowledge() {
+    const clean = paragraphText.trim();
+    if (clean.length < 10) {
+      setErrorMsg('কমপক্ষে ১০ অক্ষরের প্যারাগ্রাফ লিখুন।');
+      return;
+    }
+    setParsingInstruction(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await apiFetch('/api/ai/parse-knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'প্যারাগ্রাফ বিশ্লেষণ করা যায়নি।');
+      setIsDirty(false);
+      setIsPolicyDirty(false);
+      if (Array.isArray(data.products) && data.settings) {
+        onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
+      }
+      setStatusMsg(
+        `সফল! প্যারাগ্রাফ থেকে ${data.addedCount || 0}টি নতুন পণ্য যোগ, ${data.updatedCount || 0}টি আপডেট এবং ডেলিভারি/AI নির্দেশনা অটো-সেভ হয়েছে।`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setParsingInstruction(false);
+    }
+  }
+
+  async function handleResetMemory() {
+    setResettingMemory(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await apiFetch('/api/ai/reset-memory', { method: 'POST' });
+      if (!res.ok) throw new Error('মেমরি রিসেট করা যায়নি।');
+      setStatusMsg(
+        'আগের সব চ্যাট মেমরি মুছে ফেলা হয়েছে! এখন থেকে AI শুধুমাত্র সর্বশেষ সেভ করা নিয়ম ও ক্যাটালগ অনুসরণ করবে।'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setResettingMemory(false);
+    }
+  }
+
+  async function runMoqDebug(sampleText?: string) {
+    const msg = (sampleText ?? debugInput).trim();
+    if (!msg) {
+      setDebugError('যাচাই করতে একটি কাস্টমার মেসেজ লিখুন।');
+      return;
+    }
+    if (sampleText) setDebugInput(sampleText);
+    setDebugLoading(true);
+    setDebugError(null);
+    try {
+      const res = await apiFetch('/api/ai/debug-moq', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'টেস্ট করা যায়নি।');
+      setDebugResult(data as DebugMoqResult);
+    } catch (err) {
+      setDebugError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setDebugLoading(false);
+    }
+  }
+
+  const hotLinePreview = normalizeBdPhoneLocal(policyForm.orderPhone);
+
+  return (
+    <div className="space-y-6">
+      {/* Global Feedback Banner */}
+      {errorMsg && (
+        <div className="flex items-start gap-2.5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs sm:text-sm text-red-800">
+          <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+      {statusMsg && (
+        <div className="flex items-start gap-2.5 p-3.5 bg-teal-50 border border-teal-200 rounded-xl text-xs sm:text-sm text-teal-800">
+          <CheckCircle2 className="h-4.5 w-4.5 shrink-0 mt-0.5" />
+          <span>{statusMsg}</span>
+        </div>
+      )}
+
+      {/* 1. Master AI Instruction Card */}
+      <section className="bg-white border border-teal-200 rounded-xl p-5 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Sparkles className="h-4.5 w-4.5 text-teal-700" />
+              AI কীভাবে কাজ করবে — সর্বশেষ নির্দেশনা ও নিয়ম
+            </h2>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              এখানে সর্বশেষ যে নির্দেশনা সেভ করবেন, AI এবং অর্ডার সিস্টেম ঠিক সেটিই স্থায়ীভাবে মেনে চলবে। প্যারাগ্রাফে পণ্য ও ডেলিভারি নিয়ম একসাথে লিখলেও অটোমেটিক সাজিয়ে নেবে।
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span className="text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded px-2 py-1">
+              {isDirty
+                ? 'অসংরক্ষিত পরিবর্তন আছে'
+                : settings.updatedAt
+                  ? `সর্বশেষ সেভ: ${new Date(settings.updatedAt).toLocaleString('bn-BD')}`
+                  : 'সর্বশেষ নিয়ম সক্রিয়'}
+            </span>
+            {onNavigateCatalog && (
+              <button
+                type="button"
+                onClick={onNavigateCatalog}
+                className="text-[11px] font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded px-2.5 py-1 cursor-pointer"
+              >
+                প্রোডাক্ট ক্যাটালগ ({products.length}) →
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Quick 1-click instruction snippets */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {INSTRUCTION_SNIPPETS.map((snip) => (
+            <button
+              key={snip.label}
+              type="button"
+              onClick={() => {
+                setParagraphText((prev) =>
+                  prev.trim() ? `${prev.trim()}\n• ${snip.text}` : snip.text
+                );
+                setIsDirty(true);
+                setStatusMsg(null);
+              }}
+              className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+            >
+              {snip.label}
+            </button>
+          ))}
+        </div>
+
+        <textarea
+          rows={9}
+          value={paragraphText}
+          onChange={(e) => {
+            setParagraphText(e.target.value);
+            setIsDirty(true);
+            setStatusMsg(null);
+          }}
+          placeholder="এখানে লিখুন AI কীভাবে কাস্টমারের সাথে কথা বলবে, দাম-MOQ-ডেলিভারি নিয়ম কী হবে, কখন অর্ডার কনফার্ম করবে..."
+          className="w-full p-3.5 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            disabled={resettingMemory}
+            onClick={handleResetMemory}
+            className="h-9 px-3.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 disabled:opacity-50 text-amber-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {resettingMemory ? 'রিসেট হচ্ছে...' : 'আগের চ্যাট মেমরি ভুলে নতুন নিয়ম চালু'}
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={savingInstruction}
+              onClick={handleSaveInstructionOnly}
+              className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingInstruction ? 'সেভ হচ্ছে...' : 'শুধু নির্দেশনা সেভ'}
+            </button>
+            <button
+              type="button"
+              disabled={parsingInstruction}
+              onClick={handleParseKnowledge}
+              className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {parsingInstruction ? 'সাজানো হচ্ছে...' : 'প্যারাগ্রাফ সাজিয়ে পণ্য ও নিয়ম সেভ'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Delivery Charge, Payment & Behavior Policy Form */}
+      <form
+        onSubmit={handleSaveAllPolicyAndInstruction}
+        className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Truck className="h-4.5 w-4.5 text-teal-700" />
+              ডেলিভারি চার্জ, পেমেন্ট ও অটো-রিপ্লাই পলিসি
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              অর্ডারের ইনভয়েস, কাস্টমার রিপ্লাই ও কুরিয়ার চার্জ সরাসরি এই সেটিংস থেকে হিসাব হয়।
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={savingPolicy}
+            className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Save className="h-4 w-4" />
+            {savingPolicy ? 'সেভ হচ্ছে...' : 'সব পলিসি ও নির্দেশনা সেভ করুন'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">দোকানের নাম</label>
+            <input
+              type="text"
+              value={policyForm.shopName}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, shopName: e.target.value });
+                setIsPolicyDirty(true);
+              }}
+              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              ডেলিভারি চার্জ — ঢাকার ভেতরে (৳)
+            </label>
+            <input
+              type="number"
+              min="0"
+              value={policyForm.deliveryInsideDhaka}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, deliveryInsideDhaka: e.target.value });
+                setIsPolicyDirty(true);
+              }}
+              className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              ডেলিভারি চার্জ — ঢাকার বাইরে (৳)
+            </label>
+            <input
+              type="number"
+              min="0"
+              value={policyForm.deliveryOutsideDhaka}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, deliveryOutsideDhaka: e.target.value });
+                setIsPolicyDirty(true);
+              }}
+              className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">ডেলিভারি সময়</label>
+            <input
+              type="text"
+              value={policyForm.deliveryTime}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, deliveryTime: e.target.value });
+                setIsPolicyDirty(true);
+              }}
+              placeholder="যেমন: ঢাকায় ২৪ ঘণ্টা, বাইরে ২-৩ দিন"
+              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">পেমেন্ট পদ্ধতি</label>
+            <input
+              type="text"
+              value={policyForm.paymentMethods}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, paymentMethods: e.target.value });
+                setIsPolicyDirty(true);
+              }}
+              placeholder="যেমন: ক্যাশ অন ডেলিভারি, বিকাশ, নগদ"
+              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              হটলাইন / WhatsApp নম্বর (অটো-ইংরেজি)
+            </label>
+            <input
+              type="text"
+              value={policyForm.orderPhone}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, orderPhone: e.target.value });
+                setIsPolicyDirty(true);
+              }}
+              placeholder="০১৮৫৫৬৬৩৮৪৫ বা 01855663845"
+              className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            />
+            {hotLinePreview && hotLinePreview !== policyForm.orderPhone.trim() && (
+              <p className="text-[11px] text-teal-700 mt-1 tabular-nums">
+                সেভ হবে ইংরেজি ফরম্যাটে: <strong>{hotLinePreview}</strong>
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-1">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              AI উত্তরের ধরন (Tone)
+            </label>
+            <select
+              value={policyForm.replyTone}
+              onChange={(e) => {
+                setPolicyForm({
+                  ...policyForm,
+                  replyTone: e.target.value as StoreSettings['replyTone'],
+                });
+                setIsPolicyDirty(true);
+              }}
+              className="w-full h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            >
+              <option value="friendly">বন্ধুত্বপূর্ণ ও স্বাভাবিক বাংলা</option>
+              <option value="formal">মার্জিত ও সম্মানজনক বাংলা</option>
+              <option value="concise">অত্যন্ত সংক্ষিপ্ত (১–২ লাইন)</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              সংক্ষিপ্ত ফলব্যাক নির্দেশনা (অতিরিক্ত আচরণবিধি)
+            </label>
+            <input
+              type="text"
+              value={policyForm.fallbackInstruction}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, fallbackInstruction: e.target.value });
+                setIsPolicyDirty(true);
+              }}
+              placeholder="যেমন: অজানা প্রশ্নের উত্তর বানাবেন না; আমাদের হটলাইনে যোগাযোগ করতে বলুন।"
+              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+            />
+          </div>
+        </div>
+
+        {/* Weight-Based Delivery Charge Tiers Builder */}
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs sm:text-sm font-semibold text-slate-900">
+                ওজনভিত্তিক ডেলিভারি চার্জ নিয়ম (কেজি অনুযায়ী কন্ডিশন)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                যেমন: ০–২ কেজি হলে ঢাকা ৳৭০, বাইরে ৳১৩০; ২.০১–৫ কেজি হলে ঢাকা ৳১০০, বাইরে ৳১৬০। প্রোডাক্ট ট্যাবে যেগুলো &quot;ফ্রি ডেলিভারি&quot; চালু থাকবে, সেগুলোতে সর্বদা চার্জ ৳০ হবে।
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {deliveryTiers.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeliveryTiers([
+                      { id: `t-${Date.now()}-1`, minKg: 0, maxKg: 2, insideDhaka: 70, outsideDhaka: 130 },
+                      { id: `t-${Date.now()}-2`, minKg: 2.01, maxKg: 5, insideDhaka: 100, outsideDhaka: 160 },
+                      { id: `t-${Date.now()}-3`, minKg: 5.01, maxKg: null, insideDhaka: 140, outsideDhaka: 200 },
+                    ]);
+                    setIsDirty(true);
+                    setIsPolicyDirty(true);
+                  }}
+                  className="h-8 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium rounded-md cursor-pointer"
+                >
+                  নমুনা নিয়ম লোড
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const lastMax = deliveryTiers.length > 0 ? deliveryTiers[deliveryTiers.length - 1].maxKg : 0;
+                  const nextMin = lastMax !== null ? Number((lastMax + 0.01).toFixed(2)) : 0;
+                  setDeliveryTiers([
+                    ...deliveryTiers,
+                    {
+                      id: `t-${Date.now()}`,
+                      minKg: nextMin,
+                      maxKg: null,
+                      insideDhaka: Number(policyForm.deliveryInsideDhaka) || 70,
+                      outsideDhaka: Number(policyForm.deliveryOutsideDhaka) || 130,
+                    },
+                  ]);
+                  setIsDirty(true);
+                  setIsPolicyDirty(true);
+                }}
+                className="h-8 px-3 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium rounded-md inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                নতুন ধাপ যোগ
+              </button>
+            </div>
+          </div>
+
+          {deliveryTiers.length > 0 && (
+            <div className="space-y-2">
+              <div className="hidden sm:grid grid-cols-12 gap-2 px-1 text-[11px] font-medium text-slate-500">
+                <span className="col-span-2">সর্বনিম্ন (কেজি)</span>
+                <span className="col-span-3">সর্বোচ্চ (খালি = বা বেশি)</span>
+                <span className="col-span-3">ঢাকার ভেতরে (৳)</span>
+                <span className="col-span-3">ঢাকার বাইরে (৳)</span>
+                <span className="col-span-1 text-right">মুছুন</span>
+              </div>
+              {deliveryTiers.map((tier, idx) => (
+                <div
+                  key={tier.id || idx}
+                  className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center p-2 sm:p-0 bg-white sm:bg-transparent border sm:border-0 border-slate-200 rounded-lg"
+                >
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={tier.minKg}
+                    onChange={(e) => {
+                      const next = [...deliveryTiers];
+                      next[idx] = { ...next[idx], minKg: Number(e.target.value) || 0 };
+                      setDeliveryTiers(next);
+                      setIsDirty(true);
+                      setIsPolicyDirty(true);
+                    }}
+                    placeholder="0"
+                    className="sm:col-span-2 h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-md tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={tier.maxKg === null ? '' : tier.maxKg}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      const next = [...deliveryTiers];
+                      next[idx] = { ...next[idx], maxKg: raw === '' ? null : Number(raw) || 0 };
+                      setDeliveryTiers(next);
+                      setIsDirty(true);
+                      setIsPolicyDirty(true);
+                    }}
+                    placeholder="খালি = বা তার বেশি"
+                    className="sm:col-span-3 h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-md tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={tier.insideDhaka}
+                    onChange={(e) => {
+                      const next = [...deliveryTiers];
+                      next[idx] = { ...next[idx], insideDhaka: Number(e.target.value) || 0 };
+                      setDeliveryTiers(next);
+                      setIsDirty(true);
+                      setIsPolicyDirty(true);
+                    }}
+                    placeholder="ঢাকা (৳)"
+                    className="sm:col-span-3 h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-md tabular-nums"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={tier.outsideDhaka}
+                    onChange={(e) => {
+                      const next = [...deliveryTiers];
+                      next[idx] = { ...next[idx], outsideDhaka: Number(e.target.value) || 0 };
+                      setDeliveryTiers(next);
+                      setIsDirty(true);
+                      setIsPolicyDirty(true);
+                    }}
+                    placeholder="বাইরে (৳)"
+                    className="sm:col-span-3 h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-md tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeliveryTiers(deliveryTiers.filter((_, i) => i !== idx));
+                      setIsDirty(true);
+                      setIsPolicyDirty(true);
+                    }}
+                    aria-label="ধাপ মুছে ফেলুন"
+                    className="col-span-2 sm:col-span-1 h-9 flex items-center justify-center text-red-600 hover:bg-red-50 rounded-md cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                সর্বনিম্ন কত কেজিতে ফ্রি ডেলিভারি? (ঐচ্ছিক)
+              </label>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                value={freeMinWeightKg}
+                onChange={(e) => {
+                  setFreeMinWeightKg(e.target.value);
+                  setIsDirty(true);
+                  setIsPolicyDirty(true);
+                }}
+                placeholder="যেমন: 15 (খালি রাখলে বন্ধ)"
+                className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-md tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                সর্বনিম্ন কত টাকার অর্ডারে ফ্রি ডেলিভারি? (ঐচ্ছিক)
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={freeMinAmount}
+                onChange={(e) => {
+                  setFreeMinAmount(e.target.value);
+                  setIsDirty(true);
+                  setIsPolicyDirty(true);
+                }}
+                placeholder="যেমন: 3000 (খালি রাখলে বন্ধ)"
+                className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-md tabular-nums"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-6 pt-2 text-xs sm:text-sm text-slate-700">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={policyForm.autoReplyEnabled}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, autoReplyEnabled: e.target.checked });
+                setIsPolicyDirty(true);
+              }}
+              className="h-4 w-4 accent-teal-700 rounded"
+            />
+            <span>অটো-রিপ্লাই চালু রাখুন</span>
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={policyForm.zeroTokenEnabled}
+              onChange={(e) => {
+                setPolicyForm({ ...policyForm, zeroTokenEnabled: e.target.checked });
+                setIsPolicyDirty(true);
+              }}
+              className="h-4 w-4 accent-teal-700 rounded"
+            />
+            <span>জিরো-টোকেন দ্রুত উত্তর (লিস্ট/দাম/FAQ/ট্র্যাকিং)</span>
+          </label>
+        </div>
+      </form>
+
+      {/* 3. Live AI Smart Brain Tester (Product, MOQ & Messy Bangla Phone Normalizer) */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <FlaskConical className="h-4.5 w-4.5 text-teal-700" />
+              AI স্মার্ট ব্রেইন টেস্টার (পণ্য, MOQ ও বাংলা ফোন কনভার্টার)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              কাস্টমার বাংলা বা এলোমেলোভাবে ফোন নাম্বার ও অর্ডার লিখলে সিস্টেম কীভাবে ইংরেজি নম্বরে রূপান্তর করে ও সঠিক হিসাব দেয়—তা এখানে যাচাই করুন।
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUICK_DEBUG_SAMPLES.map((s) => (
+              <button
+                key={s.label}
+                type="button"
+                disabled={debugLoading}
+                onClick={() => void runMoqDebug(s.text)}
+                className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer disabled:opacity-50"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runMoqDebug();
+          }}
+          className="flex flex-col sm:flex-row gap-2"
+        >
+          <input
+            type="text"
+            value={debugInput}
+            onChange={(e) => setDebugInput(e.target.value)}
+            placeholder="যেমন: আমন ফুল চাল ৫ কেজি, +৮৮০ ১৮৫৫-৬৬৩৮৪৫ মিরপুর ঢাকা"
+            className="flex-1 h-10 px-3.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+          />
+          <button
+            type="submit"
+            disabled={debugLoading}
+            className="h-10 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {debugLoading ? 'যাচাই হচ্ছে...' : 'যাচাই করুন'}
+          </button>
+        </form>
+
+        {debugError && (
+          <div className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{debugError}</span>
+          </div>
+        )}
+
+        {debugResult && (
+          <div className="border border-slate-200 rounded-lg bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`text-xs font-semibold px-2.5 py-1 border rounded-md ${VERDICT_META[debugResult.verdictCode].className}`}
+              >
+                {VERDICT_META[debugResult.verdictCode].label}
+              </span>
+              {debugResult.items.length > 0 && (
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 tabular-nums">
+                  <span>
+                    যোগ্য ওজন: <strong className="text-slate-900">{debugResult.eligibleWeightKg} কেজি</strong>
+                  </span>
+                  {debugResult.oilLiters > 0 && (
+                    <span>
+                      সরিষার তেল (আলাদা):{' '}
+                      <strong className="text-amber-800">{debugResult.oilLiters} লিটার</strong>
+                    </span>
+                  )}
+                  <span>
+                    সাবটোটাল:{' '}
+                    <strong className="text-teal-800">
+                      ৳{debugResult.subtotal.toLocaleString('en-US')}
+                    </strong>
+                  </span>
+                  {debugResult.deliveryChargeInside !== null &&
+                    debugResult.deliveryChargeInside !== undefined && (
+                      <span>
+                        ডেলিভারি:{' '}
+                        {debugResult.deliveryIsFree ? (
+                          <strong className="text-emerald-700">
+                            ফ্রি (৳0{debugResult.deliveryReasonLabel ? ` · ${debugResult.deliveryReasonLabel}` : ''})
+                          </strong>
+                        ) : (
+                          <strong className="text-slate-900">
+                            ঢাকা ৳{debugResult.deliveryChargeInside}, বাইরে ৳{debugResult.deliveryChargeOutside}
+                          </strong>
+                        )}
+                      </span>
+                    )}
+                </div>
+              )}
+            </div>
+
+            {debugResult.normalizedPhone && (
+              <div className="flex flex-wrap items-center gap-2 p-2.5 bg-white border border-teal-200 rounded-md text-xs text-slate-700">
+                <PhoneCall className="h-4 w-4 text-teal-700 shrink-0" />
+                <span>কুরিয়ার-রেডি ইংরেজি নম্বর:</span>
+                <strong className="font-mono text-teal-800 tabular-nums">
+                  {debugResult.normalizedPhone}
+                </strong>
+                {debugResult.cleanedAddressPreview && (
+                  <span className="text-slate-500 truncate">
+                    · ক্লিন টেক্সট: {debugResult.cleanedAddressPreview}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {debugResult.items.length > 0 && (
+              <div className="overflow-x-auto bg-white border border-slate-200 rounded-md">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                      <th className="py-2 px-3">শনাক্তকৃত পণ্য</th>
+                      <th className="py-2 px-3 whitespace-nowrap">পরিমাণ</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">একক মূল্য</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">মোট</th>
+                      <th className="py-2 px-3 whitespace-nowrap">MOQ ও হিসাব</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {debugResult.items.map((it) => (
+                      <tr key={it.productId}>
+                        <td className="py-2 px-3 font-medium text-slate-900">{it.productName}</td>
+                        <td className="py-2 px-3 tabular-nums text-slate-700">{it.rawQtyText}</td>
+                        <td className="py-2 px-3 tabular-nums text-right text-slate-700">
+                          ৳{it.unitPrice.toLocaleString('en-US')}/{it.unitLabelBn}
+                        </td>
+                        <td className="py-2 px-3 tabular-nums text-right font-semibold text-slate-900">
+                          ৳{it.lineTotal.toLocaleString('en-US')}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span className={it.meetsOwnMoq ? 'text-teal-700' : 'text-amber-700'}>
+                            {it.meetsOwnMoq ? `MOQ পূর্ণ (${it.moqLabel})` : `MOQ কম (${it.moqLabel})`}
+                          </span>
+                          <span className="text-slate-400"> · </span>
+                          <span className={it.eligibleForMixedWeight ? 'text-slate-600' : 'text-amber-800'}>
+                            {it.eligibleForMixedWeight ? 'ওজনে যোগ্য' : 'লিটার (আলাদা)'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {debugResult.suggestedReply && (
+              <div className="bg-white border border-slate-200 rounded-md p-3">
+                <p className="text-[11px] font-medium text-slate-500 mb-1.5">কাস্টমার যে উত্তরটি পাবে:</p>
+                <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                  {debugResult.suggestedReply}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 4. Clear Guide: How the Smart System Operates */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4.5 w-4.5 text-teal-700" />
+          <h2 className="text-base font-semibold text-slate-900">
+            সম্পূর্ণ সিস্টেম কীভাবে অটোমেটিক কাজ করে
+          </h2>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {HOW_IT_WORKS_ITEMS.map((item) => (
+            <div
+              key={item.title}
+              className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1"
+            >
+              <p className="text-xs font-semibold text-slate-900">{item.title}</p>
+              <p className="text-xs text-slate-600 leading-relaxed">{item.desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

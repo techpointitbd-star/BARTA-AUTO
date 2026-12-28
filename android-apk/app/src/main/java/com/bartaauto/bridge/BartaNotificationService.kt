@@ -1,5 +1,6 @@
 package com.bartaauto.bridge
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.RemoteInput
 import android.content.ComponentName
@@ -248,11 +249,11 @@ class BartaNotificationService : NotificationListenerService() {
                     }
 
                     if (replyText.isNotEmpty()) {
-                        sentReplies[replyText] = System.currentTimeMillis()
-                        senderCooldowns[senderKey] = System.currentTimeMillis()
                         if (replyAction != null) {
                             val sentOk = sendDirectReply(replyAction, replyText)
                             if (sentOk) {
+                                sentReplies[replyText] = System.currentTimeMillis()
+                                senderCooldowns[senderKey] = System.currentTimeMillis()
                                 recordStatus("সফল ($sender · ${if (isMetaBusiness) "Business Suite" else "WA Business"})\nমেসেজ: $message\nরিপ্লাই: $replyText")
                             } else {
                                 recentMessages.remove(dedupKey)
@@ -261,7 +262,24 @@ class BartaNotificationService : NotificationListenerService() {
                         } else if (useMetaAutoOpen && notification.contentIntent != null) {
                             try {
                                 MetaReplyBridge.enqueue(pkg, sender, message, replyText)
-                                notification.contentIntent.send()
+                                if (Build.VERSION.SDK_INT >= 34) {
+                                    val opts = ActivityOptions.makeBasic()
+                                    opts.pendingIntentBackgroundActivityStartMode =
+                                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                                    notification.contentIntent.send(
+                                        this@BartaNotificationService,
+                                        0,
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                        opts.toBundle()
+                                    )
+                                } else {
+                                    notification.contentIntent.send()
+                                }
+                                sentReplies[replyText] = System.currentTimeMillis()
+                                senderCooldowns[senderKey] = System.currentTimeMillis()
                                 recordStatus("Business Suite ওপেন করে রিপ্লাই পাঠানো হচ্ছে ($sender)...")
                             } catch (e: Exception) {
                                 MetaReplyBridge.clear()

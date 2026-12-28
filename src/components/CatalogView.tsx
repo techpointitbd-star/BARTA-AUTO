@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Plus,
   Search,
@@ -8,23 +8,25 @@ import {
   AlertCircle,
   Sparkles,
   CheckCircle2,
-  Save,
   RotateCcw,
-  FlaskConical,
-  Send,
+  ChevronDown,
+  ChevronUp,
+  ArrowRight,
+  Tag,
+  Truck,
 } from 'lucide-react';
 import type { Product, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 import { apiFetch } from '../utils/api';
+import { digitsToEnglish } from '../utils/contact';
+import { isProductFreeDelivery, isProductPackageMode } from '../utils/delivery';
 
 interface CatalogViewProps {
   products: Product[];
-  knowledgeParagraph?: string;
-  settingsUpdatedAt?: string;
   onProductsChange: (next: Product[]) => void;
   onDeleteProduct?: (id: string) => void;
-  onSettingsSaved?: (nextSettings: StoreSettings) => void;
   onKnowledgeImported?: (nextProducts: Product[], nextSettings: StoreSettings) => void;
+  onNavigateAiPolicy?: () => void;
 }
 
 interface VariationRow {
@@ -39,6 +41,8 @@ interface ProductFormState {
   price: string;
   stock: string;
   inStock: boolean;
+  pricingMode: 'unit' | 'package';
+  freeDelivery: boolean;
   variants: string;
   shortDescription: string;
   pkgQty: string;
@@ -54,15 +58,27 @@ const EMPTY_FORM: ProductFormState = {
   price: '',
   stock: '10',
   inStock: true,
+  pricingMode: 'unit',
+  freeDelivery: false,
   variants: '',
   shortDescription: '',
   pkgQty: '1',
   pkgUnit: 'কেজি',
-  moqQty: '1',
+  moqQty: '',
   variationRows: [],
 };
 
-function parseVariantsMetadata(raw: string): {
+function normalizeUnitChoice(u?: string): ProductFormState['pkgUnit'] {
+  const low = (u || '').toLowerCase();
+  if (low === 'গ্রাম' || low === 'g' || low === 'gm' || low === 'gram') return 'গ্রাম';
+  if (low === 'লিটার' || low === 'l' || low === 'ltr' || low === 'liter') return 'লিটার';
+  if (low === 'পিস' || low === 'pcs' || low === 'pc') return 'পিস';
+  return 'কেজি';
+}
+
+function parseVariantsMetadata(raw: string, shortDescription?: string): {
+  pricingMode: 'unit' | 'package';
+  freeDelivery: boolean;
   pkgQty: string;
   pkgUnit: 'কেজি' | 'গ্রাম' | 'লিটার' | 'পিস';
   moqQty: string;
@@ -71,9 +87,17 @@ function parseVariantsMetadata(raw: string): {
 } {
   let pkgQty = '1';
   let pkgUnit: 'কেজি' | 'গ্রাম' | 'লিটার' | 'পিস' = 'কেজি';
-  let moqQty = '1';
+  let moqQty = '';
   const variationRows: VariationRow[] = [];
   const remainingParts: string[] = [];
+
+  const freeDelivery = isProductFreeDelivery({ variants: raw, shortDescription: shortDescription || '' });
+  const pricingMode: 'unit' | 'package' = isProductPackageMode({
+    variants: raw,
+    shortDescription: shortDescription || '',
+  })
+    ? 'package'
+    : 'unit';
 
   const parts = (raw || '')
     .split('|')
@@ -81,19 +105,26 @@ function parseVariantsMetadata(raw: string): {
     .filter(Boolean);
 
   for (const part of parts) {
-    const pkgMatch = part.match(/^প্যাকেজ:\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)?$/i);
-    if (pkgMatch) {
-      pkgQty = pkgMatch[1];
-      const u = (pkgMatch[2] || '').toLowerCase();
-      if (u === 'গ্রাম' || u === 'g') pkgUnit = 'গ্রাম';
-      else if (u === 'লিটার' || u === 'l') pkgUnit = 'লিটার';
-      else if (u === 'পিস' || u === 'pcs') pkgUnit = 'পিস';
-      else pkgUnit = 'কেজি';
+    if (/^(ফ্রি\s*ডেলিভারি|ডেলিভারি\s*ফ্রি|free\s*delivery)$/i.test(part)) {
       continue;
     }
-    const moqMatch = part.match(/^MOQ:\s*([\d.]+)/i);
+    const unitModeMatch = part.match(/^একক:\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)$/i);
+    if (unitModeMatch) {
+      pkgUnit = normalizeUnitChoice(unitModeMatch[1]);
+      continue;
+    }
+    const pkgMatch = part.match(/^প্যাকেজ:\s*([\d.০-৯]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)?$/i);
+    if (pkgMatch) {
+      pkgQty = digitsToEnglish(pkgMatch[1]);
+      pkgUnit = normalizeUnitChoice(pkgMatch[2]);
+      continue;
+    }
+    const moqMatch = part.match(/^MOQ:\s*([\d.০-৯]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)?$/i);
     if (moqMatch) {
-      moqQty = moqMatch[1];
+      moqQty = digitsToEnglish(moqMatch[1]);
+      if (moqMatch[2] && !parts.some((x) => /^প্যাকেজ:|^একক:/i.test(x))) {
+        pkgUnit = normalizeUnitChoice(moqMatch[2]);
+      }
       continue;
     }
     const varMatch = part.match(/^ভ্যারিয়েশন:\s*(.+)$/i);
@@ -103,9 +134,9 @@ function parseVariantsMetadata(raw: string): {
         .map((s) => s.trim())
         .filter(Boolean);
       for (const item of items) {
-        const m = item.match(/^(.+?)\s*(?:৳|Tk\.?\s*)([\d.]+)$/i);
+        const m = item.match(/^(.+?)\s*(?:৳|Tk\.?\s*)([\d.০-৯]+)$/i);
         if (m) {
-          variationRows.push({ label: m[1].trim(), price: m[2].trim() });
+          variationRows.push({ label: m[1].trim(), price: digitsToEnglish(m[2].trim()) });
         } else {
           variationRows.push({ label: item, price: '' });
         }
@@ -118,15 +149,15 @@ function parseVariantsMetadata(raw: string): {
     remainingParts.push(part);
   }
 
-  return { pkgQty, pkgUnit, moqQty, variationRows, extraText: remainingParts.join(' | ') };
-}
-
-function bnToAsciiDigitsLocal(input: string): string {
-  const map: Record<string, string> = {
-    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
-    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+  return {
+    pricingMode,
+    freeDelivery,
+    pkgQty,
+    pkgUnit,
+    moqQty,
+    variationRows,
+    extraText: remainingParts.join(' | '),
   };
-  return (input || '').replace(/[০-৯]/g, (d) => map[d] || d);
 }
 
 function computeNormalizedUnitPrice(
@@ -150,74 +181,115 @@ function computeNormalizedUnitPrice(
 }
 
 function summarizeProductMoq(product: Product): {
+  pricingMode: 'unit' | 'package';
+  freeDelivery: boolean;
   isManaged: boolean;
   packageLabel: string;
   moqLabel: string;
+  unitLabel: string;
   unitPriceText: string;
   eligibleForMixed: boolean;
+  variationsCount: number;
   extraNotes: string;
 } {
-  const meta = parseVariantsMetadata(product.variants || '');
-  const asciiRaw = bnToAsciiDigitsLocal(`${product.variants || ''} ${product.shortDescription || ''}`);
-  const pkgMatch = asciiRaw.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)/i);
-  const moqMatch = asciiRaw.match(/MOQ\s*[:\-]\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)/i);
+  const meta = parseVariantsMetadata(product.variants || '', product.shortDescription || '');
+  const asciiRaw = digitsToEnglish(`${product.variants || ''} ${product.shortDescription || ''}`);
+  const pkgMatch =
+    meta.pricingMode === 'package'
+      ? asciiRaw.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)/i)
+      : null;
+  const moqMatch = asciiRaw.match(
+    /MOQ\s*[:\-]\s*([\d.]+)\s*(কেজি|গ্রাম|লিটার|পিস|kg|g|l|pcs)/i
+  );
 
-  if (!pkgMatch && !moqMatch) {
+  if (meta.pricingMode === 'unit') {
+    const unitLabel = meta.pkgUnit === 'গ্রাম' ? 'কেজি' : meta.pkgUnit;
     return {
-      isManaged: false,
+      pricingMode: 'unit',
+      freeDelivery: meta.freeDelivery,
+      isManaged: Boolean(moqMatch),
       packageLabel: '',
-      moqLabel: '',
-      unitPriceText: '',
-      eligibleForMixed: false,
+      moqLabel: moqMatch ? `${moqMatch[1]} ${normalizeUnitChoice(moqMatch[2])}` : '',
+      unitLabel,
+      unitPriceText: `৳${Number(product.price || 0).toLocaleString('en-US')}/${unitLabel}`,
+      eligibleForMixed: unitLabel === 'কেজি',
+      variationsCount: meta.variationRows.length,
       extraNotes: meta.extraText,
     };
   }
 
-  const normalizeUnit = (u?: string): ProductFormState['pkgUnit'] => {
-    const low = (u || '').toLowerCase();
-    if (low === 'গ্রাম' || low === 'g') return 'গ্রাম';
-    if (low === 'লিটার' || low === 'l') return 'লিটার';
-    if (low === 'পিস' || low === 'pcs') return 'পিস';
-    return 'কেজি';
-  };
+  if (!pkgMatch && !moqMatch) {
+    return {
+      pricingMode: 'unit',
+      freeDelivery: meta.freeDelivery,
+      isManaged: false,
+      packageLabel: '',
+      moqLabel: '',
+      unitLabel: meta.pkgUnit,
+      unitPriceText: `৳${Number(product.price || 0).toLocaleString('en-US')}`,
+      eligibleForMixed: false,
+      variationsCount: meta.variationRows.length,
+      extraNotes: meta.extraText,
+    };
+  }
 
   const pQty = pkgMatch ? Number(pkgMatch[1]) : Number(moqMatch![1]);
-  const pUnit = normalizeUnit(pkgMatch ? pkgMatch[2] : moqMatch![2]);
+  const pUnit = normalizeUnitChoice(pkgMatch ? pkgMatch[2] : moqMatch![2]);
   const mQty = moqMatch ? Number(moqMatch[1]) : pQty;
-  const mUnit = normalizeUnit(moqMatch ? moqMatch[2] : pUnit);
+  const mUnit = normalizeUnitChoice(moqMatch ? moqMatch[2] : pUnit);
   const norm = computeNormalizedUnitPrice(Number(product.price) || 0, pQty > 0 ? pQty : 1, pUnit);
 
   return {
+    pricingMode: 'package',
+    freeDelivery: meta.freeDelivery,
     isManaged: true,
     packageLabel: `${pQty} ${pUnit}`,
     moqLabel: `${mQty} ${mUnit}`,
+    unitLabel: norm.baseUnit,
     unitPriceText: `৳${norm.unitPrice.toLocaleString('en-US')}/${norm.baseUnit}`,
     eligibleForMixed: norm.eligibleForMixed,
+    variationsCount: meta.variationRows.length,
     extraNotes: meta.extraText,
   };
 }
 
 function buildVariantsString(form: ProductFormState): string {
   const tokens: string[] = [];
-  const pQty = Number(form.pkgQty);
-  const pPrice = Number(form.price);
-  let isLiquid = form.pkgUnit === 'লিটার';
+  if (form.freeDelivery) {
+    tokens.push('ফ্রি ডেলিভারি');
+  }
 
-  if (Number.isFinite(pQty) && pQty > 0) {
-    tokens.push(`প্যাকেজ: ${pQty} ${form.pkgUnit}`);
-    if (Number.isFinite(pPrice) && pPrice > 0) {
-      const norm = computeNormalizedUnitPrice(pPrice, pQty, form.pkgUnit);
-      tokens.push(`একক মূল্য: ৳${norm.unitPrice}/${norm.baseUnit}`);
-      isLiquid = norm.baseUnit === 'লিটার';
+  const pPrice = Number(form.price);
+  const mQty = Number(form.moqQty);
+
+  if (form.pricingMode === 'package') {
+    const pQty = Number(form.pkgQty);
+    let isLiquid = form.pkgUnit === 'লিটার';
+    if (Number.isFinite(pQty) && pQty > 0) {
+      tokens.push(`প্যাকেজ: ${pQty} ${form.pkgUnit}`);
+      if (Number.isFinite(pPrice) && pPrice > 0) {
+        const norm = computeNormalizedUnitPrice(pPrice, pQty, form.pkgUnit);
+        tokens.push(`একক মূল্য: ৳${norm.unitPrice}/${norm.baseUnit}`);
+        isLiquid = norm.baseUnit === 'লিটার';
+      }
+    }
+    if (Number.isFinite(mQty) && mQty > 0) {
+      tokens.push(`MOQ: ${mQty} ${form.pkgUnit}`);
+    }
+    if (isLiquid) {
+      tokens.push('লিটারভিত্তিক');
+    }
+  } else {
+    // Unit-first default mode: NOT a package!
+    tokens.push(`একক: ${form.pkgUnit}`);
+    if (Number.isFinite(mQty) && mQty > 0) {
+      tokens.push(`MOQ: ${mQty} ${form.pkgUnit}`);
+    }
+    if (form.pkgUnit === 'লিটার') {
+      tokens.push('লিটারভিত্তিক');
     }
   }
-  const mQty = Number(form.moqQty);
-  if (Number.isFinite(mQty) && mQty > 0) {
-    tokens.push(`MOQ: ${mQty} ${form.pkgUnit}`);
-  }
-  if (isLiquid) {
-    tokens.push('লিটারভিত্তিক (১০ কেজি ওজনে যুক্ত হয় না)');
-  }
+
   const cleanVars = form.variationRows
     .map((r) => ({ label: r.label.trim(), price: r.price.trim() }))
     .filter((r) => r.label.length > 0);
@@ -230,73 +302,19 @@ function buildVariantsString(form: ProductFormState): string {
   if (form.variants.trim()) {
     tokens.push(form.variants.trim());
   }
-  return tokens.join(' | ').slice(0, 480);
+  // Keep strictly within Firestore security rule bound (<= 200 chars)
+  return tokens.join(' | ').slice(0, 200);
 }
-
-interface DebugMoqResult {
-  enabled: boolean;
-  verdictCode: 'disabled' | 'no_items' | 'faq' | 'ambiguity' | 'accepted' | 'mixed_10kg_ok' | 'rejected';
-  thresholdKg: number;
-  items: Array<{
-    productId: string;
-    productName: string;
-    rawQtyText: string;
-    quantity: number;
-    unitPrice: number;
-    unitLabelBn: string;
-    lineTotal: number;
-    meetsOwnMoq: boolean;
-    moqLabel: string;
-    eligibleForMixedWeight: boolean;
-  }>;
-  eligibleWeightKg: number;
-  oilLiters: number;
-  subtotal: number;
-  remainingKgForMixedRule: number;
-  accepted: boolean | null;
-  reason: string | null;
-  ambiguities: Array<{ groupLabel: string; options: string[] }>;
-  suggestedReply: string | null;
-}
-
-const VERDICT_META: Record<
-  DebugMoqResult['verdictCode'],
-  { label: string; className: string }
-> = {
-  accepted: { label: 'গ্রহণযোগ্য (MOQ পূরণ)', className: 'text-teal-800 bg-teal-50 border-teal-200' },
-  mixed_10kg_ok: { label: 'গ্রহণযোগ্য (১০ কেজি+ Mixed সুবিধা)', className: 'text-teal-800 bg-teal-50 border-teal-200' },
-  rejected: { label: 'প্রত্যাখ্যাত (MOQ কম)', className: 'text-red-800 bg-red-50 border-red-200' },
-  ambiguity: { label: 'অস্পষ্ট পণ্য (কাস্টমারকে অপশন চাইবে)', className: 'text-amber-900 bg-amber-50 border-amber-200' },
-  faq: { label: 'MOQ নীতিমালা FAQ উত্তর', className: 'text-sky-900 bg-sky-50 border-sky-200' },
-  no_items: { label: 'পরিমাণসহ কোনো পণ্য শনাক্ত হয়নি (AI সামলাবে)', className: 'text-slate-700 bg-slate-100 border-slate-200' },
-  disabled: { label: 'MOQ নিয়ম বর্তমানে বন্ধ', className: 'text-slate-700 bg-slate-100 border-slate-200' },
-};
-
-const QUICK_DEBUG_SAMPLES = [
-  {
-    label: '১০ কেজি Mixed টেস্ট',
-    text: 'আমন ফুল চাল ৪ কেজি আর টেপা বোরো ৩ কেজি আর লাল চিনি ৩ কেজি',
-  },
-  {
-    label: 'তেল আলাদা নিয়ম টেস্ট',
-    text: 'আমন ফুল চাল ৪ কেজি + লাল চিনি ৪ কেজি + সরিষার তেল ৩ লিটার',
-  },
-  {
-    label: 'ফুল/হাফ যাচাই টেস্ট',
-    text: 'আমন চাল ৩ কেজি দাম কত?',
-  },
-];
 
 export function CatalogView({
   products,
-  knowledgeParagraph = '',
-  settingsUpdatedAt = '',
   onProductsChange,
   onDeleteProduct,
-  onSettingsSaved,
   onKnowledgeImported,
+  onNavigateAiPolicy,
 }: CatalogViewProps) {
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [stockFilter, setStockFilter] = useState<'all' | 'in' | 'out'>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -305,167 +323,33 @@ export function CatalogView({
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const [paragraphText, setParagraphText] = useState(knowledgeParagraph);
-  const [isInstructionDirty, setIsInstructionDirty] = useState(false);
+  // Quick Paragraph -> Auto Product Importer inside Products tab
+  const [importOpen, setImportOpen] = useState(false);
+  const [paragraphText, setParagraphText] = useState('');
   const [importing, setImporting] = useState(false);
-  const [savingInstruction, setSavingInstruction] = useState(false);
   const [applyingFony, setApplyingFony] = useState(false);
-  const [resettingMemory, setResettingMemory] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
-  // Live Smart Brain (Product & MOQ) Debugger state
-  const [debugInput, setDebugInput] = useState('');
-  const [debugLoading, setDebugLoading] = useState(false);
-  const [debugError, setDebugError] = useState<string | null>(null);
-  const [debugResult, setDebugResult] = useState<DebugMoqResult | null>(null);
+  // Bulk product actions state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  async function runMoqDebug(sampleText?: string) {
-    const msg = (sampleText ?? debugInput).trim();
-    if (!msg) {
-      setDebugError('যাচাই করতে একটি কাস্টমার মেসেজ লিখুন।');
-      return;
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.category?.trim()) set.add(p.category.trim());
     }
-    if (sampleText) setDebugInput(sampleText);
-    setDebugLoading(true);
-    setDebugError(null);
-    try {
-      const res = await apiFetch('/api/ai/debug-moq', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: msg }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'টেস্ট করা যায়নি।');
-      }
-      setDebugResult(data as DebugMoqResult);
-    } catch (err) {
-      setDebugError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
-    } finally {
-      setDebugLoading(false);
-    }
-  }
-
-  // Always show the latest saved AI instruction unless the user is actively editing
-  useEffect(() => {
-    if (!isInstructionDirty) {
-      setParagraphText(knowledgeParagraph);
-    }
-  }, [knowledgeParagraph, isInstructionDirty]);
-
-  async function handleSaveInstructionOnly() {
-    const clean = paragraphText.trim();
-    setSavingInstruction(true);
-    setImportError(null);
-    setImportStatus(null);
-    try {
-      const res = await apiFetch('/api/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ knowledgeParagraph: clean }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'নির্দেশনা সেভ করা যায়নি।');
-      }
-      setIsInstructionDirty(false);
-      setParagraphText(data.knowledgeParagraph || '');
-      onSettingsSaved?.(data as StoreSettings);
-      setImportStatus(
-        'সর্বশেষ AI নির্দেশনা সফলভাবে সেভ হয়েছে! এখন থেকে অটো-রিপ্লাই ও অর্ডার যাচাইয়ে এই সর্বশেষ নিয়মটিই কার্যকর হবে।'
-      );
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
-    } finally {
-      setSavingInstruction(false);
-    }
-  }
-
-  async function handleResetAiMemory() {
-    setResettingMemory(true);
-    setImportError(null);
-    setImportStatus(null);
-    try {
-      const res = await apiFetch('/api/ai/reset-memory', { method: 'POST' });
-      if (!res.ok) throw new Error('মেমরি রিসেট করা যায়নি।');
-      setImportStatus(
-        'আগের সব চ্যাট মেমরি মুছে ফেলা হয়েছে! এখন থেকে AI শুধুমাত্র সর্বশেষ সেভ করা নির্দেশনা ও ক্যাটালগ অনুসরণ করবে।'
-      );
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
-    } finally {
-      setResettingMemory(false);
-    }
-  }
-
-  async function handleApplyFonyBazar() {
-    setApplyingFony(true);
-    setImportError(null);
-    setImportStatus(null);
-    try {
-      const res = await apiFetch('/api/catalog/apply-fony-bazar', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Fony Bazar ক্যাটালগ লোড করা যায়নি।');
-      }
-      if (onKnowledgeImported && Array.isArray(data.products) && data.settings) {
-        onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
-      } else if (Array.isArray(data.products)) {
-        onProductsChange(data.products as Product[]);
-      }
-      setIsInstructionDirty(false);
-      if (data.settings?.knowledgeParagraph) {
-        setParagraphText(data.settings.knowledgeParagraph);
-      }
-      setImportStatus(
-        `Fony Bazar-এর ${data.count || 14}টি পণ্য, সঠিক একক মূল্য এবং স্মার্ট MOQ নিয়ম সফলভাবে সেভ হয়েছে!`
-      );
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
-    } finally {
-      setApplyingFony(false);
-    }
-  }
-
-  async function handleImportParagraph() {
-    const clean = paragraphText.trim();
-    if (clean.length < 10) {
-      setImportError('কমপক্ষে ১০ অক্ষরের একটি প্যারাগ্রাফ লিখুন।');
-      return;
-    }
-    setImporting(true);
-    setImportError(null);
-    setImportStatus(null);
-    try {
-      const res = await apiFetch('/api/ai/parse-knowledge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'প্যারাগ্রাফ বিশ্লেষণ করা যায়নি।');
-      }
-      setIsInstructionDirty(false);
-      if (onKnowledgeImported && Array.isArray(data.products) && data.settings) {
-        onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
-      } else if (Array.isArray(data.products)) {
-        onProductsChange(data.products as Product[]);
-      }
-      setImportStatus(
-        `সফল! নতুন ${data.addedCount || 0} টি পণ্য যোগ হয়েছে, ${data.updatedCount || 0} টি আপডেট হয়েছে এবং আপনার সর্বশেষ নির্দেশনা ও ডেলিভারি নিয়ম সেভ হয়ে গেছে।`
-      );
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
-    } finally {
-      setImporting(false);
-    }
-  }
+    return Array.from(set).sort();
+  }, [products]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
+      if (categoryFilter !== 'all' && p.category?.trim() !== categoryFilter) return false;
       const matchesFilter =
         stockFilter === 'all'
           ? true
@@ -478,10 +362,67 @@ export function CatalogView({
         p.name.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
+        p.variants.toLowerCase().includes(q) ||
         p.shortDescription.toLowerCase().includes(q)
       );
     });
-  }, [products, search, stockFilter]);
+  }, [products, search, categoryFilter, stockFilter]);
+
+  async function handleImportParagraph() {
+    const clean = paragraphText.trim();
+    if (clean.length < 10) {
+      setImportError('কমপক্ষে ১০ অক্ষরের প্রোডাক্ট প্যারাগ্রাফ লিখুন।');
+      return;
+    }
+    setImporting(true);
+    setImportError(null);
+    setImportStatus(null);
+    try {
+      const res = await apiFetch('/api/ai/parse-knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'প্যারাগ্রাফ বিশ্লেষণ করা যায়নি।');
+      if (onKnowledgeImported && Array.isArray(data.products) && data.settings) {
+        onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
+      } else if (Array.isArray(data.products)) {
+        onProductsChange(data.products as Product[]);
+      }
+      setParagraphText('');
+      setImportStatus(
+        `সফল! নতুন ${data.addedCount || 0}টি পণ্য যোগ হয়েছে এবং ${data.updatedCount || 0}টি আপডেট হয়েছে।`
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function handleApplyFonyBazar() {
+    setApplyingFony(true);
+    setImportError(null);
+    setImportStatus(null);
+    try {
+      const res = await apiFetch('/api/catalog/apply-fony-bazar', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Fony Bazar ক্যাটালগ লোড করা যায়নি।');
+      if (onKnowledgeImported && Array.isArray(data.products) && data.settings) {
+        onKnowledgeImported(data.products as Product[], data.settings as StoreSettings);
+      } else if (Array.isArray(data.products)) {
+        onProductsChange(data.products as Product[]);
+      }
+      setImportStatus(
+        `Fony Bazar-এর ${data.count || 14}টি পণ্য, সঠিক একক মূল্য এবং MOQ নিয়ম সফলভাবে লোড হয়েছে!`
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setApplyingFony(false);
+    }
+  }
 
   function openCreateModal() {
     setEditingProduct(null);
@@ -492,7 +433,7 @@ export function CatalogView({
 
   function openEditModal(product: Product) {
     setEditingProduct(product);
-    const meta = parseVariantsMetadata(product.variants || '');
+    const meta = parseVariantsMetadata(product.variants || '', product.shortDescription || '');
     setForm({
       name: product.name,
       sku: product.sku,
@@ -500,6 +441,8 @@ export function CatalogView({
       price: String(product.price),
       stock: String(product.stock),
       inStock: product.inStock,
+      pricingMode: meta.pricingMode,
+      freeDelivery: meta.freeDelivery,
       variants: meta.extraText,
       shortDescription: product.shortDescription,
       pkgQty: meta.pkgQty,
@@ -540,9 +483,7 @@ export function CatalogView({
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'সংরক্ষণ করা যায়নি।');
-      }
+      if (!res.ok) throw new Error(data?.error || 'সংরক্ষণ করা যায়নি।');
 
       if (editingProduct) {
         onProductsChange(products.map((p) => (p.id === data.id ? data : p)));
@@ -581,63 +522,192 @@ export function CatalogView({
       if (res.ok) {
         onProductsChange(products.filter((p) => p.id !== id));
         onDeleteProduct?.(id);
+        setSelectedIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
       }
     } finally {
       setDeletingId(null);
     }
   }
 
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((p) => selectedIds.has(p.id));
+
+  function toggleSelectAllFiltered() {
+    setConfirmBulkDelete(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const p of filtered) next.delete(p.id);
+      } else {
+        for (const p of filtered) next.add(p.id);
+      }
+      return next;
+    });
+  }
+
+  function toggleSelectProduct(id: string) {
+    setConfirmBulkDelete(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function runBulkUpdate(patch: {
+    category?: string;
+    inStock?: boolean;
+    freeDelivery?: boolean;
+  }) {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setBulkNotice(null);
+    setConfirmBulkDelete(false);
+    try {
+      const res = await apiFetch('/api/products/bulk-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, ...patch }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'বাল্ক আপডেট ব্যর্থ হয়েছে।');
+      if (Array.isArray(data.products)) {
+        onProductsChange(data.products as Product[]);
+      }
+      const label = patch.category
+        ? `ক্যাটাগরি "${patch.category}"`
+        : patch.freeDelivery === true
+          ? 'ফ্রি ডেলিভারি চালু'
+          : patch.freeDelivery === false
+            ? 'ফ্রি ডেলিভারি বন্ধ'
+            : patch.inStock === true
+              ? 'স্টকে আছে'
+              : 'স্টক আউট';
+      setBulkNotice({
+        text: `${data.updatedCount || ids.length}টি পণ্যে ${label} সফলভাবে প্রয়োগ হয়েছে।`,
+      });
+      if (patch.category) setBulkCategory('');
+    } catch (err) {
+      setBulkNotice({
+        text: err instanceof Error ? err.message : 'বাল্ক আপডেট ব্যর্থ হয়েছে।',
+        isError: true,
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function runBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setBulkNotice(null);
+    try {
+      const res = await apiFetch('/api/products/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'বাল্ক ডিলিট ব্যর্থ হয়েছে।');
+      const deletedIds: string[] = Array.isArray(data.deletedIds) ? data.deletedIds : ids;
+      if (Array.isArray(data.products)) {
+        onProductsChange(data.products as Product[]);
+      } else {
+        const delSet = new Set(deletedIds);
+        onProductsChange(products.filter((p) => !delSet.has(p.id)));
+      }
+      for (const delId of deletedIds) {
+        onDeleteProduct?.(delId);
+      }
+      setSelectedIds(new Set());
+      setConfirmBulkDelete(false);
+      setBulkNotice({
+        text: `${data.deletedCount ?? deletedIds.length}টি প্রোডাক্ট সফলভাবে মুছে ফেলা হয়েছে।`,
+      });
+    } catch (err) {
+      setBulkNotice({
+        text: err instanceof Error ? err.message : 'বাল্ক ডিলিট ব্যর্থ হয়েছে।',
+        isError: true,
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
-      {/* Latest Saved AI Instruction & Smart Paragraph Setup */}
-      <section className="bg-white border border-teal-200 rounded-xl p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+      {/* Compact Header Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-4">
+        <div>
+          <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+            মোট প্রোডাক্ট: {products.length}টি
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            ম্যানুয়ালি প্রোডাক্ট, প্যাকেজ, MOQ ও ভ্যারিয়েশন যোগ করুন অথবা প্যারাগ্রাফ পেস্ট করে অটো সাজিয়ে নিন।
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onNavigateAiPolicy && (
+            <button
+              type="button"
+              onClick={onNavigateAiPolicy}
+              className="h-9 px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              AI নির্দেশনা ও পলিসি
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setImportOpen((v) => !v)}
+            className="h-9 px-3.5 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            প্যারাগ্রাফ থেকে অটো অ্যাড
+            {importOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="h-9 px-4 bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            নতুন প্রোডাক্ট
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Paragraph Auto-Import Panel */}
+      {importOpen && (
+        <section className="bg-white border border-teal-200 rounded-xl p-5 space-y-3">
           <div>
-            <h2 className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-teal-700" />
-              AI-এর সর্বশেষ সেভ করা নির্দেশনা ও নিয়ম
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              এখানে সর্বশেষ যে নিয়মটি সেভ করবেন, AI এবং অর্ডার সিস্টেম ঠিক সেই সর্বশেষ নিয়মটিই স্থায়ীভাবে অনুসরণ করবে। পরে যেকোনো সময় পরিবর্তন করে সেভ করলেই নতুন নিয়ম চালু হবে।
+              প্যারাগ্রাফ লিখে অটোমেটিক প্রোডাক্ট সাজিয়ে নিন
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              যেকোনো প্যারাগ্রাফ বা তালিকা পেস্ট করুন—AI নিজে থেকেই পণ্যের নাম, দাম, প্যাকেজ/ওজন ও বিবরণ আলাদা করে ক্যাটালগে সেভ করে দেবে।
             </p>
           </div>
-          <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
-            <span className="text-[11px] font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded px-2 py-0.5">
-              {isInstructionDirty
-                ? 'অসংরক্ষিত পরিবর্তন আছে'
-                : knowledgeParagraph.trim()
-                  ? settingsUpdatedAt
-                    ? `সর্বশেষ সেভ: ${new Date(settingsUpdatedAt).toLocaleString('bn-BD')}`
-                    : 'সর্বশেষ নির্দেশনা সক্রিয়'
-                  : 'এখনো নির্দেশনা সেভ হয়নি'}
-            </span>
-          </div>
-        </div>
-        <textarea
-          rows={8}
-          value={paragraphText}
-          onChange={(e) => {
-            setParagraphText(e.target.value);
-            setIsInstructionDirty(true);
-            setImportStatus(null);
-          }}
-          placeholder="আপনার দোকানের নিয়ম, MOQ নীতিমালা, ডেলিভারি চার্জ ও কাস্টমারের সাথে কথা বলার নির্দেশনা এখানে লিখে সেভ করুন..."
-          className="w-full p-3 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
-        />
-        {importError && (
-          <div className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{importError}</span>
-          </div>
-        )}
-        {importStatus && (
-          <div className="flex items-start gap-2 p-2.5 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{importStatus}</span>
-          </div>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <textarea
+            rows={5}
+            value={paragraphText}
+            onChange={(e) => {
+              setParagraphText(e.target.value);
+              setImportStatus(null);
+            }}
+            placeholder="যেমন: আমাদের আমন ফুল ফাইবার লাল চাল ৫ কেজি ৬৫০ টাকা, খাঁটি গাওয়া ঘি ৫০০ গ্রাম ৮০০ টাকা, সরিষার তেল ১ লিটার ৩০০ টাকা..."
+            className="w-full p-3 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               disabled={applyingFony}
@@ -645,28 +715,7 @@ export function CatalogView({
               className="h-9 px-3.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              {applyingFony ? 'লোড হচ্ছে...' : 'Fony Bazar ১৪টি পণ্য ও MOQ লোড করুন'}
-            </button>
-            <button
-              type="button"
-              disabled={resettingMemory}
-              onClick={handleResetAiMemory}
-              className="h-9 px-3.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 disabled:opacity-50 text-amber-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {resettingMemory ? 'রিসেট হচ্ছে...' : 'আগের চ্যাট মেমরি ভুলে নতুন নিয়ম চালু'}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={savingInstruction}
-              onClick={handleSaveInstructionOnly}
-              className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {savingInstruction ? 'সেভ হচ্ছে...' : 'শুধু নির্দেশনা সেভ করুন'}
+              {applyingFony ? 'লোড হচ্ছে...' : 'Fony Bazar ১৪টি পণ্য লোড করুন'}
             </button>
             <button
               type="button"
@@ -675,153 +724,53 @@ export function CatalogView({
               className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {importing ? 'বিশ্লেষণ করা হচ্ছে...' : 'অটোমেটিক সাজিয়ে সেভ করুন'}
+              {importing ? 'সাজানো হচ্ছে...' : 'অটোমেটিক সাজিয়ে প্রোডাক্ট যোগ করুন'}
             </button>
           </div>
+        </section>
+      )}
+
+      {importError && (
+        <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{importError}</span>
         </div>
-      </section>
-
-      {/* AI Smart Brain Tester (Live Product & MOQ Debugger) */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2">
-              <FlaskConical className="h-4 w-4 text-teal-700" />
-              AI স্মার্ট ব্রেইন টেস্টার (পণ্য, একক মূল্য ও MOQ যাচাই)
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              কাস্টমার যেভাবে মেসেজ লিখতে পারে তা লিখে সাথে সাথে দেখুন সিস্টেম কীভাবে পণ্য, একক মূল্য, তেলের আলাদা হিসাব ও MOQ সিদ্ধান্ত নিচ্ছে।
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {QUICK_DEBUG_SAMPLES.map((s) => (
-              <button
-                key={s.label}
-                type="button"
-                disabled={debugLoading}
-                onClick={() => void runMoqDebug(s.text)}
-                className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer disabled:opacity-50"
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
+      )}
+      {importStatus && (
+        <div className="flex items-start gap-2 p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{importStatus}</span>
         </div>
+      )}
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void runMoqDebug();
-          }}
-          className="flex flex-col sm:flex-row gap-2"
-        >
-          <input
-            type="text"
-            value={debugInput}
-            onChange={(e) => setDebugInput(e.target.value)}
-            placeholder="যেমন: আমন ফুল চাল ৩ কেজি আর লাল চিনি ২ কেজি আর সরিষার তেল ২ লিটার"
-            className="flex-1 h-10 px-3.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-          />
-          <button
-            type="submit"
-            disabled={debugLoading}
-            className="h-10 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <Send className="h-3.5 w-3.5" />
-            {debugLoading ? 'যাচাই হচ্ছে...' : 'যাচাই করুন'}
-          </button>
-        </form>
-
-        {debugError && (
-          <div className="flex items-start gap-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{debugError}</span>
-          </div>
-        )}
-
-        {debugResult && (
-          <div className="border border-slate-200 rounded-lg bg-slate-50/70 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className={`text-xs font-semibold px-2.5 py-1 border rounded-md ${VERDICT_META[debugResult.verdictCode].className}`}
-              >
-                {VERDICT_META[debugResult.verdictCode].label}
-              </span>
-              {debugResult.items.length > 0 && (
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 tabular-nums">
-                  <span>যোগ্য ওজন: <strong className="text-slate-900">{debugResult.eligibleWeightKg} কেজি</strong></span>
-                  {debugResult.oilLiters > 0 && (
-                    <span>সরিষার তেল (আলাদা): <strong className="text-amber-800">{debugResult.oilLiters} লিটার</strong></span>
-                  )}
-                  <span>সাবটোটাল: <strong className="text-teal-800">৳{debugResult.subtotal.toLocaleString('en-US')}</strong></span>
-                </div>
-              )}
-            </div>
-
-            {debugResult.items.length > 0 && (
-              <div className="overflow-x-auto bg-white border border-slate-200 rounded-md">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
-                      <th className="py-2 px-3">শনাক্তকৃত পণ্য</th>
-                      <th className="py-2 px-3 whitespace-nowrap">পরিমাণ</th>
-                      <th className="py-2 px-3 whitespace-nowrap text-right">একক মূল্য</th>
-                      <th className="py-2 px-3 whitespace-nowrap text-right">মোট</th>
-                      <th className="py-2 px-3 whitespace-nowrap">MOQ ও হিসাব</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {debugResult.items.map((it) => (
-                      <tr key={it.productId}>
-                        <td className="py-2 px-3 font-medium text-slate-900">{it.productName}</td>
-                        <td className="py-2 px-3 tabular-nums text-slate-700">{it.rawQtyText}</td>
-                        <td className="py-2 px-3 tabular-nums text-right text-slate-700">
-                          ৳{it.unitPrice.toLocaleString('en-US')}/{it.unitLabelBn}
-                        </td>
-                        <td className="py-2 px-3 tabular-nums text-right font-semibold text-slate-900">
-                          ৳{it.lineTotal.toLocaleString('en-US')}
-                        </td>
-                        <td className="py-2 px-3 whitespace-nowrap">
-                          <span className={it.meetsOwnMoq ? 'text-teal-700' : 'text-amber-700'}>
-                            {it.meetsOwnMoq ? `MOQ পূর্ণ (${it.moqLabel})` : `MOQ কম (${it.moqLabel})`}
-                          </span>
-                          <span className="text-slate-400"> · </span>
-                          <span className={it.eligibleForMixedWeight ? 'text-slate-600' : 'text-amber-800'}>
-                            {it.eligibleForMixedWeight ? 'ওজনে যোগ্য' : 'লিটার (আলাদা)'}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {debugResult.suggestedReply && (
-              <div className="bg-white border border-slate-200 rounded-md p-3">
-                <p className="text-[11px] font-medium text-slate-500 mb-1.5">কাস্টমার যে উত্তরটি পাবে:</p>
-                <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                  {debugResult.suggestedReply}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Toolbar */}
+      {/* Search & Filters Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 flex-1">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1">
+          <div className="relative flex-1 min-w-[210px] max-w-md">
             <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="নাম, SKU বা বিবরণ দিয়ে খুঁজুন..."
+              placeholder="নাম, SKU, ভ্যারিয়েন্ট বা বিবরণ দিয়ে খুঁজুন..."
               className="w-full h-10 pl-10 pr-4 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
             />
           </div>
+
+          {categories.length > 0 && (
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="h-10 px-3 text-xs sm:text-sm bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-teal-600"
+            >
+              <option value="all">সব ক্যাটাগরি</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          )}
 
           <div className="flex items-center p-1 bg-slate-100 rounded-lg">
             <button
@@ -859,24 +808,158 @@ export function CatalogView({
             </button>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="h-10 px-4 bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-          নতুন প্রোডাক্ট
-        </button>
       </div>
 
-      {/* Data table */}
+      {/* Contextual Bulk Action Bar */}
+      {bulkNotice && (
+        <div
+          className={`flex items-start justify-between gap-2 p-3 rounded-xl text-xs border ${
+            bulkNotice.isError
+              ? 'bg-red-50 border-red-200 text-red-800'
+              : 'bg-teal-50 border-teal-200 text-teal-800'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {bulkNotice.isError ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            )}
+            {bulkNotice.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setBulkNotice(null)}
+            className="text-current/70 hover:text-current cursor-pointer"
+            aria-label="বার্তা বন্ধ করুন"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {selectedIds.size > 0 && (
+        <div className="bg-slate-900 text-white rounded-xl p-3.5 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold tabular-nums">
+              {selectedIds.size}টি প্রোডাক্ট সিলেক্ট করা হয়েছে
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedIds(new Set());
+                setConfirmBulkDelete(false);
+              }}
+              className="text-[11px] text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+              সিলেকশন বাদ দিন
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                list="catalog-bulk-categories"
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+                placeholder="নতুন ক্যাটাগরি লিখুন বা বাছুন"
+                className="h-8 px-2.5 text-xs bg-white text-slate-900 rounded-lg border border-slate-300 w-44"
+              />
+              <datalist id="catalog-bulk-categories">
+                {categories.map((cat) => (
+                  <option key={cat} value={cat} />
+                ))}
+              </datalist>
+              <button
+                type="button"
+                disabled={bulkBusy || !bulkCategory.trim()}
+                onClick={() => void runBulkUpdate({ category: bulkCategory.trim() })}
+                className="h-8 px-3 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Tag className="h-3.5 w-3.5" />
+                ক্যাটাগরি বদলান
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkUpdate({ freeDelivery: true })}
+              className="h-8 px-2.5 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Truck className="h-3.5 w-3.5" />
+              ফ্রি ডেলিভারি চালু
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkUpdate({ freeDelivery: false })}
+              className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg cursor-pointer"
+            >
+              ফ্রি ডেলিভারি বন্ধ
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkUpdate({ inStock: true })}
+              className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg cursor-pointer"
+            >
+              স্টকে আছে
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkUpdate({ inStock: false })}
+              className="h-8 px-2.5 bg-amber-700 hover:bg-amber-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg cursor-pointer"
+            >
+              স্টক আউট
+            </button>
+
+            <div className="flex items-center gap-1.5 sm:ml-auto">
+              {confirmBulkDelete ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => void runBulkDelete()}
+                    className="h-8 px-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    {bulkBusy ? 'মুছে ফেলা হচ্ছে...' : `নিশ্চিত মুছুন (${selectedIds.size})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 text-white text-xs rounded-lg cursor-pointer"
+                  >
+                    না
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="h-8 px-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  বাল্ক ডিলিট
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Data Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {filtered.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <p className="text-base font-medium text-slate-900">কোনো প্রোডাক্ট পাওয়া যায়নি</p>
             <p className="text-sm text-slate-500">
-              অটো-রিপ্লাই সিস্টেম এই তালিকা থেকেই দাম, স্টক ও বিবরণ পড়ে কাস্টমারকে উত্তর দেয়।
+              অটো-রিপ্লাই সিস্টেম এই তালিকা থেকেই দাম, প্যাকেজ, একক মূল্য ও স্টক পড়ে কাস্টমারকে উত্তর দেয়।
             </p>
             <button
               type="button"
@@ -891,7 +974,16 @@ export function CatalogView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
-                  <th className="py-3 px-4">প্রোডাক্ট</th>
+                  <th className="py-3 pl-4 pr-2 w-10">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                      aria-label="সব প্রোডাক্ট সিলেক্ট করুন"
+                      className="h-4 w-4 accent-teal-700 rounded cursor-pointer"
+                    />
+                  </th>
+                  <th className="py-3 px-4">প্রোডাক্ট ও ধরন</th>
                   <th className="py-3 px-4 whitespace-nowrap">SKU</th>
                   <th className="py-3 px-4 whitespace-nowrap text-right">মূল্য</th>
                   <th className="py-3 px-4 whitespace-nowrap text-right">স্টক</th>
@@ -903,31 +995,64 @@ export function CatalogView({
                 {filtered.map((product) => {
                   const available = product.inStock && product.stock > 0;
                   const moq = summarizeProductMoq(product);
+                  const isSelected = selectedIds.has(product.id);
                   return (
                     <tr
                       key={product.id}
-                      className="hover:bg-slate-50/70 transition-colors"
+                      className={`transition-colors ${
+                        isSelected ? 'bg-teal-50/50' : 'hover:bg-slate-50/70'
+                      }`}
                     >
-                      <td className="py-3.5 px-4 min-w-[260px] max-w-[400px]">
+                      <td className="py-3.5 pl-4 pr-2 w-10 align-middle">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectProduct(product.id)}
+                          aria-label={`${product.name} সিলেক্ট করুন`}
+                          className="h-4 w-4 accent-teal-700 rounded cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-3.5 px-4 min-w-[260px] max-w-[420px]">
                         <div className="flex items-start gap-3">
                           <ProductThumbnail src={product.imageUrl} alt={product.name} />
                           <div className="min-w-0">
                             <p className="font-medium text-slate-900 truncate">{product.name}</p>
-                            {moq.isManaged ? (
+                            {moq.pricingMode === 'package' && moq.isManaged ? (
                               <p className="text-xs text-slate-500 mt-0.5 leading-relaxed tabular-nums">
-                                <span className="font-medium text-slate-700">{moq.packageLabel}</span>
+                                <span className="font-medium text-slate-700">প্যাকেজ: {moq.packageLabel}</span>
                                 {' · '}
                                 <span className="font-semibold text-teal-800">{moq.unitPriceText}</span>
                                 {' · '}
                                 <span>MOQ {moq.moqLabel}</span>
                                 {' · '}
-                                <span className={moq.eligibleForMixed ? 'text-slate-500' : 'text-amber-700 font-medium'}>
+                                <span
+                                  className={
+                                    moq.eligibleForMixed ? 'text-slate-500' : 'text-amber-700 font-medium'
+                                  }
+                                >
                                   {moq.eligibleForMixed ? '১০ কেজি Mixed যোগ্য' : 'লিটার (আলাদা হিসাব)'}
                                 </span>
+                                {moq.freeDelivery && (
+                                  <>
+                                    {' · '}
+                                    <span className="font-semibold text-emerald-700">ফ্রি ডেলিভারি</span>
+                                  </>
+                                )}
+                                {moq.variationsCount > 0 ? ` · ${moq.variationsCount}টি ভ্যারিয়েশন` : ''}
                               </p>
                             ) : (
-                              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                                {product.category}
+                              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed tabular-nums">
+                                <span className="font-semibold text-teal-800">{moq.unitPriceText}</span>
+                                {' · '}
+                                <span>{product.category}</span>
+                                {moq.moqLabel ? ` · MOQ ${moq.moqLabel}` : ''}
+                                {moq.freeDelivery && (
+                                  <>
+                                    {' · '}
+                                    <span className="font-semibold text-emerald-700">ফ্রি ডেলিভারি</span>
+                                  </>
+                                )}
+                                {moq.variationsCount > 0 ? ` · ${moq.variationsCount}টি ভ্যারিয়েশন` : ''}
                                 {moq.extraNotes ? ` · ${moq.extraNotes}` : ''}
                               </p>
                             )}
@@ -984,7 +1109,7 @@ export function CatalogView({
         )}
       </div>
 
-      {/* Add / Edit Modal */}
+      {/* Add / Edit Product Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div
@@ -1022,7 +1147,7 @@ export function CatalogView({
                   required
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="যেমন: আপনার পণ্যের নাম"
+                  placeholder="যেমন: আমন ফুল ফাইবার লাল চাল"
                   className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
               </div>
@@ -1034,14 +1159,12 @@ export function CatalogView({
                     type="text"
                     value={form.sku}
                     onChange={(e) => setForm({ ...form, sku: e.target.value })}
-                    placeholder="PRD-001"
+                    placeholder="FB-01"
                     className="w-full h-10 px-3 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    ক্যাটাগরি
-                  </label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">ক্যাটাগরি</label>
                   <input
                     type="text"
                     value={form.category}
@@ -1051,63 +1174,74 @@ export function CatalogView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    মূল্য (টাকা) *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    required
-                    value={form.price}
-                    onChange={(e) => setForm({ ...form, price: e.target.value })}
-                    placeholder="2450"
-                    className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    স্টক সংখ্যা
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={form.stock}
-                    onChange={(e) => setForm({ ...form, stock: e.target.value })}
-                    className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-                  />
-                </div>
-              </div>
-
-              {/* Structured Package & MOQ Builder */}
+              {/* Pricing Mode Toggle: Unit-First Default vs Optional Package */}
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-800">প্যাকেজ ও MOQ বিল্ডার</p>
-                  {Number(form.price) > 0 && Number(form.pkgQty) > 0 && (() => {
-                    const norm = computeNormalizedUnitPrice(Number(form.price), Number(form.pkgQty), form.pkgUnit);
-                    return (
-                      <span className="text-[11px] font-semibold text-teal-800 tabular-nums">
-                        একক মূল্য: ৳{norm.unitPrice.toLocaleString('en-US')}/{norm.baseUnit}
-                        {norm.baseUnit === 'লিটার' ? ' (ওজনে যুক্ত নয়)' : ''}
-                      </span>
-                    );
-                  })()}
-                </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">প্যাকেজ পরিমাণ</label>
-                    <input
-                      type="number"
-                      step="0.05"
-                      min="0.05"
-                      value={form.pkgQty}
-                      onChange={(e) => setForm({ ...form, pkgQty: e.target.value })}
-                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg tabular-nums"
-                    />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-800">মূল্যের ধরন</p>
+                  <div className="inline-flex p-0.5 bg-slate-200/80 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, pricingMode: 'unit', pkgQty: '1' })}
+                      className={`px-3 py-1 text-[11px] font-medium rounded-md cursor-pointer ${
+                        form.pricingMode === 'unit'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      একক অনুযায়ী (ডিফল্ট)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          pricingMode: 'package',
+                          pkgQty: form.pkgQty && Number(form.pkgQty) > 0 ? form.pkgQty : '1',
+                        })
+                      }
+                      className={`px-3 py-1 text-[11px] font-medium rounded-md cursor-pointer ${
+                        form.pricingMode === 'package'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      প্যাকেজ হিসেবে (ঐচ্ছিক)
+                    </button>
                   </div>
+                </div>
+
+                {form.pricingMode === 'package' && Number(form.price) > 0 && Number(form.pkgQty) > 0 && (() => {
+                  const norm = computeNormalizedUnitPrice(
+                    Number(form.price),
+                    Number(form.pkgQty),
+                    form.pkgUnit
+                  );
+                  return (
+                    <p className="text-[11px] font-semibold text-teal-800 tabular-nums">
+                      অটো হিসাবকৃত একক মূল্য: ৳{norm.unitPrice.toLocaleString('en-US')}/{norm.baseUnit}
+                      {norm.baseUnit === 'লিটার' ? ' (১০ কেজি ওজনে যুক্ত নয়)' : ''}
+                    </p>
+                  );
+                })()}
+
+                <div className={form.pricingMode === 'package' ? 'grid grid-cols-3 gap-2.5' : 'grid grid-cols-2 gap-2.5'}>
+                  {form.pricingMode === 'package' && (
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">প্যাকেজ পরিমাণ</label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0.05"
+                        value={form.pkgQty}
+                        onChange={(e) => setForm({ ...form, pkgQty: e.target.value })}
+                        className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg tabular-nums"
+                      />
+                    </div>
+                  )}
                   <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">একক</label>
+                    <label className="block text-[11px] text-slate-600 mb-1">
+                      {form.pricingMode === 'package' ? 'একক' : 'বিক্রয়ের একক'}
+                    </label>
                     <select
                       value={form.pkgUnit}
                       onChange={(e) =>
@@ -1125,18 +1259,66 @@ export function CatalogView({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">সর্বনিম্ন অর্ডার (MOQ)</label>
+                    <label className="block text-[11px] text-slate-600 mb-1">
+                      সর্বনিম্ন অর্ডার (MOQ · ঐচ্ছিক)
+                    </label>
                     <input
                       type="number"
                       step="0.05"
-                      min="0.05"
+                      min="0"
                       value={form.moqQty}
                       onChange={(e) => setForm({ ...form, moqQty: e.target.value })}
+                      placeholder="খালি = কোনো শর্ত নেই"
                       className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg tabular-nums"
                     />
                   </div>
                 </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    {form.pricingMode === 'package'
+                      ? 'প্যাকেজ মূল্য (টাকা) *'
+                      : `প্রতি ${form.pkgUnit} মূল্য (টাকা) *`}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={form.price}
+                    onChange={(e) => setForm({ ...form, price: e.target.value })}
+                    placeholder={form.pricingMode === 'package' ? '650' : '150'}
+                    className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">স্টক সংখ্যা</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={form.stock}
+                    onChange={(e) => setForm({ ...form, stock: e.target.value })}
+                    className="w-full h-10 px-3 text-sm tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                  />
+                </div>
+              </div>
+
+              {/* Per-Product Free Delivery Option */}
+              <label className="flex items-start gap-2.5 p-3 bg-emerald-50/70 border border-emerald-200 rounded-lg text-xs sm:text-sm text-emerald-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.freeDelivery}
+                  onChange={(e) => setForm({ ...form, freeDelivery: e.target.checked })}
+                  className="h-4 w-4 mt-0.5 accent-emerald-700 rounded shrink-0"
+                />
+                <span>
+                  <strong className="font-semibold">এই প্রোডাক্টে ডেলিভারি ফ্রি</strong>
+                  <span className="block text-[11px] text-emerald-800 mt-0.5">
+                    চালু করলে এই প্রোডাক্টসহ অর্ডারে ডেলিভারি চার্জ ৳0 ধরা হবে। বন্ধ থাকলে AI নির্দেশনা ও পলিসি ট্যাবের ডিফল্ট/ওজনভিত্তিক নিয়ম প্রযোজ্য হবে।
+                  </span>
+                </span>
+              </label>
 
               {/* Dynamic Variation Rows Builder */}
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
@@ -1220,7 +1402,7 @@ export function CatalogView({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  সংক্ষিপ্ত বিবরণ ও ওয়ারেন্টি তথ্য
+                  সংক্ষিপ্ত বিবরণ ও গুণগত তথ্য
                 </label>
                 <textarea
                   rows={3}

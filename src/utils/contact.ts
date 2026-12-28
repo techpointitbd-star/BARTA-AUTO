@@ -8,17 +8,141 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   cancelled: 'বাতিল',
 };
 
-export function normalizeBdPhone(phone: string): string {
-  const digits = (phone || '').replace(/\D+/g, '');
+const UNICODE_DIGIT_MAP: Record<string, string> = {
+  // Bengali digits
+  '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+  '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+  // Arabic-Indic digits
+  '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+  '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+  // Persian / Extended Arabic-Indic digits
+  '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+  '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+};
+
+const SPOKEN_DIGIT_WORDS: Array<[RegExp, string]> = [
+  [/(?:^|[\s,;|])(জিরো|শূন্য|শূণ্য|zero|oh)(?=$|[\s,;|])/gi, '0'],
+  [/(?:^|[\s,;|])(ওয়ান|ওয়ান|এক|one)(?=$|[\s,;|])/gi, '1'],
+  [/(?:^|[\s,;|])(টু|দুই|two)(?=$|[\s,;|])/gi, '2'],
+  [/(?:^|[\s,;|])(থ্রি|থ্রী|তিন|three)(?=$|[\s,;|])/gi, '3'],
+  [/(?:^|[\s,;|])(ফোর|চার|four)(?=$|[\s,;|])/gi, '4'],
+  [/(?:^|[\s,;|])(ফাইভ|পাঁচ|পাচ|five)(?=$|[\s,;|])/gi, '5'],
+  [/(?:^|[\s,;|])(সিক্স|ছয়|ছয়|six)(?=$|[\s,;|])/gi, '6'],
+  [/(?:^|[\s,;|])(সেভেন|সাত|seven)(?=$|[\s,;|])/gi, '7'],
+  [/(?:^|[\s,;|])(এইট|আট|eight)(?=$|[\s,;|])/gi, '8'],
+  [/(?:^|[\s,;|])(নাইন|নয়|নয়|nine)(?=$|[\s,;|])/gi, '9'],
+];
+
+/** Converts Bengali/Arabic/Persian digits to English ASCII 0-9 and strips invisible zero-width characters. */
+export function digitsToEnglish(input: string): string {
+  return (input || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[০-৯٠-٩۰-۹]/g, (ch) => UNICODE_DIGIT_MAP[ch] || ch);
+}
+
+function replaceSpokenDigits(input: string): string {
+  let out = input;
+  // Repeat twice so adjacent spoken words can match cleanly
+  for (let i = 0; i < 2; i++) {
+    for (const [re, digit] of SPOKEN_DIGIT_WORDS) {
+      out = out.replace(re, ` ${digit} `);
+    }
+  }
+  return out;
+}
+
+/**
+ * Converts ANY messy BD phone input (Bangla digits, spaces, dashes, +880, 00880, missing leading 0, dots, spoken words)
+ * into clean courier-ready English 11-digit format: "01XXXXXXXXX".
+ */
+export function normalizeBdPhoneLocal(phone: string): string {
+  const ascii = digitsToEnglish(phone || '');
+  // Extract directly from raw digits first; if short, also try spoken-word conversion
+  let digits = ascii.replace(/\D+/g, '');
+  if (digits.length < 10) {
+    digits = replaceSpokenDigits(ascii).replace(/\D+/g, '');
+  }
   if (!digits) return '';
-  if (digits.startsWith('880') && digits.length >= 13) return digits;
-  if (digits.startsWith('01') && digits.length === 11) return `88${digits}`;
-  if (digits.startsWith('1') && digits.length === 10) return `880${digits}`;
+  if (digits.startsWith('00880') && digits.length >= 15) {
+    const local = `0${digits.slice(5, 15)}`;
+    if (/^01[3-9]\d{8}$/.test(local)) return local;
+  }
+  if (digits.startsWith('880') && digits.length >= 13) {
+    const local = `0${digits.slice(3, 13)}`;
+    if (/^01[3-9]\d{8}$/.test(local)) return local;
+  }
+  if (digits.startsWith('8801') && digits.length >= 13) {
+    const local = digits.slice(2, 13);
+    if (/^01[3-9]\d{8}$/.test(local)) return local;
+  }
+  if (digits.startsWith('01') && digits.length === 11 && /^01[3-9]\d{8}$/.test(digits)) {
+    return digits;
+  }
+  if (digits.startsWith('1') && digits.length === 10 && /^1[3-9]\d{8}$/.test(digits)) {
+    return `0${digits}`;
+  }
+  // If pasted extra trailing chars/digits, extract the valid BD mobile sequence
+  const embedded = digits.match(/(?:00880|880|88)?(0?1[3-9]\d{8})/);
+  if (embedded?.[1]) {
+    return embedded[1].length === 10 ? `0${embedded[1]}` : embedded[1];
+  }
   return digits;
 }
 
+/**
+ * Extracts the FIRST Bangladesh mobile number from arbitrary messy Bengali/Banglish text
+ * (e.g., "আমার নাম্বার ০১৮৫৫-৬৬৩ ৮৪৫" or "+৮৮০ ১৭১১.২২৩৩৪৪" or "জিরো ওয়ান সেভেন...")
+ * and returns clean English "01XXXXXXXXX".
+ */
+export function extractBdPhoneFromText(text: string): string {
+  const ascii = digitsToEnglish(text || '');
+  // Match optional +88/0088/88 prefix followed by 01[3-9] or 1[3-9] and 8 digits with ANY separators
+  const sep = '[\\s\\-._/()|]*';
+  const pattern = new RegExp(
+    `(?:(?:\\+|00)?88${sep})?(?:0${sep})?1${sep}[3-9](?:${sep}\\d){8}(?!\\d)`,
+    'g'
+  );
+  const match = ascii.match(pattern);
+  if (match && match.length > 0) {
+    const normalized = normalizeBdPhoneLocal(match[0]);
+    if (/^01[3-9]\d{8}$/.test(normalized)) return normalized;
+  }
+
+  // Secondary check: spoken Bengali/English digit words
+  const spokenConverted = replaceSpokenDigits(ascii);
+  const spokenMatch = spokenConverted.match(pattern);
+  if (spokenMatch && spokenMatch.length > 0) {
+    const normalized = normalizeBdPhoneLocal(spokenMatch[0]);
+    if (/^01[3-9]\d{8}$/.test(normalized)) return normalized;
+  }
+
+  return '';
+}
+
+/** Strips messy/Bengali/spaced BD phone numbers from text cleanly. */
+export function stripBdPhonesFromText(text: string): string {
+  const ascii = digitsToEnglish(text || '');
+  const sep = '[\\s\\-._/()|]*';
+  const pattern = new RegExp(
+    `(?:(?:\\+|00)?88${sep})?(?:0${sep})?1${sep}[3-9](?:${sep}\\d){8}(?!\\d)`,
+    'g'
+  );
+  return ascii.replace(pattern, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** International WhatsApp-ready format: "8801XXXXXXXXX" */
+export function normalizeBdPhone(phone: string): string {
+  const local = normalizeBdPhoneLocal(phone);
+  if (!local) return '';
+  if (/^01[3-9]\d{8}$/.test(local)) return `88${local}`;
+  if (local.startsWith('880') && local.length >= 13) return local;
+  return local;
+}
+
 export function buildTelUrl(phone: string): string {
-  const digits = (phone || '').replace(/[^\d+]/g, '');
+  const local = normalizeBdPhoneLocal(phone);
+  if (/^01[3-9]\d{8}$/.test(local)) return `tel:${local}`;
+  const digits = digitsToEnglish(phone || '').replace(/[^\d+]/g, '');
   return digits ? `tel:${digits}` : '';
 }
 

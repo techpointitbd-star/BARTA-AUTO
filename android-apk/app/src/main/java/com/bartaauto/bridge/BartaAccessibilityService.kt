@@ -15,10 +15,19 @@ class BartaAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var isSending: Boolean = false
+    @Volatile private var sendingStartedAt: Long = 0L
     @Volatile private var lastAttemptAt: Long = 0L
+
+    private fun clearStaleSendingLock() {
+        if (isSending && System.currentTimeMillis() - sendingStartedAt > 6_000L) {
+            isSending = false
+            sendingStartedAt = 0L
+        }
+    }
 
     private val retryRunnable = object : Runnable {
         override fun run() {
+            clearStaleSendingLock()
             val pending = MetaReplyBridge.peekFresh() ?: return
             if (isSending) return
             attemptFillAndSend(pending, attempt = 0)
@@ -27,26 +36,34 @@ class BartaAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        isSending = false
+        sendingStartedAt = 0L
         MetaReplyBridge.setServiceConnected(true)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        isSending = false
+        sendingStartedAt = 0L
         MetaReplyBridge.setServiceConnected(false)
         handler.removeCallbacksAndMessages(null)
         return super.onUnbind(intent)
     }
 
     override fun onInterrupt() {
-        // No-op
+        isSending = false
+        sendingStartedAt = 0L
     }
 
     override fun onDestroy() {
+        isSending = false
+        sendingStartedAt = 0L
         MetaReplyBridge.setServiceConnected(false)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        clearStaleSendingLock()
         val pending = MetaReplyBridge.peekFresh() ?: return
         val pkg = event?.packageName?.toString()
         if (!MetaReplyBridge.isMetaPackage(pkg)) return
@@ -69,6 +86,7 @@ class BartaAccessibilityService : AccessibilityService() {
     }
 
     private fun attemptFillAndSend(pending: MetaReplyBridge.PendingReply, attempt: Int) {
+        clearStaleSendingLock()
         if (isSending) return
         val fresh = MetaReplyBridge.peekFresh() ?: return
         if (fresh.queuedAt != pending.queuedAt) return
@@ -86,6 +104,7 @@ class BartaAccessibilityService : AccessibilityService() {
         }
 
         isSending = true
+        sendingStartedAt = System.currentTimeMillis()
         try {
             inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -98,6 +117,7 @@ class BartaAccessibilityService : AccessibilityService() {
             val setOk = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             if (!setOk) {
                 isSending = false
+                sendingStartedAt = 0L
                 scheduleRetry(pending, attempt)
                 return
             }
@@ -117,10 +137,12 @@ class BartaAccessibilityService : AccessibilityService() {
                             } catch (_: Exception) {
                             }
                             isSending = false
+                            sendingStartedAt = 0L
                         }, 450L)
                     } else {
                         isSending = false
-                        if (attempt < 6) {
+                        sendingStartedAt = 0L
+                        if (attempt < 10) {
                             scheduleRetry(pending, attempt + 1)
                         } else {
                             MetaReplyBridge.clear()
@@ -129,24 +151,26 @@ class BartaAccessibilityService : AccessibilityService() {
                     }
                 } catch (_: Exception) {
                     isSending = false
+                    sendingStartedAt = 0L
                     scheduleRetry(pending, attempt)
                 }
-            }, 320L)
+            }, 380L)
         } catch (_: Exception) {
             isSending = false
+            sendingStartedAt = 0L
             scheduleRetry(pending, attempt)
         }
     }
 
     private fun scheduleRetry(pending: MetaReplyBridge.PendingReply, attempt: Int) {
-        if (attempt >= 8 || MetaReplyBridge.peekFresh() == null) return
-        handler.postDelayed({ attemptFillAndSend(pending, attempt + 1) }, 450L)
+        if (attempt >= 14 || MetaReplyBridge.peekFresh() == null) return
+        handler.postDelayed({ attemptFillAndSend(pending, attempt + 1) }, 500L)
     }
 
     private fun findReplyInputNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val candidates = mutableListOf<AccessibilityNodeInfo>()
         collectEditableNodes(root, candidates)
-        return candidates.firstOrNull { node ->
+        return candidates.lastOrNull { node ->
             val hint = (node.hintText?.toString().orEmpty() + " " + node.contentDescription?.toString().orEmpty())
                 .lowercase(Locale.ROOT)
             !hint.contains("search") && !hint.contains("সার্চ") && !hint.contains("খুঁজুন")
@@ -179,6 +203,7 @@ class BartaAccessibilityService : AccessibilityService() {
         val looksLikeSend = text == "send" || text == "পাঠান" ||
             desc == "send" || desc == "send message" || desc == "পাঠান" ||
             desc.contains("send button") || desc.contains("মেসেজ পাঠান") ||
+            (desc.contains("send") && !desc.contains("sender") && !desc.contains("resend") && node.isClickable) ||
             (viewId.contains("send") && !viewId.contains("sender") && !viewId.contains("resend"))
 
         if (looksLikeSend && node.isVisibleToUser && !node.isEditable) {

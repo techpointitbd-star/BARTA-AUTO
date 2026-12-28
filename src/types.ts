@@ -225,6 +225,13 @@ export interface CustomerHistoryMessage {
   mediaType?: 'text' | 'image' | 'voice' | 'video';
 }
 
+export interface CustomerInteractionLog {
+  id: string;
+  text: string;
+  createdAt: string;
+  channel: 'call' | 'whatsapp' | 'note' | 'order';
+}
+
 export interface CustomerProfile {
   key: string;
   displayName: string;
@@ -235,6 +242,34 @@ export interface CustomerProfile {
   lastSeenAt: string;
   totalMessages: number;
   messages: CustomerHistoryMessage[];
+  notes?: string;
+  tags?: string[];
+  followUpDate?: string; // YYYY-MM-DD
+  followUpNote?: string;
+  lastContactedAt?: string;
+  interactionLog?: CustomerInteractionLog[];
+}
+
+export interface BackupSnapshotInfo {
+  filename: string;
+  createdAt: string;
+  sizeBytes: number;
+}
+
+export interface BackupStatusPayload {
+  primaryExists: boolean;
+  primarySizeBytes: number;
+  primaryUpdatedAt: string | null;
+  backupCopyExists: boolean;
+  backupCopySizeBytes: number;
+  backupCopyUpdatedAt: string | null;
+  counts: {
+    products: number;
+    orders: number;
+    customers: number;
+    escalations: number;
+  };
+  snapshots: BackupSnapshotInfo[];
 }
 
 export interface BootstrapPayload {

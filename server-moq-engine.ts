@@ -1,4 +1,11 @@
 import type { Product, StoreSettings } from './src/types';
+import { stripBdPhonesFromText } from './src/utils/contact';
+import {
+  computeDeliveryChargePair,
+  isProductFreeDelivery,
+  isProductPackageMode,
+  parseDeliveryPolicy,
+} from './src/utils/delivery';
 
 export type MoqUnit = 'kg' | 'l' | 'pcs';
 
@@ -10,15 +17,17 @@ export interface ProductVariationOption {
 export interface ProductMoqSpec {
   productId: string;
   isMoqManaged: boolean;
+  pricingMode: 'unit' | 'package';
+  freeDelivery: boolean;
   unit: MoqUnit;
   /** True only for weight-based items (kg / converted g). Liquids (liters) are ALWAYS false. */
   eligibleForMixedWeight: boolean;
-  packageQty: number; // in base unit (kg or l)
+  packageQty: number; // in base unit (kg or l; always 1 in 'unit' mode)
   packageLabel: string; // e.g., "৫ কেজি", "৫০০ গ্রাম", "১ লিটার"
-  packagePrice: number; // package price in BDT
-  moqQty: number; // minimum qty in base unit (kg or l)
+  packagePrice: number; // package price in BDT (or unit price in 'unit' mode)
+  moqQty: number; // minimum qty in base unit (0 means no strict MOQ)
   moqLabel: string; // e.g., "৫ কেজি", "৫০০ গ্রাম", "১ লিটার"
-  unitPrice: number; // exact price per 1 kg or 1 liter (packagePrice / packageQty)
+  unitPrice: number; // exact price per 1 kg, 1 liter, or 1 pcs
   unitLabelBn: string; // "কেজি" | "লিটার" | "পিস"
   variations: ProductVariationOption[];
 }
@@ -313,14 +322,27 @@ function parseQtyUnitPhrase(text: string): { qtyBase: number; unit: MoqUnit; lab
 export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   const meta = `${p.variants || ''} ${p.shortDescription || ''} ${p.name || ''}`;
   const asciiMeta = bnToAsciiDigits(meta);
+  const freeDelivery = isProductFreeDelivery(p);
+  const explicitUnitModeMatch = asciiMeta.match(/(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|পিস|kg|gm|g|gram|liter|ltr|l|pcs)/i);
+  const pkgMode = isProductPackageMode(p);
+  const pricingMode: 'unit' | 'package' = pkgMode ? 'package' : 'unit';
 
-  const pkgMatch = asciiMeta.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([^|।\n]+)/i);
+  const pkgMatch = pkgMode ? asciiMeta.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([^|।\n]+)/i) : null;
   const moqMatch = asciiMeta.match(/MOQ\s*[:\-]\s*([^|।\n]+)/i);
   const pkgParsed = pkgMatch ? parseQtyUnitPhrase(pkgMatch[1]) : null;
   const moqParsed = moqMatch ? parseQtyUnitPhrase(moqMatch[1]) : null;
 
-  // Fallback: detect weight/liter directly from product name or variants
-  const fallbackParsed = !pkgParsed && !moqParsed ? parseQtyUnitPhrase(p.variants || p.name || '') : null;
+  let unitModeUnit: MoqUnit | null = null;
+  if (explicitUnitModeMatch) {
+    const rawU = explicitUnitModeMatch[1].toLowerCase();
+    if (/^(লিটার|liter|ltr|l)$/.test(rawU)) unitModeUnit = 'l';
+    else if (/^(পিস|pcs)$/.test(rawU)) unitModeUnit = 'pcs';
+    else unitModeUnit = 'kg';
+  }
+
+  // Fallback: detect weight/liter directly from product name or variants ONLY for unit label when in package mode or unlabeled
+  const fallbackParsed =
+    !pkgParsed && !moqParsed && !unitModeUnit ? parseQtyUnitPhrase(p.variants || p.name || '') : null;
 
   const isManaged = Boolean(pkgParsed || moqParsed);
   const resolvedPkg = pkgParsed || moqParsed || fallbackParsed;
@@ -342,17 +364,42 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
     }
   }
 
+  // Explicit UNIT pricing mode (default for newly added products) — price is directly per unit!
+  if (pricingMode === 'unit') {
+    const unit: MoqUnit = unitModeUnit || moqParsed?.unit || fallbackParsed?.unit || 'pcs';
+    const rawPrice = Math.max(0, Number(p.price) || 0);
+    const moqQty = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : 0;
+    return {
+      productId: p.id,
+      isMoqManaged: moqQty > 0,
+      pricingMode: 'unit',
+      freeDelivery,
+      unit,
+      eligibleForMixedWeight: unit === 'kg',
+      packageQty: 1,
+      packageLabel: formatQtyDisplay(1, unit),
+      packagePrice: rawPrice,
+      moqQty,
+      moqLabel: moqQty > 0 ? formatQtyDisplay(moqQty, unit) : 'নেই',
+      unitPrice: rawPrice,
+      unitLabelBn: unit === 'kg' ? 'কেজি' : unit === 'l' ? 'লিটার' : 'পিস',
+      variations,
+    };
+  }
+
   if (!isManaged && !resolvedPkg) {
     return {
       productId: p.id,
       isMoqManaged: false,
+      pricingMode: 'unit',
+      freeDelivery,
       unit: 'pcs',
       eligibleForMixedWeight: false,
       packageQty: 1,
       packageLabel: '১ পিস',
       packagePrice: Math.max(0, Number(p.price) || 0),
-      moqQty: 1,
-      moqLabel: '১ পিস',
+      moqQty: 0,
+      moqLabel: 'নেই',
       unitPrice: Math.max(0, Number(p.price) || 0),
       unitLabelBn: 'পিস',
       variations,
@@ -365,7 +412,6 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   const moqQty = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : packageQty;
 
   // Always prefer exact formula: unitPrice = packagePrice / packageQty (per kg / per liter)
-  // Ignore accidentally saved gram-level rates like "৳1.6/গ্রাম" — accept only kg/l/liter explicit matches
   const explicitUnitMatch = asciiMeta.match(
     /একক\s*(?:মূল্য|দর)\s*[:\-]\s*৳?\s*([\d,]+(?:\.\d+)?)\s*\/\s*(কেজি|kg|লিটার|l|liter)/i
   );
@@ -380,6 +426,8 @@ export function parseProductMoqSpec(p: Product): ProductMoqSpec {
   return {
     productId: p.id,
     isMoqManaged: isManaged,
+    pricingMode: 'package',
+    freeDelivery,
     unit,
     eligibleForMixedWeight: unit === 'kg', // STRICT: liters NEVER count toward 10kg mixed order weight!
     packageQty,
@@ -397,10 +445,9 @@ export function extractNormalizedQtyFromClause(
   clause: string,
   expectedUnit: MoqUnit
 ): { quantity: number; rawQtyText: string } | null {
-  const ascii = bnToAsciiDigits(clause || '')
+  const ascii = bnToAsciiDigits(stripBdPhonesFromText(clause || ''))
     .toLowerCase()
-    .replace(/ord[-\s]?\d+/gi, ' ')
-    .replace(/(\+?88)?01[3-9]\d{8}/g, ' ');
+    .replace(/ord[-\s]?\d+/gi, ' ');
 
   // Handle Bangla fraction phrases first
   if (/(আড়াই|আড়াই|arai)/i.test(ascii)) {
@@ -601,10 +648,9 @@ export function matchProductInClause(clause: string, products: Product[]): Produ
 }
 
 function splitOrderClauses(text: string): string[] {
-  // Strip phone numbers and order codes so digits don't get misread as quantities
-  let cleaned = (text || '')
-    .replace(/ORD[-\s]?\d+/gi, ' ')
-    .replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, ' ');
+  // Strip messy/Bengali phone numbers and order codes so digits don't get misread as quantities
+  let cleaned = stripBdPhonesFromText(text || '')
+    .replace(/ORD[-\s]?\d+/gi, ' ');
 
   // Normalize Bengali/Banglish conjunctions as clause separators
   cleaned = cleaned.replace(
@@ -817,12 +863,13 @@ export function formatMoqSummaryReply(
   settings: StoreSettings
 ): string {
   const itemLines = validation.items.map((it, idx) => {
+    const freeTag = it.spec.freeDelivery ? ' · ফ্রি ডেলিভারি' : '';
     const statusNote = it.meetsOwnMoq
       ? ''
       : validation.accepted
         ? ' (১০ কেজি Mixed সুবিধায় গ্রহণযোগ্য)'
         : ` (MOQ: ${it.spec.moqLabel} — কম হয়েছে)`;
-    return `${idx + 1}. ${it.product.name}${statusNote}\n   ${it.rawQtyText} × ৳${formatNumberBn(it.unitPrice)}/${it.spec.unitLabelBn} = ৳${formatNumberBn(it.lineTotal)}`;
+    return `${idx + 1}. ${it.product.name}${statusNote}${freeTag}\n   ${it.rawQtyText} × ৳${formatNumberBn(it.unitPrice)}/${it.spec.unitLabelBn} = ৳${formatNumberBn(it.lineTotal)}`;
   });
 
   const weightLine =
@@ -834,10 +881,22 @@ export function formatMoqSummaryReply(
       ? `সরিষার তেল (আলাদা লিটার হিসাব, ১০ কেজি ওজনে যুক্ত নয়): ${formatNumberBn(validation.oilLiters)} লিটার`
       : '';
 
-  const deliveryLine =
-    settings.deliveryInsideDhaka > 0 || settings.deliveryOutsideDhaka > 0
-      ? `ডেলিভারি চার্জ (আলাদা): ঢাকার ভেতরে ৳${formatNumberBn(settings.deliveryInsideDhaka)}, ঢাকার বাইরে ৳${formatNumberBn(settings.deliveryOutsideDhaka)}`
-      : '';
+  const deliveryPair = computeDeliveryChargePair({
+    items: validation.items.map((it) => ({
+      productId: it.product.id,
+      productName: it.product.name,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      unit: it.spec.unit,
+      freeDelivery: it.spec.freeDelivery,
+    })),
+    products: validation.items.map((it) => it.product),
+    settings,
+  });
+
+  const deliveryLine = deliveryPair.isFree
+    ? `ডেলিভারি চার্জ: ফ্রি (৳0)${deliveryPair.reasonLabel ? ` — ${deliveryPair.reasonLabel}` : ''}`
+    : `ডেলিভারি চার্জ (${deliveryPair.reasonLabel || 'আলাদা'}): ঢাকার ভেতরে ${deliveryPair.inside.charge === 0 ? 'ফ্রি' : `৳${formatNumberBn(deliveryPair.inside.charge)}`}, ঢাকার বাইরে ${deliveryPair.outside.charge === 0 ? 'ফ্রি' : `৳${formatNumberBn(deliveryPair.outside.charge)}`}`;
 
   const lines = [
     validation.accepted ? 'অর্ডার সামারি:' : 'MOQ যাচাই ফলাফল:',
@@ -978,7 +1037,27 @@ export function analyzeMoqInquiry(
   settings: StoreSettings
 ): SmartMoqAnalysis {
   const cfg = getDynamicMoqConfigFromInstruction(settings.knowledgeParagraph);
-  if (!cfg.enabled || !hasExplicitMoqManagedProducts(products)) {
+  const deliveryPolicy = parseDeliveryPolicy(settings.knowledgeParagraph);
+  const hasDeliveryRules =
+    deliveryPolicy.tiers.length > 0 ||
+    deliveryPolicy.freeMinWeightKg !== null ||
+    deliveryPolicy.freeMinAmount !== null ||
+    products.some((p) => isProductFreeDelivery(p));
+  const hasMoq = hasExplicitMoqManagedProducts(products);
+
+  if (!cfg.enabled && !hasDeliveryRules) {
+    return {
+      enabled: false,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: null,
+      suggestedReply: null,
+      verdictCode: 'disabled',
+    };
+  }
+  if (!hasMoq && !hasDeliveryRules) {
     return {
       enabled: false,
       thresholdKg: cfg.mixedThresholdKg,
@@ -991,7 +1070,7 @@ export function analyzeMoqInquiry(
     };
   }
 
-  const faq = tryMoqPolicyFaqReply(message, products, cfg.mixedThresholdKg);
+  const faq = hasMoq ? tryMoqPolicyFaqReply(message, products, cfg.mixedThresholdKg) : null;
   if (faq) {
     return {
       enabled: true,
@@ -1062,7 +1141,10 @@ export function analyzeMoqInquiry(
   };
 }
 
-export function buildVerifiedMoqContextForAi(analysis: SmartMoqAnalysis): string {
+export function buildVerifiedMoqContextForAi(
+  analysis: SmartMoqAnalysis,
+  settings?: StoreSettings
+): string {
   if (!analysis.enabled) return '';
   if (analysis.ambiguities.length > 0) {
     return `\n\n[সার্ভার যাচাইকৃত সতর্কতা — অনুমান করবেন না]:\nকাস্টমার অস্পষ্ট পণ্যের নাম লিখেছেন (${analysis.ambiguities.map((a) => a.groupLabel).join(', ')})। নিজের থেকে অনুমান করে দাম বা অর্ডার তৈরি করবেন না — নম্রভাবে নিচের অপশনগুলো দেখিয়ে জানতে চান:\n${analysis.ambiguities[0].message}`;
@@ -1071,7 +1153,25 @@ export function buildVerifiedMoqContextForAi(analysis: SmartMoqAnalysis): string
   const v = analysis.validation;
   const rows = v.items.map(
     (it, i) =>
-      `${i + 1}. ${it.product.name} | পরিমাণ: ${it.rawQtyText} | একক দর: ৳${it.unitPrice}/${it.spec.unitLabelBn} | লাইন মোট: ৳${it.lineTotal} | নিজস্ব MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? 'পূরণ হয়েছে' : 'কম হয়েছে'} | ১০ কেজি ওজন যোগ্য: ${it.spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার)'}`
+      `${i + 1}. ${it.product.name} | ধরন: ${it.spec.pricingMode === 'package' ? 'প্যাকেজ' : 'একক'} | পরিমাণ: ${it.rawQtyText} | একক দর: ৳${it.unitPrice}/${it.spec.unitLabelBn} | লাইন মোট: ৳${it.lineTotal} | ডেলিভারি: ${it.spec.freeDelivery ? 'ফ্রি ডেলিভারি' : 'নিয়ম অনুযায়ী'} | নিজস্ব MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? 'পূরণ হয়েছে' : 'কম হয়েছে'} | ১০ কেজি ওজন যোগ্য: ${it.spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার)'}`
   );
-  return `\n\n[সার্ভার যাচাইকৃত কার্ট ও MOQ হিসাব — হুবহু এই অঙ্ক ব্যবহার করুন, নিজে গণনা করবেন না]:\n${rows.join('\n')}\nযোগ্য মোট ওজন: ${formatNumberBn(v.eligibleWeightKg)} কেজি | সরিষার তেল (আলাদা): ${formatNumberBn(v.oilLiters)} লিটার | পণ্য সাবটোটাল: ৳${formatNumberBn(v.subtotal)} | MOQ ফলাফল: ${v.accepted ? `গ্রহণযোগ্য (${v.reason})` : `প্রত্যাখ্যাত — আরও ${formatNumberBn(v.remainingKgForMixedRule)} কেজি যোগ্য পণ্য দরকার`}`;
+  let deliveryInfo = '';
+  if (settings) {
+    const pair = computeDeliveryChargePair({
+      items: v.items.map((it) => ({
+        productId: it.product.id,
+        productName: it.product.name,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        unit: it.spec.unit,
+        freeDelivery: it.spec.freeDelivery,
+      })),
+      products: v.items.map((it) => it.product),
+      settings,
+    });
+    deliveryInfo = pair.isFree
+      ? ` | ডেলিভারি চার্জ: ফ্রি (৳0 — ${pair.reasonLabel})`
+      : ` | ডেলিভারি চার্জ (${pair.reasonLabel}): ঢাকার ভেতরে ৳${pair.inside.charge}, বাইরে ৳${pair.outside.charge}`;
+  }
+  return `\n\n[সার্ভার যাচাইকৃত কার্ট, ডেলিভারি ও MOQ হিসাব — হুবহু এই অঙ্ক ব্যবহার করুন, নিজে গণনা করবেন না]:\n${rows.join('\n')}\nযোগ্য মোট ওজন: ${formatNumberBn(v.eligibleWeightKg)} কেজি | সরিষার তেল (আলাদা): ${formatNumberBn(v.oilLiters)} লিটার | পণ্য সাবটোটাল: ৳${formatNumberBn(v.subtotal)}${deliveryInfo} | MOQ ফলাফল: ${v.accepted ? `গ্রহণযোগ্য (${v.reason})` : `প্রত্যাখ্যাত — আরও ${formatNumberBn(v.remainingKgForMixedRule)} কেজি যোগ্য পণ্য দরকার`}`;
 }

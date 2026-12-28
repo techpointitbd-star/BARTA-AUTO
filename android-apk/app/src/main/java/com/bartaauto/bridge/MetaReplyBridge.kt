@@ -4,7 +4,7 @@ import java.util.Locale
 
 object MetaReplyBridge {
 
-    private const val TTL_MS = 20_000L
+    private const val TTL_MS = 35_000L
 
     data class PendingReply(
         val packageName: String,
