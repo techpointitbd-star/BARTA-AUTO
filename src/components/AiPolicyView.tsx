@@ -7,6 +7,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Scale,
   Send,
   ShieldCheck,
   Sparkles,
@@ -87,7 +88,7 @@ const VERDICT_META: Record<
     className: 'text-teal-800 bg-teal-50 border-teal-200',
   },
   mixed_10kg_ok: {
-    label: 'গ্রহণযোগ্য (১০ কেজি+ Mixed সুবিধা)',
+    label: 'গ্রহণযোগ্য (Mixed/একাধিক পণ্য সুবিধা)',
     className: 'text-teal-800 bg-teal-50 border-teal-200',
   },
   rejected: {
@@ -219,6 +220,14 @@ export function AiPolicyView({
   const [advAutoRename, setAdvAutoRename] = useState(
     initialAdvOpts.autoUpdateCustomerNameFromChat
   );
+  const [moqRuleEnabled, setMoqRuleEnabled] = useState(initialAdvOpts.moqRuleEnabled);
+  const [moqDefaultMinKg, setMoqDefaultMinKg] = useState(String(initialAdvOpts.moqDefaultMinKg));
+  const [moqMixedThresholdKg, setMoqMixedThresholdKg] = useState(
+    String(initialAdvOpts.moqMixedThresholdKg)
+  );
+  const [moqFreeAfterItemCount, setMoqFreeAfterItemCount] = useState(
+    String(initialAdvOpts.moqFreeAfterItemCount)
+  );
   const [advDirty, setAdvDirty] = useState(false);
   const [savingAdv, setSavingAdv] = useState(false);
 
@@ -273,6 +282,10 @@ export function AiPolicyView({
       setAdvWholesaleReply(parsed.wholesaleReplyText);
       setAdvPauseMinutes(parsed.humanTakeoverPauseMinutes);
       setAdvAutoRename(parsed.autoUpdateCustomerNameFromChat);
+      setMoqRuleEnabled(parsed.moqRuleEnabled);
+      setMoqDefaultMinKg(String(parsed.moqDefaultMinKg));
+      setMoqMixedThresholdKg(String(parsed.moqMixedThresholdKg));
+      setMoqFreeAfterItemCount(String(parsed.moqFreeAfterItemCount));
     }
   }, [settings.knowledgeParagraph, advDirty]);
 
@@ -310,6 +323,10 @@ export function AiPolicyView({
       wholesaleReplyText: advWholesaleReply,
       humanTakeoverPauseMinutes: advPauseMinutes,
       autoUpdateCustomerNameFromChat: advAutoRename,
+      moqRuleEnabled,
+      moqDefaultMinKg: Math.max(0, Number(moqDefaultMinKg) || 0),
+      moqMixedThresholdKg: Math.max(0.5, Number(moqMixedThresholdKg) || 10),
+      moqFreeAfterItemCount: Math.max(0, Math.floor(Number(moqFreeAfterItemCount) || 0)),
     });
   }
 
@@ -327,6 +344,10 @@ export function AiPolicyView({
           wholesaleReplyText: advWholesaleReply,
           humanTakeoverPauseMinutes: advPauseMinutes,
           autoUpdateCustomerNameFromChat: advAutoRename,
+          moqRuleEnabled,
+          moqDefaultMinKg: Math.max(0, Number(moqDefaultMinKg) || 0),
+          moqMixedThresholdKg: Math.max(0.5, Number(moqMixedThresholdKg) || 10),
+          moqFreeAfterItemCount: Math.max(0, Math.floor(Number(moqFreeAfterItemCount) || 0)),
         }),
       });
       const data = await res.json();
@@ -336,7 +357,7 @@ export function AiPolicyView({
       setIsDirty(false);
       setParagraphText(nextSettings.knowledgeParagraph || '');
       onSettingsSaved(nextSettings);
-      setStatusMsg('দাম কমানোর অটো-রিপ্লাই ও হিউম্যান চ্যাট বিরতি সেটিংস সেভ ও চালু হয়েছে।');
+      setStatusMsg('MOQ/মিক্সড অর্ডার নিয়ম, দাম কমানোর অটো-রিপ্লাই ও হিউম্যান চ্যাট বিরতি সেটিংস সেভ ও চালু হয়েছে!');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
     } finally {
@@ -677,6 +698,220 @@ export function AiPolicyView({
               {parsingInstruction ? 'সাজানো হচ্ছে...' : 'প্যারাগ্রাফ সাজিয়ে পণ্য ও নিয়ম সেভ'}
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* 1.25 Smart Dynamic MOQ & Mixed Order Rule Builder */}
+      <section className="bg-gradient-to-br from-slate-900 via-slate-900 to-teal-950 text-white rounded-xl p-5 space-y-4 border border-teal-500/30 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-white flex items-center gap-2">
+              <Scale className="h-4.5 w-4.5 text-teal-300" />
+              স্মার্ট মিনিমাম অর্ডার (MOQ) ও মিক্সড অর্ডার নিয়ম
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              AI অটো-রিপ্লাই এবং ফ্লোটিং প্রোডাক্ট ক্যালকুলেটর—দুটোই সরাসরি এই নিয়মগুলো অনুসরণ করবে।
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <label className="inline-flex items-center gap-2 h-9 px-3 rounded-lg bg-white/10 border border-white/15 text-xs font-medium text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={moqRuleEnabled}
+                onChange={(e) => {
+                  setMoqRuleEnabled(e.target.checked);
+                  setAdvDirty(true);
+                }}
+                className="h-4 w-4 accent-teal-400 rounded"
+              />
+              {moqRuleEnabled ? 'নিয়ম চালু' : 'নিয়ম বন্ধ'}
+            </label>
+            <button
+              type="button"
+              disabled={savingAdv}
+              onClick={() => void handleSaveAdvancedOptions()}
+              className="h-9 px-4 bg-teal-400 hover:bg-teal-300 disabled:opacity-50 text-slate-950 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingAdv ? 'সেভ হচ্ছে...' : 'MOQ নিয়ম সেভ করুন'}
+            </button>
+          </div>
+        </div>
+
+        <div className={`grid grid-cols-1 md:grid-cols-3 gap-3.5 ${moqRuleEnabled ? '' : 'opacity-60'}`}>
+          {/* Rule 1: Default Minimum KG */}
+          <div className="bg-white/5 border border-white/10 rounded-xl p-3.5 space-y-2.5">
+            <label className="block text-xs font-semibold text-teal-200">
+              ১. সাধারণ মিনিমাম কত কেজি নিতে হবে?
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              value={moqDefaultMinKg}
+              onChange={(e) => {
+                setMoqDefaultMinKg(e.target.value);
+                setAdvDirty(true);
+              }}
+              placeholder="0 = প্রোডাক্টের নিজস্ব MOQ"
+              className="w-full h-10 px-3 bg-slate-950/70 border border-white/20 rounded-lg text-sm font-semibold text-white tabular-nums focus:outline-none focus:border-teal-400"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {[0, 1, 2, 3, 5].map((val) => {
+                const active = Number(moqDefaultMinKg) === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setMoqDefaultMinKg(String(val));
+                      setAdvDirty(true);
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-teal-400 text-slate-950'
+                        : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {val === 0 ? 'প্রোডাক্ট অনুযায়ী' : `${val} কেজি`}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              প্রোডাক্টের নিজস্ব MOQ থাকলে সেটিই অগ্রাধিকার পাবে; না থাকলে এই মিনিমাম কেজি প্রযোজ্য হবে।
+            </p>
+          </div>
+
+          {/* Rule 2: Mixed Order Weight Threshold */}
+          <div className="bg-white/5 border border-white/10 rounded-xl p-3.5 space-y-2.5">
+            <label className="block text-xs font-semibold text-teal-200">
+              ২. মোট কত কেজি নিলে MOQ-এর কম নিতে পারবে?
+            </label>
+            <input
+              type="number"
+              min="0.5"
+              max="200"
+              step="0.5"
+              value={moqMixedThresholdKg}
+              onChange={(e) => {
+                setMoqMixedThresholdKg(e.target.value);
+                setAdvDirty(true);
+              }}
+              placeholder="যেমন: 10"
+              className="w-full h-10 px-3 bg-slate-950/70 border border-white/20 rounded-lg text-sm font-semibold text-white tabular-nums focus:outline-none focus:border-teal-400"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {[5, 8, 10, 12, 15, 20].map((val) => {
+                const active = Number(moqMixedThresholdKg) === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setMoqMixedThresholdKg(String(val));
+                      setAdvDirty(true);
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-teal-400 text-slate-950'
+                        : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {val} কেজি
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              একাধিক ওজনভিত্তিক প্রোডাক্ট মিলিয়ে এই ওজন হলে কম পরিমাণেও অর্ডার করা যাবে (লিটার আলাদা থাকবে)।
+            </p>
+          </div>
+
+          {/* Rule 3: Flexible Ordering After X Distinct Products */}
+          <div className="bg-white/5 border border-teal-400/30 rounded-xl p-3.5 space-y-2.5">
+            <label className="block text-xs font-semibold text-teal-200">
+              ৩. কতটির বেশি আলাদা প্রোডাক্ট নিলে ইচ্ছামতো কম-বেশি?
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="50"
+              step="1"
+              value={moqFreeAfterItemCount}
+              onChange={(e) => {
+                setMoqFreeAfterItemCount(e.target.value);
+                setAdvDirty(true);
+              }}
+              placeholder="যেমন: 2 (অর্থাৎ ৩+ প্রোডাক্ট)"
+              className="w-full h-10 px-3 bg-slate-950/70 border border-teal-400/40 rounded-lg text-sm font-semibold text-white tabular-nums focus:outline-none focus:border-teal-300"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {[0, 1, 2, 3, 4].map((val) => {
+                const active = Math.floor(Number(moqFreeAfterItemCount)) === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setMoqFreeAfterItemCount(String(val));
+                      setAdvDirty(true);
+                    }}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-teal-400 text-slate-950'
+                        : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {val === 0 ? 'বন্ধ' : `${val}টির বেশি`}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-teal-200/90 leading-relaxed">
+              {Math.floor(Number(moqFreeAfterItemCount) || 0) > 0
+                ? `সক্রিয়: সব মিলিয়ে ${Math.floor(Number(moqFreeAfterItemCount) || 0) + 1}টি বা তার বেশি আলাদা প্রোডাক্ট নিলে ইচ্ছামতো কম-বেশি পরিমাণে অর্ডার করা যাবে।`
+                : 'বর্তমানে এই শর্তটি বন্ধ আছে (০ = বন্ধ)।'}
+            </p>
+          </div>
+        </div>
+
+        {/* Live Active Summary Strip */}
+        <div className="px-3.5 py-2.5 rounded-lg bg-slate-950/50 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-200">
+          <span>
+            {moqRuleEnabled ? (
+              <>
+                সক্রিয় নিয়ম:{' '}
+                <strong className="text-white">
+                  {Number(moqDefaultMinKg) > 0
+                    ? `ডিফল্ট মিনিমাম ${Number(moqDefaultMinKg)} কেজি`
+                    : 'প্রতিটি প্রোডাক্টের নিজস্ব MOQ'}
+                </strong>{' '}
+                · মোট{' '}
+                <strong className="text-teal-300">
+                  {Math.max(0.5, Number(moqMixedThresholdKg) || 10)} কেজি+
+                </strong>{' '}
+                হলে ছাড়
+                {Math.floor(Number(moqFreeAfterItemCount) || 0) > 0 && (
+                  <>
+                    {' '}
+                    · সব মিলিয়ে{' '}
+                    <strong className="text-teal-300">
+                      {Math.floor(Number(moqFreeAfterItemCount) || 0)}টির বেশি (কমপক্ষে{' '}
+                      {Math.floor(Number(moqFreeAfterItemCount) || 0) + 1}টি)
+                    </strong>{' '}
+                    আলাদা প্রোডাক্ট নিলে ইচ্ছামতো কম-বেশি
+                  </>
+                )}
+              </>
+            ) : (
+              'MOQ নিয়ম বর্তমানে বন্ধ — কাস্টমার যেকোনো পরিমাণে অর্ডার করতে পারবে।'
+            )}
+          </span>
+          {advDirty && (
+            <span className="text-amber-300 font-medium">অসংরক্ষিত পরিবর্তন আছে — সেভ করুন</span>
+          )}
         </div>
       </section>
 

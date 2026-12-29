@@ -1,0 +1,1487 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Calculator,
+  Check,
+  CheckCircle2,
+  Copy,
+  Minus,
+  Package,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Scale,
+  Search,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  Truck,
+  X,
+  AlertTriangle,
+} from 'lucide-react';
+import type { Product, StoreSettings } from '../types';
+import { parseAdvancedAutomationOptions } from '../utils/advancedSettings';
+import { computeDeliveryChargePair, isProductFreeDelivery } from '../utils/delivery';
+import {
+  formatNumberBn,
+  formatQtyDisplay,
+  parseProductMoqSpec,
+  parseVariantQtyUnit,
+  resolveVariantPriceForCartItem,
+  type MoqUnit,
+} from '../utils/productPricing';
+
+interface ProductCalculatorProps {
+  products: Product[];
+  settings: StoreSettings;
+}
+
+type CalcDeliveryMode = 'inside' | 'outside' | 'free' | 'custom';
+type QuoteStyle = 'short' | 'detailed';
+type SubUnitChoice = 'kg' | 'g' | 'l' | 'ml' | 'pcs';
+
+interface CalcCartItem {
+  id: string;
+  productId: string | null; // null = custom manual item
+  name: string;
+  unit: MoqUnit;
+  quantity: number; // base unit (kg, l, pcs)
+  displaySubUnit: SubUnitChoice;
+  customTotalOverride: number | null; // manual override for line total
+  selectedVariantLabel?: string;
+}
+
+const STORAGE_KEY = 'barta_product_calc_v1';
+
+interface SavedCalcState {
+  items: CalcCartItem[];
+  deliveryMode: CalcDeliveryMode;
+  customDelivery: string;
+  discountType: 'flat' | 'percent';
+  discountValue: string;
+  quoteStyle: QuoteStyle;
+  customerNote: string;
+}
+
+function readSavedState(): SavedCalcState | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedCalcState>;
+    if (!Array.isArray(parsed.items)) return null;
+    return {
+      items: parsed.items.filter(
+        (it) =>
+          it &&
+          typeof it.id === 'string' &&
+          typeof it.name === 'string' &&
+          Number.isFinite(Number(it.quantity)) &&
+          Number(it.quantity) > 0
+      ),
+      deliveryMode:
+        parsed.deliveryMode === 'outside' ||
+        parsed.deliveryMode === 'free' ||
+        parsed.deliveryMode === 'custom'
+          ? parsed.deliveryMode
+          : 'inside',
+      customDelivery: typeof parsed.customDelivery === 'string' ? parsed.customDelivery : '',
+      discountType: parsed.discountType === 'percent' ? 'percent' : 'flat',
+      discountValue: typeof parsed.discountValue === 'string' ? parsed.discountValue : '',
+      quoteStyle: parsed.quoteStyle === 'detailed' ? 'detailed' : 'short',
+      customerNote: typeof parsed.customerNote === 'string' ? parsed.customerNote : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function defaultSubUnit(unit: MoqUnit): SubUnitChoice {
+  if (unit === 'kg') return 'kg';
+  if (unit === 'l') return 'l';
+  return 'pcs';
+}
+
+function baseToSubQty(baseQty: number, sub: SubUnitChoice): number {
+  if (sub === 'g' || sub === 'ml') return Math.round(baseQty * 1000 * 100) / 100;
+  return Math.round(baseQty * 1000) / 1000;
+}
+
+function subToBaseQty(subQty: number, sub: SubUnitChoice): number {
+  if (sub === 'g' || sub === 'ml') return Math.round((subQty / 1000) * 10000) / 10000;
+  return Math.round(subQty * 1000) / 1000;
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to textarea copy (needed inside some Android WebViews / HTTP previews)
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', 'true');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function ProductCalculator({ products, settings }: ProductCalculatorProps) {
+  const saved = useMemo(() => readSavedState(), []);
+  const [open, setOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'picker' | 'quote'>('picker');
+
+  const [items, setItems] = useState<CalcCartItem[]>(saved?.items ?? []);
+  const [deliveryMode, setDeliveryMode] = useState<CalcDeliveryMode>(saved?.deliveryMode ?? 'inside');
+  const [customDelivery, setCustomDelivery] = useState(saved?.customDelivery ?? '');
+  const [discountType, setDiscountType] = useState<'flat' | 'percent'>(saved?.discountType ?? 'flat');
+  const [discountValue, setDiscountValue] = useState(saved?.discountValue ?? '');
+  const [quoteStyle, setQuoteStyle] = useState<QuoteStyle>(saved?.quoteStyle ?? 'short');
+  const [customerNote, setCustomerNote] = useState(saved?.customerNote ?? '');
+
+  const [search, setSearch] = useState('');
+  const [onlyInStock, setOnlyInStock] = useState(true);
+  const [activeCategory, setActiveCategory] = useState<string>('ALL');
+  const [copied, setCopied] = useState(false);
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+
+  const [showCustomAdder, setShowCustomAdder] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customQty, setCustomQty] = useState('1');
+  const [customUnit, setCustomUnit] = useState<MoqUnit>('kg');
+  const [customPrice, setCustomPrice] = useState('');
+
+  const copyTimerRef = useRef<number | null>(null);
+
+  const moqConfig = useMemo(
+    () => parseAdvancedAutomationOptions(settings.knowledgeParagraph),
+    [settings.knowledgeParagraph]
+  );
+
+  // Persist calculator state locally so quotes survive tab switches and refreshes
+  useEffect(() => {
+    try {
+      const payload: SavedCalcState = {
+        items,
+        deliveryMode,
+        customDelivery,
+        discountType,
+        discountValue,
+        quoteStyle,
+        customerNote,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [items, deliveryMode, customDelivery, discountType, discountValue, quoteStyle, customerNote]);
+
+  // Close on Escape key
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  // Lock background scroll while open on mobile
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
+
+  const productMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) map.set(p.id, p);
+    return map;
+  }, [products]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (onlyInStock && !p.inStock) continue;
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'bn'));
+  }, [products, onlyInStock]);
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      if (onlyInStock && !p.inStock) return false;
+      if (activeCategory !== 'ALL' && (p.category || '').trim() !== activeCategory) return false;
+      if (!q) return true;
+      return `${p.name} ${p.sku} ${p.category} ${p.variants}`.toLowerCase().includes(q);
+    });
+  }, [products, onlyInStock, activeCategory, search]);
+
+  // Compute every line item with exact shared variant & MOQ pricing
+  const computedItems = useMemo(() => {
+    return items.map((item) => {
+      const prod = item.productId ? productMap.get(item.productId) : undefined;
+      const spec = prod ? parseProductMoqSpec(prod, moqConfig.moqDefaultMinKg) : null;
+      const autoPricing = spec
+        ? resolveVariantPriceForCartItem(spec, item.quantity, item.selectedVariantLabel || '')
+        : { unitPrice: item.customTotalOverride ? item.customTotalOverride / Math.max(0.01, item.quantity) : 0, lineTotal: item.customTotalOverride ?? 0 };
+      const isOverridden = item.customTotalOverride !== null && Number.isFinite(item.customTotalOverride);
+      const lineTotal = isOverridden ? Math.max(0, Math.round(item.customTotalOverride!)) : autoPricing.lineTotal;
+      const effectiveUnitPrice =
+        item.quantity > 0 ? Math.round((lineTotal / item.quantity) * 100) / 100 : autoPricing.unitPrice;
+      const meetsOwnMoq =
+        !spec || !spec.isMoqManaged || item.quantity + 1e-9 >= spec.moqQty;
+
+      return {
+        ...item,
+        product: prod,
+        spec,
+        autoLineTotal: autoPricing.lineTotal,
+        autoUnitPrice: autoPricing.unitPrice,
+        matchedVariantLabel: isOverridden ? item.selectedVariantLabel : autoPricing.matchedVariantLabel,
+        lineTotal,
+        effectiveUnitPrice,
+        isOverridden,
+        meetsOwnMoq,
+        freeDelivery: prod ? isProductFreeDelivery(prod) : false,
+        qtyText: formatQtyDisplay(item.quantity, item.unit),
+      };
+    });
+  }, [items, productMap, moqConfig.moqDefaultMinKg]);
+
+  const subtotal = useMemo(
+    () => computedItems.reduce((sum, it) => sum + it.lineTotal, 0),
+    [computedItems]
+  );
+
+  const discountAmount = useMemo(() => {
+    const num = Math.max(0, Number(discountValue) || 0);
+    if (num <= 0 || subtotal <= 0) return 0;
+    if (discountType === 'percent') {
+      return Math.min(subtotal, Math.round((subtotal * Math.min(100, num)) / 100));
+    }
+    return Math.min(subtotal, Math.round(num));
+  }, [discountType, discountValue, subtotal]);
+
+  const afterDiscount = Math.max(0, subtotal - discountAmount);
+
+  const deliveryPair = useMemo(() => {
+    return computeDeliveryChargePair({
+      items: computedItems.map((it) => ({
+        productId: it.productId,
+        productName: it.name,
+        quantity: it.quantity,
+        unitPrice: it.effectiveUnitPrice,
+        unit: it.unit,
+        freeDelivery: it.freeDelivery,
+      })),
+      products,
+      settings,
+    });
+  }, [computedItems, products, settings]);
+
+  const deliveryCharge = useMemo(() => {
+    if (computedItems.length === 0) return 0;
+    if (deliveryMode === 'free') return 0;
+    if (deliveryMode === 'custom') return Math.max(0, Math.round(Number(customDelivery) || 0));
+    if (deliveryMode === 'outside') return deliveryPair.outside.charge;
+    return deliveryPair.inside.charge;
+  }, [computedItems.length, deliveryMode, customDelivery, deliveryPair]);
+
+  const deliveryReasonText = useMemo(() => {
+    if (computedItems.length === 0) return '';
+    if (deliveryMode === 'free') return 'ফ্রি ডেলিভারি (ম্যানুয়াল)';
+    if (deliveryMode === 'custom') return 'কাস্টম ডেলিভারি চার্জ';
+    return deliveryMode === 'outside'
+      ? deliveryPair.outside.reasonLabel
+      : deliveryPair.inside.reasonLabel;
+  }, [computedItems.length, deliveryMode, deliveryPair]);
+
+  const grandTotal = afterDiscount + deliveryCharge;
+
+  // Live MOQ & Mixed Order Status (synced with AI নির্দেশনা rules!)
+  const moqStatus = useMemo(() => {
+    const eligibleWeightKg =
+      Math.round(
+        computedItems
+          .filter((it) => (it.spec ? it.spec.eligibleForMixedWeight : it.unit === 'kg'))
+          .reduce((sum, it) => sum + it.quantity, 0) * 1000
+      ) / 1000;
+    const oilLiters =
+      Math.round(
+        computedItems
+          .filter((it) => it.unit === 'l')
+          .reduce((sum, it) => sum + it.quantity, 0) * 1000
+      ) / 1000;
+    const distinctCount = computedItems.length;
+    const belowMoq = computedItems.filter((it) => !it.meetsOwnMoq);
+    const thresholdKg = Math.max(0.5, moqConfig.moqMixedThresholdKg || 10);
+    const freeAfter = Math.max(0, moqConfig.moqFreeAfterItemCount || 0);
+    const remainingKg = Math.max(0, Math.round((thresholdKg - eligibleWeightKg) * 1000) / 1000);
+    const remainingItems = freeAfter > 0 ? Math.max(0, freeAfter + 1 - distinctCount) : 0;
+
+    let ok = true;
+    let badge = 'MOQ নিয়ম চালু';
+    let detail = '';
+
+    if (distinctCount === 0) {
+      ok = true;
+      badge = 'হিসাব শুরু করুন';
+      detail = 'বাম পাশ থেকে প্রোডাক্ট বেছে নিন';
+    } else if (!moqConfig.moqRuleEnabled) {
+      ok = true;
+      badge = 'MOQ নিয়ম বন্ধ';
+      detail = 'যেকোনো পরিমাণে অর্ডার নেওয়া যাবে';
+    } else if (freeAfter > 0 && distinctCount > freeAfter) {
+      ok = true;
+      badge = `${distinctCount}টি আলাদা পণ্য (${freeAfter}টির বেশি) — ইচ্ছামতো পরিমাণ!`;
+      detail = 'সব মিলিয়ে নির্ধারিত সংখ্যার বেশি পণ্য থাকায় কম-বেশি পরিমাণেও নেওয়া যাবে।';
+    } else if (belowMoq.length === 0) {
+      ok = true;
+      badge = 'MOQ পূরণ হয়েছে';
+      detail = 'সব প্রোডাক্টের নিজস্ব সর্বনিম্ন পরিমাণ ঠিক আছে।';
+    } else if (distinctCount > 1 && eligibleWeightKg + 1e-9 >= thresholdKg) {
+      ok = true;
+      badge = `${formatNumberBn(thresholdKg)}+ কেজি Mixed সুবিধা আনলক!`;
+      detail = `মোট যোগ্য ওজন ${formatNumberBn(eligibleWeightKg)} কেজি — কম পরিমাণেও নেওয়া যাবে।`;
+    } else {
+      ok = false;
+      badge = 'MOQ-এর চেয়ে কম';
+      const tips: string[] = [];
+      if (remainingKg > 0) {
+        tips.push(`আরও ${formatNumberBn(remainingKg)} কেজি (মোট ${formatNumberBn(thresholdKg)} কেজি)`);
+      }
+      if (freeAfter > 0 && remainingItems > 0) {
+        tips.push(`আরও ${remainingItems}টি আলাদা পণ্য (${freeAfter + 1}+ টি)`);
+      }
+      detail = `${belowMoq.map((b) => `${b.name} (কমপক্ষে ${b.spec?.moqLabel})`).join(', ')}${tips.length > 0 ? ` • ছাড় পেতে: ${tips.join(' অথবা ')}` : ''}`;
+    }
+
+    const weightProgressPct = Math.min(100, Math.round((eligibleWeightKg / thresholdKg) * 100));
+    return {
+      ok,
+      badge,
+      detail,
+      eligibleWeightKg,
+      oilLiters,
+      distinctCount,
+      thresholdKg,
+      freeAfter,
+      weightProgressPct,
+    };
+  }, [computedItems, moqConfig]);
+
+  // Formatted copyable quote message
+  const quoteText = useMemo(() => {
+    if (computedItems.length === 0) return '';
+    const header = settings.shopName?.trim()
+      ? `${settings.shopName.trim()} — আপনার পণ্যের হিসাব:`
+      : 'আপনার পণ্যের হিসাব:';
+    const lines: string[] = [header, ''];
+
+    computedItems.forEach((it, idx) => {
+      const unitBn = it.unit === 'kg' ? 'কেজি' : it.unit === 'l' ? 'লিটার' : 'পিস';
+      const varNote = it.matchedVariantLabel ? ` (${it.matchedVariantLabel})` : '';
+      if (quoteStyle === 'detailed') {
+        lines.push(
+          `${idx + 1}. ${it.name}${varNote}\n   পরিমাণ: ${it.qtyText} × ৳${formatNumberBn(it.effectiveUnitPrice)}/${unitBn} = ৳${formatNumberBn(it.lineTotal)}`
+        );
+      } else {
+        lines.push(
+          `${idx + 1}. ${it.name} — ${it.qtyText} = ৳${formatNumberBn(it.lineTotal)}`
+        );
+      }
+    });
+
+    lines.push('');
+    if (discountAmount > 0) {
+      lines.push(`পণ্যের মূল্য: ৳${formatNumberBn(subtotal)}`);
+      lines.push(
+        `ছাড়${discountType === 'percent' ? ` (${discountValue}%)` : ''}: -৳${formatNumberBn(discountAmount)}`
+      );
+    }
+
+    const deliveryLabel =
+      deliveryCharge === 0
+        ? 'ডেলিভারি চার্জ: ফ্রি (৳0)'
+        : deliveryMode === 'inside'
+          ? `ডেলিভারি চার্জ (ঢাকার ভেতরে): ৳${formatNumberBn(deliveryCharge)}`
+          : deliveryMode === 'outside'
+            ? `ডেলিভারি চার্জ (ঢাকার বাইরে): ৳${formatNumberBn(deliveryCharge)}`
+            : `ডেলিভারি চার্জ: ৳${formatNumberBn(deliveryCharge)}`;
+    lines.push(deliveryLabel);
+    lines.push(`সর্বমোট বিল: ৳${formatNumberBn(grandTotal)}`);
+
+    if (customerNote.trim()) {
+      lines.push('');
+      lines.push(customerNote.trim());
+    }
+    lines.push('');
+    lines.push('অর্ডার কনফার্ম করতে আপনার নাম, ফোন নাম্বার ও ঠিকানা পাঠিয়ে দিন।');
+    return lines.join('\n');
+  }, [
+    computedItems,
+    settings.shopName,
+    quoteStyle,
+    subtotal,
+    discountAmount,
+    discountType,
+    discountValue,
+    deliveryCharge,
+    deliveryMode,
+    grandTotal,
+    customerNote,
+  ]);
+
+  function addProduct(
+    product: Product,
+    preset?: { qty: number; label: string; price: number | null }
+  ) {
+    const spec = parseProductMoqSpec(product, moqConfig.moqDefaultMinKg);
+    const qtyToAdd = preset ? preset.qty : spec.pricingMode === 'package' ? spec.packageQty : 1;
+    const varLabel = preset?.label;
+    const exactOverride =
+      preset && preset.price && preset.price > 0 && !parseVariantQtyUnit(preset.label)
+        ? Math.round(preset.price)
+        : null;
+
+    setItems((prev) => {
+      const existingIdx = prev.findIndex(
+        (it) => it.productId === product.id && (!varLabel || it.selectedVariantLabel === varLabel)
+      );
+      if (existingIdx >= 0 && !preset) {
+        const next = [...prev];
+        const curr = next[existingIdx];
+        const step = curr.unit === 'pcs' ? 1 : curr.quantity < 1 ? 0.5 : 1;
+        next[existingIdx] = {
+          ...curr,
+          quantity: Math.round((curr.quantity + step) * 1000) / 1000,
+          customTotalOverride: null,
+        };
+        return next;
+      }
+      if (existingIdx >= 0 && preset) {
+        const next = [...prev];
+        next[existingIdx] = {
+          ...next[existingIdx],
+          quantity: qtyToAdd,
+          displaySubUnit: defaultSubUnit(spec.unit),
+          selectedVariantLabel: varLabel,
+          customTotalOverride: exactOverride,
+        };
+        return next;
+      }
+      const nextItem: CalcCartItem = {
+        id: `calc-${product.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        productId: product.id,
+        name: product.name,
+        unit: spec.unit,
+        quantity: qtyToAdd,
+        displaySubUnit: defaultSubUnit(spec.unit),
+        selectedVariantLabel: varLabel,
+        customTotalOverride: exactOverride,
+      };
+      return [...prev, nextItem];
+    });
+  }
+
+  function handleAddCustomItem(e: React.FormEvent) {
+    e.preventDefault();
+    const nm = customName.trim();
+    const q = Math.max(0.01, Number(customQty) || 1);
+    const pr = Math.max(0, Math.round(Number(customPrice) || 0));
+    if (!nm) return;
+    setItems((prev) => [
+      ...prev,
+      {
+        id: `custom-${Date.now()}`,
+        productId: null,
+        name: nm,
+        unit: customUnit,
+        quantity: q,
+        displaySubUnit: defaultSubUnit(customUnit),
+        customTotalOverride: pr,
+      },
+    ]);
+    setCustomName('');
+    setCustomQty('1');
+    setCustomPrice('');
+    setShowCustomAdder(false);
+    setMobileTab('quote');
+  }
+
+  function updateItemQty(id: string, nextBaseQty: number) {
+    const safe = Math.max(0.05, Math.round(nextBaseQty * 1000) / 1000);
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        // Clear line total override when qty changes for catalog products so price recalculates automatically
+        return {
+          ...it,
+          quantity: safe,
+          customTotalOverride: it.productId ? null : it.customTotalOverride,
+          selectedVariantLabel: undefined,
+        };
+      })
+    );
+  }
+
+  function updateItemSubUnit(id: string, nextSub: SubUnitChoice) {
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, displaySubUnit: nextSub } : it)));
+  }
+
+  function applyVariantToItem(id: string, label: string, price: number | null) {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        const parsed = parseVariantQtyUnit(label);
+        if (parsed && parsed.unit === it.unit) {
+          return {
+            ...it,
+            quantity: parsed.qtyBase,
+            displaySubUnit: parsed.unit === 'kg' && parsed.qtyBase < 1 ? 'g' : parsed.unit === 'l' && parsed.qtyBase < 1 ? 'ml' : defaultSubUnit(it.unit),
+            selectedVariantLabel: label,
+            customTotalOverride: null,
+          };
+        }
+        return {
+          ...it,
+          selectedVariantLabel: label,
+          customTotalOverride: price && price > 0 ? Math.round(price) : it.customTotalOverride,
+        };
+      })
+    );
+  }
+
+  function setItemTotalOverride(id: string, total: number | null) {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === id
+          ? {
+              ...it,
+              customTotalOverride:
+                total !== null && Number.isFinite(total) ? Math.max(0, Math.round(total)) : null,
+            }
+          : it
+      )
+    );
+  }
+
+  function removeItem(id: string) {
+    setItems((prev) => prev.filter((it) => it.id !== id));
+    if (editingPriceId === id) setEditingPriceId(null);
+  }
+
+  function handleResetAll() {
+    setItems([]);
+    setDiscountValue('');
+    setCustomDelivery('');
+    setDeliveryMode('inside');
+    setCustomerNote('');
+    setEditingPriceId(null);
+  }
+
+  async function handleCopyQuote() {
+    if (!quoteText) return;
+    const ok = await copyTextSafe(quoteText);
+    if (ok) {
+      setCopied(true);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2600);
+    }
+  }
+
+  const inStockCount = useMemo(
+    () => products.filter((p) => p.inStock).length,
+    [products]
+  );
+
+  return (
+    <>
+      {/* Always-accessible Floating Trigger Button (Web + Mobile + Android WebView) */}
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(true);
+          if (items.length > 0) setMobileTab('quote');
+        }}
+        aria-label="প্রোডাক্ট ক্যালকুলেটর খুলুন"
+        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 group flex items-center gap-2.5 h-13 sm:h-14 pl-3.5 pr-4 rounded-full bg-gradient-to-r from-slate-950 via-slate-900 to-teal-800 text-white shadow-[0_10px_30px_rgba(15,118,110,0.45)] ring-1 ring-teal-400/40 hover:ring-teal-300 hover:shadow-[0_14px_38px_rgba(20,184,166,0.5)] active:scale-95 transition-all cursor-pointer"
+      >
+        <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-teal-400/20 text-teal-200 ring-1 ring-teal-300/30">
+          <Calculator className="h-4.5 w-4.5" />
+          {items.length > 0 && (
+            <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-teal-300 text-slate-950 text-[10px] font-bold flex items-center justify-center tabular-nums">
+              {items.length}
+            </span>
+          )}
+        </span>
+        <span className="flex flex-col items-start leading-tight">
+          <span className="text-xs font-semibold tracking-tight whitespace-nowrap">
+            ক্যালকুলেটর
+          </span>
+          {items.length > 0 ? (
+            <span className="text-[11px] font-semibold text-teal-200 tabular-nums whitespace-nowrap">
+              ৳{formatNumberBn(grandTotal)}
+            </span>
+          ) : (
+            <span className="text-[10px] text-slate-300 whitespace-nowrap">
+              দ্রুত হিসাব
+            </span>
+          )}
+        </span>
+      </button>
+
+      {/* Futuristic Drawer / Modal */}
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-end lg:items-center justify-center bg-slate-950/65 backdrop-blur-[3px] p-0 lg:p-5"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="relative w-full lg:max-w-[1060px] h-[94dvh] lg:h-[88vh] lg:max-h-[820px] bg-slate-50 lg:rounded-2xl rounded-t-2xl shadow-2xl border border-slate-700/30 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Futuristic Header */}
+            <header className="shrink-0 bg-gradient-to-r from-slate-950 via-slate-900 to-teal-950 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 border-b border-teal-500/25">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="h-9 w-9 rounded-xl bg-teal-400/15 ring-1 ring-teal-300/30 flex items-center justify-center text-teal-300 shrink-0">
+                  <Calculator className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-semibold tracking-tight truncate flex items-center gap-1.5">
+                    স্মার্ট প্রোডাক্ট ক্যালকুলেটর
+                    <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-400/15 text-teal-200 text-[10px] font-medium">
+                      <Sparkles className="h-3 w-3" /> লাইভ
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-slate-300 truncate">
+                    স্টকে {inStockCount}টি পণ্য · ওজন {formatNumberBn(moqStatus.eligibleWeightKg)} কেজি
+                    {moqStatus.oilLiters > 0
+                      ? ` · তেল ${formatNumberBn(moqStatus.oilLiters)} লিটার`
+                      : ''}
+                    {items.length > 0 ? ` · সর্বমোট ৳${formatNumberBn(grandTotal)}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {items.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleResetAll}
+                    title="নতুন হিসাব শুরু করুন"
+                    className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">রিসেট</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label="ক্যালকুলেটর বন্ধ করুন"
+                  className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="h-4.5 w-4.5" />
+                </button>
+              </div>
+            </header>
+
+            {/* Mobile Tab Switcher */}
+            <div className="lg:hidden shrink-0 grid grid-cols-2 bg-white border-b border-slate-200 p-1.5 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMobileTab('picker')}
+                className={`h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  mobileTab === 'picker'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <Package className="h-3.5 w-3.5" />
+                পণ্য বাছাই ({filteredProducts.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTab('quote')}
+                className={`h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  mobileTab === 'quote'
+                    ? 'bg-teal-700 text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                হিসাব ও কপি ({items.length})
+              </button>
+            </div>
+
+            {/* Two-Column Body */}
+            <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+              {/* LEFT: Product Catalog Picker */}
+              <section
+                className={`lg:col-span-5 flex flex-col min-h-0 border-r border-slate-200 bg-white ${
+                  mobileTab === 'picker' ? 'flex' : 'hidden lg:flex'
+                }`}
+              >
+                <div className="shrink-0 p-3.5 border-b border-slate-100 space-y-2.5">
+                  <div className="relative">
+                    <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="পণ্যের নাম, SKU বা ক্যাটাগরি খুঁজুন..."
+                      className="w-full h-9.5 pl-9 pr-8 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-teal-600"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => setSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                      <button
+                        type="button"
+                        onClick={() => setActiveCategory('ALL')}
+                        className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer ${
+                          activeCategory === 'ALL'
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        সব ({products.filter((p) => !onlyInStock || p.inStock).length})
+                      </button>
+                      {categories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setActiveCategory(cat)}
+                          className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer ${
+                            activeCategory === cat
+                              ? 'bg-teal-700 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={onlyInStock}
+                        onChange={(e) => setOnlyInStock(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-teal-700 rounded"
+                      />
+                      শুধু স্টকে থাকা পণ্য
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomAdder((v) => !v)}
+                      className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      কাস্টম আইটেম
+                    </button>
+                  </div>
+
+                  {showCustomAdder && (
+                    <form
+                      onSubmit={handleAddCustomItem}
+                      className="p-2.5 bg-teal-50/70 border border-teal-200 rounded-xl space-y-2"
+                    >
+                      <input
+                        type="text"
+                        required
+                        value={customName}
+                        onChange={(e) => setCustomName(e.target.value)}
+                        placeholder="আইটেমের নাম (যেমন: বিশেষ প্যাকেজিং)"
+                        className="w-full h-8 px-2.5 text-xs bg-white border border-teal-200 rounded-lg focus:outline-none focus:border-teal-600"
+                      />
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <input
+                          type="number"
+                          min="0.05"
+                          step="any"
+                          value={customQty}
+                          onChange={(e) => setCustomQty(e.target.value)}
+                          placeholder="পরিমাণ"
+                          className="h-8 px-2 text-xs bg-white border border-teal-200 rounded-lg tabular-nums"
+                        />
+                        <select
+                          value={customUnit}
+                          onChange={(e) => setCustomUnit(e.target.value as MoqUnit)}
+                          className="h-8 px-1.5 text-xs bg-white border border-teal-200 rounded-lg"
+                        >
+                          <option value="kg">কেজি</option>
+                          <option value="l">লিটার</option>
+                          <option value="pcs">পিস</option>
+                        </select>
+                        <input
+                          type="number"
+                          min="0"
+                          value={customPrice}
+                          onChange={(e) => setCustomPrice(e.target.value)}
+                          placeholder="মোট ৳"
+                          className="h-8 px-2 text-xs bg-white border border-teal-200 rounded-lg tabular-nums"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomAdder(false)}
+                          className="h-7 px-2.5 text-[11px] text-slate-600 hover:bg-slate-200 rounded-md cursor-pointer"
+                        >
+                          বাতিল
+                        </button>
+                        <button
+                          type="submit"
+                          className="h-7 px-3 text-[11px] font-semibold bg-teal-700 hover:bg-teal-800 text-white rounded-md cursor-pointer"
+                        >
+                          যোগ করুন
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+
+                {/* Product List */}
+                <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                  {filteredProducts.length === 0 ? (
+                    <div className="text-center py-12 text-xs text-slate-500">
+                      কোনো পণ্য পাওয়া যায়নি।
+                    </div>
+                  ) : (
+                    filteredProducts.map((p) => {
+                      const spec = parseProductMoqSpec(p, moqConfig.moqDefaultMinKg);
+                      const inCartCount = items.filter((it) => it.productId === p.id).length;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`rounded-xl border p-3 transition-all ${
+                            inCartCount > 0
+                              ? 'bg-teal-50/45 border-teal-300'
+                              : 'bg-white border-slate-200 hover:border-teal-300'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
+                                  {p.name}
+                                </p>
+                                {!p.inStock && (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                                    স্টক নেই
+                                  </span>
+                                )}
+                                {spec.freeDelivery && (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                    ফ্রি ডেলিভারি
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
+                                <span className="font-semibold text-teal-800">
+                                  ৳{formatNumberBn(spec.unitPrice)}/{spec.unitLabelBn}
+                                </span>
+                                {spec.pricingMode === 'package' && (
+                                  <span>
+                                    ({spec.packageLabel} ৳{formatNumberBn(spec.packagePrice)})
+                                  </span>
+                                )}
+                                {spec.isMoqManaged && (
+                                  <span className="text-slate-600">· MOQ {spec.moqLabel}</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => addProduct(p)}
+                              className="shrink-0 h-8 px-2.5 rounded-lg bg-slate-900 hover:bg-teal-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              {inCartCount > 0 ? 'আরও' : 'যোগ'}
+                            </button>
+                          </div>
+
+                          {/* 1-Tap Variation Chips */}
+                          {spec.variations.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {spec.variations.map((v) => {
+                                const parsedVar = parseVariantQtyUnit(v.label);
+                                return (
+                                  <button
+                                    key={v.label}
+                                    type="button"
+                                    onClick={() => {
+                                      addProduct(p, {
+                                        qty:
+                                          parsedVar && parsedVar.unit === spec.unit
+                                            ? parsedVar.qtyBase
+                                            : 1,
+                                        label: v.label,
+                                        price: v.price,
+                                      });
+                                    }}
+                                    className="px-2 py-1 rounded-md bg-slate-100 hover:bg-teal-100 text-slate-700 hover:text-teal-900 text-[10px] font-medium tabular-nums cursor-pointer transition-colors"
+                                  >
+                                    {v.label}
+                                    {v.price ? ` · ৳${formatNumberBn(v.price)}` : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+
+              {/* RIGHT: Basket + MOQ Rule Gauge + Delivery + Copyable Quote */}
+              <section
+                className={`lg:col-span-7 flex flex-col min-h-0 bg-slate-50 ${
+                  mobileTab === 'quote' ? 'flex' : 'hidden lg:flex'
+                }`}
+              >
+                <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3.5">
+                  {/* Live MOQ Rule Gauge */}
+                  <div
+                    className={`rounded-xl border p-3 space-y-2 ${
+                      items.length === 0
+                        ? 'bg-white border-slate-200'
+                        : moqStatus.ok
+                          ? 'bg-emerald-50/80 border-emerald-200'
+                          : 'bg-amber-50 border-amber-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`text-xs font-semibold inline-flex items-center gap-1.5 ${
+                          items.length === 0
+                            ? 'text-slate-700'
+                            : moqStatus.ok
+                              ? 'text-emerald-800'
+                              : 'text-amber-900'
+                        }`}
+                      >
+                        {items.length === 0 ? (
+                          <Scale className="h-3.5 w-3.5 text-teal-700" />
+                        ) : moqStatus.ok ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                        ) : (
+                          <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+                        )}
+                        {moqStatus.badge}
+                      </span>
+                      <div className="flex items-center gap-2 text-[11px] font-medium text-slate-700 tabular-nums">
+                        <span>আলাদা পণ্য: {moqStatus.distinctCount}</span>
+                        <span>·</span>
+                        <span>
+                          ওজন: {formatNumberBn(moqStatus.eligibleWeightKg)}/{formatNumberBn(moqStatus.thresholdKg)} কেজি
+                        </span>
+                      </div>
+                    </div>
+                    {moqConfig.moqRuleEnabled && items.length > 0 && (
+                      <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            moqStatus.ok ? 'bg-emerald-500' : 'bg-amber-500'
+                          }`}
+                          style={{
+                            width: `${moqStatus.ok ? 100 : moqStatus.weightProgressPct}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                    {moqStatus.detail && (
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        {moqStatus.detail}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Empty State */}
+                  {computedItems.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-12 px-4 text-center space-y-2">
+                      <Calculator className="h-8 w-8 mx-auto text-slate-300" />
+                      <p className="text-sm font-semibold text-slate-700">
+                        হিসাব এখনো খালি
+                      </p>
+                      <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
+                        পণ্য বাছাই করে ওজন/পরিমাণ বসান। দাম চাইলে ইচ্ছামতো পরিবর্তন করে এক ক্লিকেই কাস্টমারকে পাঠানোর লিস্ট কপি করতে পারবেন।
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setMobileTab('picker')}
+                        className="lg:hidden mt-2 h-9 px-4 bg-slate-900 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                      >
+                        পণ্য বাছাই করুন
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Line Items */}
+                      <div className="space-y-2.5">
+                        {computedItems.map((it) => {
+                          const subQty = baseToSubQty(it.quantity, it.displaySubUnit);
+                          const step =
+                            it.displaySubUnit === 'g' || it.displaySubUnit === 'ml'
+                              ? 250
+                              : it.unit === 'pcs'
+                                ? 1
+                                : 0.5;
+                          const quickPresets =
+                            it.unit === 'kg'
+                              ? [
+                                  { label: '৫০০g', qty: 0.5 },
+                                  { label: '১kg', qty: 1 },
+                                  { label: '২kg', qty: 2 },
+                                  { label: '৫kg', qty: 5 },
+                                  { label: '১০kg', qty: 10 },
+                                ]
+                              : it.unit === 'l'
+                                ? [
+                                    { label: '৫০০ml', qty: 0.5 },
+                                    { label: '১L', qty: 1 },
+                                    { label: '২L', qty: 2 },
+                                    { label: '৫L', qty: 5 },
+                                  ]
+                                : [
+                                    { label: '১টি', qty: 1 },
+                                    { label: '২টি', qty: 2 },
+                                    { label: '৩টি', qty: 3 },
+                                    { label: '৫টি', qty: 5 },
+                                  ];
+
+                          return (
+                            <div
+                              key={it.id}
+                              className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
+                                    {it.name}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500">
+                                    <span className="tabular-nums">
+                                      দর: ৳{formatNumberBn(it.effectiveUnitPrice)}/
+                                      {it.unit === 'kg' ? 'কেজি' : it.unit === 'l' ? 'লিটার' : 'পিস'}
+                                    </span>
+                                    {it.matchedVariantLabel && !it.isOverridden && (
+                                      <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 font-medium">
+                                        {it.matchedVariantLabel}
+                                      </span>
+                                    )}
+                                    {it.isOverridden && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+                                        ম্যানুয়াল দাম
+                                      </span>
+                                    )}
+                                    {!it.meetsOwnMoq && moqConfig.moqRuleEnabled && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800">
+                                        MOQ {it.spec?.moqLabel}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingPriceId(editingPriceId === it.id ? null : it.id)
+                                    }
+                                    title="দাম পরিবর্তন করুন"
+                                    className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-900 text-xs font-bold tabular-nums inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    ৳{formatNumberBn(it.lineTotal)}
+                                    <Pencil className="h-3 w-3 text-slate-500" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeItem(it.id)}
+                                    aria-label="মুছে ফেলুন"
+                                    className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Quantity / Weight Stepper & Unit Switch */}
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateItemQty(
+                                        it.id,
+                                        subToBaseQty(Math.max(step, subQty - step), it.displaySubUnit)
+                                      )
+                                    }
+                                    className="h-8 w-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Minus className="h-3.5 w-3.5" />
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min="0.01"
+                                    step="any"
+                                    value={subQty}
+                                    onChange={(e) => {
+                                      const val = Number(e.target.value);
+                                      if (Number.isFinite(val) && val > 0) {
+                                        updateItemQty(it.id, subToBaseQty(val, it.displaySubUnit));
+                                      }
+                                    }}
+                                    className="w-18 h-8 px-2 text-center text-xs font-semibold tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateItemQty(
+                                        it.id,
+                                        subToBaseQty(subQty + step, it.displaySubUnit)
+                                      )
+                                    }
+                                    className="h-8 w-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+
+                                  {it.unit === 'kg' && (
+                                    <select
+                                      value={it.displaySubUnit}
+                                      onChange={(e) =>
+                                        updateItemSubUnit(it.id, e.target.value as SubUnitChoice)
+                                      }
+                                      className="h-8 px-2 text-[11px] font-medium bg-slate-50 border border-slate-200 rounded-lg"
+                                    >
+                                      <option value="kg">কেজি</option>
+                                      <option value="g">গ্রাম</option>
+                                    </select>
+                                  )}
+                                  {it.unit === 'l' && (
+                                    <select
+                                      value={it.displaySubUnit}
+                                      onChange={(e) =>
+                                        updateItemSubUnit(it.id, e.target.value as SubUnitChoice)
+                                      }
+                                      className="h-8 px-2 text-[11px] font-medium bg-slate-50 border border-slate-200 rounded-lg"
+                                    >
+                                      <option value="l">লিটার</option>
+                                      <option value="ml">মিলি</option>
+                                    </select>
+                                  )}
+                                  {it.unit === 'pcs' && (
+                                    <span className="text-[11px] font-medium text-slate-500 px-1">
+                                      পিস
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {quickPresets.map((pr) => (
+                                    <button
+                                      key={pr.label}
+                                      type="button"
+                                      onClick={() => updateItemQty(it.id, pr.qty)}
+                                      className={`px-1.5 py-1 rounded text-[10px] font-medium tabular-nums cursor-pointer ${
+                                        Math.abs(it.quantity - pr.qty) < 1e-6
+                                          ? 'bg-teal-700 text-white'
+                                          : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                                      }`}
+                                    >
+                                      {pr.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Optional Product Variants Switch */}
+                              {it.spec && it.spec.variations.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {it.spec.variations.map((v) => (
+                                    <button
+                                      key={v.label}
+                                      type="button"
+                                      onClick={() => applyVariantToItem(it.id, v.label, v.price)}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
+                                        it.matchedVariantLabel === v.label
+                                          ? 'bg-teal-50 border-teal-400 text-teal-900'
+                                          : 'bg-white border-slate-200 text-slate-600 hover:border-teal-300'
+                                      }`}
+                                    >
+                                      {v.label}
+                                      {v.price ? ` · ৳${formatNumberBn(v.price)}` : ''}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Editable Price Override Bar */}
+                              {editingPriceId === it.id && (
+                                <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded-lg grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-amber-900 mb-1">
+                                      একক দর বসান (৳/{it.unit === 'kg' ? 'কেজি' : it.unit === 'l' ? 'লিটার' : 'পিস'})
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={it.effectiveUnitPrice}
+                                      onChange={(e) => {
+                                        const rate = Number(e.target.value);
+                                        if (Number.isFinite(rate) && rate >= 0) {
+                                          setItemTotalOverride(it.id, Math.round(rate * it.quantity));
+                                        }
+                                      }}
+                                      className="w-full h-8 px-2.5 text-xs font-semibold tabular-nums bg-white border border-amber-300 rounded-md"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-amber-900 mb-1 flex items-center justify-between">
+                                      <span>মোট দাম (৳)</span>
+                                      {it.isOverridden && it.productId && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setItemTotalOverride(it.id, null)}
+                                          className="text-teal-700 hover:underline cursor-pointer"
+                                        >
+                                          আসল দামে ফিরুন (৳{formatNumberBn(it.autoLineTotal)})
+                                        </button>
+                                      )}
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={it.lineTotal}
+                                      onChange={(e) => {
+                                        const tot = Number(e.target.value);
+                                        if (Number.isFinite(tot) && tot >= 0) {
+                                          setItemTotalOverride(it.id, tot);
+                                        }
+                                      }}
+                                      className="w-full h-8 px-2.5 text-xs font-semibold tabular-nums bg-white border border-amber-300 rounded-md"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Delivery & Discount Controls */}
+                      <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                              <Truck className="h-3.5 w-3.5 text-teal-700" />
+                              ডেলিভারি চার্জ
+                            </span>
+                            {deliveryReasonText && (
+                              <span className="text-[10px] font-medium text-teal-700">
+                                {deliveryReasonText}
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                            {(
+                              [
+                                {
+                                  key: 'inside',
+                                  label: `ঢাকা ৳${formatNumberBn(deliveryPair.inside.charge)}`,
+                                },
+                                {
+                                  key: 'outside',
+                                  label: `বাইরে ৳${formatNumberBn(deliveryPair.outside.charge)}`,
+                                },
+                                { key: 'free', label: 'ফ্রি (৳0)' },
+                                { key: 'custom', label: 'কাস্টম' },
+                              ] as Array<{ key: CalcDeliveryMode; label: string }>
+                            ).map((opt) => (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                onClick={() => setDeliveryMode(opt.key)}
+                                className={`h-8 px-2 rounded-lg text-[11px] font-semibold tabular-nums cursor-pointer border transition-colors ${
+                                  deliveryMode === opt.key
+                                    ? 'bg-slate-900 border-slate-900 text-white'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                          {deliveryMode === 'custom' && (
+                            <input
+                              type="number"
+                              min="0"
+                              value={customDelivery}
+                              onChange={(e) => setCustomDelivery(e.target.value)}
+                              placeholder="কাস্টম ডেলিভারি চার্জ (৳)"
+                              className="w-full h-9 px-3 text-xs font-semibold tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                            />
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              বিশেষ ছাড় / ডিসকাউন্ট (ঐচ্ছিক)
+                            </label>
+                            <div className="flex gap-1.5">
+                              <select
+                                value={discountType}
+                                onChange={(e) =>
+                                  setDiscountType(e.target.value as 'flat' | 'percent')
+                                }
+                                className="h-8.5 px-2 text-xs bg-slate-50 border border-slate-200 rounded-lg"
+                              >
+                                <option value="flat">৳</option>
+                                <option value="percent">%</option>
+                              </select>
+                              <input
+                                type="number"
+                                min="0"
+                                value={discountValue}
+                                onChange={(e) => setDiscountValue(e.target.value)}
+                                placeholder={discountType === 'percent' ? 'যেমন: 5' : 'যেমন: 50'}
+                                className="flex-1 h-8.5 px-2.5 text-xs tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              বাড়তি নোট (ঐচ্ছিক)
+                            </label>
+                            <input
+                              type="text"
+                              value={customerNote}
+                              onChange={(e) => setCustomerNote(e.target.value)}
+                              placeholder="যেমন: ঢাকার ভেতরে ২৪ ঘণ্টায় ডেলিভারি"
+                              className="w-full h-8.5 px-2.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Formatted Copyable Quote Preview */}
+                      <div className="bg-slate-950 text-slate-100 rounded-xl p-3.5 space-y-2.5 border border-teal-500/25">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-teal-300">
+                            কাস্টমারকে পাঠানোর লিস্ট প্রিভিউ
+                          </span>
+                          <div className="flex items-center gap-1 bg-white/10 p-0.5 rounded-lg">
+                            <button
+                              type="button"
+                              onClick={() => setQuoteStyle('short')}
+                              className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                                quoteStyle === 'short'
+                                  ? 'bg-teal-400 text-slate-950'
+                                  : 'text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              সংক্ষিপ্ত
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setQuoteStyle('detailed')}
+                              className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                                quoteStyle === 'detailed'
+                                  ? 'bg-teal-400 text-slate-950'
+                                  : 'text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              বিস্তারিত
+                            </button>
+                          </div>
+                        </div>
+                        <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-slate-100 select-all">
+                          {quoteText}
+                        </pre>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Sticky Summary & Instant Copy Footer */}
+                <footer className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-slate-500 tabular-nums">
+                      পণ্য ৳{formatNumberBn(subtotal)}
+                      {discountAmount > 0 ? ` · ছাড় -৳${formatNumberBn(discountAmount)}` : ''}
+                      {computedItems.length > 0
+                        ? ` · ডেলিভারি ${deliveryCharge === 0 ? 'ফ্রি' : `৳${formatNumberBn(deliveryCharge)}`}`
+                        : ''}
+                    </p>
+                    <p className="text-lg font-bold text-slate-950 tabular-nums leading-tight">
+                      মোট ৳{formatNumberBn(grandTotal)}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={computedItems.length === 0}
+                    onClick={() => void handleCopyQuote()}
+                    className={`h-11 px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      copied
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-gradient-to-r from-teal-700 to-teal-600 hover:from-teal-800 hover:to-teal-700 text-white shadow-sm'
+                    }`}
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        কপি হয়েছে!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        লিস্ট কপি করুন
+                      </>
+                    )}
+                  </button>
+                </footer>
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

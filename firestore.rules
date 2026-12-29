@@ -481,6 +481,57 @@ service cloud.firestore {
         allow delete: if isValidId(ownerId) && isValidId(logId) &&
           isAuthorized(ownerId) && parentShopExists(ownerId);
       }
+
+      match /wholesale/{wholesaleId} {
+        allow get: if isValidId(ownerId) && isValidId(wholesaleId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create, update: if isValidId(ownerId) && isValidId(wholesaleId) &&
+          isAuthorized(ownerId) &&
+          incoming().keys().hasAll(['ownerId', 'enabled', 'headerNote', 'couriers', 'items', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'enabled', 'headerNote', 'couriers', 'items', 'updatedAt']) &&
+          incoming().ownerId == ownerId &&
+          incoming().enabled is bool &&
+          isBoundedString(incoming().headerNote, 0, 800) &&
+          incoming().couriers is list && incoming().couriers.size() <= 10 &&
+          incoming().items is list && incoming().items.size() <= 200 &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(wholesaleId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /inventory/{inventoryId} {
+        allow get: if isValidId(ownerId) && isValidId(inventoryId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create, update: if isValidId(ownerId) && isValidId(inventoryId) &&
+          isAuthorized(ownerId) &&
+          incoming().keys().hasAll([
+            'ownerId', 'suppliers', 'itemStates', 'purchases',
+            'payments', 'movements', 'returns', 'deductedOrderIds', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'ownerId', 'suppliers', 'itemStates', 'purchases',
+            'payments', 'movements', 'returns', 'deductedOrderIds', 'updatedAt'
+          ]) &&
+          incoming().ownerId == ownerId &&
+          incoming().suppliers is list && incoming().suppliers.size() <= 100 &&
+          incoming().itemStates is list && incoming().itemStates.size() <= 200 &&
+          incoming().purchases is list && incoming().purchases.size() <= 300 &&
+          incoming().payments is list && incoming().payments.size() <= 300 &&
+          incoming().movements is list && incoming().movements.size() <= 400 &&
+          incoming().returns is list && incoming().returns.size() <= 200 &&
+          incoming().deductedOrderIds is list && incoming().deductedOrderIds.size() <= 500 &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(inventoryId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
     }
   }
 }

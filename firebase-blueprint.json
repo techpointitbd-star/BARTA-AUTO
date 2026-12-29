@@ -288,6 +288,37 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "id", "timestamp", "platform", "source", "senderName", "customerMessage", "replyMessage", "intent", "latencyMs", "status", "updatedAt"]
+    },
+    "WholesaleConfig": {
+      "title": "WholesaleConfig",
+      "description": "Shop wholesale pricing rules and point-delivery courier charges.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "headerNote": { "type": "string", "maxLength": 800 },
+        "couriers": { "type": "array" },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "enabled", "headerNote", "couriers", "items", "updatedAt"]
+    },
+    "InventoryConfig": {
+      "title": "InventoryConfig",
+      "description": "Shop inventory state, suppliers, stock purchases, payments, returns, and movements.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "suppliers": { "type": "array" },
+        "itemStates": { "type": "array" },
+        "purchases": { "type": "array" },
+        "payments": { "type": "array" },
+        "movements": { "type": "array" },
+        "returns": { "type": "array" },
+        "deductedOrderIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "suppliers", "itemStates", "purchases", "payments", "movements", "returns", "deductedOrderIds", "updatedAt"]
     }
   },
   "firestore": {
@@ -314,6 +345,14 @@
     "/shops/{ownerId}/logs/{logId}": {
       "schema": { "$ref": "#/entities/ReplyLog" },
       "description": "Recent auto-reply logs."
+    },
+    "/shops/{ownerId}/wholesale/{wholesaleId}": {
+      "schema": { "$ref": "#/entities/WholesaleConfig" },
+      "description": "Wholesale / paikari catalog prices and point-delivery courier rates."
+    },
+    "/shops/{ownerId}/inventory/{inventoryId}": {
+      "schema": { "$ref": "#/entities/InventoryConfig" },
+      "description": "Suppliers, purchases, supplier payments, low-stock thresholds, returns, and stock movement logs."
     }
   }
 }

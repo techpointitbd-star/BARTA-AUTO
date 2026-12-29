@@ -11,6 +11,14 @@ export interface AdvancedAutomationOptions {
   wholesaleReplyText: string;
   humanTakeoverPauseMinutes: AutoPauseMinutes;
   autoUpdateCustomerNameFromChat: boolean;
+  /** Whether smart MOQ enforcement is enabled globally. */
+  moqRuleEnabled: boolean;
+  /** Default minimum kg for weight-based products without an explicit per-product MOQ (0 = per-product only). */
+  moqDefaultMinKg: number;
+  /** Combined eligible weight (kg) that unlocks below-MOQ quantities on mixed orders. */
+  moqMixedThresholdKg: number;
+  /** Strictly more than this many distinct products unlocks flexible low-qty ordering (0 = off, default 2 => 3+ items). */
+  moqFreeAfterItemCount: number;
 }
 
 export const DEFAULT_DISCOUNT_REPLY =
@@ -25,6 +33,10 @@ export const DEFAULT_ADVANCED_OPTIONS: AdvancedAutomationOptions = {
   wholesaleReplyText: DEFAULT_WHOLESALE_REPLY,
   humanTakeoverPauseMinutes: 30,
   autoUpdateCustomerNameFromChat: true,
+  moqRuleEnabled: true,
+  moqDefaultMinKg: 0,
+  moqMixedThresholdKg: 10,
+  moqFreeAfterItemCount: 2,
 };
 
 function sanitizePauseMinutes(val: unknown): AutoPauseMinutes {
@@ -33,6 +45,18 @@ function sanitizePauseMinutes(val: unknown): AutoPauseMinutes {
     return num;
   }
   return 30;
+}
+
+function sanitizeNonNegDecimal(val: unknown, fallback: number, max: number): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.min(max, Math.round(num * 100) / 100);
+}
+
+function sanitizeNonNegInt(val: unknown, fallback: number, max: number): number {
+  const num = Math.floor(Number(val));
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.min(max, num);
 }
 
 export function parseAdvancedAutomationOptions(
@@ -64,6 +88,15 @@ export function parseAdvancedAutomationOptions(
       out.humanTakeoverPauseMinutes = sanitizePauseMinutes(val);
     } else if (key === 'autoUpdateCustomerNameFromChat') {
       out.autoUpdateCustomerNameFromChat = val !== 'false' && val !== '0';
+    } else if (key === 'moqEnabled' || key === 'moqRuleEnabled') {
+      out.moqRuleEnabled = val !== 'false' && val !== '0';
+    } else if (key === 'moqMinKg' || key === 'moqDefaultMinKg') {
+      out.moqDefaultMinKg = sanitizeNonNegDecimal(val, 0, 100);
+    } else if (key === 'moqMixKg' || key === 'moqMixedThresholdKg') {
+      const parsed = sanitizeNonNegDecimal(val, 10, 200);
+      out.moqMixedThresholdKg = parsed > 0 ? parsed : 10;
+    } else if (key === 'moqFreeAfter' || key === 'moqFreeAfterItemCount') {
+      out.moqFreeAfterItemCount = sanitizeNonNegInt(val, 2, 50);
     }
   }
   return out;
@@ -95,6 +128,20 @@ export function upsertAdvancedAutomationOptions(
       opts.autoUpdateCustomerNameFromChat !== undefined
         ? Boolean(opts.autoUpdateCustomerNameFromChat)
         : current.autoUpdateCustomerNameFromChat,
+    moqRuleEnabled:
+      opts.moqRuleEnabled !== undefined ? Boolean(opts.moqRuleEnabled) : current.moqRuleEnabled,
+    moqDefaultMinKg:
+      opts.moqDefaultMinKg !== undefined
+        ? sanitizeNonNegDecimal(opts.moqDefaultMinKg, current.moqDefaultMinKg, 100)
+        : current.moqDefaultMinKg,
+    moqMixedThresholdKg:
+      opts.moqMixedThresholdKg !== undefined
+        ? Math.max(0.5, sanitizeNonNegDecimal(opts.moqMixedThresholdKg, current.moqMixedThresholdKg, 200))
+        : current.moqMixedThresholdKg,
+    moqFreeAfterItemCount:
+      opts.moqFreeAfterItemCount !== undefined
+        ? sanitizeNonNegInt(opts.moqFreeAfterItemCount, current.moqFreeAfterItemCount, 50)
+        : current.moqFreeAfterItemCount,
   };
 
   const blockRegex = /\[অ্যাডভান্সড অটোমেশন অপশন\][\s\S]*?\[\/অ্যাডভান্সড অটোমেশন অপশন\]/g;
@@ -108,6 +155,10 @@ export function upsertAdvancedAutomationOptions(
     `discountEscalationEnabled=${next.discountEscalationEnabled ? 'true' : 'false'}`,
     `humanTakeoverPauseMinutes=${next.humanTakeoverPauseMinutes}`,
     `autoUpdateCustomerNameFromChat=${next.autoUpdateCustomerNameFromChat ? 'true' : 'false'}`,
+    `moqEnabled=${next.moqRuleEnabled ? '1' : '0'}`,
+    `moqMinKg=${next.moqDefaultMinKg}`,
+    `moqMixKg=${next.moqMixedThresholdKg}`,
+    `moqFreeAfter=${next.moqFreeAfterItemCount}`,
     `discountReplyText=${next.discountReplyText.replace(/\r?\n/g, ' ')}`,
     `wholesaleReplyText=${next.wholesaleReplyText.replace(/\r?\n/g, ' ')}`,
     ADVANCED_OPTS_END,

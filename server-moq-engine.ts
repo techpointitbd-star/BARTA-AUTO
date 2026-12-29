@@ -7,30 +7,32 @@ import {
   parseDeliveryPolicy,
 } from './src/utils/delivery';
 
-export type MoqUnit = 'kg' | 'l' | 'pcs';
+import {
+  parseAdvancedAutomationOptions,
+} from './src/utils/advancedSettings';
+import {
+  bnToAsciiDigits,
+  formatNumberBn,
+  formatQtyDisplay,
+  normalizeBanglaOrthography,
+  parseProductMoqSpec,
+  parseQtyUnitPhrase,
+  resolveVariantPriceForCartItem,
+  type MoqUnit,
+  type ProductMoqSpec,
+  type ProductVariationOption,
+} from './src/utils/productPricing';
 
-export interface ProductVariationOption {
-  label: string;
-  price: number | null;
-}
-
-export interface ProductMoqSpec {
-  productId: string;
-  isMoqManaged: boolean;
-  pricingMode: 'unit' | 'package';
-  freeDelivery: boolean;
-  unit: MoqUnit;
-  /** True only for weight-based items (kg / converted g). Liquids (liters) are ALWAYS false. */
-  eligibleForMixedWeight: boolean;
-  packageQty: number; // in base unit (kg or l; always 1 in 'unit' mode)
-  packageLabel: string; // e.g., "৫ কেজি", "৫০০ গ্রাম", "১ লিটার"
-  packagePrice: number; // package price in BDT (or unit price in 'unit' mode)
-  moqQty: number; // minimum qty in base unit (0 means no strict MOQ)
-  moqLabel: string; // e.g., "৫ কেজি", "৫০০ গ্রাম", "১ লিটার"
-  unitPrice: number; // exact price per 1 kg, 1 liter, or 1 pcs
-  unitLabelBn: string; // "কেজি" | "লিটার" | "পিস"
-  variations: ProductVariationOption[];
-}
+export {
+  bnToAsciiDigits,
+  formatNumberBn,
+  formatQtyDisplay,
+  parseProductMoqSpec,
+  resolveVariantPriceForCartItem,
+  type MoqUnit,
+  type ProductMoqSpec,
+  type ProductVariationOption,
+};
 
 export interface ParsedCartItem {
   product: Product;
@@ -45,11 +47,21 @@ export interface ParsedCartItem {
 
 export type MoqValidationReason =
   | 'empty'
+  | 'rule_disabled'
   | 'single_moq_ok'
   | 'single_below_moq'
   | 'mixed_all_moq_ok'
   | 'mixed_10kg_rule_ok'
+  | 'mixed_item_count_ok'
   | 'mixed_below_10kg_and_moq';
+
+export interface MoqRuleConfig {
+  enabled: boolean;
+  defaultMinKg: number;
+  mixedThresholdKg: number;
+  /** Strictly more than this many distinct products unlocks flexible quantities (0 = off). */
+  mixedFreeAfterItemCount: number;
+}
 
 export interface MoqValidationResult {
   accepted: boolean;
@@ -62,7 +74,9 @@ export interface MoqValidationResult {
   oilLiters: number; // tracked separately, never added to kg weight!
   subtotal: number;
   mixed10kgThreshold: number;
+  mixedFreeAfterItemCount: number;
   remainingKgForMixedRule: number;
+  remainingItemsForFreeRule: number;
   policyMessage: string;
 }
 
@@ -256,193 +270,7 @@ export function buildMixed10kgAcceptedMessage(eligibleWeightKg: number): string 
   return `আপনার একাধিক প্রোডাক্ট মিলিয়ে মোট অর্ডার ${wText} কেজি হয়েছে। তাই আমাদের বিশেষ Mixed Order নিয়ম অনুযায়ী আপনি প্রতিটি প্রোডাক্টের মিনিমাম কোয়ান্টিটির চেয়ে কম পরিমাণেও অর্ডার করতে পারবেন।`;
 }
 
-export function bnToAsciiDigits(input: string): string {
-  const map: Record<string, string> = {
-    '০': '0',
-    '১': '1',
-    '২': '2',
-    '৩': '3',
-    '৪': '4',
-    '৫': '5',
-    '৬': '6',
-    '৭': '7',
-    '৮': '8',
-    '৯': '9',
-  };
-  return (input || '').replace(/[০-৯]/g, (d) => map[d] || d);
-}
-
-export function formatNumberBn(n: number): string {
-  const rounded = Math.round(n * 1000) / 1000;
-  return String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-
-export function formatQtyDisplay(qty: number, unit: MoqUnit): string {
-  const rounded = Math.round(qty * 1000) / 1000;
-  if (unit === 'kg') {
-    if (rounded < 1) {
-      return `${Math.round(rounded * 1000)} গ্রাম`;
-    }
-    return `${rounded} কেজি`;
-  }
-  if (unit === 'l') {
-    if (rounded < 1) {
-      return `${Math.round(rounded * 1000)} মিলি`;
-    }
-    return `${rounded} লিটার`;
-  }
-  return `${rounded}টি`;
-}
-
-function parseQtyUnitPhrase(text: string): { qtyBase: number; unit: MoqUnit; label: string } | null {
-  const ascii = bnToAsciiDigits(text || '').toLowerCase();
-  const m = ascii.match(
-    /(\d+(?:\.\d+)?)\s*(কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml)/i
-  );
-  if (!m) return null;
-  const num = Number(m[1]);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  const u = m[2];
-  if (/^(কেজি|kg|k\.?g\.?)$/.test(u)) {
-    return { qtyBase: num, unit: 'kg', label: formatQtyDisplay(num, 'kg') };
-  }
-  if (/^(গ্রাম|gm|g|gram)$/.test(u)) {
-    const kg = Math.round((num / 1000) * 10000) / 10000;
-    return { qtyBase: kg, unit: 'kg', label: formatQtyDisplay(kg, 'kg') };
-  }
-  if (/^(লিটার|liter|ltr|l)$/.test(u)) {
-    return { qtyBase: num, unit: 'l', label: formatQtyDisplay(num, 'l') };
-  }
-  if (/^(মিলি|ml)$/.test(u)) {
-    const ltr = Math.round((num / 1000) * 10000) / 10000;
-    return { qtyBase: ltr, unit: 'l', label: formatQtyDisplay(ltr, 'l') };
-  }
-  return null;
-}
-
-export function parseProductMoqSpec(p: Product): ProductMoqSpec {
-  const meta = `${p.variants || ''} ${p.shortDescription || ''} ${p.name || ''}`;
-  const asciiMeta = bnToAsciiDigits(meta);
-  const freeDelivery = isProductFreeDelivery(p);
-  const explicitUnitModeMatch = asciiMeta.match(/(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|gm|g|gram|liter|ltr|l|ml|pcs|bottle|packet)/i);
-  const pkgMode = isProductPackageMode(p);
-  const pricingMode: 'unit' | 'package' = pkgMode ? 'package' : 'unit';
-
-  const pkgMatch = pkgMode ? asciiMeta.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([^|।\n]+)/i) : null;
-  const moqMatch = asciiMeta.match(/MOQ\s*[:\-]\s*([^|।\n]+)/i);
-  const pkgParsed = pkgMatch ? parseQtyUnitPhrase(pkgMatch[1]) : null;
-  const moqParsed = moqMatch ? parseQtyUnitPhrase(moqMatch[1]) : null;
-
-  let unitModeUnit: MoqUnit | null = null;
-  if (explicitUnitModeMatch) {
-    const rawU = explicitUnitModeMatch[1].toLowerCase();
-    if (/^(লিটার|মিলি|liter|ltr|l|ml)$/.test(rawU)) unitModeUnit = 'l';
-    else if (/^(পিস|বোতল|প্যাকেট|pcs|bottle|packet)$/.test(rawU)) unitModeUnit = 'pcs';
-    else unitModeUnit = 'kg';
-  }
-
-  // Fallback: detect weight/liter directly from product name or variants ONLY for unit label when in package mode or unlabeled
-  const fallbackParsed =
-    !pkgParsed && !moqParsed && !unitModeUnit ? parseQtyUnitPhrase(p.variants || p.name || '') : null;
-
-  const isManaged = Boolean(pkgParsed || moqParsed);
-  const resolvedPkg = pkgParsed || moqParsed || fallbackParsed;
-
-  const asciiVariantsOnly = bnToAsciiDigits(p.variants || '');
-  const varRegex = /(?:ভ্যারিয়েশন|ভেরিয়েন্ট|ভ্যারিয়েন্ট|variants?)\s*[:\-]\s*([^|\n]+)/i;
-  const varMatch = asciiVariantsOnly.match(varRegex) || asciiMeta.match(varRegex);
-  const variations: ProductVariationOption[] = [];
-  if (varMatch) {
-    for (const entry of varMatch[1].split(',').map((s) => s.trim()).filter(Boolean)) {
-      const m = entry.match(/^(.+?)\s*(?:৳|tk\.?\s*|=\s*৳?)\s*([\d,]+(?:\.\d+)?)\s*(?:টাকা|taka|tk)?$/i);
-      if (m) {
-        const parsedPrice = Number(m[2].replace(/,/g, ''));
-        variations.push({
-          label: m[1].replace(/[-–—:\s]+$/, '').trim(),
-          price: Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null,
-        });
-      } else {
-        variations.push({ label: entry, price: null });
-      }
-    }
-  }
-
-  // Explicit UNIT pricing mode (default for newly added products) — price is directly per unit!
-  if (pricingMode === 'unit') {
-    const unit: MoqUnit = unitModeUnit || moqParsed?.unit || fallbackParsed?.unit || 'pcs';
-    const rawPrice = Math.max(0, Number(p.price) || 0);
-    const moqQty = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : 0;
-    return {
-      productId: p.id,
-      isMoqManaged: moqQty > 0,
-      pricingMode: 'unit',
-      freeDelivery,
-      unit,
-      eligibleForMixedWeight: unit === 'kg',
-      packageQty: 1,
-      packageLabel: formatQtyDisplay(1, unit),
-      packagePrice: rawPrice,
-      moqQty,
-      moqLabel: moqQty > 0 ? formatQtyDisplay(moqQty, unit) : 'নেই',
-      unitPrice: rawPrice,
-      unitLabelBn: unit === 'kg' ? 'কেজি' : unit === 'l' ? 'লিটার' : 'পিস',
-      variations,
-    };
-  }
-
-  if (!isManaged && !resolvedPkg) {
-    return {
-      productId: p.id,
-      isMoqManaged: false,
-      pricingMode: 'unit',
-      freeDelivery,
-      unit: 'pcs',
-      eligibleForMixedWeight: false,
-      packageQty: 1,
-      packageLabel: '১ পিস',
-      packagePrice: Math.max(0, Number(p.price) || 0),
-      moqQty: 0,
-      moqLabel: 'নেই',
-      unitPrice: Math.max(0, Number(p.price) || 0),
-      unitLabelBn: 'পিস',
-      variations,
-    };
-  }
-
-  const unit: MoqUnit = resolvedPkg?.unit || 'kg';
-  const packageQty = resolvedPkg && resolvedPkg.qtyBase > 0 ? resolvedPkg.qtyBase : 1;
-  const packagePrice = Math.max(0, Number(p.price) || 0);
-  const moqQty = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : packageQty;
-
-  // Always prefer exact formula: unitPrice = packagePrice / packageQty (per kg / per liter)
-  const explicitUnitMatch = asciiMeta.match(
-    /একক\s*(?:মূল্য|দর)\s*[:\-]\s*৳?\s*([\d,]+(?:\.\d+)?)\s*\/\s*(কেজি|kg|লিটার|l|liter)/i
-  );
-  const exactFormulaPrice = Math.round((packagePrice / packageQty) * 100) / 100;
-  const computedUnitPrice =
-    explicitUnitMatch &&
-    Number(explicitUnitMatch[1].replace(/,/g, '')) > 0 &&
-    Math.abs(Number(explicitUnitMatch[1].replace(/,/g, '')) - exactFormulaPrice) <= 2
-      ? Number(explicitUnitMatch[1].replace(/,/g, ''))
-      : exactFormulaPrice;
-
-  return {
-    productId: p.id,
-    isMoqManaged: isManaged,
-    pricingMode: 'package',
-    freeDelivery,
-    unit,
-    eligibleForMixedWeight: unit === 'kg', // STRICT: liters NEVER count toward 10kg mixed order weight!
-    packageQty,
-    packageLabel: formatQtyDisplay(packageQty, unit),
-    packagePrice,
-    moqQty,
-    moqLabel: formatQtyDisplay(moqQty, unit),
-    unitPrice: computedUnitPrice,
-    unitLabelBn: unit === 'kg' ? 'কেজি' : unit === 'l' ? 'লিটার' : 'পিস',
-    variations,
-  };
-}
+// Pricing/MOQ spec helpers are imported and re-exported from ./src/utils/productPricing
 
 export function extractNormalizedQtyFromClause(
   clause: string,
@@ -515,20 +343,7 @@ export function extractNormalizedQtyFromClause(
   return null;
 }
 
-function normalizeBanglaOrthography(text: string): string {
-  return bnToAsciiDigits(text || '')
-    .toLowerCase()
-    .replace(/মুড়ি/g, 'মুড়ি')
-    .replace(/চিড়া/g, 'চিড়া')
-    .replace(/গাঞ্জিয়া/g, 'গাঞ্জিয়া')
-    .replace(/দেশীয়/g, 'দেশীয়')
-    .replace(/চিনি\s*কলে/g, 'চিনিকলে')
-    .replace(/খাঁটি/g, 'খাটি')
-    .replace(/গাওয়া/g, 'গাওয়া')
-    .replace(/দেড়/g, 'দেড়')
-    .replace(/আড়াই/g, 'আড়াই')
-    .replace(/আন্দাজ/g, '');
-}
+// normalizeBanglaOrthography is imported from ./src/utils/productPricing
 
 const FONY_SPECIFIC_ALIASES: Array<{ keywords: string[]; matchNameIncludes: string }> = [
   { keywords: ['গাঞ্জিয়া চিকন ফুল', 'গাঞ্জিয়া ফুল', 'ganjia full', 'ganziya full', 'ganzia full'], matchNameIncludes: 'গাঞ্জিয়া চিকন ফুল' },
@@ -720,91 +535,11 @@ function parseVariantQtyUnit(label: string): { qtyBase: number; unit: MoqUnit } 
   return null;
 }
 
-/**
- * Resolves exact variant pricing for a product + requested quantity + clause text.
- * Priority:
- *  1) Exact quantity+unit match (e.g., 5 kg matches variant "5 কেজি ৳600" instead of 5 × ৳130 = ৳650)
- *  2) Text label match (e.g., "বড় বোতল" / "ফুল ফাইবার")
- *  3) Exact integer multiple of a larger discounted variant (e.g., 10 kg uses 2 × "5 কেজি ৳600" = ৳1200)
- *  4) Base unit price fallback
- */
-export function resolveVariantPriceForCartItem(
-  spec: ProductMoqSpec,
-  quantity: number,
-  clauseText = ''
-): { unitPrice: number; lineTotal: number; matchedVariantLabel?: string } {
-  const safeQty = Math.max(0.05, Number(quantity) || 1);
-  const pricedVars = (spec.variations || []).filter(
-    (v) => typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0
-  );
-
-  if (pricedVars.length > 0) {
-    // 1. Exact quantity + unit match
-    for (const v of pricedVars) {
-      const parsed = parseVariantQtyUnit(v.label);
-      if (parsed && parsed.unit === spec.unit && Math.abs(parsed.qtyBase - safeQty) < 1e-6) {
-        const lineTotal = Math.round(v.price!);
-        const unitPrice = Math.round((lineTotal / safeQty) * 100) / 100;
-        return { unitPrice, lineTotal, matchedVariantLabel: v.label };
-      }
-    }
-
-    // 2. Non-numeric text variant match (e.g., "বড় বোতল", "ফুল ফাইবার")
-    const normClause = normalizeBanglaOrthography(clauseText || '').toLowerCase();
-    if (normClause) {
-      for (const v of pricedVars) {
-        const parsed = parseVariantQtyUnit(v.label);
-        if (parsed) continue;
-        const normLabel = normalizeBanglaOrthography(v.label).toLowerCase();
-        if (normLabel.length >= 2 && normClause.includes(normLabel)) {
-          const lineTotal = Math.round(v.price! * safeQty);
-          return {
-            unitPrice: Math.round(v.price! * 100) / 100,
-            lineTotal,
-            matchedVariantLabel: v.label,
-          };
-        }
-      }
-    }
-
-    // 3. Exact integer multiple of a matching larger pack variant (e.g., 10kg = 2 × 5kg pack)
-    let bestMultiple: { unitPrice: number; lineTotal: number; label: string; qtyBase: number } | null = null;
-    for (const v of pricedVars) {
-      const parsed = parseVariantQtyUnit(v.label);
-      if (!parsed || parsed.unit !== spec.unit || parsed.qtyBase <= 0 || parsed.qtyBase >= safeQty) continue;
-      const ratio = safeQty / parsed.qtyBase;
-      if (Math.abs(ratio - Math.round(ratio)) < 1e-6 && Math.round(ratio) >= 2) {
-        const lineTotal = Math.round(v.price! * Math.round(ratio));
-        const effUnitPrice = Math.round((lineTotal / safeQty) * 100) / 100;
-        if (
-          effUnitPrice < spec.unitPrice - 1e-6 &&
-          (!bestMultiple || lineTotal < bestMultiple.lineTotal)
-        ) {
-          bestMultiple = {
-            unitPrice: effUnitPrice,
-            lineTotal,
-            label: `${Math.round(ratio)} × ${v.label}`,
-            qtyBase: parsed.qtyBase,
-          };
-        }
-      }
-    }
-    if (bestMultiple) {
-      return {
-        unitPrice: bestMultiple.unitPrice,
-        lineTotal: bestMultiple.lineTotal,
-        matchedVariantLabel: bestMultiple.label,
-      };
-    }
-  }
-
-  return {
-    unitPrice: spec.unitPrice,
-    lineTotal: Math.round(safeQty * spec.unitPrice),
-  };
-}
-
-export function extractOrderItemsFromText(text: string, products: Product[]): ParsedCartItem[] {
+export function extractOrderItemsFromText(
+  text: string,
+  products: Product[],
+  defaultMinKg = 0
+): ParsedCartItem[] {
   if (!text || products.length === 0) return [];
   const rawClauses = splitOrderClauses(text);
   const merged = new Map<string, ParsedCartItem>();
@@ -812,7 +547,7 @@ export function extractOrderItemsFromText(text: string, products: Product[]): Pa
   for (const clause of rawClauses) {
     const prod = matchProductInClause(clause, products);
     if (!prod) continue;
-    const spec = parseProductMoqSpec(prod);
+    const spec = parseProductMoqSpec(prod, defaultMinKg);
     const qtyInfo = extractNormalizedQtyFromClause(clause, spec.unit);
     if (!qtyInfo) continue;
 
@@ -827,7 +562,7 @@ export function extractOrderItemsFromText(text: string, products: Product[]): Pa
         unitPrice: priced.unitPrice,
         lineTotal: priced.lineTotal,
         matchedVariantLabel: priced.matchedVariantLabel,
-        meetsOwnMoq: nextQty + 1e-9 >= spec.moqQty,
+        meetsOwnMoq: !spec.isMoqManaged || nextQty + 1e-9 >= spec.moqQty,
       });
     } else {
       const priced = resolveVariantPriceForCartItem(spec, qtyInfo.quantity, clause);
@@ -839,7 +574,7 @@ export function extractOrderItemsFromText(text: string, products: Product[]): Pa
         unitPrice: priced.unitPrice,
         lineTotal: priced.lineTotal,
         matchedVariantLabel: priced.matchedVariantLabel,
-        meetsOwnMoq: qtyInfo.quantity + 1e-9 >= spec.moqQty,
+        meetsOwnMoq: !spec.isMoqManaged || qtyInfo.quantity + 1e-9 >= spec.moqQty,
       });
     }
   }
@@ -849,8 +584,35 @@ export function extractOrderItemsFromText(text: string, products: Product[]): Pa
 
 export function validateMoqOrder(
   items: ParsedCartItem[],
-  thresholdKg = FONY_BAZAR_BRAND.mixedWeightThresholdKg
+  thresholdOrConfig:
+    | number
+    | Partial<MoqRuleConfig> = FONY_BAZAR_BRAND.mixedWeightThresholdKg
 ): MoqValidationResult {
+  const cfg: MoqRuleConfig =
+    typeof thresholdOrConfig === 'number'
+      ? {
+          enabled: true,
+          defaultMinKg: 0,
+          mixedThresholdKg: thresholdOrConfig,
+          mixedFreeAfterItemCount: 0,
+        }
+      : {
+          enabled: thresholdOrConfig.enabled !== false,
+          defaultMinKg: Math.max(0, Number(thresholdOrConfig.defaultMinKg) || 0),
+          mixedThresholdKg:
+            Number.isFinite(Number(thresholdOrConfig.mixedThresholdKg)) &&
+            Number(thresholdOrConfig.mixedThresholdKg) > 0
+              ? Number(thresholdOrConfig.mixedThresholdKg)
+              : FONY_BAZAR_BRAND.mixedWeightThresholdKg,
+          mixedFreeAfterItemCount: Math.max(
+            0,
+            Math.floor(Number(thresholdOrConfig.mixedFreeAfterItemCount) || 0)
+          ),
+        };
+
+  const thresholdKg = cfg.mixedThresholdKg;
+  const freeAfterItems = cfg.mixedFreeAfterItemCount;
+
   if (items.length === 0) {
     return {
       accepted: false,
@@ -863,7 +625,9 @@ export function validateMoqOrder(
       oilLiters: 0,
       subtotal: 0,
       mixed10kgThreshold: thresholdKg,
+      mixedFreeAfterItemCount: freeAfterItems,
       remainingKgForMixedRule: thresholdKg,
+      remainingItemsForFreeRule: freeAfterItems > 0 ? freeAfterItems + 1 : 0,
       policyMessage: 'অনুগ্রহ করে পণ্যের নাম ও পরিমাণ উল্লেখ করুন।',
     };
   }
@@ -883,7 +647,70 @@ export function validateMoqOrder(
         .reduce((sum, it) => sum + it.quantity, 0) * 1000
     ) / 1000;
   const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
-  const remainingKgForMixedRule = Math.max(0, Math.round((thresholdKg - eligibleWeightKg) * 1000) / 1000);
+  const remainingKgForMixedRule = Math.max(
+    0,
+    Math.round((thresholdKg - eligibleWeightKg) * 1000) / 1000
+  );
+  const remainingItemsForFreeRule =
+    freeAfterItems > 0 ? Math.max(0, freeAfterItems + 1 - items.length) : 0;
+
+  if (!cfg.enabled) {
+    return {
+      accepted: true,
+      reason: 'rule_disabled',
+      items,
+      productCount: items.length,
+      allIndividualMoqsSatisfied: true,
+      belowMoqItems: [],
+      eligibleWeightKg,
+      oilLiters,
+      subtotal,
+      mixed10kgThreshold: thresholdKg,
+      mixedFreeAfterItemCount: freeAfterItems,
+      remainingKgForMixedRule: 0,
+      remainingItemsForFreeRule: 0,
+      policyMessage: MSG_ORDER_ACCEPTED_CTA,
+    };
+  }
+
+  // Distinct item count unlock: e.g., freeAfterItems = 2 => 3+ distinct products allowed in ANY qty!
+  if (freeAfterItems > 0 && items.length > freeAfterItems) {
+    return {
+      accepted: true,
+      reason: 'mixed_item_count_ok',
+      items,
+      productCount: items.length,
+      allIndividualMoqsSatisfied,
+      belowMoqItems,
+      eligibleWeightKg,
+      oilLiters,
+      subtotal,
+      mixed10kgThreshold: thresholdKg,
+      mixedFreeAfterItemCount: freeAfterItems,
+      remainingKgForMixedRule: 0,
+      remainingItemsForFreeRule: 0,
+      policyMessage: `আপনি মোট ${formatNumberBn(items.length)}টি আলাদা প্রোডাক্ট নিয়েছেন (${formatNumberBn(freeAfterItems)}টির বেশি), তাই ইচ্ছামতো কম-বেশি পরিমাণেও অর্ডার করতে পারবেন।\n${MSG_ORDER_ACCEPTED_CTA}`,
+    };
+  }
+
+  const buildDynamicRejectMessage = () => {
+    const ways: string[] = [];
+    if (items.length > 1) {
+      ways.push(
+        `মোট ওজন ${formatNumberBn(thresholdKg)} কেজি বা তার বেশি করলে`
+      );
+    } else {
+      ways.push(
+        `একাধিক প্রোডাক্ট মিলিয়ে মোট ${formatNumberBn(thresholdKg)} কেজি বা তার বেশি অর্ডার করলে`
+      );
+    }
+    if (freeAfterItems > 0) {
+      ways.push(
+        `সব মিলিয়ে ${formatNumberBn(freeAfterItems)}টির বেশি (কমপক্ষে ${formatNumberBn(freeAfterItems + 1)}টি) আলাদা প্রোডাক্ট নিলে`
+      );
+    }
+    return `আপনার নির্বাচিত পরিমাণটি আমাদের নির্ধারিত মিনিমাম অর্ডার কোয়ান্টিটির চেয়ে কম। আপনি চাইলে পরিমাণ বাড়িয়ে নিতে পারেন। অথবা ${ways.join(' কিংবা ')} ইচ্ছামতো কম-বেশি পরিমাণেও নিতে পারবেন।`;
+  };
 
   // Single Product: Quantity >= MOQ -> ACCEPT; else REJECT
   if (items.length === 1) {
@@ -899,7 +726,9 @@ export function validateMoqOrder(
         oilLiters,
         subtotal,
         mixed10kgThreshold: thresholdKg,
+        mixedFreeAfterItemCount: freeAfterItems,
         remainingKgForMixedRule,
+        remainingItemsForFreeRule,
         policyMessage: MSG_ORDER_ACCEPTED_CTA,
       };
     }
@@ -914,8 +743,10 @@ export function validateMoqOrder(
       oilLiters,
       subtotal,
       mixed10kgThreshold: thresholdKg,
+      mixedFreeAfterItemCount: freeAfterItems,
       remainingKgForMixedRule,
-      policyMessage: MSG_MOQ_REJECTED,
+      remainingItemsForFreeRule,
+      policyMessage: buildDynamicRejectMessage(),
     };
   }
 
@@ -932,12 +763,14 @@ export function validateMoqOrder(
       oilLiters,
       subtotal,
       mixed10kgThreshold: thresholdKg,
+      mixedFreeAfterItemCount: freeAfterItems,
       remainingKgForMixedRule,
+      remainingItemsForFreeRule: 0,
       policyMessage: MSG_ORDER_ACCEPTED_CTA,
     };
   }
 
-  // Otherwise: total eligible weight >= 10kg (excluding liters!) -> ACCEPT
+  // Otherwise: total eligible weight >= thresholdKg (excluding liters!) -> ACCEPT
   if (eligibleWeightKg + 1e-9 >= thresholdKg) {
     return {
       accepted: true,
@@ -950,8 +783,10 @@ export function validateMoqOrder(
       oilLiters,
       subtotal,
       mixed10kgThreshold: thresholdKg,
+      mixedFreeAfterItemCount: freeAfterItems,
       remainingKgForMixedRule: 0,
-      policyMessage: `${buildMixed10kgAcceptedMessage(eligibleWeightKg)}\n${MSG_ORDER_ACCEPTED_CTA}`,
+      remainingItemsForFreeRule: 0,
+      policyMessage: `আপনার একাধিক প্রোডাক্ট মিলিয়ে মোট অর্ডার ${formatNumberBn(eligibleWeightKg)} কেজি হয়েছে। তাই আমাদের বিশেষ Mixed Order নিয়ম অনুযায়ী আপনি প্রতিটি প্রোডাক্টের মিনিমাম কোয়ান্টিটির চেয়ে কম পরিমাণেও অর্ডার করতে পারবেন।\n${MSG_ORDER_ACCEPTED_CTA}`,
     };
   }
 
@@ -966,8 +801,10 @@ export function validateMoqOrder(
     oilLiters,
     subtotal,
     mixed10kgThreshold: thresholdKg,
+    mixedFreeAfterItemCount: freeAfterItems,
     remainingKgForMixedRule,
-    policyMessage: MSG_MOQ_REJECTED,
+    remainingItemsForFreeRule,
+    policyMessage: buildDynamicRejectMessage(),
   };
 }
 
@@ -992,10 +829,19 @@ export function formatMoqSummaryReply(
     const shortItems = validation.belowMoqItems
       .map((it) => `${it.product.name} কমপক্ষে ${it.spec.moqLabel}`)
       .join(', ');
+    const hints: string[] = [];
+    if (validation.productCount > 1 && validation.remainingKgForMixedRule > 0) {
+      hints.push(
+        `আর ${formatNumberBn(validation.remainingKgForMixedRule)} কেজি যোগ করলে মোট ${formatNumberBn(validation.mixed10kgThreshold)} কেজিতে`
+      );
+    }
+    if (validation.mixedFreeAfterItemCount > 0 && validation.remainingItemsForFreeRule > 0) {
+      hints.push(
+        `আরও ${formatNumberBn(validation.remainingItemsForFreeRule)}টি আলাদা পণ্য নিলে (${formatNumberBn(validation.mixedFreeAfterItemCount)}টির বেশি হলে)`
+      );
+    }
     const mixedHint =
-      validation.productCount > 1 && validation.remainingKgForMixedRule > 0
-        ? ` আর ${formatNumberBn(validation.remainingKgForMixedRule)} কেজি যোগ করলে মোট ১০ কেজিতে কম পরিমাণেও নিতে পারবেন।`
-        : '';
+      hints.length > 0 ? ` তবে ${hints.join(' অথবা ')} ইচ্ছামতো কম পরিমাণেও নিতে পারবেন।` : '';
     return `ভাইয়া, ${shortItems} নিতে হয়।${mixedHint} কতটুকু দেবো জানাবেন?`;
   }
 
@@ -1026,29 +872,69 @@ export function formatMoqSummaryReply(
   ].join('\n');
 }
 
-export function hasExplicitMoqManagedProducts(products: Product[]): boolean {
-  return products.some((p) => parseProductMoqSpec(p).isMoqManaged);
+export function hasExplicitMoqManagedProducts(
+  products: Product[],
+  defaultMinKg = 0
+): boolean {
+  return products.some((p) => parseProductMoqSpec(p, defaultMinKg).isMoqManaged);
 }
 
-export function getDynamicMoqConfigFromInstruction(knowledgeParagraph?: string): {
-  enabled: boolean;
-  mixedThresholdKg: number;
-} {
-  const raw = bnToAsciiDigits(knowledgeParagraph || '').toLowerCase();
-  if (!raw.trim()) return { enabled: true, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
-  if (/(moq\s*(বন্ধ|অফ|off|disable|নিয়ম\s*নেই|লাগবে\s*না)|মিনিমাম\s*কোয়ান্টিটি\s*(বন্ধ|নেই|লাগবে\s*না))/i.test(raw)) {
-    return { enabled: false, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
+export function getDynamicMoqConfigFromInstruction(
+  knowledgeParagraph?: string
+): MoqRuleConfig {
+  const adv = parseAdvancedAutomationOptions(knowledgeParagraph);
+  const rawParagraph = knowledgeParagraph || '';
+  const hasExplicitAdvBlock = rawParagraph.includes('[অ্যাডভান্সড অটোমেশন অপশন]');
+  if (hasExplicitAdvBlock) {
+    return {
+      enabled: adv.moqRuleEnabled,
+      defaultMinKg: adv.moqDefaultMinKg,
+      mixedThresholdKg: adv.moqMixedThresholdKg,
+      mixedFreeAfterItemCount: adv.moqFreeAfterItemCount,
+    };
+  }
+
+  const raw = bnToAsciiDigits(rawParagraph).toLowerCase();
+  if (!raw.trim()) {
+    return {
+      enabled: true,
+      defaultMinKg: 0,
+      mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg,
+      mixedFreeAfterItemCount: adv.moqFreeAfterItemCount,
+    };
+  }
+  if (
+    /(moq\s*(বন্ধ|অফ|off|disable|নিয়ম\s*নেই|লাগবে\s*না)|মিনিমাম\s*কোয়ান্টিটি\s*(বন্ধ|নেই|লাগবে\s*না))/i.test(
+      raw
+    )
+  ) {
+    return {
+      enabled: false,
+      defaultMinKg: 0,
+      mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg,
+      mixedFreeAfterItemCount: adv.moqFreeAfterItemCount,
+    };
   }
   const threshMatch = raw.match(
     /(?:mixed(?:\s*order)?|মোট\s*(?:যোগ্য\s*)?ওজন|একাধিক\s*প্রোডাক্ট)[^.\n\d]{0,45}(\d+(?:\.\d+)?)\s*(?:কেজি|kg)/i
   );
   if (threshMatch) {
     const num = Number(threshMatch[1]);
-    if (Number.isFinite(num) && num >= 1 && num <= 100) {
-      return { enabled: true, mixedThresholdKg: num };
+    if (Number.isFinite(num) && num >= 0.5 && num <= 200) {
+      return {
+        enabled: true,
+        defaultMinKg: 0,
+        mixedThresholdKg: num,
+        mixedFreeAfterItemCount: adv.moqFreeAfterItemCount,
+      };
     }
   }
-  return { enabled: true, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
+  return {
+    enabled: true,
+    defaultMinKg: 0,
+    mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg,
+    mixedFreeAfterItemCount: adv.moqFreeAfterItemCount,
+  };
 }
 
 export function isNewOrderWithItemsIntent(text: string): boolean {
@@ -1070,15 +956,36 @@ export function isPurePriceQuestion(text: string): boolean {
 export function tryMoqPolicyFaqReply(
   text: string,
   products: Product[],
-  thresholdKg = FONY_BAZAR_BRAND.mixedWeightThresholdKg
+  thresholdOrConfig: number | Partial<MoqRuleConfig> = FONY_BAZAR_BRAND.mixedWeightThresholdKg
 ): string | null {
   const norm = normalizeBanglaOrthography(text).toLowerCase();
-  if (!hasExplicitMoqManagedProducts(products)) return null;
+  const cfg: MoqRuleConfig =
+    typeof thresholdOrConfig === 'number'
+      ? {
+          enabled: true,
+          defaultMinKg: 0,
+          mixedThresholdKg: thresholdOrConfig,
+          mixedFreeAfterItemCount: 0,
+        }
+      : {
+          enabled: thresholdOrConfig.enabled !== false,
+          defaultMinKg: Math.max(0, Number(thresholdOrConfig.defaultMinKg) || 0),
+          mixedThresholdKg:
+            Number(thresholdOrConfig.mixedThresholdKg) > 0
+              ? Number(thresholdOrConfig.mixedThresholdKg)
+              : FONY_BAZAR_BRAND.mixedWeightThresholdKg,
+          mixedFreeAfterItemCount: Math.max(
+            0,
+            Math.floor(Number(thresholdOrConfig.mixedFreeAfterItemCount) || 0)
+          ),
+        };
+  const thresholdKg = cfg.mixedThresholdKg;
+  if (!hasExplicitMoqManagedProducts(products, cfg.defaultMinKg)) return null;
 
   const isOrderAction = /(অর্ডার\s*(করব|কনফার্ম|দাও|দেন|দিন)|পাঠাও|পাঠান|নিব|নেব|01[3-9]\d{8})/i.test(
     norm.replace(/[\s-]/g, '')
   );
-  const parsedForFaq = extractOrderItemsFromText(text, products);
+  const parsedForFaq = extractOrderItemsFromText(text, products, cfg.defaultMinKg);
   const asksOilRule =
     !isOrderAction &&
     parsedForFaq.length < 2 &&
@@ -1086,11 +993,16 @@ export function tryMoqPolicyFaqReply(
     /(?:(?:10|১০)\s*(?:কেজি|kg)|মিক্স|mixed|ওজন|ধরা|যুক্ত|যোগ)/i.test(norm) &&
     /(?:কি|কী|হবে|হয়|ধরা|যুক্ত|যোগ|নিয়ম|rule|count|include|\?)/i.test(norm);
   if (asksOilRule) {
-    return 'না, ঘানিতে ভাঙানো খাঁটি সরিষার তেল লিটারভিত্তিক পণ্য। তাই সরিষার তেলের লিটার কখনোই ১০ কেজির Mixed Order ওজনে যোগ হয় না — তেলের পরিমাণ ও মূল্য আলাদাভাবে হিসাব করা হয়।';
+    return `না, সরিষার তেল লিটারভিত্তিক পণ্য। তাই তেলের লিটার কখনোই ${formatNumberBn(thresholdKg)} কেজির Mixed Order ওজনে যোগ হয় না — তেলের পরিমাণ ও মূল্য আলাদাভাবে হিসাব করা হয়।`;
   }
 
   // Don't intercept if customer already gave explicit quantities of products (let calculator handle it!)
   if (parsedForFaq.length > 0) return null;
+
+  const freeItemRuleLine =
+    cfg.mixedFreeAfterItemCount > 0
+      ? `\n• সব মিলিয়ে ${formatNumberBn(cfg.mixedFreeAfterItemCount)}টির বেশি (কমপক্ষে ${formatNumberBn(cfg.mixedFreeAfterItemCount + 1)}টি) আলাদা প্রোডাক্ট নিলে ইচ্ছামতো কম-বেশি পরিমাণেও নিতে পারবেন।`
+      : '';
 
   const asksMixedRule =
     /(মিক্স|mixed|মিশিয়ে|একাধিক\s*পণ্য|একাধিক\s*প্রোডাক্ট|(?:10|১০)\s*(?:কেজি|kg)\s*(?:নিয়ম|rule))/i.test(norm);
@@ -1098,19 +1010,19 @@ export function tryMoqPolicyFaqReply(
     return [
       `আমাদের Mixed Order (${formatNumberBn(thresholdKg)} কেজি) নিয়ম:`,
       '',
-      '১. প্রতিটি প্রোডাক্টের নিজস্ব মিনিমাম অর্ডার (MOQ) পূরণ করলে মোট ওজন ১০ কেজির কম হলেও অর্ডার নেওয়া হয়।',
-      `২. কোনো প্রোডাক্ট MOQ-এর কম নিতে চাইলে সব ওজনভিত্তিক প্রোডাক্ট মিলিয়ে মোট কমপক্ষে ${formatNumberBn(thresholdKg)} কেজি হতে হবে।`,
-      '৩. সরিষার তেল লিটারভিত্তিক হওয়ায় তা ১০ কেজির ওজন হিসাবে যুক্ত হয় না।',
+      `১. প্রতিটি প্রোডাক্টের নিজস্ব মিনিমাম অর্ডার (MOQ) পূরণ করলে মোট ওজন ${formatNumberBn(thresholdKg)} কেজির কম হলেও অর্ডার নেওয়া হয়।`,
+      `২. কোনো প্রোডাক্ট MOQ-এর কম নিতে চাইলে সব ওজনভিত্তিক প্রোডাক্ট মিলিয়ে মোট কমপক্ষে ${formatNumberBn(thresholdKg)} কেজি হতে হবে।${freeItemRuleLine}`,
+      `৩. সরিষার তেল লিটারভিত্তিক হওয়ায় তা ${formatNumberBn(thresholdKg)} কেজির ওজন হিসাবে যুক্ত হয় না।`,
     ].join('\n');
   }
 
   const asksGeneralMoq =
     /(মিনিমাম\s*(কত|অর্ডার|কোয়ান্টিটি)|সর্বনিম্ন\s*(কত|অর্ডার)|moq\s*(কত|কি|কী|নিয়ম)|minimum\s*order)/i.test(norm);
   if (asksGeneralMoq) {
-    const managed = products.filter((p) => parseProductMoqSpec(p).isMoqManaged);
+    const managed = products.filter((p) => parseProductMoqSpec(p, cfg.defaultMinKg).isMoqManaged);
     if (managed.length === 0) return null;
     const rows = managed.slice(0, 14).map((p, i) => {
-      const s = parseProductMoqSpec(p);
+      const s = parseProductMoqSpec(p, cfg.defaultMinKg);
       return `${i + 1}. ${p.name} — MOQ: ${s.moqLabel} (৳${formatNumberBn(s.unitPrice)}/${s.unitLabelBn})`;
     });
     return [
@@ -1118,7 +1030,7 @@ export function tryMoqPolicyFaqReply(
       '',
       rows.join('\n'),
       '',
-      `বিশেষ সুবিধা: একাধিক ওজনভিত্তিক পণ্য মিলিয়ে মোট ${formatNumberBn(thresholdKg)} কেজি হলে MOQ-এর চেয়ে কম পরিমাণেও নিতে পারবেন (সরিষার তেল ১০ কেজির হিসাবে যুক্ত নয়)।`,
+      `বিশেষ সুবিধা: একাধিক ওজনভিত্তিক পণ্য মিলিয়ে মোট ${formatNumberBn(thresholdKg)} কেজি হলে MOQ-এর চেয়ে কম পরিমাণেও নিতে পারবেন।${freeItemRuleLine}`,
     ].join('\n');
   }
 
@@ -1128,6 +1040,8 @@ export function tryMoqPolicyFaqReply(
 export interface SmartMoqAnalysis {
   enabled: boolean;
   thresholdKg: number;
+  defaultMinKg: number;
+  mixedFreeAfterItemCount: number;
   items: ParsedCartItem[];
   ambiguities: AmbiguityClarification[];
   validation: MoqValidationResult | null;
@@ -1148,12 +1062,14 @@ export function analyzeMoqInquiry(
     deliveryPolicy.freeMinWeightKg !== null ||
     deliveryPolicy.freeMinAmount !== null ||
     products.some((p) => isProductFreeDelivery(p));
-  const hasMoq = hasExplicitMoqManagedProducts(products);
+  const hasMoq = hasExplicitMoqManagedProducts(products, cfg.defaultMinKg);
 
   if (!cfg.enabled && !hasDeliveryRules) {
     return {
       enabled: false,
       thresholdKg: cfg.mixedThresholdKg,
+      defaultMinKg: cfg.defaultMinKg,
+      mixedFreeAfterItemCount: cfg.mixedFreeAfterItemCount,
       items: [],
       ambiguities: [],
       validation: null,
@@ -1166,6 +1082,8 @@ export function analyzeMoqInquiry(
     return {
       enabled: false,
       thresholdKg: cfg.mixedThresholdKg,
+      defaultMinKg: cfg.defaultMinKg,
+      mixedFreeAfterItemCount: cfg.mixedFreeAfterItemCount,
       items: [],
       ambiguities: [],
       validation: null,
@@ -1175,11 +1093,13 @@ export function analyzeMoqInquiry(
     };
   }
 
-  const faq = hasMoq ? tryMoqPolicyFaqReply(message, products, cfg.mixedThresholdKg) : null;
+  const faq = hasMoq && cfg.enabled ? tryMoqPolicyFaqReply(message, products, cfg) : null;
   if (faq) {
     return {
       enabled: true,
       thresholdKg: cfg.mixedThresholdKg,
+      defaultMinKg: cfg.defaultMinKg,
+      mixedFreeAfterItemCount: cfg.mixedFreeAfterItemCount,
       items: [],
       ambiguities: [],
       validation: null,
@@ -1199,14 +1119,16 @@ export function analyzeMoqInquiry(
     }
   }
 
-  const items = extractOrderItemsFromText(message, products);
+  const items = extractOrderItemsFromText(message, products, cfg.defaultMinKg);
   if (ambiguities.length > 0) {
     return {
       enabled: true,
       thresholdKg: cfg.mixedThresholdKg,
+      defaultMinKg: cfg.defaultMinKg,
+      mixedFreeAfterItemCount: cfg.mixedFreeAfterItemCount,
       items,
       ambiguities,
-      validation: items.length > 0 ? validateMoqOrder(items, cfg.mixedThresholdKg) : null,
+      validation: items.length > 0 ? validateMoqOrder(items, cfg) : null,
       policyFaqReply: null,
       suggestedReply: ambiguities[0].message,
       verdictCode: 'ambiguity',
@@ -1217,6 +1139,8 @@ export function analyzeMoqInquiry(
     return {
       enabled: true,
       thresholdKg: cfg.mixedThresholdKg,
+      defaultMinKg: cfg.defaultMinKg,
+      mixedFreeAfterItemCount: cfg.mixedFreeAfterItemCount,
       items: [],
       ambiguities: [],
       validation: null,
@@ -1226,17 +1150,19 @@ export function analyzeMoqInquiry(
     };
   }
 
-  const validation = validateMoqOrder(items, cfg.mixedThresholdKg);
+  const validation = validateMoqOrder(items, cfg);
   const suggestedReply = formatMoqSummaryReply(validation, settings);
   const verdictCode = validation.accepted
-    ? validation.reason === 'mixed_10kg_rule_ok'
+    ? validation.reason === 'mixed_10kg_rule_ok' || validation.reason === 'mixed_item_count_ok'
       ? 'mixed_10kg_ok'
       : 'accepted'
     : 'rejected';
 
   return {
-    enabled: true,
+    enabled: cfg.enabled,
     thresholdKg: cfg.mixedThresholdKg,
+    defaultMinKg: cfg.defaultMinKg,
+    mixedFreeAfterItemCount: cfg.mixedFreeAfterItemCount,
     items,
     ambiguities: [],
     validation,
@@ -1258,7 +1184,7 @@ export function buildVerifiedMoqContextForAi(
   const v = analysis.validation;
   const rows = v.items.map(
     (it, i) =>
-      `${i + 1}. ${it.product.name} | ধরন: ${it.spec.pricingMode === 'package' ? 'প্যাকেজ' : 'একক'} | পরিমাণ: ${it.rawQtyText}${it.matchedVariantLabel ? ` | নির্বাচিত ভেরিয়েন্ট: ${it.matchedVariantLabel} = ৳${it.lineTotal} (অবশ্যই এই ভেরিয়েন্টের দামটাই বলবেন, প্রতি কেজি গুণ করে বাড়তি দাম বলবেন না!)` : ''} | একক দর: ৳${it.unitPrice}/${it.spec.unitLabelBn} | লাইন মোট: ৳${it.lineTotal} | ডেলিভারি: ${it.spec.freeDelivery ? 'ফ্রি ডেলিভারি' : 'নিয়ম অনুযায়ী'} | নিজস্ব MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? 'পূরণ হয়েছে' : 'কম হয়েছে'} | ১০ কেজি ওজন যোগ্য: ${it.spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার)'}`
+      `${i + 1}. ${it.product.name} | ধরন: ${it.spec.pricingMode === 'package' ? 'প্যাকেজ' : 'একক'} | পরিমাণ: ${it.rawQtyText}${it.matchedVariantLabel ? ` | নির্বাচিত ভেরিয়েন্ট: ${it.matchedVariantLabel} = ৳${it.lineTotal} (অবশ্যই এই ভেরিয়েন্টের দামটাই বলবেন, প্রতি কেজি গুণ করে বাড়তি দাম বলবেন না!)` : ''} | একক দর: ৳${it.unitPrice}/${it.spec.unitLabelBn} | লাইন মোট: ৳${it.lineTotal} | ডেলিভারি: ${it.spec.freeDelivery ? 'ফ্রি ডেলিভারি' : 'নিয়ম অনুযায়ী'} | নিজস্ব MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? 'পূরণ হয়েছে' : 'কম হয়েছে'} | ${formatNumberBn(v.mixed10kgThreshold)} কেজি ওজন যোগ্য: ${it.spec.eligibleForMixedWeight ? 'হ্যাঁ' : 'না (লিটার)'}`
   );
   let deliveryInfo = '';
   if (settings) {
@@ -1278,5 +1204,16 @@ export function buildVerifiedMoqContextForAi(
       ? ` | ডেলিভারি চার্জ: ফ্রি (৳0 — ${pair.reasonLabel})`
       : ` | ডেলিভারি চার্জ (${pair.reasonLabel}): ঢাকার ভেতরে ৳${pair.inside.charge}, বাইরে ৳${pair.outside.charge}`;
   }
-  return `\n\n[সার্ভার যাচাইকৃত কার্ট, ডেলিভারি ও MOQ হিসাব — হুবহু এই অঙ্ক ব্যবহার করুন, নিজে গণনা করবেন না]:\n${rows.join('\n')}\nযোগ্য মোট ওজন: ${formatNumberBn(v.eligibleWeightKg)} কেজি | সরিষার তেল (আলাদা): ${formatNumberBn(v.oilLiters)} লিটার | পণ্য সাবটোটাল: ৳${formatNumberBn(v.subtotal)}${deliveryInfo} | MOQ ফলাফল: ${v.accepted ? `গ্রহণযোগ্য (${v.reason})` : `প্রত্যাখ্যাত — আরও ${formatNumberBn(v.remainingKgForMixedRule)} কেজি যোগ্য পণ্য দরকার`}`;
+  const freeRuleNote =
+    v.mixedFreeAfterItemCount > 0
+      ? ` | ফ্লেক্সিবল নিয়ম: ${formatNumberBn(v.mixedFreeAfterItemCount)}টির বেশি আলাদা পণ্য নিলে ইচ্ছামতো পরিমাণ`
+      : '';
+  const rejectReasons: string[] = [];
+  if (v.remainingKgForMixedRule > 0) {
+    rejectReasons.push(`আরও ${formatNumberBn(v.remainingKgForMixedRule)} কেজি যোগ্য পণ্য`);
+  }
+  if (v.mixedFreeAfterItemCount > 0 && v.remainingItemsForFreeRule > 0) {
+    rejectReasons.push(`আরও ${formatNumberBn(v.remainingItemsForFreeRule)}টি আলাদা পণ্য`);
+  }
+  return `\n\n[সার্ভার যাচাইকৃত কার্ট, ডেলিভারি ও MOQ হিসাব — হুবহু এই অঙ্ক ব্যবহার করুন, নিজে গণনা করবেন না]:\n${rows.join('\n')}\nযোগ্য মোট ওজন: ${formatNumberBn(v.eligibleWeightKg)} কেজি | সরিষার তেল (আলাদা): ${formatNumberBn(v.oilLiters)} লিটার | আলাদা পণ্য: ${v.productCount}টি | পণ্য সাবটোটাল: ৳${formatNumberBn(v.subtotal)}${deliveryInfo}${freeRuleNote} | MOQ ফলাফল: ${v.accepted ? `গ্রহণযোগ্য (${v.reason})` : `প্রত্যাখ্যাত — ${rejectReasons.join(' অথবা ')} দরকার`}`;
 }

@@ -20,6 +20,8 @@ import {
   Sparkles,
   BarChart3,
   ContactRound,
+  Boxes,
+  Warehouse,
 } from 'lucide-react';
 import {
   auth,
@@ -43,7 +45,11 @@ import {
   deleteFirestoreDoc,
   hasRealShopData,
   loadShopFromFirestore,
+  loadWholesaleFromFirestore,
+  loadInventoryFromFirestore,
   pushSnapshotDiffToFirestore,
+  saveWholesaleToFirestore,
+  saveInventoryToFirestore,
   safeDocId,
   type ShopSnapshot,
   type SyncHashes,
@@ -67,8 +73,12 @@ import type {
   StoreSettings,
   TeamMember,
   UserRole,
+  WholesaleConfig,
+  InventoryConfig,
   WorkspaceSummary,
 } from './types';
+import { DEFAULT_WHOLESALE_CONFIG, normalizeWholesaleConfig } from './utils/wholesale';
+import { DEFAULT_INVENTORY_CONFIG, normalizeInventoryConfig } from './utils/inventory';
 import { PhoneBridgeView } from './components/PhoneBridgeView';
 import { OrdersView } from './components/OrdersView';
 import { EscalationsView } from './components/EscalationsView';
@@ -83,7 +93,10 @@ import { ReportsView } from './components/ReportsView';
 import { CrmView } from './components/CrmView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ProductCalculator } from './components/ProductCalculator';
 import { CloudSyncCard } from './components/CloudSyncCard';
+import { WholesaleView } from './components/WholesaleView';
+import { InventoryView } from './components/InventoryView';
 
 type TabKey =
   | 'phone'
@@ -93,6 +106,8 @@ type TabKey =
   | 'escalations'
   | 'simulator'
   | 'catalog'
+  | 'wholesale'
+  | 'inventory'
   | 'ai-policy'
   | 'integrations'
   | 'logs'
@@ -161,6 +176,20 @@ const NAV_ITEMS: {
     title: 'প্রোডাক্ট ক্যাটালগ, প্যাকেজ, MOQ ও ভ্যারিয়েশন',
     icon: Package,
     minRole: 'admin',
+  },
+  {
+    key: 'wholesale',
+    label: 'পাইকার / হোলসেল',
+    title: 'পাইকারি দাম, মিনিমাম কেজি ও পয়েন্ট ডেলিভারি কুরিয়ার চার্জ',
+    icon: Boxes,
+    minRole: 'staff',
+  },
+  {
+    key: 'inventory',
+    label: 'ইনভেন্টরি ও সাপ্লায়ার',
+    title: 'সহজ স্টক, সাপ্লায়ার বাকি হিসাব, রিটার্ন যাচাই ও লো-স্টক রিমাইন্ডার',
+    icon: Warehouse,
+    minRole: 'staff',
   },
   {
     key: 'ai-policy',
@@ -322,6 +351,20 @@ export default function App() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [escalations, setEscalations] = useState<Escalation[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
+  const [wholesaleConfig, setWholesaleConfig] = useState<WholesaleConfig>(() => ({
+    ...DEFAULT_WHOLESALE_CONFIG,
+  }));
+  const latestWholesaleRef = useRef<WholesaleConfig>(wholesaleConfig);
+  useEffect(() => {
+    latestWholesaleRef.current = wholesaleConfig;
+  }, [wholesaleConfig]);
+  const [inventoryConfig, setInventoryConfig] = useState<InventoryConfig>(() => ({
+    ...DEFAULT_INVENTORY_CONFIG,
+  }));
+  const latestInventoryRef = useRef<InventoryConfig>(inventoryConfig);
+  useEffect(() => {
+    latestInventoryRef.current = inventoryConfig;
+  }, [inventoryConfig]);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
     messengerConfigured: false,
@@ -569,6 +612,55 @@ export default function App() {
         if (data.replyStats) {
           setReplyStats(data.replyStats);
         }
+        if (data.wholesaleConfig) {
+          const incomingWs = normalizeWholesaleConfig(data.wholesaleConfig);
+          setWholesaleConfig((prev) => {
+            if (
+              isBackground &&
+              prev.updatedAt &&
+              incomingWs.updatedAt &&
+              prev.updatedAt > incomingWs.updatedAt
+            ) {
+              return prev;
+            }
+            if (
+              isBackground &&
+              prev.items.length > 0 &&
+              incomingWs.items.length === 0 &&
+              !incomingWs.updatedAt
+            ) {
+              return prev;
+            }
+            return incomingWs;
+          });
+        }
+        if (data.inventoryConfig) {
+          const incomingInv = normalizeInventoryConfig(data.inventoryConfig);
+          setInventoryConfig((prev) => {
+            if (
+              isBackground &&
+              prev.updatedAt &&
+              incomingInv.updatedAt &&
+              prev.updatedAt > incomingInv.updatedAt
+            ) {
+              return prev;
+            }
+            const prevHasData =
+              prev.suppliers.length > 0 ||
+              prev.purchases.length > 0 ||
+              prev.movements.length > 0 ||
+              prev.returns.length > 0;
+            const nextHasData =
+              incomingInv.suppliers.length > 0 ||
+              incomingInv.purchases.length > 0 ||
+              incomingInv.movements.length > 0 ||
+              incomingInv.returns.length > 0;
+            if (isBackground && prevHasData && !nextHasData && !incomingInv.updatedAt) {
+              return prev;
+            }
+            return incomingInv;
+          });
+        }
         const nextCounter = typeof data.orderCounter === 'number' ? data.orderCounter : 1001;
         setOrderCounter(nextCounter);
         const nextRev = typeof data.revision === 'number' ? data.revision : 0;
@@ -800,7 +892,11 @@ export default function App() {
         }
         const activeTombstones = pendingDeletesRef.current;
 
-        const res = await loadShopFromFirestore(uid);
+        const [res, cloudWs, cloudInv] = await Promise.all([
+          loadShopFromFirestore(uid),
+          loadWholesaleFromFirestore(uid),
+          loadInventoryFromFirestore(uid),
+        ]);
         const cloudHasData = res.exists && hasRealShopData(res.snapshot);
 
         if (cloudHasData && res.snapshot) {
@@ -842,6 +938,8 @@ export default function App() {
               replaceProducts: true,
               deletedProductIds: Array.from(activeTombstones.products),
               deletedOrderIds: Array.from(activeTombstones.orders),
+              ...(cloudWs ? { wholesaleConfig: cloudWs } : {}),
+              ...(cloudInv ? { inventoryConfig: cloudInv } : {}),
             }),
           });
           if (!hydrateRes.ok) {
@@ -860,6 +958,30 @@ export default function App() {
           if (Array.isArray(hydrated.workspaces)) setWorkspaces(hydrated.workspaces);
           if (Array.isArray(hydrated.teamMembers)) setTeamMembers(hydrated.teamMembers);
           if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
+          if (hydrated.wholesaleConfig) {
+            const normWs = normalizeWholesaleConfig(hydrated.wholesaleConfig);
+            setWholesaleConfig(normWs);
+            if (!cloudWs && (normWs.items.length > 0 || normWs.updatedAt)) {
+              void saveWholesaleToFirestore(uid, normWs);
+            }
+          } else if (cloudWs) {
+            setWholesaleConfig(cloudWs);
+          }
+          if (hydrated.inventoryConfig) {
+            const normInv = normalizeInventoryConfig(hydrated.inventoryConfig);
+            setInventoryConfig(normInv);
+            const hasInvData =
+              normInv.suppliers.length > 0 ||
+              normInv.purchases.length > 0 ||
+              normInv.movements.length > 0 ||
+              normInv.returns.length > 0 ||
+              Boolean(normInv.updatedAt);
+            if (!cloudInv && hasInvData) {
+              void saveInventoryToFirestore(uid, normInv);
+            }
+          } else if (cloudInv) {
+            setInventoryConfig(cloudInv);
+          }
           const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
           setOrderCounter(nextC);
           const nextR = typeof hydrated.revision === 'number' ? hydrated.revision : 0;
@@ -925,6 +1047,22 @@ export default function App() {
           syncHashesRef.current.shopExists = res.exists;
           if (latestSnapshotRef.current && hasRealShopData(latestSnapshotRef.current)) {
             await runCloudPush(uid, true);
+          }
+          if (!cloudWs && latestWholesaleRef.current.items.length > 0) {
+            void saveWholesaleToFirestore(uid, latestWholesaleRef.current);
+          } else if (cloudWs) {
+            setWholesaleConfig(cloudWs);
+          }
+          const localInv = latestInventoryRef.current;
+          const localHasInv =
+            localInv.suppliers.length > 0 ||
+            localInv.purchases.length > 0 ||
+            localInv.movements.length > 0 ||
+            localInv.returns.length > 0;
+          if (!cloudInv && localHasInv) {
+            void saveInventoryToFirestore(uid, localInv);
+          } else if (cloudInv) {
+            setInventoryConfig(cloudInv);
           }
           if (showSuccessNotice) {
             setCloudNotice('ক্লাউডে এখনো কোনো পুরোনো ব্যাকআপ পাওয়া যায়নি — নতুন ডাটা যোগ করলেই অটো-সেভ হবে।');
@@ -1585,7 +1723,7 @@ export default function App() {
           )}
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-24 sm:pb-24">
           {error && (
             <div className="mb-6 flex items-start gap-2.5 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">
               <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-red-600" />
@@ -1684,6 +1822,32 @@ export default function App() {
                 flushSnapshotPatchNow({ escalations: nextEsc });
               }}
               onDeleteEscalation={(id) => handleExplicitCloudDelete('escalations', id)}
+            />
+          ) : activeTab === 'wholesale' ? (
+            <WholesaleView
+              products={products}
+              settings={settings}
+              wholesaleConfig={wholesaleConfig}
+              userRole={userRole}
+              onWholesaleSaved={async (next) => {
+                setWholesaleConfig(next);
+                if (authUser) {
+                  await saveWholesaleToFirestore(authUser.uid, next);
+                }
+              }}
+            />
+          ) : activeTab === 'inventory' ? (
+            <InventoryView
+              products={products}
+              orders={orders}
+              inventoryConfig={inventoryConfig}
+              userRole={userRole}
+              onInventorySaved={async (next) => {
+                setInventoryConfig(next);
+                if (authUser) {
+                  await saveInventoryToFirestore(authUser.uid, next);
+                }
+              }}
             />
           ) : activeTab === 'simulator' && ROLE_RANK[userRole] >= ROLE_RANK.moderator ? (
             <SimulatorView
@@ -1796,6 +1960,7 @@ export default function App() {
           )}
         </main>
       </div>
+      <ProductCalculator products={products} settings={settings} />
       <OfflineIndicator />
     </div>
   );

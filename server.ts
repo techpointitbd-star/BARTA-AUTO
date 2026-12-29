@@ -60,6 +60,28 @@ import {
   stripBdPhonesFromText,
 } from './src/utils/contact';
 import {
+  DEFAULT_WHOLESALE_CONFIG,
+  buildWholesaleCatalogReply,
+  buildWholesaleContextForAi,
+  normalizeWholesaleConfig,
+} from './src/utils/wholesale';
+import {
+  DEFAULT_INVENTORY_CONFIG,
+  MAX_INVENTORY_MOVEMENTS,
+  MAX_INVENTORY_PAYMENTS,
+  MAX_INVENTORY_PURCHASES,
+  MAX_INVENTORY_RETURNS,
+  MAX_INVENTORY_SUPPLIERS,
+  applyOrderDeduction,
+  getDhakaDateStr,
+  getOrCreateItemState,
+  normalizeInventoryConfig,
+  restoreCancelledOrder,
+  roundMoney,
+  roundQty,
+  sanitizeInventoryUnit,
+} from './src/utils/inventory';
+import {
   computeDeliveryCharge,
   computeDeliveryChargePair,
   formatDeliveryPolicySummaryBn,
@@ -178,6 +200,8 @@ interface StoreData {
   integrations: ExternalIntegrationsStore;
   deletedProductIds?: string[];
   deletedOrderIds?: string[];
+  wholesaleConfig?: import('./src/types').WholesaleConfig;
+  inventoryConfig?: import('./src/types').InventoryConfig;
 }
 
 function createDefaultReplyStats(): ReplyStats {
@@ -342,6 +366,8 @@ const DEFAULT_STORE: StoreData = {
   integrations: createDefaultExternalIntegrations(),
   deletedProductIds: [],
   deletedOrderIds: [],
+  wholesaleConfig: structuredClone(DEFAULT_WHOLESALE_CONFIG),
+  inventoryConfig: structuredClone(DEFAULT_INVENTORY_CONFIG),
 };
 
 function ensureStoreFile(): StoreData {
@@ -450,6 +476,8 @@ function ensureStoreFile(): StoreData {
       deletedOrderIds: Array.isArray(parsed.deletedOrderIds)
         ? parsed.deletedOrderIds.map((x) => String(x || '')).filter(Boolean).slice(-500)
         : [],
+      wholesaleConfig: normalizeWholesaleConfig(parsed.wholesaleConfig),
+      inventoryConfig: normalizeInventoryConfig(parsed.inventoryConfig),
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -719,7 +747,7 @@ function detectEscalationCategory(message: string): EscalationCategory | null {
   const discountRe =
     /(দাম\s*কমা|কমানো|কমাতে|কমান|কমে\s*দেন|কমে\s*হবে|কমে\s*রাখ|কম\s*দাম|কম\s*রাখ|দরদাম|ডিসকাউন্ট|ছাড়|অফার\s*দাম|discount|bargain|negotiate|reduce\s*price|lower\s*price|best\s*price|last\s*price|kom\s*dam|koman|kome\s*den|kome\s*hobe|kom\s*rakh|char\s*den)/i;
   const wholesaleRe =
-    /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বেশি\s*পিস|অনেক\s*পিস|কার্টন|ডজন|wholesale|paikari|bulk\s*order|reseller|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i;
+    /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|পাইকার|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বেশি\s*পিস|অনেক\s*পিস|কার্টন|ডজন|wholesale|paikari|bulk\s*order|reseller|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i;
 
   const isDiscount = discountRe.test(lower);
   const isWholesale = wholesaleRe.test(lower);
@@ -1437,6 +1465,10 @@ function createOrderRecord(params: {
   if (store.orders.length > MAX_ORDERS) {
     store.orders = store.orders.slice(0, MAX_ORDERS);
   }
+  const invDeduct = applyOrderDeduction(store.inventoryConfig, order, store.products);
+  if (invDeduct.changed) {
+    store.inventoryConfig = invDeduct.config;
+  }
   autoTagCustomerOnOrder(order);
   saveStore();
   if (
@@ -1879,11 +1911,62 @@ async function generateProductReply(
     };
   }
 
-  // Step A1: Deterministic Discount / Bargaining / Wholesale Escalation Auto-Reply
+  // Step A1: Deterministic Wholesale Catalog Reply + Discount / Bargaining Escalation Auto-Reply
   const advOpts = getAdvancedOptionsFromSettings(settings);
-  if (!hasMediaData && advOpts.discountEscalationEnabled) {
+  if (!hasMediaData) {
     const quickEscCat = detectEscalationCategory(customerMessage);
-    if (quickEscCat === 'discount' || quickEscCat === 'wholesale' || quickEscCat === 'both') {
+    if (quickEscCat === 'wholesale' || quickEscCat === 'both') {
+      const liveWholesaleReply = buildWholesaleCatalogReply(store.wholesaleConfig, products, {
+        message: customerMessage,
+        shopName: settings.shopName,
+      });
+      if (liveWholesaleReply) {
+        const reply =
+          quickEscCat === 'both'
+            ? `${liveWholesaleReply}\n\n${advOpts.discountReplyText}`
+            : liveWholesaleReply;
+        const esc =
+          options?.recordMemory !== false
+            ? recordEscalation({
+                platform,
+                source: escSource,
+                senderName: senderName || 'কাস্টমার',
+                phone: profilePhone || extractPhoneFromText(customerMessage),
+                category: quickEscCat,
+                customerMessage,
+                replyMessage: reply,
+                matchedProductName: null,
+              })
+            : null;
+        if (convKey && options?.recordMemory !== false) {
+          appendConversationTurn(convKey, customerMessage, reply, {
+            displayName: senderName || 'কাস্টমার',
+            profileName: effectiveProfileName,
+            phone: profilePhone || undefined,
+            platform,
+          });
+        }
+        store.replyStats.localRepliesCount += 1;
+        store.replyStats.lastProvider = 'local-wholesale-tab';
+        saveStore();
+        return {
+          reply,
+          matchedProductId: null,
+          matchedProductName: null,
+          intent:
+            quickEscCat === 'both'
+              ? 'পাইকারি তথ্য ও ডিসকাউন্ট অনুরোধ'
+              : 'পাইকারি / হোলসেল তথ্য (ট্যাব থেকে)',
+          escalationCategory: quickEscCat,
+          createdEscalation: esc,
+        };
+      }
+    }
+
+    if (
+      advOpts.discountEscalationEnabled &&
+      (quickEscCat === 'discount' || quickEscCat === 'wholesale' || quickEscCat === 'both')
+    ) {
       const reply = quickEscCat === 'wholesale' ? advOpts.wholesaleReplyText : advOpts.discountReplyText;
       const esc =
         options?.recordMemory !== false
@@ -2101,7 +2184,12 @@ async function generateProductReply(
             meetsOwnMoq: false,
           },
         ],
-        moqAnalysis.thresholdKg
+        {
+          enabled: moqAnalysis.enabled,
+          defaultMinKg: moqAnalysis.defaultMinKg,
+          mixedThresholdKg: moqAnalysis.thresholdKg,
+          mixedFreeAfterItemCount: moqAnalysis.mixedFreeAfterItemCount,
+        }
       );
       const reply = formatMoqSummaryReply(rejectedValidation, settings);
       if (convKey && options?.recordMemory !== false) {
@@ -2215,7 +2303,12 @@ async function generateProductReply(
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
       if (simulatedCart.length > 0) {
-        const modCheck = validateMoqOrder(simulatedCart, moqAnalysis.thresholdKg);
+        const modCheck = validateMoqOrder(simulatedCart, {
+          enabled: moqAnalysis.enabled,
+          defaultMinKg: moqAnalysis.defaultMinKg,
+          mixedThresholdKg: moqAnalysis.thresholdKg,
+          mixedFreeAfterItemCount: moqAnalysis.mixedFreeAfterItemCount,
+        });
         if (!modCheck.accepted) {
           const reply = formatMoqSummaryReply(modCheck, settings);
           if (convKey && options?.recordMemory !== false) {
@@ -2493,7 +2586,7 @@ async function generateProductReply(
 - নির্দেশনা: ${settings.fallbackInstruction}${knowledgeBlock}
 
 প্রোডাক্ট ক্যাটালগ (শুধু আপনার জানার জন্য):
-${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ''}${customerOrdersText}${historyText}${mediaHint}
+${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ''}${buildWholesaleContextForAi(store.wholesaleConfig, products)}${customerOrdersText}${historyText}${mediaHint}
 
 কথা বলার নিয়ম (খুবই গুরুত্বপূর্ণ):
 ${greetingRule}
@@ -3232,6 +3325,8 @@ function buildBootstrapResponse(
     teamMembers: viaShopLink ? [] : store.teamMembers,
     aiProviders: getAiProvidersStatus(),
     replyStats: store.replyStats,
+    wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
+    inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
   };
 }
 
@@ -3271,6 +3366,8 @@ async function startServer() {
       p === '/ai/apply-advanced-options' ||
       p === '/ai/reset-memory' ||
       p === '/ai/debug-moq' ||
+      p === '/wholesale' && req.method !== 'GET' ||
+      p.startsWith('/inventory') && req.method !== 'GET' ||
       p.startsWith('/integrations') ||
       (p.startsWith('/products') && req.method !== 'GET')
     ) {
@@ -3677,6 +3774,37 @@ async function startServer() {
           }
         }
         store.products = Array.from(mergedMap.values()).slice(0, 200);
+      }
+    }
+
+    if (b.wholesaleConfig && typeof b.wholesaleConfig === 'object') {
+      const incomingWs = normalizeWholesaleConfig(b.wholesaleConfig);
+      const localWsTime = store.wholesaleConfig?.updatedAt
+        ? Date.parse(store.wholesaleConfig.updatedAt) || 0
+        : 0;
+      const cloudWsTime = incomingWs.updatedAt ? Date.parse(incomingWs.updatedAt) || 0 : 0;
+      const hasLocalItems =
+        Array.isArray(store.wholesaleConfig?.items) && store.wholesaleConfig!.items.length > 0;
+      if (!hasLocalItems || cloudWsTime >= localWsTime || mode === 'restore') {
+        store.wholesaleConfig = incomingWs;
+      }
+    }
+
+    if (b.inventoryConfig && typeof b.inventoryConfig === 'object') {
+      const incomingInv = normalizeInventoryConfig(b.inventoryConfig);
+      const localInvTime = store.inventoryConfig?.updatedAt
+        ? Date.parse(store.inventoryConfig.updatedAt) || 0
+        : 0;
+      const cloudInvTime = incomingInv.updatedAt ? Date.parse(incomingInv.updatedAt) || 0 : 0;
+      const localInv = normalizeInventoryConfig(store.inventoryConfig);
+      const hasLocalInv =
+        localInv.suppliers.length > 0 ||
+        localInv.purchases.length > 0 ||
+        localInv.itemStates.length > 0 ||
+        localInv.movements.length > 0 ||
+        localInv.returns.length > 0;
+      if (!hasLocalInv || cloudInvTime >= localInvTime || mode === 'restore') {
+        store.inventoryConfig = incomingInv;
       }
     }
 
@@ -5549,13 +5677,372 @@ class BartaNotificationService : NotificationListenerService() {
         b.autoUpdateCustomerNameFromChat !== undefined
           ? Boolean(b.autoUpdateCustomerNameFromChat)
           : undefined,
+      moqRuleEnabled: b.moqRuleEnabled !== undefined ? Boolean(b.moqRuleEnabled) : undefined,
+      moqDefaultMinKg: b.moqDefaultMinKg !== undefined ? Number(b.moqDefaultMinKg) : undefined,
+      moqMixedThresholdKg:
+        b.moqMixedThresholdKg !== undefined ? Number(b.moqMixedThresholdKg) : undefined,
+      moqFreeAfterItemCount:
+        b.moqFreeAfterItemCount !== undefined ? Number(b.moqFreeAfterItemCount) : undefined,
     });
-    store.settings.knowledgeParagraph = nextParagraph.slice(0, 10000);
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 8000);
     store.settings.updatedAt = new Date().toISOString();
     conversationMemory.clear();
     saveStore();
     const options = parseAdvancedAutomationOptions(store.settings.knowledgeParagraph);
     res.json({ ok: true, settings: store.settings, options });
+  });
+
+  // Wholesale / Paikari Catalog & Point-Delivery Courier Config
+  app.get('/api/wholesale', (_req: Request, res: Response) => {
+    res.json(normalizeWholesaleConfig(store.wholesaleConfig));
+  });
+
+  app.put('/api/wholesale', (req: Request, res: Response) => {
+    const normalized = normalizeWholesaleConfig(req.body);
+    normalized.updatedAt = new Date().toISOString();
+    store.wholesaleConfig = normalized;
+    conversationMemory.clear();
+    saveStore();
+    res.json({ ok: true, wholesaleConfig: store.wholesaleConfig });
+  });
+
+  // Simple Inventory, Suppliers, Purchases, Payments & Return Inspection API
+  app.get('/api/inventory', (_req: Request, res: Response) => {
+    res.json(normalizeInventoryConfig(store.inventoryConfig));
+  });
+
+  app.post('/api/inventory/suppliers', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const name = String(b.name || '').trim().slice(0, 100);
+    if (!name) {
+      res.status(400).json({ error: 'সাপ্লায়ারের নাম দিন।' });
+      return;
+    }
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const nowIso = new Date().toISOString();
+    const existingId = String(b.id || '').trim();
+    const existingIdx = existingId ? inv.suppliers.findIndex((s) => s.id === existingId) : -1;
+    const phone = String(b.phone || '').trim().slice(0, 30);
+    const address = String(b.address || '').trim().slice(0, 200);
+    const note = String(b.note || '').trim().slice(0, 250);
+    if (existingIdx >= 0) {
+      inv.suppliers[existingIdx] = {
+        ...inv.suppliers[existingIdx],
+        name,
+        phone,
+        address,
+        note,
+      };
+    } else {
+      inv.suppliers.unshift({
+        id: `sup-${crypto.randomUUID().slice(0, 8)}`,
+        name,
+        phone,
+        address,
+        note,
+        createdAt: nowIso,
+      });
+      inv.suppliers = inv.suppliers.slice(0, MAX_INVENTORY_SUPPLIERS);
+    }
+    inv.updatedAt = nowIso;
+    store.inventoryConfig = inv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.delete('/api/inventory/suppliers/:id', (req: Request, res: Response) => {
+    const targetId = String(req.params.id || '').trim();
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    inv.suppliers = inv.suppliers.filter((s) => s.id !== targetId);
+    inv.updatedAt = new Date().toISOString();
+    store.inventoryConfig = inv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.post('/api/inventory/purchases', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const productId = String(b.productId || '').trim();
+    const product = store.products.find((p) => p.id === productId);
+    if (!product) {
+      res.status(400).json({ error: 'সঠিক পণ্য নির্বাচন করুন।' });
+      return;
+    }
+    const quantity = Math.max(0, roundQty(b.quantity, 0));
+    const unitCost = roundMoney(b.unitCost, 0);
+    if (quantity <= 0) {
+      res.status(400).json({ error: 'সঠিক পরিমাণ (কেজি/লিটার/পিস) দিন।' });
+      return;
+    }
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const nowIso = new Date().toISOString();
+    const dateStr =
+      typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date.trim())
+        ? b.date.trim()
+        : getDhakaDateStr(nowIso);
+    const supplierId = String(b.supplierId || '').trim();
+    const supplier = supplierId ? inv.suppliers.find((s) => s.id === supplierId) : undefined;
+    const unit = sanitizeInventoryUnit(b.unit);
+    const totalCost = roundMoney(quantity * unitCost, 0);
+    const rawMode = String(b.paymentStatus || 'paid');
+    let paidAmount = totalCost;
+    if (rawMode === 'due') paidAmount = 0;
+    else if (rawMode === 'partial') paidAmount = Math.min(totalCost, roundMoney(b.paidAmount, 0));
+    const dueAmount = Math.max(0, roundMoney(totalCost - paidAmount, 0));
+    const paymentStatus: 'paid' | 'due' | 'partial' =
+      totalCost <= 0 || paidAmount >= totalCost ? 'paid' : paidAmount <= 0 ? 'due' : 'partial';
+
+    const state = getOrCreateItemState(inv, product);
+    const oldStock = state.currentStock;
+    const oldCost = state.avgCostPrice;
+    const newStock = roundQty(oldStock + quantity, 0);
+    if (unitCost > 0) {
+      state.avgCostPrice =
+        oldStock > 0 && oldCost > 0
+          ? roundMoney((oldStock * oldCost + quantity * unitCost) / newStock, 0)
+          : unitCost;
+    }
+    state.currentStock = newStock;
+    state.unit = unit;
+    state.updatedAt = nowIso;
+
+    const purchaseId = `pur-${crypto.randomUUID().slice(0, 8)}`;
+    inv.purchases.unshift({
+      id: purchaseId,
+      createdAt: nowIso,
+      date: dateStr,
+      supplierId: supplier ? supplier.id : '',
+      supplierName: supplier ? supplier.name : String(b.supplierName || 'সরাসরি কেনা').trim().slice(0, 100),
+      productId: product.id,
+      productName: product.name,
+      quantity,
+      unit,
+      unitCost,
+      totalCost,
+      paidAmount,
+      dueAmount,
+      paymentStatus,
+      note: String(b.note || '').trim().slice(0, 250),
+    });
+    inv.purchases = inv.purchases.slice(0, MAX_INVENTORY_PURCHASES);
+
+    inv.movements.unshift({
+      id: `mv-${crypto.randomUUID().slice(0, 8)}`,
+      createdAt: nowIso,
+      date: dateStr,
+      type: 'purchase',
+      productId: product.id,
+      productName: product.name,
+      qtyDelta: quantity,
+      qtyAbs: quantity,
+      unit,
+      unitPrice: unitCost,
+      totalValue: totalCost,
+      note: supplier ? `সাপ্লায়ার: ${supplier.name}` : 'স্টক কেনা',
+    });
+    inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
+    inv.updatedAt = nowIso;
+
+    store.inventoryConfig = inv;
+    saveStore();
+    res.status(201).json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.delete('/api/inventory/purchases/:id', (req: Request, res: Response) => {
+    const targetId = String(req.params.id || '').trim();
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const found = inv.purchases.find((p) => p.id === targetId);
+    if (!found) {
+      res.status(404).json({ error: 'ক্রয় এন্ট্রি পাওয়া যায়নি।' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const state = inv.itemStates.find((it) => it.productId === found.productId);
+    if (state) {
+      state.currentStock = Math.max(0, roundQty(state.currentStock - found.quantity, 0));
+      state.updatedAt = nowIso;
+    }
+    inv.purchases = inv.purchases.filter((p) => p.id !== targetId);
+    inv.movements.unshift({
+      id: `adj-${crypto.randomUUID().slice(0, 8)}`,
+      createdAt: nowIso,
+      date: getDhakaDateStr(nowIso),
+      type: 'manual_adjust',
+      productId: found.productId,
+      productName: found.productName,
+      qtyDelta: -found.quantity,
+      qtyAbs: found.quantity,
+      unit: found.unit,
+      note: 'ক্রয় এন্ট্রি বাতিল করে স্টক সমন্বয়',
+    });
+    inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
+    inv.updatedAt = nowIso;
+    store.inventoryConfig = inv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.post('/api/inventory/payments', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const supplierId = String(b.supplierId || '').trim();
+    const amount = roundMoney(b.amount, 0);
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const supplier = inv.suppliers.find((s) => s.id === supplierId);
+    if (!supplier || amount <= 0) {
+      res.status(400).json({ error: 'সাপ্লায়ার এবং সঠিক টাকার পরিমাণ দিন।' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const dateStr =
+      typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date.trim())
+        ? b.date.trim()
+        : getDhakaDateStr(nowIso);
+    const method: 'cash' | 'bkash' | 'nagad' | 'bank' =
+      b.method === 'bkash' || b.method === 'nagad' || b.method === 'bank' ? b.method : 'cash';
+    inv.payments.unshift({
+      id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+      createdAt: nowIso,
+      date: dateStr,
+      supplierId: supplier.id,
+      supplierName: supplier.name,
+      amount,
+      method,
+      note: String(b.note || '').trim().slice(0, 250),
+    });
+    inv.payments = inv.payments.slice(0, MAX_INVENTORY_PAYMENTS);
+    inv.updatedAt = nowIso;
+    store.inventoryConfig = inv;
+    saveStore();
+    res.status(201).json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.delete('/api/inventory/payments/:id', (req: Request, res: Response) => {
+    const targetId = String(req.params.id || '').trim();
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    inv.payments = inv.payments.filter((p) => p.id !== targetId);
+    inv.updatedAt = new Date().toISOString();
+    store.inventoryConfig = inv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.post('/api/inventory/returns', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const productId = String(b.productId || '').trim();
+    const product = store.products.find((p) => p.id === productId);
+    if (!product) {
+      res.status(400).json({ error: 'সঠিক পণ্য নির্বাচন করুন।' });
+      return;
+    }
+    const quantity = Math.max(0, roundQty(b.quantity, 0));
+    if (quantity <= 0) {
+      res.status(400).json({ error: 'রিটার্নের সঠিক পরিমাণ দিন।' });
+      return;
+    }
+    const condition: 'good' | 'damaged' = b.condition === 'damaged' ? 'damaged' : 'good';
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const nowIso = new Date().toISOString();
+    const dateStr =
+      typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date.trim())
+        ? b.date.trim()
+        : getDhakaDateStr(nowIso);
+    const state = getOrCreateItemState(inv, product);
+    const unit = b.unit ? sanitizeInventoryUnit(b.unit) : state.unit;
+    const orderId = String(b.orderId || '').trim();
+    const order = orderId ? store.orders.find((o) => o.id === orderId) : undefined;
+    const orderCode = order?.orderCode || String(b.orderCode || '').trim().slice(0, 40);
+
+    if (condition === 'good') {
+      state.currentStock = roundQty(state.currentStock + quantity, 0);
+      state.updatedAt = nowIso;
+    }
+
+    inv.returns.unshift({
+      id: `ret-${crypto.randomUUID().slice(0, 8)}`,
+      createdAt: nowIso,
+      date: dateStr,
+      orderId: order?.id || orderId || undefined,
+      orderCode: orderCode || undefined,
+      productId: product.id,
+      productName: product.name,
+      quantity,
+      unit,
+      condition,
+      restocked: condition === 'good',
+      note: String(b.note || '').trim().slice(0, 250),
+    });
+    inv.returns = inv.returns.slice(0, MAX_INVENTORY_RETURNS);
+
+    inv.movements.unshift({
+      id: `rmv-${crypto.randomUUID().slice(0, 8)}`,
+      createdAt: nowIso,
+      date: dateStr,
+      type: condition === 'good' ? 'return_good' : 'return_damaged',
+      productId: product.id,
+      productName: product.name,
+      qtyDelta: condition === 'good' ? quantity : 0,
+      qtyAbs: quantity,
+      unit,
+      orderId: order?.id || orderId || undefined,
+      orderCode: orderCode || undefined,
+      note:
+        condition === 'good'
+          ? `রিটার্ন যাচাই: ঠিক আছে (স্টকে যুক্ত)${orderCode ? ` — ${orderCode}` : ''}`
+          : `রিটার্ন যাচাই: নষ্ট (স্টকে যায়নি)${orderCode ? ` — ${orderCode}` : ''}`,
+    });
+    inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
+    inv.updatedAt = nowIso;
+    store.inventoryConfig = inv;
+    saveStore();
+    res.status(201).json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.put('/api/inventory/items/:productId', (req: Request, res: Response) => {
+    const productId = String(req.params.productId || '').trim();
+    const product = store.products.find((p) => p.id === productId);
+    if (!product) {
+      res.status(404).json({ error: 'পণ্য পাওয়া যায়নি।' });
+      return;
+    }
+    const b = req.body ?? {};
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const nowIso = new Date().toISOString();
+    const state = getOrCreateItemState(inv, product);
+
+    if (b.unit !== undefined) {
+      state.unit = sanitizeInventoryUnit(b.unit);
+    }
+    if (b.lowStockThreshold !== undefined) {
+      state.lowStockThreshold = Math.max(0, roundQty(b.lowStockThreshold, 0));
+    }
+    if (b.avgCostPrice !== undefined) {
+      state.avgCostPrice = roundMoney(b.avgCostPrice, 0);
+    }
+    if (b.currentStock !== undefined) {
+      const nextStock = Math.max(0, roundQty(b.currentStock, state.currentStock));
+      const diff = roundQty(nextStock - state.currentStock, 0);
+      if (diff !== 0) {
+        state.currentStock = nextStock;
+        inv.movements.unshift({
+          id: `adj-${crypto.randomUUID().slice(0, 8)}`,
+          createdAt: nowIso,
+          date: getDhakaDateStr(nowIso),
+          type: 'manual_adjust',
+          productId: product.id,
+          productName: product.name,
+          qtyDelta: diff,
+          qtyAbs: Math.abs(diff),
+          unit: state.unit,
+          note: String(b.note || 'হাতে স্টক সমন্বয়').trim().slice(0, 200),
+        });
+        inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
+      }
+    }
+    state.updatedAt = nowIso;
+    inv.updatedAt = nowIso;
+    store.inventoryConfig = inv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: inv });
   });
 
   // Live Smart Product & MOQ Debugger (admin only — zero AI token usage)
@@ -5587,6 +6074,8 @@ class BartaNotificationService : NotificationListenerService() {
       enabled: analysis.enabled,
       verdictCode: analysis.verdictCode,
       thresholdKg: analysis.thresholdKg,
+      defaultMinKg: analysis.defaultMinKg,
+      mixedFreeAfterItemCount: analysis.mixedFreeAfterItemCount,
       normalizedPhone,
       cleanedAddressPreview: normalizedPhone ? stripBdPhonesFromText(rawMsg).slice(0, 220) : '',
       items: analysis.items.map((it) => ({
@@ -5611,6 +6100,7 @@ class BartaNotificationService : NotificationListenerService() {
       deliveryIsFree: deliveryPair?.isFree ?? false,
       deliveryReasonLabel: deliveryPair?.reasonLabel ?? '',
       remainingKgForMixedRule: v?.remainingKgForMixedRule ?? analysis.thresholdKg,
+      remainingItemsForFreeRule: v?.remainingItemsForFreeRule ?? 0,
       accepted: v?.accepted ?? null,
       reason: v?.reason ?? null,
       ambiguities: analysis.ambiguities.map((a) => ({
@@ -5999,6 +6489,13 @@ class BartaNotificationService : NotificationListenerService() {
       notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 300) : existing.notes,
     };
     store.orders[idx] = updated;
+    if (existing.status !== 'cancelled' && updated.status === 'cancelled') {
+      const restored = restoreCancelledOrder(store.inventoryConfig, updated, store.products);
+      if (restored.changed) store.inventoryConfig = restored.config;
+    } else if (existing.status === 'cancelled' && updated.status !== 'cancelled') {
+      const deducted = applyOrderDeduction(store.inventoryConfig, updated, store.products);
+      if (deducted.changed) store.inventoryConfig = deducted.config;
+    }
     saveStore();
     res.json(updated);
   }
@@ -6037,12 +6534,20 @@ class BartaNotificationService : NotificationListenerService() {
     store.orders = store.orders.map((o) => {
       if (!idSet.has(o.id)) return o;
       updatedCount += 1;
-      return {
+      const updatedOrder: Order = {
         ...o,
         status,
         cancelRequested: status === 'cancelled' ? false : o.cancelRequested,
         updatedAt: nowIso,
       };
+      if (o.status !== 'cancelled' && status === 'cancelled') {
+        const restored = restoreCancelledOrder(store.inventoryConfig, updatedOrder, store.products);
+        if (restored.changed) store.inventoryConfig = restored.config;
+      } else if (o.status === 'cancelled' && status !== 'cancelled') {
+        const deducted = applyOrderDeduction(store.inventoryConfig, updatedOrder, store.products);
+        if (deducted.changed) store.inventoryConfig = deducted.config;
+      }
+      return updatedOrder;
     });
     saveStore();
     res.json({ ok: true, updatedCount, orders: store.orders });

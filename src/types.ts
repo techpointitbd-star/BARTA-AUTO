@@ -295,6 +295,38 @@ export interface BootstrapPayload {
   teamMembers?: TeamMember[];
   aiProviders?: AiProviderStatus[];
   replyStats?: ReplyStats;
+  wholesaleConfig?: WholesaleConfig;
+  inventoryConfig?: InventoryConfig;
+}
+
+export type WholesaleCourierId = 'sundarban' | 'steadfast' | 'point_pickup';
+
+export interface WholesaleCourierOption {
+  id: WholesaleCourierId;
+  label: string;
+  enabled: boolean;
+  chargeType: 'flat' | 'per_kg';
+  baseCharge: number;
+  perKgCharge: number;
+  note: string;
+}
+
+export interface WholesaleProductRule {
+  productId: string;
+  enabled: boolean;
+  wholesalePrice: number;
+  minQty: number;
+  unit: 'kg' | 'l' | 'pcs';
+  deliveryNote?: string;
+  updatedAt?: string;
+}
+
+export interface WholesaleConfig {
+  enabled: boolean;
+  headerNote: string;
+  couriers: WholesaleCourierOption[];
+  items: WholesaleProductRule[];
+  updatedAt?: string;
 }
 
 export type CourierProviderId = 'steadfast' | 'pathao' | 'redx';
@@ -329,4 +361,107 @@ export interface IntegrationsStatusPayload {
   couriers: CourierProviderPublic[];
   telegram: TelegramConfigPublic;
 }
+
+export type InventoryUnit = 'kg' | 'l' | 'pcs';
+
+export interface InventorySupplier {
+  id: string;
+  name: string;
+  phone: string;
+  address: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface InventoryItemState {
+  productId: string;
+  currentStock: number;
+  unit: InventoryUnit;
+  lowStockThreshold: number;
+  avgCostPrice: number;
+  updatedAt?: string;
+}
+
+export type PurchasePaymentStatus = 'paid' | 'due' | 'partial';
+
+export interface InventoryPurchase {
+  id: string;
+  createdAt: string;
+  date: string;
+  supplierId: string;
+  supplierName: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  unit: InventoryUnit;
+  unitCost: number;
+  totalCost: number;
+  paidAmount: number;
+  dueAmount: number;
+  paymentStatus: PurchasePaymentStatus;
+  note: string;
+}
+
+export interface SupplierPayment {
+  id: string;
+  createdAt: string;
+  date: string;
+  supplierId: string;
+  supplierName: string;
+  amount: number;
+  method: 'cash' | 'bkash' | 'nagad' | 'bank';
+  note: string;
+}
+
+export type InventoryMovementType =
+  | 'purchase'
+  | 'order_sale'
+  | 'order_cancel'
+  | 'return_good'
+  | 'return_damaged'
+  | 'manual_adjust';
+
+export interface InventoryMovement {
+  id: string;
+  createdAt: string;
+  date: string;
+  type: InventoryMovementType;
+  productId: string;
+  productName: string;
+  qtyDelta: number;
+  qtyAbs: number;
+  unit: InventoryUnit;
+  unitPrice?: number;
+  totalValue?: number;
+  orderId?: string;
+  orderCode?: string;
+  note: string;
+}
+
+export interface InventoryReturnRecord {
+  id: string;
+  createdAt: string;
+  date: string;
+  orderId?: string;
+  orderCode?: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  unit: InventoryUnit;
+  condition: 'good' | 'damaged';
+  restocked: boolean;
+  note: string;
+}
+
+export interface InventoryConfig {
+  suppliers: InventorySupplier[];
+  itemStates: InventoryItemState[];
+  purchases: InventoryPurchase[];
+  payments: SupplierPayment[];
+  movements: InventoryMovement[];
+  returns: InventoryReturnRecord[];
+  deductedOrderIds: string[];
+  updatedAt?: string;
+}
+
 

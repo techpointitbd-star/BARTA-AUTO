@@ -914,3 +914,120 @@ export async function pushSnapshotDiffToFirestore(
 
   return { wroteCount, nextHashes: next, failedSubs };
 }
+
+export async function loadWholesaleFromFirestore(
+  ownerId: string
+): Promise<import('../types').WholesaleConfig | null> {
+  try {
+    const ref = doc(db, 'shops', ownerId, 'wholesale', 'config');
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const { normalizeWholesaleConfig } = await import('../utils/wholesale');
+    const normalized = normalizeWholesaleConfig(data);
+    if (data.updatedAt && typeof data.updatedAt.toDate === 'function') {
+      normalized.updatedAt = data.updatedAt.toDate().toISOString();
+    }
+    return normalized;
+  } catch (err) {
+    console.warn('Wholesale cloud load skipped:', err);
+    return null;
+  }
+}
+
+export async function saveWholesaleToFirestore(
+  ownerId: string,
+  config: import('../types').WholesaleConfig
+): Promise<boolean> {
+  try {
+    const { normalizeWholesaleConfig } = await import('../utils/wholesale');
+    const clean = normalizeWholesaleConfig(config);
+    const ref = doc(db, 'shops', ownerId, 'wholesale', 'config');
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      ownerId,
+      enabled: clean.enabled,
+      headerNote: clean.headerNote,
+      couriers: clean.couriers.map((c) => ({
+        id: c.id,
+        label: c.label,
+        enabled: c.enabled,
+        chargeType: c.chargeType,
+        baseCharge: c.baseCharge,
+        perKgCharge: c.perKgCharge,
+        note: c.note,
+      })),
+      items: clean.items.map((it) => ({
+        productId: it.productId,
+        enabled: it.enabled,
+        wholesalePrice: it.wholesalePrice,
+        minQty: it.minQty,
+        unit: it.unit,
+        deliveryNote: it.deliveryNote || '',
+      })),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return true;
+  } catch (err) {
+    console.error('Firestore wholesale save failed:', err);
+    return false;
+  }
+}
+
+export async function loadInventoryFromFirestore(
+  ownerId: string
+): Promise<import('../types').InventoryConfig | null> {
+  try {
+    const ref = doc(db, 'shops', ownerId, 'inventory', 'config');
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const { normalizeInventoryConfig } = await import('../utils/inventory');
+    const normalized = normalizeInventoryConfig(data);
+    if (data.updatedAt && typeof data.updatedAt.toDate === 'function') {
+      normalized.updatedAt = data.updatedAt.toDate().toISOString();
+    }
+    return normalized;
+  } catch (err) {
+    console.warn('Inventory cloud load skipped:', err);
+    return null;
+  }
+}
+
+export async function saveInventoryToFirestore(
+  ownerId: string,
+  config: import('../types').InventoryConfig
+): Promise<boolean> {
+  try {
+    const { normalizeInventoryConfig } = await import('../utils/inventory');
+    const clean = normalizeInventoryConfig(config);
+    const ref = doc(db, 'shops', ownerId, 'inventory', 'config');
+    const batch = writeBatch(db);
+    // Strip undefined fields so Firestore writeBatch never rejects them
+    const stripUndef = <T extends Record<string, unknown>>(obj: T): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (v !== undefined) out[k] = v;
+      }
+      return out;
+    };
+    batch.set(ref, {
+      ownerId,
+      suppliers: clean.suppliers.map((s) => stripUndef({ ...s })),
+      itemStates: clean.itemStates.map((it) => stripUndef({ ...it })),
+      purchases: clean.purchases.map((p) => stripUndef({ ...p })),
+      payments: clean.payments.map((p) => stripUndef({ ...p })),
+      movements: clean.movements.map((m) => stripUndef({ ...m })),
+      returns: clean.returns.map((r) => stripUndef({ ...r })),
+      deductedOrderIds: clean.deductedOrderIds,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return true;
+  } catch (err) {
+    console.error('Firestore inventory save failed:', err);
+    return false;
+  }
+}
+
