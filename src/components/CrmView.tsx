@@ -31,7 +31,12 @@ import type {
   UserRole,
 } from '../types';
 import { apiFetch } from '../utils/api';
-import { buildTelUrl, normalizeBdPhone, normalizeBdPhoneLocal } from '../utils/contact';
+import {
+  buildTelUrl,
+  cleanCustomerNameAndPhone,
+  normalizeBdPhone,
+  normalizeBdPhoneLocal,
+} from '../utils/contact';
 
 interface CrmCustomerRow extends CustomerProfile {
   orderCount: number;
@@ -197,10 +202,15 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
       setEditDraft(null);
       return;
     }
+    const cleaned = cleanCustomerNameAndPhone(
+      cust.displayName,
+      cust.phone,
+      cust.whatsappProfileName
+    );
     setExpandedKey(cust.key);
     setEditDraft({
-      displayName: cust.displayName || '',
-      phone: cust.phone || '',
+      displayName: cleaned.nameIsPlaceholder ? '' : cleaned.displayName,
+      phone: cleaned.phone || '',
       address: cust.address || '',
       followUpDate: cust.followUpDate || '',
       followUpNote: cust.followUpNote || '',
@@ -298,7 +308,8 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'সংরক্ষণ করা যায়নি।');
-      setNotice({ text: `"${editDraft.displayName}"-এর CRM ও ফলোআপ তথ্য সার্ভারে সেভ হয়েছে।` });
+      const labelName = editDraft.displayName.trim() || data?.customer?.displayName || cust.displayName;
+      setNotice({ text: `"${labelName}"-এর CRM ও ফলোআপ তথ্য সার্ভারে সেভ হয়েছে।` });
       await loadCrm();
     } catch (err) {
       setNotice({
@@ -759,9 +770,14 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
         ) : (
           <div className="divide-y divide-slate-100">
             {filtered.map((cust) => {
+              const displayClean = cleanCustomerNameAndPhone(
+                cust.displayName,
+                cust.phone,
+                cust.whatsappProfileName
+              );
               const expanded = expandedKey === cust.key && editDraft !== null;
-              const telUrl = buildTelUrl(cust.phone);
-              const waPhone = normalizeBdPhone(cust.phone);
+              const telUrl = buildTelUrl(displayClean.phone);
+              const waPhone = normalizeBdPhone(displayClean.phone);
               const isOverdue = Boolean(cust.followUpDate && cust.followUpDate < todayKey);
               const isDueToday = Boolean(cust.followUpDate && cust.followUpDate === todayKey);
 
@@ -775,18 +791,18 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-slate-900">
-                          {cust.displayName}
+                          {displayClean.displayName}
                         </span>
-                        {cust.whatsappProfileName &&
-                          cust.whatsappProfileName.trim().toLowerCase() !==
-                            cust.displayName.trim().toLowerCase() && (
+                        {displayClean.whatsappProfileName &&
+                          displayClean.whatsappProfileName.trim().toLowerCase() !==
+                            displayClean.displayName.trim().toLowerCase() && (
                             <span className="text-[11px] text-slate-500">
-                              WhatsApp: {cust.whatsappProfileName}
+                              WhatsApp: {displayClean.whatsappProfileName}
                             </span>
                           )}
-                        {cust.phone && (
+                        {displayClean.phone && (
                           <span className="text-xs font-mono text-slate-600 tabular-nums">
-                            {cust.phone}
+                            {displayClean.phone}
                           </span>
                         )}
                         {(cust.tags || []).map((t) => (
@@ -898,6 +914,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                           <label className="block text-[11px] text-slate-500 mb-1">নাম</label>
                           <input
                             type="text"
+                            placeholder="কাস্টমারের নাম লিখুন"
                             value={editDraft.displayName}
                             onChange={(e) =>
                               setEditDraft({ ...editDraft, displayName: e.target.value })
@@ -909,6 +926,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                           <label className="block text-[11px] text-slate-500 mb-1">ফোন</label>
                           <input
                             type="text"
+                            placeholder="01XXXXXXXXX"
                             value={editDraft.phone}
                             onChange={(e) => setEditDraft({ ...editDraft, phone: e.target.value })}
                             className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs font-mono"

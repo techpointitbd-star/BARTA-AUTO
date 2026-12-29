@@ -431,18 +431,26 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
       readSub<ReplyLog>('logs', MAX_SYNC_LOGS),
     ]);
 
-    const products: Product[] = productsRaw.map((p) => ({
-      id: p.id,
-      name: p.name,
-      sku: p.sku,
-      category: p.category,
-      price: Number(p.price) || 0,
-      stock: Number(p.stock) || 0,
-      inStock: Boolean(p.inStock),
-      shortDescription: p.shortDescription || '',
-      variants: p.variants || '',
-      ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}),
-    }));
+    const products: Product[] = productsRaw
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        category: p.category,
+        price: Number(p.price) || 0,
+        stock: Number(p.stock) || 0,
+        inStock: Boolean(p.inStock),
+        shortDescription: p.shortDescription || '',
+        variants: p.variants || '',
+        ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}),
+      }))
+      .sort((a, b) => {
+        const catCmp = String(a.category || '').localeCompare(String(b.category || ''), 'bn');
+        if (catCmp !== 0) return catCmp;
+        const nameCmp = String(a.name || '').localeCompare(String(b.name || ''), 'bn');
+        if (nameCmp !== 0) return nameCmp;
+        return String(a.id || '').localeCompare(String(b.id || ''));
+      });
 
     const orders: Order[] = ordersRaw
       .map((o) => ({
@@ -658,7 +666,25 @@ export function computeHashesFromSnapshot(snap: ShopSnapshot): SyncHashes {
   return next;
 }
 
-const DEMO_PRODUCT_IDS = new Set(['prod-1', 'prod-2', 'prod-3']);
+export const DEMO_PRODUCT_IDS = new Set([
+  'prod-1',
+  'prod-2',
+  'prod-3',
+  'fb-01',
+  'fb-02',
+  'fb-03',
+  'fb-04',
+  'fb-05',
+  'fb-06',
+  'fb-07',
+  'fb-08',
+  'fb-09',
+  'fb-10',
+  'fb-11',
+  'fb-12',
+  'fb-13',
+  'fb-14',
+]);
 
 export function hasRealShopData(snap: ShopSnapshot | null | undefined): boolean {
   if (!snap) return false;
@@ -700,24 +726,73 @@ export async function deleteFirestoreDoc(
   }
 }
 
+export async function saveFirestoreProduct(ownerId: string, product: Product): Promise<void> {
+  const { id, data } = sanitizeProduct(ownerId, product);
+  const path = `shops/${ownerId}/products/${id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'shops', ownerId, 'products', id), data);
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export interface ExcludedCloudIds {
+  products?: Set<string>;
+  orders?: Set<string>;
+  escalations?: Set<string>;
+}
+
 export async function pushSnapshotDiffToFirestore(
   ownerId: string,
   snap: ShopSnapshot,
-  prev: SyncHashes
-): Promise<{ wroteCount: number; nextHashes: SyncHashes }> {
+  prev: SyncHashes,
+  excludedIds?: ExcludedCloudIds
+): Promise<{ wroteCount: number; nextHashes: SyncHashes; failedSubs: string[] }> {
   const next: SyncHashes = {
-    shopExists: true,
+    shopExists: prev.shopExists,
     shop: prev.shop,
-    products: new Map(),
-    orders: new Map(),
-    escalations: new Map(),
-    customers: new Map(),
-    logs: new Map(),
+    products: new Map(prev.products),
+    orders: new Map(prev.orders),
+    escalations: new Map(prev.escalations),
+    customers: new Map(prev.customers),
+    logs: new Map(prev.logs),
   };
 
-  type BatchOp = { kind: 'set'; path: string[]; data: Record<string, unknown> } | { kind: 'delete'; path: string[] };
-  const ops: BatchOp[] = [];
+  type BatchOp = { kind: 'set'; path: string[]; data: Record<string, unknown> };
+  const commitOps = async (
+    label: string,
+    ops: BatchOp[],
+    mergeShopRoot = false
+  ): Promise<boolean> => {
+    if (ops.length === 0) return true;
+    const CHUNK = 350;
+    try {
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const slice = ops.slice(i, i + CHUNK);
+        const batch: WriteBatch = writeBatch(db);
+        for (const op of slice) {
+          const ref = doc(db, op.path[0], ...op.path.slice(1));
+          if (op.path.length === 2 && mergeShopRoot) {
+            batch.set(ref, op.data, { merge: true });
+          } else {
+            batch.set(ref, op.data);
+          }
+        }
+        await batch.commit();
+      }
+      return true;
+    } catch (err) {
+      console.error(`Firestore batch failed for [${label}]:`, err);
+      return false;
+    }
+  };
 
+  let wroteCount = 0;
+  const failedSubs: string[] = [];
+
+  // 1. Ensure parent shop document exists BEFORE writing any subcollection docs (required by parentShopExists rule)
   const shopHash = stableHash({
     settings: snap.settings,
     phoneBridge: snap.phoneBridge,
@@ -727,89 +802,115 @@ export async function pushSnapshotDiffToFirestore(
   });
   const isShopCreate = !prev.shopExists;
   if (isShopCreate || shopHash !== prev.shop) {
-    ops.push({
-      kind: 'set',
-      path: ['shops', ownerId],
-      data: sanitizeShopDoc(ownerId, snap, isShopCreate),
-    });
-    next.shop = shopHash;
+    const shopOk = await commitOps(
+      'shop',
+      [
+        {
+          kind: 'set',
+          path: ['shops', ownerId],
+          data: sanitizeShopDoc(ownerId, snap, isShopCreate),
+        },
+      ],
+      !isShopCreate
+    );
+    if (shopOk) {
+      next.shopExists = true;
+      next.shop = shopHash;
+      wroteCount += 1;
+    } else {
+      failedSubs.push('shop');
+      // If the root shop doc doesn't even exist yet, subcollection creates would fail parentShopExists
+      if (isShopCreate) {
+        return { wroteCount, nextHashes: next, failedSubs };
+      }
+    }
+  } else {
+    next.shopExists = true;
   }
 
-  const syncSub = <T>(
-    sub: string,
+  // 2. Commit EACH subcollection in its OWN isolated batch (products FIRST!)
+  // So a validation error in logs/customers/orders/shop NEVER blocks product edits or deletions!
+  const syncSub = async <T>(
+    sub: 'products' | 'orders' | 'escalations' | 'customers' | 'logs',
     items: T[],
     prevMap: Map<string, string>,
     nextMap: Map<string, string>,
-    toEntry: (item: T) => { id: string; data: Record<string, unknown> }
-  ) => {
+    toEntry: (item: T) => { id: string; data: Record<string, unknown> },
+    excluded?: Set<string>
+  ): Promise<void> => {
+    const ops: BatchOp[] = [];
+    const staged = new Map<string, string>();
     for (const raw of items) {
-      const hash = stableHash(raw);
       const { id, data } = toEntry(raw);
-      nextMap.set(id, hash);
+      if (excluded && excluded.has(id)) {
+        nextMap.delete(id);
+        continue;
+      }
+      const hash = stableHash(raw);
+      staged.set(id, hash);
       if (prevMap.get(id) !== hash) {
         ops.push({ kind: 'set', path: ['shops', ownerId, sub, id], data });
       }
     }
-    // CRITICAL SAFETY INVARIANT: Never auto-delete existing cloud documents during background sync!
-    // Intentional removals call deleteFirestoreDoc() explicitly when the user clicks Delete.
-    for (const [oldId, oldHash] of prevMap.entries()) {
-      if (!nextMap.has(oldId)) {
-        nextMap.set(oldId, oldHash);
+    if (excluded) {
+      for (const exId of excluded) {
+        nextMap.delete(exId);
       }
+    }
+    if (ops.length === 0) return;
+    const ok = await commitOps(sub, ops);
+    if (ok) {
+      for (const [id, hash] of staged.entries()) {
+        nextMap.set(id, hash);
+      }
+      wroteCount += ops.length;
+    } else {
+      failedSubs.push(sub);
     }
   };
 
-  syncSub('products', snap.products.slice(0, MAX_SYNC_PRODUCTS), prev.products, next.products, (p) =>
-    sanitizeProduct(ownerId, p)
+  await syncSub(
+    'products',
+    snap.products.slice(0, MAX_SYNC_PRODUCTS),
+    prev.products,
+    next.products,
+    (p) => sanitizeProduct(ownerId, p),
+    excludedIds?.products
   );
-  syncSub('orders', snap.orders.slice(0, MAX_SYNC_ORDERS), prev.orders, next.orders, (o) =>
-    sanitizeOrder(ownerId, o)
+  await syncSub(
+    'orders',
+    snap.orders.slice(0, MAX_SYNC_ORDERS),
+    prev.orders,
+    next.orders,
+    (o) => sanitizeOrder(ownerId, o),
+    excludedIds?.orders
   );
-  syncSub(
+  await syncSub(
     'escalations',
     snap.escalations.slice(0, MAX_SYNC_ESCALATIONS),
     prev.escalations,
     next.escalations,
-    (e) => sanitizeEscalation(ownerId, e)
+    (e) => sanitizeEscalation(ownerId, e),
+    excludedIds?.escalations
   );
-  syncSub(
+  await syncSub(
     'customers',
     snap.customers.slice(0, MAX_SYNC_CUSTOMERS),
     prev.customers,
     next.customers,
     (c) => sanitizeCustomer(ownerId, c)
   );
-  syncSub('logs', snap.logs.slice(0, MAX_SYNC_LOGS), prev.logs, next.logs, (l) =>
-    sanitizeLog(ownerId, l)
+  await syncSub(
+    'logs',
+    snap.logs.slice(0, MAX_SYNC_LOGS),
+    prev.logs,
+    next.logs,
+    (l) => sanitizeLog(ownerId, l)
   );
 
-  if (ops.length === 0) {
-    return { wroteCount: 0, nextHashes: next };
+  if (failedSubs.includes('products')) {
+    throw new Error('ক্লাউডে প্রোডাক্ট সেভ করতে সমস্যা হয়েছে।');
   }
 
-  // Commit in chunks of 350 to stay well under Firestore's 500-write batch limit
-  const CHUNK = 350;
-  for (let i = 0; i < ops.length; i += CHUNK) {
-    const slice = ops.slice(i, i + CHUNK);
-    const batch: WriteBatch = writeBatch(db);
-    for (const op of slice) {
-      const ref = doc(db, op.path[0], ...op.path.slice(1));
-      if (op.kind === 'set') {
-        if (op.path.length === 2 && !isShopCreate) {
-          batch.set(ref, op.data, { merge: true });
-        } else {
-          batch.set(ref, op.data);
-        }
-      } else {
-        batch.delete(ref);
-      }
-    }
-    try {
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `shops/${ownerId}`);
-    }
-  }
-
-  return { wroteCount: ops.length, nextHashes: next };
+  return { wroteCount, nextHashes: next, failedSubs };
 }

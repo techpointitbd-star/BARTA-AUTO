@@ -37,6 +37,7 @@ import {
   setShopAccessToken,
 } from './utils/api';
 import {
+  DEMO_PRODUCT_IDS,
   computeHashesFromSnapshot,
   createEmptyHashes,
   deleteFirestoreDoc,
@@ -243,6 +244,61 @@ function writeLocalSettingsBackup(s: StoreSettings): void {
   }
 }
 
+type TombstoneBucket = 'products' | 'orders' | 'escalations';
+interface DeletedTombstones {
+  products: Set<string>;
+  orders: Set<string>;
+  escalations: Set<string>;
+}
+
+function createEmptyTombstones(): DeletedTombstones {
+  return {
+    products: new Set(),
+    orders: new Set(),
+    escalations: new Set(),
+  };
+}
+
+function tombstoneStorageKey(uid: string): string {
+  return `barta_deleted_ids_v1_${uid}`;
+}
+
+function readDeletedTombstones(uid: string): DeletedTombstones {
+  const out = createEmptyTombstones();
+  try {
+    if (typeof window === 'undefined' || !uid) return out;
+    const raw = window.localStorage.getItem(tombstoneStorageKey(uid));
+    if (!raw) return out;
+    const parsed = JSON.parse(raw) as Partial<Record<TombstoneBucket, unknown>>;
+    for (const bucket of ['products', 'orders', 'escalations'] as const) {
+      if (Array.isArray(parsed[bucket])) {
+        for (const id of parsed[bucket] as unknown[]) {
+          if (typeof id === 'string' && id.trim()) out[bucket].add(id.trim());
+        }
+      }
+    }
+  } catch {
+    // ignore corrupt localStorage
+  }
+  return out;
+}
+
+function writeDeletedTombstones(uid: string, t: DeletedTombstones): void {
+  try {
+    if (typeof window === 'undefined' || !uid) return;
+    window.localStorage.setItem(
+      tombstoneStorageKey(uid),
+      JSON.stringify({
+        products: Array.from(t.products).slice(-500),
+        orders: Array.from(t.orders).slice(-500),
+        escalations: Array.from(t.escalations).slice(-500),
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('phone');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -328,6 +384,7 @@ export default function App() {
   const pushInFlightRef = useRef<boolean>(false);
   const pendingPushRef = useRef<boolean>(false);
   const hydratingRef = useRef<boolean>(false);
+  const pendingDeletesRef = useRef<DeletedTombstones>(createEmptyTombstones());
 
   const cloudMode: 'drive' | 'firebase' = userRole === 'owner' ? 'firebase' : 'drive';
   const isAuthenticated = Boolean(authUser || shopSession);
@@ -376,6 +433,7 @@ export default function App() {
         lastPushedRevRef.current = -1;
         lastPushedDigestRef.current = '';
         hydrateRetryCountRef.current = 0;
+        pendingDeletesRef.current = createEmptyTombstones();
         setLastSyncedLabel(null);
         setCloudNotice(null);
         if (!getShopAccessToken()) {
@@ -443,7 +501,20 @@ export default function App() {
         if (isCustomizedSettings(data.settings)) {
           writeLocalSettingsBackup(data.settings);
         }
-        setProducts(data.products);
+        const tombstones = pendingDeletesRef.current;
+        const safeProducts = data.products.filter(
+          (p) => !tombstones.products.has(p.id) && !tombstones.products.has(safeDocId(p.id))
+        );
+        const serverIsDemoOnly =
+          safeProducts.length === 0 || safeProducts.every((p) => DEMO_PRODUCT_IDS.has(p.id));
+        const existingHasRealProducts = Boolean(
+          latestSnapshotRef.current?.products.some((p) => !DEMO_PRODUCT_IDS.has(p.id))
+        );
+        const shouldSkipServerProducts =
+          isBackground && cloudVerifiedRef.current && serverIsDemoOnly && existingHasRealProducts;
+        if (!shouldSkipServerProducts) {
+          setProducts(safeProducts);
+        }
         setSettings((prev) => {
           const prevCustom = isCustomizedSettings(prev);
           const nextCustom = isCustomizedSettings(effectiveSettings);
@@ -458,11 +529,22 @@ export default function App() {
           return effectiveSettings;
         });
         setLogs(data.logs);
+        const safeOrders = Array.isArray(data.orders)
+          ? data.orders.filter(
+              (o) => !tombstones.orders.has(o.id) && !tombstones.orders.has(safeDocId(o.id))
+            )
+          : [];
         if (Array.isArray(data.orders)) {
-          setOrders(data.orders);
+          setOrders(safeOrders);
         }
+        const safeEscalations = Array.isArray(data.escalations)
+          ? data.escalations.filter(
+              (e) =>
+                !tombstones.escalations.has(e.id) && !tombstones.escalations.has(safeDocId(e.id))
+            )
+          : [];
         if (Array.isArray(data.escalations)) {
-          setEscalations(data.escalations);
+          setEscalations(safeEscalations);
         }
         if (Array.isArray(data.customers)) {
           setCustomers(data.customers);
@@ -492,10 +574,13 @@ export default function App() {
         const nextRev = typeof data.revision === 'number' ? data.revision : 0;
         setServerRevision(nextRev);
         latestSnapshotRef.current = {
-          products: data.products,
+          products:
+            shouldSkipServerProducts && latestSnapshotRef.current
+              ? latestSnapshotRef.current.products
+              : safeProducts,
           settings: effectiveSettings,
-          orders: Array.isArray(data.orders) ? data.orders : [],
-          escalations: Array.isArray(data.escalations) ? data.escalations : [],
+          orders: safeOrders,
+          escalations: safeEscalations,
           customers: Array.isArray(data.customers) ? data.customers : [],
           logs: data.logs,
           phoneBridge: data.phoneBridge,
@@ -590,7 +675,12 @@ export default function App() {
       const { wroteCount, nextHashes } = await pushSnapshotDiffToFirestore(
         uid,
         snap,
-        syncHashesRef.current
+        syncHashesRef.current,
+        {
+          products: pendingDeletesRef.current.products,
+          orders: pendingDeletesRef.current.orders,
+          escalations: pendingDeletesRef.current.escalations,
+        }
       );
       syncHashesRef.current = nextHashes;
       lastPushedRevRef.current = serverRevision;
@@ -702,15 +792,57 @@ export default function App() {
       }
 
       try {
+        if (mode === 'restore') {
+          pendingDeletesRef.current = createEmptyTombstones();
+          writeDeletedTombstones(uid, pendingDeletesRef.current);
+        } else {
+          pendingDeletesRef.current = readDeletedTombstones(uid);
+        }
+        const activeTombstones = pendingDeletesRef.current;
+
         const res = await loadShopFromFirestore(uid);
         const cloudHasData = res.exists && hasRealShopData(res.snapshot);
 
         if (cloudHasData && res.snapshot) {
-          // ALWAYS restore cloud products authoritatively & merge live orders/chats — guarantees deleted products NEVER come back after Publish!
+          // Clean any tombstoned items that may still linger in Firestore from an interrupted delete before Publish
+          const filteredCloudProducts = res.snapshot.products.filter((p) => {
+            const isDeleted =
+              activeTombstones.products.has(p.id) ||
+              activeTombstones.products.has(safeDocId(p.id));
+            if (isDeleted) void deleteFirestoreDoc(uid, 'products', p.id).catch(() => {});
+            return !isDeleted;
+          });
+          const filteredCloudOrders = res.snapshot.orders.filter((o) => {
+            const isDeleted =
+              activeTombstones.orders.has(o.id) || activeTombstones.orders.has(safeDocId(o.id));
+            if (isDeleted) void deleteFirestoreDoc(uid, 'orders', o.id).catch(() => {});
+            return !isDeleted;
+          });
+          const filteredCloudEscalations = res.snapshot.escalations.filter((e) => {
+            const isDeleted =
+              activeTombstones.escalations.has(e.id) ||
+              activeTombstones.escalations.has(safeDocId(e.id));
+            if (isDeleted) void deleteFirestoreDoc(uid, 'escalations', e.id).catch(() => {});
+            return !isDeleted;
+          });
+          const cleanedCloudSnap: ShopSnapshot = {
+            ...res.snapshot,
+            products: filteredCloudProducts,
+            orders: filteredCloudOrders,
+            escalations: filteredCloudEscalations,
+          };
+
+          // ALWAYS restore cloud products authoritatively & send tombstones — guarantees deleted products NEVER come back after Publish!
           const hydrateRes = await apiFetch('/api/sync/hydrate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...res.snapshot, mode, replaceProducts: true }),
+            body: JSON.stringify({
+              ...cleanedCloudSnap,
+              mode,
+              replaceProducts: true,
+              deletedProductIds: Array.from(activeTombstones.products),
+              deletedOrderIds: Array.from(activeTombstones.orders),
+            }),
           });
           if (!hydrateRes.ok) {
             throw new Error('ক্লাউড ডাটা সার্ভারে রিস্টোর করা যায়নি।');
@@ -746,17 +878,17 @@ export default function App() {
           };
           latestSnapshotRef.current = mergedSnap;
           // Seed additive diff hashes from verified cloud snapshot — never let defaults overwrite saved cloud settings!
-          syncHashesRef.current = computeHashesFromSnapshot(res.snapshot);
+          syncHashesRef.current = computeHashesFromSnapshot(cleanedCloudSnap);
           const cloudDigest = JSON.stringify({
-            products: res.snapshot.products,
-            settings: res.snapshot.settings,
-            orders: res.snapshot.orders,
-            escalations: res.snapshot.escalations,
-            customers: res.snapshot.customers,
-            phoneBridge: res.snapshot.phoneBridge,
-            orderCounter: res.snapshot.orderCounter,
-            workspaces: res.snapshot.workspaces || [],
-            teamMembers: res.snapshot.teamMembers || [],
+            products: cleanedCloudSnap.products,
+            settings: cleanedCloudSnap.settings,
+            orders: cleanedCloudSnap.orders,
+            escalations: cleanedCloudSnap.escalations,
+            customers: cleanedCloudSnap.customers,
+            phoneBridge: cleanedCloudSnap.phoneBridge,
+            orderCounter: cleanedCloudSnap.orderCounter,
+            workspaces: cleanedCloudSnap.workspaces || [],
+            teamMembers: cleanedCloudSnap.teamMembers || [],
           });
           const mergedDigest = JSON.stringify({
             products: mergedSnap.products,
@@ -773,8 +905,9 @@ export default function App() {
           cloudVerifiedRef.current = true;
           hydrateRetryCountRef.current = 0;
           lastPushedRevRef.current = nextR;
-          // If server had strictly newer items (e.g. from Android app before hydrate), save them cleanly once
-          if (mode === 'merge' && mergedDigest !== cloudDigest) {
+          // If server had strictly newer items OR user edited something while hydrating, save cleanly once
+          if (pendingPushRef.current || (mode === 'merge' && mergedDigest !== cloudDigest)) {
+            pendingPushRef.current = false;
             void runCloudPush(uid, true);
           }
           setLastSyncedLabel(
@@ -894,8 +1027,13 @@ export default function App() {
         teamMembers,
       };
       latestSnapshotRef.current = { ...base, ...patch };
-      if (authUser && cloudVerifiedRef.current && ROLE_RANK[userRole] >= ROLE_RANK.admin) {
-        void runCloudPush(authUser.uid, true);
+      if (authUser && ROLE_RANK[userRole] >= ROLE_RANK.admin) {
+        if (cloudVerifiedRef.current) {
+          void runCloudPush(authUser.uid, true);
+        } else {
+          // Queue instead of dropping edits made during initial hydration right after Publish!
+          pendingPushRef.current = true;
+        }
       }
     },
     [
@@ -960,28 +1098,35 @@ export default function App() {
   ]);
 
   const handleExplicitCloudDelete = useCallback(
-    (sub: 'products' | 'orders' | 'escalations', id: string) => {
-      if (!authUser) return;
+    async (sub: 'products' | 'orders' | 'escalations', id: string): Promise<boolean> => {
+      if (!authUser) return true;
       const hashedId = safeDocId(id);
+      // 1. Register persistent tombstone & clear hash SYNCHRONOUSLY before any push can fire
+      pendingDeletesRef.current[sub].add(id);
+      pendingDeletesRef.current[sub].add(hashedId);
+      writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
       syncHashesRef.current[sub].delete(hashedId);
       if (cloudMode !== 'firebase') {
         if (cloudMode === 'drive' && cloudVerifiedRef.current) {
           void runCloudPush(authUser.uid, true);
         }
-        return;
+        return true;
       }
-      void (async () => {
+      try {
+        await deleteFirestoreDoc(authUser.uid, sub, id);
+        return true;
+      } catch {
         try {
+          await new Promise((r) => setTimeout(r, 700));
           await deleteFirestoreDoc(authUser.uid, sub, id);
+          return true;
         } catch {
-          try {
-            await new Promise((r) => setTimeout(r, 800));
-            await deleteFirestoreDoc(authUser.uid, sub, id);
-          } catch {
-            setCloudError('ক্লাউড ডাটাবেস থেকে স্থায়ীভাবে মুছতে সমস্যা হয়েছে — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।');
-          }
+          setCloudError(
+            'ক্লাউড ডাটাবেস থেকে স্থায়ীভাবে মুছতে সমস্যা হয়েছে — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।'
+          );
+          return false;
         }
-      })();
+      }
     },
     [authUser, cloudMode, runCloudPush]
   );
@@ -1499,6 +1644,21 @@ export default function App() {
                 setCustomers(nextCustomers);
               }}
               onBackupRestored={(payload) => {
+                if (authUser) {
+                  for (const p of payload.products) {
+                    pendingDeletesRef.current.products.delete(p.id);
+                    pendingDeletesRef.current.products.delete(safeDocId(p.id));
+                  }
+                  for (const o of payload.orders) {
+                    pendingDeletesRef.current.orders.delete(o.id);
+                    pendingDeletesRef.current.orders.delete(safeDocId(o.id));
+                  }
+                  for (const e of payload.escalations) {
+                    pendingDeletesRef.current.escalations.delete(e.id);
+                    pendingDeletesRef.current.escalations.delete(safeDocId(e.id));
+                  }
+                  writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
+                }
                 setProducts(payload.products);
                 setSettings(payload.settings);
                 writeLocalSettingsBackup(payload.settings);
@@ -1544,6 +1704,13 @@ export default function App() {
               }}
               onDeleteProduct={(id) => handleExplicitCloudDelete('products', id)}
               onKnowledgeImported={(nextProducts, nextSettings) => {
+                if (authUser) {
+                  for (const p of nextProducts) {
+                    pendingDeletesRef.current.products.delete(p.id);
+                    pendingDeletesRef.current.products.delete(safeDocId(p.id));
+                  }
+                  writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
+                }
                 setProducts(nextProducts);
                 setSettings(nextSettings);
                 writeLocalSettingsBackup(nextSettings);
@@ -1561,6 +1728,13 @@ export default function App() {
                 flushSnapshotPatchNow({ settings: nextSettings });
               }}
               onKnowledgeImported={(nextProducts, nextSettings) => {
+                if (authUser) {
+                  for (const p of nextProducts) {
+                    pendingDeletesRef.current.products.delete(p.id);
+                    pendingDeletesRef.current.products.delete(safeDocId(p.id));
+                  }
+                  writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
+                }
                 setProducts(nextProducts);
                 setSettings(nextSettings);
                 writeLocalSettingsBackup(nextSettings);

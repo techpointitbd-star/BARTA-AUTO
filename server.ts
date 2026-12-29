@@ -50,8 +50,12 @@ import {
   testCourierConnection,
 } from './server-integrations';
 import {
+  cleanCustomerNameAndPhone,
+  cleanProfileNameText,
   extractBdPhoneFromText,
   extractCustomerNameFromText,
+  isPhoneLikeName,
+  isPlaceholderCustomerName,
   normalizeBdPhoneLocal,
   stripBdPhonesFromText,
 } from './src/utils/contact';
@@ -454,8 +458,45 @@ function ensureStoreFile(): StoreData {
 }
 
 let store: StoreData = ensureStoreFile();
-// Persist auto-generated shop access tokens once on startup so existing shops keep stable links
+
+function sanitizeCustomerProfile(c: CustomerProfile): { profile: CustomerProfile; changed: boolean } {
+  const cleaned = cleanCustomerNameAndPhone(c.displayName, c.phone, c.whatsappProfileName);
+  const nextDisplay = cleaned.displayName;
+  const nextPhone = cleaned.phone;
+  const nextWa = cleaned.whatsappProfileName;
+  const nextConfirmed =
+    Boolean(c.nameConfirmedInChat) &&
+    !cleaned.nameIsPlaceholder &&
+    !isPhoneLikeName(c.displayName);
+  const changed =
+    nextDisplay !== (c.displayName || '') ||
+    nextPhone !== (c.phone || '') ||
+    nextWa !== (c.whatsappProfileName || '') ||
+    nextConfirmed !== Boolean(c.nameConfirmedInChat);
+  if (!changed) return { profile: c, changed: false };
+  return {
+    profile: {
+      ...c,
+      displayName: nextDisplay,
+      phone: nextPhone,
+      whatsappProfileName: nextWa,
+      nameConfirmedInChat: nextConfirmed,
+    },
+    changed: true,
+  };
+}
+
+// Persist auto-generated shop access tokens and healed customer name/phone records once on startup
 try {
+  let needsCustomerHealSave = false;
+  for (const [k, c] of Object.entries(store.customers)) {
+    if (!c || typeof c !== 'object') continue;
+    const res = sanitizeCustomerProfile(c);
+    if (res.changed) {
+      store.customers[k] = res.profile;
+      needsCustomerHealSave = true;
+    }
+  }
   if (fs.existsSync(STORE_FILE)) {
     const rawOnDisk = JSON.parse(fs.readFileSync(STORE_FILE, 'utf-8')) as Partial<StoreData>;
     const rawWorkspaces = Array.isArray(rawOnDisk.workspaces) ? rawOnDisk.workspaces : [];
@@ -466,13 +507,13 @@ try {
       !rawOnDisk.metaCloud ||
       typeof rawOnDisk.metaCloud.verifyToken !== 'string' ||
       rawOnDisk.metaCloud.verifyToken.trim().length < 8;
-    if (needsTokenSave || needsMetaSave) {
+    if (needsTokenSave || needsMetaSave || needsCustomerHealSave) {
       store.workspaces = store.workspaces.map((w) => normalizeWorkspace(w));
       fs.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), 'utf-8');
     }
   }
 } catch (err) {
-  console.error('Failed to persist shop access tokens:', err);
+  console.error('Failed to persist startup store normalization:', err);
 }
 
 // In-memory dedup, per-sender cooldown & multi-turn conversation memory
@@ -867,6 +908,7 @@ function appendConversationTurn(
   assistantText: string,
   meta?: {
     displayName?: string;
+    profileName?: string;
     platform?: Platform;
     phone?: string;
     address?: string;
@@ -894,33 +936,54 @@ function appendConversationTurn(
     },
   ].slice(-MAX_CUSTOMER_MESSAGES);
 
-  const incomingWaName = (meta?.displayName || '').trim().slice(0, 80);
-  const confirmedName = (meta?.confirmedName || '').trim().slice(0, 80);
+  const existingClean = existing
+    ? cleanCustomerNameAndPhone(existing.displayName, existing.phone, existing.whatsappProfileName)
+    : null;
+  const incomingClean = cleanCustomerNameAndPhone(
+    meta?.displayName,
+    meta?.phone || existingClean?.phone,
+    meta?.profileName || (meta?.displayName && !isPhoneLikeName(meta.displayName) ? meta.displayName : '')
+  );
+  const confirmedCandidate = cleanProfileNameText(meta?.confirmedName || '').slice(0, 80);
+  const confirmedIsReal =
+    Boolean(confirmedCandidate) &&
+    !isPhoneLikeName(confirmedCandidate) &&
+    !isPlaceholderCustomerName(confirmedCandidate);
   const autoRenameEnabled = getAdvancedOptionsFromSettings(store.settings).autoUpdateCustomerNameFromChat;
+
   const whatsappProfileName = (
-    existing?.whatsappProfileName ||
-    incomingWaName ||
-    existing?.displayName ||
+    incomingClean.whatsappProfileName ||
+    existingClean?.whatsappProfileName ||
     ''
   ).slice(0, 80);
+  const nextPhone = incomingClean.phone || existingClean?.phone || '';
 
-  let nextDisplayName = (existing?.displayName || incomingWaName || key).slice(0, 80);
-  let nextConfirmed = Boolean(existing?.nameConfirmedInChat);
-  if (autoRenameEnabled && confirmedName && confirmedName !== 'কাস্টমার') {
-    nextDisplayName = confirmedName;
+  let nextDisplayName = existingClean?.displayName || incomingClean.displayName || 'কাস্টমার';
+  let nextConfirmed = Boolean(existing?.nameConfirmedInChat) && !existingClean?.nameIsPlaceholder;
+  if (autoRenameEnabled && confirmedIsReal) {
+    nextDisplayName = confirmedCandidate;
     nextConfirmed = true;
-  } else if (!existing?.nameConfirmedInChat && incomingWaName) {
-    nextDisplayName = incomingWaName;
+  } else if (!nextConfirmed) {
+    if (!incomingClean.nameIsPlaceholder) {
+      nextDisplayName = incomingClean.displayName;
+    } else if (whatsappProfileName) {
+      nextDisplayName = whatsappProfileName;
+    } else if (!existingClean || existingClean.nameIsPlaceholder) {
+      nextDisplayName = incomingClean.displayName;
+    }
+  } else if (isPlaceholderCustomerName(nextDisplayName) || isPhoneLikeName(nextDisplayName)) {
+    nextDisplayName = whatsappProfileName || incomingClean.displayName;
+    nextConfirmed = false;
   }
 
   store.customers[norm] = {
     ...existing,
     key: norm,
-    displayName: nextDisplayName,
+    displayName: nextDisplayName.slice(0, 80),
     whatsappProfileName,
     nameConfirmedInChat: nextConfirmed,
     platform: meta?.platform || existing?.platform || 'whatsapp',
-    phone: normalizePhoneField(meta?.phone || existing?.phone || '') || (meta?.phone || existing?.phone || '').slice(0, 30),
+    phone: normalizePhoneField(nextPhone) || nextPhone.slice(0, 30),
     address: (meta?.address || existing?.address || '').slice(0, 260),
     firstSeenAt: existing?.firstSeenAt || nowIso,
     lastSeenAt: nowIso,
@@ -988,6 +1051,7 @@ function appendCustomerOnlyMessage(
   customerText: string,
   meta?: {
     displayName?: string;
+    profileName?: string;
     platform?: Platform;
     phone?: string;
     mediaType?: 'text' | 'image' | 'voice' | 'video';
@@ -1007,25 +1071,35 @@ function appendCustomerOnlyMessage(
     },
   ].slice(-MAX_CUSTOMER_MESSAGES);
 
-  const incomingWaName = (meta?.displayName || '').trim().slice(0, 80);
+  const existingClean = existing
+    ? cleanCustomerNameAndPhone(existing.displayName, existing.phone, existing.whatsappProfileName)
+    : null;
+  const incomingClean = cleanCustomerNameAndPhone(
+    meta?.displayName,
+    meta?.phone || existingClean?.phone,
+    meta?.profileName || (meta?.displayName && !isPhoneLikeName(meta.displayName) ? meta.displayName : '')
+  );
   const whatsappProfileName = (
-    existing?.whatsappProfileName ||
-    incomingWaName ||
-    existing?.displayName ||
+    incomingClean.whatsappProfileName ||
+    existingClean?.whatsappProfileName ||
     ''
   ).slice(0, 80);
-  const nextDisplayName = existing?.nameConfirmedInChat
-    ? existing.displayName
-    : (incomingWaName || existing?.displayName || key).slice(0, 80);
+  const nextPhone = incomingClean.phone || existingClean?.phone || '';
+  const hasConfirmedReal = Boolean(existing?.nameConfirmedInChat) && !existingClean?.nameIsPlaceholder;
+  const nextDisplayName = hasConfirmedReal
+    ? existingClean!.displayName
+    : !incomingClean.nameIsPlaceholder
+      ? incomingClean.displayName
+      : whatsappProfileName || existingClean?.displayName || incomingClean.displayName;
 
   store.customers[norm] = {
     ...existing,
     key: norm,
-    displayName: nextDisplayName,
+    displayName: nextDisplayName.slice(0, 80),
     whatsappProfileName,
-    nameConfirmedInChat: Boolean(existing?.nameConfirmedInChat),
+    nameConfirmedInChat: hasConfirmedReal,
     platform: meta?.platform || existing?.platform || 'whatsapp',
-    phone: normalizePhoneField(meta?.phone || existing?.phone || '') || (meta?.phone || existing?.phone || '').slice(0, 30),
+    phone: normalizePhoneField(nextPhone) || nextPhone.slice(0, 30),
     address: existing?.address || '',
     firstSeenAt: existing?.firstSeenAt || nowIso,
     lastSeenAt: nowIso,
@@ -1083,12 +1157,24 @@ function setCustomerAiPause(params: {
     aiPausedUntil = pauseDurationMinutesToUntil(1440);
   }
 
+  const existingClean = existing
+    ? cleanCustomerNameAndPhone(existing.displayName, existing.phone, existing.whatsappProfileName)
+    : null;
+  const incomingClean = cleanCustomerNameAndPhone(
+    cleanName,
+    cleanPhone || existingClean?.phone,
+    existingClean?.whatsappProfileName
+  );
   const updated: CustomerProfile = {
     ...existing,
     key: normKey,
-    displayName: cleanName || existing?.displayName || normKey,
+    displayName:
+      existingClean && !existingClean.nameIsPlaceholder
+        ? existingClean.displayName
+        : incomingClean.displayName,
+    whatsappProfileName: incomingClean.whatsappProfileName || existingClean?.whatsappProfileName || '',
     platform: existing?.platform || platform,
-    phone: cleanPhone || existing?.phone || '',
+    phone: incomingClean.phone || existingClean?.phone || '',
     address: existing?.address || '',
     firstSeenAt: existing?.firstSeenAt || nowIso,
     lastSeenAt: existing?.lastSeenAt || nowIso,
@@ -1149,9 +1235,9 @@ function getCustomerOrdersContext(senderName?: string, convKey?: string): string
 }
 
 function getSortedCustomersList(): CustomerProfile[] {
-  return Object.values(store.customers).sort((a, b) =>
-    String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || ''))
-  );
+  return Object.values(store.customers)
+    .map((c) => sanitizeCustomerProfile(c).profile)
+    .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
 }
 
 function stripRepeatedGreeting(rawReply: string, alreadyGreeted: boolean): string {
@@ -1430,31 +1516,39 @@ function autoTagCustomerOnOrder(order: Order): void {
   };
 
   const autoRename = getAdvancedOptionsFromSettings(store.settings).autoUpdateCustomerNameFromChat;
-  const orderRealName = (order.customerName || '').trim().slice(0, 80);
-  const orderWaName = (order.senderName || '').trim().slice(0, 80);
+  const existingClean = existing
+    ? cleanCustomerNameAndPhone(existing.displayName, existing.phone, existing.whatsappProfileName)
+    : null;
+  const orderNameClean = cleanCustomerNameAndPhone(order.customerName, cleanPhone || order.phone, order.senderName);
   const hasRealNameFromOrder = Boolean(
     autoRename &&
-      orderRealName &&
-      orderRealName !== 'কাস্টমার' &&
-      orderRealName.toLowerCase() !== orderWaName.toLowerCase()
+      !orderNameClean.nameIsPlaceholder &&
+      orderNameClean.displayName.toLowerCase() !== (orderNameClean.whatsappProfileName || '').toLowerCase()
   );
   const whatsappProfileName = (
-    existing?.whatsappProfileName ||
-    orderWaName ||
-    existing?.displayName ||
+    orderNameClean.whatsappProfileName ||
+    existingClean?.whatsappProfileName ||
     ''
   ).slice(0, 80);
+  const nextDisplayName = hasRealNameFromOrder
+    ? orderNameClean.displayName
+    : existingClean && !existingClean.nameIsPlaceholder
+      ? existingClean.displayName
+      : !orderNameClean.nameIsPlaceholder
+        ? orderNameClean.displayName
+        : whatsappProfileName || orderNameClean.displayName;
+  const nextPhone = cleanPhone || existingClean?.phone || orderNameClean.phone || '';
 
   store.customers[targetKey] = {
     ...existing,
     key: targetKey,
-    displayName: hasRealNameFromOrder
-      ? orderRealName
-      : existing?.displayName || orderRealName || orderWaName || 'কাস্টমার',
+    displayName: nextDisplayName.slice(0, 80),
     whatsappProfileName,
-    nameConfirmedInChat: hasRealNameFromOrder ? true : Boolean(existing?.nameConfirmedInChat),
+    nameConfirmedInChat: hasRealNameFromOrder
+      ? true
+      : Boolean(existing?.nameConfirmedInChat) && !existingClean?.nameIsPlaceholder,
     platform: existing?.platform || order.platform || 'whatsapp',
-    phone: cleanPhone || existing?.phone || order.phone || '',
+    phone: normalizePhoneField(nextPhone) || nextPhone.slice(0, 30),
     address: order.address || existing?.address || '',
     firstSeenAt: existing?.firstSeenAt || nowIso,
     lastSeenAt: nowIso,
@@ -1497,13 +1591,23 @@ function getCustomerSavedContact(
 ): { customerName: string; phone: string; address: string; deliveryArea: 'inside_dhaka' | 'outside_dhaka' | 'unknown' } {
   const profile = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
   const orderWithContact = (customerOrders || []).find((o) => (o.phone || '').trim().length >= 8 || (o.address || '').trim().length >= 6);
-  const phone = (profile?.phone || orderWithContact?.phone || '').trim();
+  const profileClean = profile
+    ? cleanCustomerNameAndPhone(profile.displayName, profile.phone, profile.whatsappProfileName)
+    : null;
+  const phone = (profileClean?.phone || orderWithContact?.phone || '').trim();
   const address = (profile?.address || orderWithContact?.address || '').trim();
+  const senderClean = cleanCustomerNameAndPhone(senderName, phone);
+  const orderNameClean = orderWithContact?.customerName
+    ? cleanCustomerNameAndPhone(orderWithContact.customerName, phone)
+    : null;
   const customerName = (
-    (profile?.nameConfirmedInChat ? profile.displayName : '') ||
-    orderWithContact?.customerName ||
-    profile?.displayName ||
-    senderName ||
+    (profile?.nameConfirmedInChat && profileClean && !profileClean.nameIsPlaceholder
+      ? profileClean.displayName
+      : '') ||
+    (orderNameClean && !orderNameClean.nameIsPlaceholder ? orderNameClean.displayName : '') ||
+    (profileClean && !profileClean.nameIsPlaceholder ? profileClean.displayName : '') ||
+    (profileClean?.whatsappProfileName || '') ||
+    (!senderClean.nameIsPlaceholder ? senderClean.displayName : '') ||
     'কাস্টমার'
   ).trim();
   const deliveryArea: 'inside_dhaka' | 'outside_dhaka' | 'unknown' = address
@@ -1709,6 +1813,8 @@ async function generateProductReply(
     mediaBase64?: string;
     mediaMimeType?: string;
     mediaType?: 'text' | 'image' | 'voice' | 'video';
+    phone?: string;
+    profileName?: string;
   }
 ): Promise<GeneratedReplyResult> {
   const { settings, products } = store;
@@ -1729,7 +1835,11 @@ async function generateProductReply(
       : options?.source === 'phone_notification'
         ? 'phone_notification'
         : 'meta_webhook';
-  const profilePhone = convKey ? store.customers[normalizeCustomerKey(convKey)]?.phone || '' : '';
+  const storedCustomerPhone = convKey ? store.customers[normalizeCustomerKey(convKey)]?.phone || '' : '';
+  const senderCleanInfo = cleanCustomerNameAndPhone(senderName, options?.phone || storedCustomerPhone, options?.profileName);
+  const profilePhone = senderCleanInfo.phone || storedCustomerPhone;
+  const effectiveSenderDisplay = senderCleanInfo.displayName || 'কাস্টমার';
+  const effectiveProfileName = senderCleanInfo.whatsappProfileName || options?.profileName || undefined;
 
   // Step A: Cancel Request -> NEVER auto-cancel; keep order pending & alert Admin/Moderator!
   if (!hasMediaData && detectCancelRequest(customerMessage) && (latestOpenOrder || options?.recordMemory !== false)) {
@@ -1750,6 +1860,8 @@ async function generateProductReply(
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
         displayName: senderName || 'কাস্টমার',
+        profileName: effectiveProfileName,
+        phone: profilePhone || undefined,
         platform,
       });
     }
@@ -1789,6 +1901,8 @@ async function generateProductReply(
       if (convKey && options?.recordMemory !== false) {
         appendConversationTurn(convKey, customerMessage, reply, {
           displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
+          phone: profilePhone || undefined,
           platform,
         });
       }
@@ -1817,14 +1931,19 @@ async function generateProductReply(
     const norm = normalizeCustomerKey(convKey);
     const prev = store.customers[norm];
     const nowIso = new Date().toISOString();
+    const prevClean = cleanCustomerNameAndPhone(
+      prev?.displayName || senderName,
+      profilePhone || prev?.phone,
+      effectiveProfileName || prev?.whatsappProfileName
+    );
     store.customers[norm] = {
       ...prev,
       key: norm,
       displayName: explicitChatName.slice(0, 80),
-      whatsappProfileName: (prev?.whatsappProfileName || senderName || prev?.displayName || '').slice(0, 80),
+      whatsappProfileName: prevClean.whatsappProfileName,
       nameConfirmedInChat: true,
       platform: prev?.platform || platform,
-      phone: prev?.phone || '',
+      phone: prevClean.phone || '',
       address: prev?.address || '',
       firstSeenAt: prev?.firstSeenAt || nowIso,
       lastSeenAt: nowIso,
@@ -1855,6 +1974,7 @@ async function generateProductReply(
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
         displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
         platform,
       });
     }
@@ -1879,6 +1999,7 @@ async function generateProductReply(
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
         displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
         platform,
       });
     }
@@ -1903,6 +2024,7 @@ async function generateProductReply(
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
         displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
         platform,
       });
     }
@@ -1936,6 +2058,7 @@ async function generateProductReply(
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
         displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
         platform,
       });
     }
@@ -1984,6 +2107,7 @@ async function generateProductReply(
       if (convKey && options?.recordMemory !== false) {
         appendConversationTurn(convKey, customerMessage, reply, {
           displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
           platform,
         });
       }
@@ -2023,6 +2147,7 @@ async function generateProductReply(
       if (convKey && options?.recordMemory !== false) {
         appendConversationTurn(convKey, customerMessage, reply, {
           displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
           platform,
           phone: savedContact.phone || undefined,
           address: savedContact.address || undefined,
@@ -2096,6 +2221,7 @@ async function generateProductReply(
           if (convKey && options?.recordMemory !== false) {
             appendConversationTurn(convKey, customerMessage, reply, {
               displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
               platform,
             });
           }
@@ -2122,6 +2248,7 @@ async function generateProductReply(
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
         displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
         platform,
       });
     }
@@ -2170,6 +2297,7 @@ async function generateProductReply(
       if (convKey && options?.recordMemory !== false) {
         appendConversationTurn(convKey, customerMessage, reply, {
           displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
           platform,
         });
       }
@@ -2218,6 +2346,7 @@ async function generateProductReply(
         if (convKey && options?.recordMemory !== false) {
           appendConversationTurn(convKey, customerMessage, reply, {
             displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
             platform,
             phone: phoneToUse || undefined,
             address: addrToUse || undefined,
@@ -2241,6 +2370,7 @@ async function generateProductReply(
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, reply, {
         displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
         platform,
       });
     }
@@ -2299,6 +2429,7 @@ async function generateProductReply(
       if (convKey && options?.recordMemory !== false) {
         appendConversationTurn(convKey, customerMessage, localHit.reply, {
           displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
           platform,
         });
       }
@@ -2506,6 +2637,7 @@ ${greetingRule}
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, fallbackReply, {
         displayName: senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
         platform,
       });
     }
@@ -2715,20 +2847,22 @@ ${greetingRule}
   }
 
   if (convKey && options?.recordMemory !== false) {
-    const aiDraftName = (draft?.customerName || '').trim().slice(0, 80);
+    const aiDraftName = cleanProfileNameText(draft?.customerName || '').slice(0, 80);
     const confirmedNameForTurn =
       explicitChatName ||
       (advOpts.autoUpdateCustomerNameFromChat &&
       aiDraftName &&
-      aiDraftName !== 'কাস্টমার' &&
-      aiDraftName.toLowerCase() !== (senderName || '').trim().toLowerCase()
+      !isPhoneLikeName(aiDraftName) &&
+      !isPlaceholderCustomerName(aiDraftName) &&
+      aiDraftName.toLowerCase() !== effectiveSenderDisplay.trim().toLowerCase()
         ? aiDraftName
         : '');
     appendConversationTurn(convKey, customerMessage, cleanReply, {
       displayName: senderName || 'কাস্টমার',
+      profileName: effectiveProfileName,
       confirmedName: confirmedNameForTurn || undefined,
       platform,
-      phone: phoneVal || undefined,
+      phone: phoneVal || profilePhone || undefined,
       address: addressVal || undefined,
       mediaType: options?.mediaType || 'text',
     });
@@ -3492,8 +3626,26 @@ async function startServer() {
     }
     const mode: 'restore' | 'merge' = b.mode === 'restore' ? 'restore' : 'merge';
     const replaceProducts = mode === 'restore' || b.replaceProducts === true;
-    const deletedProdSet = new Set(Array.isArray(store.deletedProductIds) ? store.deletedProductIds : []);
-    const deletedOrderSet = new Set(Array.isArray(store.deletedOrderIds) ? store.deletedOrderIds : []);
+    const incomingDeletedProds =
+      mode !== 'restore' && Array.isArray(b.deletedProductIds)
+        ? b.deletedProductIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+        : [];
+    const incomingDeletedOrders =
+      mode !== 'restore' && Array.isArray(b.deletedOrderIds)
+        ? b.deletedOrderIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+        : [];
+    const deletedProdSet = new Set([
+      ...(mode === 'restore' ? [] : Array.isArray(store.deletedProductIds) ? store.deletedProductIds : []),
+      ...incomingDeletedProds,
+    ]);
+    const deletedOrderSet = new Set([
+      ...(mode === 'restore' ? [] : Array.isArray(store.deletedOrderIds) ? store.deletedOrderIds : []),
+      ...incomingDeletedOrders,
+    ]);
+    if (mode !== 'restore' && (incomingDeletedProds.length > 0 || incomingDeletedOrders.length > 0)) {
+      store.deletedProductIds = Array.from(deletedProdSet).slice(-500);
+      store.deletedOrderIds = Array.from(deletedOrderSet).slice(-500);
+    }
     const DEFAULT_PRODUCT_IDS = new Set([
       'prod-1',
       'prod-2',
@@ -3693,8 +3845,10 @@ async function startServer() {
       for (const c of b.customers.slice(0, MAX_CUSTOMERS)) {
         if (!c || typeof c !== 'object' || typeof c.key !== 'string' || !c.key.trim()) continue;
         const normKey = normalizeCustomerKey(c.key);
-        const cloudProfile = c as CustomerProfile;
-        const existingLocal = nextCustomers[normKey];
+        const cloudProfile = sanitizeCustomerProfile(c as CustomerProfile).profile;
+        const existingLocal = nextCustomers[normKey]
+          ? sanitizeCustomerProfile(nextCustomers[normKey]).profile
+          : undefined;
         if (!existingLocal || mode === 'restore') {
           nextCustomers[normKey] = cloudProfile;
           continue;
@@ -3712,14 +3866,23 @@ async function startServer() {
           .slice(-40);
         const cloudNewer =
           String(cloudProfile.lastSeenAt || '') >= String(existingLocal.lastSeenAt || '');
+        const mergedClean = cleanCustomerNameAndPhone(
+          cloudNewer
+            ? cloudProfile.displayName || existingLocal.displayName
+            : existingLocal.displayName || cloudProfile.displayName,
+          cloudProfile.phone || existingLocal.phone || '',
+          cloudProfile.whatsappProfileName || existingLocal.whatsappProfileName || ''
+        );
         nextCustomers[normKey] = {
           ...existingLocal,
           ...cloudProfile,
-          phone: cloudProfile.phone || existingLocal.phone || '',
+          phone: mergedClean.phone,
           address: cloudProfile.address || existingLocal.address || '',
-          displayName: cloudNewer
-            ? cloudProfile.displayName || existingLocal.displayName
-            : existingLocal.displayName || cloudProfile.displayName,
+          displayName: mergedClean.displayName,
+          whatsappProfileName: mergedClean.whatsappProfileName,
+          nameConfirmedInChat:
+            Boolean(cloudNewer ? cloudProfile.nameConfirmedInChat : existingLocal.nameConfirmedInChat) &&
+            !mergedClean.nameIsPlaceholder,
           firstSeenAt:
             existingLocal.firstSeenAt && existingLocal.firstSeenAt < cloudProfile.firstSeenAt
               ? existingLocal.firstSeenAt
@@ -4463,14 +4626,19 @@ class BartaNotificationService : NotificationListenerService() {
             if (mid && recentMetaMessageIds.has(mid)) continue;
             if (mid) recentMetaMessageIds.set(mid, Date.now());
 
-            const senderPhone = String(msg.from);
-            const senderName = String(contacts[0]?.profile?.name || senderPhone);
+            const senderPhone = normalizeBdPhoneLocal(String(msg.from)) || String(msg.from);
+            const rawWaProfileName = cleanProfileNameText(String(contacts[0]?.profile?.name || ''));
+            const waProfileName =
+              rawWaProfileName && !isPhoneLikeName(rawWaProfileName) ? rawWaProfileName : '';
+            const senderClean = cleanCustomerNameAndPhone(waProfileName || senderPhone, senderPhone, waProfileName);
+            const senderName = senderClean.displayName;
             const textBody = String(msg.text.body).slice(0, 1000);
             const waConvKey = `wa-cloud:${senderPhone}`;
             const pauseState = isCustomerAiPaused(waConvKey, senderName, senderPhone);
             if (pauseState.paused) {
               appendCustomerOnlyMessage(waConvKey, textBody, {
                 displayName: senderName,
+                profileName: waProfileName || undefined,
                 platform: 'whatsapp',
                 phone: senderPhone,
               });
@@ -4497,6 +4665,8 @@ class BartaNotificationService : NotificationListenerService() {
                 source: 'phone_notification',
                 recordMemory: true,
                 autoCreateOrder: true,
+                phone: senderPhone,
+                profileName: waProfileName || undefined,
               });
               const sendRes = await sendWhatsAppReply(senderPhone, generated.reply);
               appendLog({
@@ -4762,6 +4932,26 @@ class BartaNotificationService : NotificationListenerService() {
       typeof rawSender === 'string' && rawSender.trim()
         ? rawSender.trim().slice(0, 80)
         : 'ফোন নোটিফিকেশন';
+    const rawProfileName =
+      queryObj?.profileName ??
+      queryObj?.pushName ??
+      body?.profileName ??
+      body?.pushName ??
+      body?.senderProfileName ??
+      body?.contactName ??
+      body?.subText ??
+      '';
+    const explicitProfileName =
+      typeof rawProfileName === 'string' ? cleanProfileNameText(rawProfileName).slice(0, 80) : '';
+    const rawPayloadPhone = queryObj?.phone ?? body?.phone ?? body?.senderPhone ?? '';
+    const notificationClean = cleanCustomerNameAndPhone(
+      senderName,
+      typeof rawPayloadPhone === 'string' ? rawPayloadPhone : '',
+      explicitProfileName
+    );
+    const notificationPhone = notificationClean.phone;
+    const notificationProfileName = notificationClean.whatsappProfileName || undefined;
+    const notificationDisplayName = notificationClean.displayName;
 
     const isWhatsappBusiness = rawApp.includes('w4b');
     const isMetaBusiness =
@@ -4894,12 +5084,19 @@ class BartaNotificationService : NotificationListenerService() {
       if (pauseMins > 0) {
         const normKey = normalizeCustomerKey(senderKey);
         const existing = store.customers[normKey];
+        const existingClean = existing
+          ? cleanCustomerNameAndPhone(existing.displayName, existing.phone, existing.whatsappProfileName)
+          : null;
         store.customers[normKey] = {
           ...existing,
           key: normKey,
-          displayName: existing?.displayName || senderName.slice(0, 80),
+          displayName:
+            existingClean && !existingClean.nameIsPlaceholder
+              ? existingClean.displayName
+              : notificationDisplayName.slice(0, 80),
+          whatsappProfileName: notificationProfileName || existingClean?.whatsappProfileName || '',
           platform: existing?.platform || platform,
-          phone: existing?.phone || '',
+          phone: notificationPhone || existingClean?.phone || '',
           address: existing?.address || '',
           firstSeenAt: existing?.firstSeenAt || new Date().toISOString(),
           lastSeenAt: new Date().toISOString(),
@@ -4919,10 +5116,12 @@ class BartaNotificationService : NotificationListenerService() {
     }
 
     if (!isTestPing) {
-      const pauseState = isCustomerAiPaused(senderKey, senderName);
+      const pauseState = isCustomerAiPaused(senderKey, notificationDisplayName, notificationPhone);
       if (pauseState.paused) {
         appendCustomerOnlyMessage(senderKey, message, {
           displayName: senderName,
+          profileName: notificationProfileName,
+          phone: notificationPhone || undefined,
           platform,
         });
         appendLog({
@@ -4930,7 +5129,7 @@ class BartaNotificationService : NotificationListenerService() {
           timestamp: new Date().toISOString(),
           platform,
           source: 'phone_notification',
-          senderName,
+          senderName: notificationDisplayName,
           customerMessage: message,
           replyMessage: '',
           matchedProductId: null,
@@ -4996,6 +5195,8 @@ class BartaNotificationService : NotificationListenerService() {
         mediaBase64: mediaBase64 || undefined,
         mediaMimeType: mediaMimeType || undefined,
         mediaType: detectedMediaType,
+        phone: notificationPhone || undefined,
+        profileName: notificationProfileName,
       });
       if (!isTestPing) {
         const doneAt = Date.now();
@@ -6333,17 +6534,24 @@ class BartaNotificationService : NotificationListenerService() {
       }
     >();
 
+    let healedAny = false;
     for (const c of Object.values(store.customers)) {
-      const cleanPhone = normalizeBdPhoneLocal(c.phone || '') || (c.phone || '').trim();
-      map.set(c.key, {
-        ...c,
+      const sanitized = sanitizeCustomerProfile(c);
+      if (sanitized.changed) {
+        store.customers[c.key] = sanitized.profile;
+        healedAny = true;
+      }
+      const p = sanitized.profile;
+      const cleanPhone = normalizeBdPhoneLocal(p.phone || '') || (p.phone || '').trim();
+      map.set(p.key, {
+        ...p,
         phone: cleanPhone,
-        tags: Array.isArray(c.tags) ? c.tags : [],
-        notes: c.notes || '',
-        followUpDate: c.followUpDate || '',
-        followUpNote: c.followUpNote || '',
-        lastContactedAt: c.lastContactedAt || '',
-        interactionLog: Array.isArray(c.interactionLog) ? c.interactionLog : [],
+        tags: Array.isArray(p.tags) ? p.tags : [],
+        notes: p.notes || '',
+        followUpDate: p.followUpDate || '',
+        followUpNote: p.followUpNote || '',
+        lastContactedAt: p.lastContactedAt || '',
+        interactionLog: Array.isArray(p.interactionLog) ? p.interactionLog : [],
         orderCount: 0,
         deliveredCount: 0,
         undeliveredCount: 0,
@@ -6351,6 +6559,7 @@ class BartaNotificationService : NotificationListenerService() {
         lastOrderAt: null,
       });
     }
+    if (healedAny) saveStore();
 
     const findKeyForOrder = (o: Order): string => {
       const orderPhone = normalizeBdPhoneLocal(o.phone || '');
@@ -6366,11 +6575,14 @@ class BartaNotificationService : NotificationListenerService() {
 
     for (const o of store.orders) {
       const k = findKeyForOrder(o);
-      const cleanPhone = normalizeBdPhoneLocal(o.phone || '') || (o.phone || '').trim();
+      const orderClean = cleanCustomerNameAndPhone(o.customerName, o.phone, o.senderName);
+      const cleanPhone = orderClean.phone;
       if (!map.has(k)) {
         map.set(k, {
           key: k,
-          displayName: (o.customerName || o.senderName || 'কাস্টমার').slice(0, 80),
+          displayName: orderClean.displayName,
+          whatsappProfileName: orderClean.whatsappProfileName,
+          nameConfirmedInChat: !orderClean.nameIsPlaceholder,
           platform: o.platform,
           phone: cleanPhone,
           address: o.address || '',
@@ -6394,6 +6606,15 @@ class BartaNotificationService : NotificationListenerService() {
       const entry = map.get(k)!;
       if (!entry.phone && cleanPhone) entry.phone = cleanPhone;
       if (!entry.address && o.address) entry.address = o.address;
+      if (!entry.whatsappProfileName && orderClean.whatsappProfileName) {
+        entry.whatsappProfileName = orderClean.whatsappProfileName;
+      }
+      const entryClean = cleanCustomerNameAndPhone(entry.displayName, entry.phone, entry.whatsappProfileName);
+      if (entryClean.nameIsPlaceholder && !orderClean.nameIsPlaceholder) {
+        entry.displayName = orderClean.displayName;
+      } else if (entryClean.displayName !== entry.displayName) {
+        entry.displayName = entryClean.displayName;
+      }
       entry.orderCount += 1;
       if (o.status === 'delivered') entry.deliveredCount += 1;
       if (o.status === 'pending' || o.status === 'confirmed' || o.status === 'shipped') {
@@ -6479,10 +6700,12 @@ class BartaNotificationService : NotificationListenerService() {
 
   app.post('/api/crm/customers', (req: Request, res: Response) => {
     const b = req.body ?? {};
-    const displayName = String(b.displayName || '').trim().slice(0, 80);
+    const rawDisplayName = String(b.displayName || '').trim().slice(0, 80);
     const rawPhone = String(b.phone || '').trim();
-    const phone = normalizeBdPhoneLocal(rawPhone) || rawPhone.slice(0, 30);
-    if (!displayName) {
+    const cleaned = cleanCustomerNameAndPhone(rawDisplayName, rawPhone);
+    const displayName = cleaned.displayName;
+    const phone = cleaned.phone;
+    if (!rawDisplayName && !phone) {
       res.status(400).json({ error: 'কাস্টমারের নাম অবশ্যই দিন।' });
       return;
     }
@@ -6515,7 +6738,7 @@ class BartaNotificationService : NotificationListenerService() {
       interactionLog: existing?.interactionLog || [],
       aiPausedUntil: existing?.aiPausedUntil || '',
       whatsappProfileName: existing?.whatsappProfileName || '',
-      nameConfirmedInChat: existing?.nameConfirmedInChat ?? true,
+      nameConfirmedInChat: !cleaned.nameIsPlaceholder,
     };
     saveStore();
     res.status(201).json({ ok: true, customer: store.customers[key] });
@@ -6531,15 +6754,21 @@ class BartaNotificationService : NotificationListenerService() {
     const existing = store.customers[rawKey];
     const nowIso = new Date().toISOString();
     const rawPhone = typeof b.phone === 'string' ? b.phone.trim() : existing?.phone || '';
-    const cleanPhone = normalizeBdPhoneLocal(rawPhone) || rawPhone.slice(0, 30);
+    const requestedName =
+      typeof b.displayName === 'string' ? b.displayName.trim() : existing?.displayName || '';
+    const existingClean = existing
+      ? cleanCustomerNameAndPhone(existing.displayName, existing.phone, existing.whatsappProfileName)
+      : null;
+    const cleaned = cleanCustomerNameAndPhone(
+      requestedName || existing?.displayName || '',
+      rawPhone,
+      existingClean?.whatsappProfileName || ''
+    );
     const updated: CustomerProfile = {
       key: rawKey,
-      displayName:
-        typeof b.displayName === 'string' && b.displayName.trim()
-          ? b.displayName.trim().slice(0, 80)
-          : existing?.displayName || 'কাস্টমার',
+      displayName: cleaned.displayName,
       platform: existing?.platform || 'whatsapp',
-      phone: cleanPhone,
+      phone: cleaned.phone,
       address: typeof b.address === 'string' ? b.address.trim().slice(0, 260) : existing?.address || '',
       firstSeenAt: existing?.firstSeenAt || nowIso,
       lastSeenAt: existing?.lastSeenAt || nowIso,
@@ -6561,11 +6790,11 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.lastContactedAt === 'string' ? b.lastContactedAt.trim().slice(0, 40) : existing?.lastContactedAt || '',
       interactionLog: Array.isArray(existing?.interactionLog) ? existing!.interactionLog : [],
       aiPausedUntil: existing?.aiPausedUntil || '',
-      whatsappProfileName: existing?.whatsappProfileName || existing?.displayName || '',
+      whatsappProfileName: cleaned.whatsappProfileName,
       nameConfirmedInChat:
         typeof b.displayName === 'string' && b.displayName.trim()
-          ? true
-          : Boolean(existing?.nameConfirmedInChat),
+          ? !cleaned.nameIsPlaceholder
+          : Boolean(existing?.nameConfirmedInChat) && !cleaned.nameIsPlaceholder,
     };
     store.customers[rawKey] = updated;
     saveStore();

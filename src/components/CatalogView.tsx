@@ -24,7 +24,7 @@ import { isProductFreeDelivery, isProductPackageMode } from '../utils/delivery';
 interface CatalogViewProps {
   products: Product[];
   onProductsChange: (next: Product[]) => void;
-  onDeleteProduct?: (id: string) => void;
+  onDeleteProduct?: (id: string) => void | Promise<boolean>;
   onKnowledgeImported?: (nextProducts: Product[], nextSettings: StoreSettings) => void;
   onNavigateAiPolicy?: () => void;
 }
@@ -650,8 +650,8 @@ export function CatalogView({
     try {
       const res = await apiFetch(`/api/products/${id}`, { method: 'DELETE' });
       if (res.ok) {
+        await onDeleteProduct?.(id);
         onProductsChange(products.filter((p) => p.id !== id));
-        onDeleteProduct?.(id);
         setSelectedIds((prev) => {
           if (!prev.has(id)) return prev;
           const next = new Set(prev);
@@ -748,14 +748,12 @@ export function CatalogView({
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'বাল্ক ডিলিট ব্যর্থ হয়েছে।');
       const deletedIds: string[] = Array.isArray(data.deletedIds) ? data.deletedIds : ids;
+      await Promise.all(deletedIds.map((delId) => onDeleteProduct?.(delId)));
       if (Array.isArray(data.products)) {
         onProductsChange(data.products as Product[]);
       } else {
         const delSet = new Set(deletedIds);
         onProductsChange(products.filter((p) => !delSet.has(p.id)));
-      }
-      for (const delId of deletedIds) {
-        onDeleteProduct?.(delId);
       }
       setSelectedIds(new Set());
       setConfirmBulkDelete(false);

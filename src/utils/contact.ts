@@ -193,6 +193,129 @@ export function extractCustomerNameFromText(text: string): string {
   return '';
 }
 
+const INVISIBLE_BIDI_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+/** Removes invisible zero-width/bidi characters and WhatsApp's leading "~" push-name prefix. */
+export function cleanProfileNameText(value?: string | null): string {
+  return String(value || '')
+    .replace(INVISIBLE_BIDI_RE, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/^\s*~\s*/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Returns true if the given name string is actually just a phone number
+ * (e.g. "+880 1841-728221", "01841-728221", "8801841728221", "০১৮৪১-৭২৮২২১").
+ */
+export function isPhoneLikeName(value?: string | null): boolean {
+  const cleaned = cleanProfileNameText(value);
+  if (!cleaned) return false;
+  const ascii = digitsToEnglish(cleaned);
+  // Reject if it contains any letters (Latin, Bengali, etc.)
+  if (/[A-Za-z\u0980-\u09FF]/.test(ascii)) return false;
+  // Must contain only digits and typical phone punctuation
+  if (!/^[\d\s+\-()._/|]+$/.test(ascii)) return false;
+  const digits = ascii.replace(/\D+/g, '');
+  if (digits.length < 10 || digits.length > 15) return false;
+  const normalized = normalizeBdPhoneLocal(ascii);
+  return normalized.length >= 10 && normalized.length <= 15;
+}
+
+/** Returns true for generic fallback labels that should be replaced once a real name arrives. */
+export function isPlaceholderCustomerName(value?: string | null): boolean {
+  const cleaned = cleanProfileNameText(value);
+  if (!cleaned) return true;
+  const lower = cleaned.toLowerCase();
+  if (
+    lower === 'কাস্টমার' ||
+    lower === 'ফোন নোটিফিকেশন' ||
+    lower === 'customer' ||
+    lower === 'unknown'
+  ) {
+    return true;
+  }
+  return /^কাস্টমার\s*\(?\d{3,6}\)?$/.test(cleaned);
+}
+
+/**
+ * Separates phone numbers from customer names cleanly.
+ * Never allows a phone-only string (e.g. "+880 1841-728221") to stay in displayName:
+ * it moves the normalized phone into `phone`, prefers a real WhatsApp profile name,
+ * and otherwise returns a clean placeholder like "কাস্টমার (8221)".
+ */
+export function cleanCustomerNameAndPhone(
+  rawName?: string | null,
+  rawPhone?: string | null,
+  profileName?: string | null
+): {
+  displayName: string;
+  phone: string;
+  whatsappProfileName: string;
+  nameIsPlaceholder: boolean;
+} {
+  const rawPhoneClean = String(rawPhone || '').replace(INVISIBLE_BIDI_RE, '').trim();
+  let phone = normalizeBdPhoneLocal(rawPhoneClean) || rawPhoneClean.slice(0, 30);
+
+  const profileCandidate = cleanProfileNameText(profileName);
+  let validProfileName = '';
+  if (profileCandidate) {
+    if (isPhoneLikeName(profileCandidate)) {
+      if (!phone) phone = normalizeBdPhoneLocal(profileCandidate);
+    } else if (!isPlaceholderCustomerName(profileCandidate)) {
+      validProfileName = profileCandidate.slice(0, 80);
+    }
+  }
+
+  const nameCandidate = cleanProfileNameText(rawName);
+  if (!nameCandidate || isPhoneLikeName(nameCandidate)) {
+    if (nameCandidate && isPhoneLikeName(nameCandidate) && !phone) {
+      phone = normalizeBdPhoneLocal(nameCandidate);
+    }
+    if (validProfileName) {
+      return {
+        displayName: validProfileName,
+        phone,
+        whatsappProfileName: validProfileName,
+        nameIsPlaceholder: false,
+      };
+    }
+    const last4 = phone.replace(/\D+/g, '').slice(-4);
+    return {
+      displayName: last4 ? `কাস্টমার (${last4})` : 'কাস্টমার',
+      phone,
+      whatsappProfileName: '',
+      nameIsPlaceholder: true,
+    };
+  }
+
+  if (isPlaceholderCustomerName(nameCandidate)) {
+    if (validProfileName) {
+      return {
+        displayName: validProfileName,
+        phone,
+        whatsappProfileName: validProfileName,
+        nameIsPlaceholder: false,
+      };
+    }
+    const last4 = phone.replace(/\D+/g, '').slice(-4);
+    return {
+      displayName: nameCandidate.slice(0, 80) || (last4 ? `কাস্টমার (${last4})` : 'কাস্টমার'),
+      phone,
+      whatsappProfileName: '',
+      nameIsPlaceholder: true,
+    };
+  }
+
+  return {
+    displayName: nameCandidate.slice(0, 80),
+    phone,
+    whatsappProfileName: validProfileName,
+    nameIsPlaceholder: false,
+  };
+}
+
 /** International WhatsApp-ready format: "8801XXXXXXXXX" */
 export function normalizeBdPhone(phone: string): string {
   const local = normalizeBdPhoneLocal(phone);
