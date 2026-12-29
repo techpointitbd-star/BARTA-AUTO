@@ -43,6 +43,7 @@ import {
   hasRealShopData,
   loadShopFromFirestore,
   pushSnapshotDiffToFirestore,
+  safeDocId,
   type ShopSnapshot,
   type SyncHashes,
 } from './services/firestoreSync';
@@ -705,11 +706,11 @@ export default function App() {
         const cloudHasData = res.exists && hasRealShopData(res.snapshot);
 
         if (cloudHasData && res.snapshot) {
-          // ALWAYS restore/merge cloud data first — guarantees zero data loss after Publish!
+          // ALWAYS restore cloud products authoritatively & merge live orders/chats — guarantees deleted products NEVER come back after Publish!
           const hydrateRes = await apiFetch('/api/sync/hydrate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...res.snapshot, mode }),
+            body: JSON.stringify({ ...res.snapshot, mode, replaceProducts: true }),
           });
           if (!hydrateRes.ok) {
             throw new Error('ক্লাউড ডাটা সার্ভারে রিস্টোর করা যায়নি।');
@@ -960,12 +961,29 @@ export default function App() {
 
   const handleExplicitCloudDelete = useCallback(
     (sub: 'products' | 'orders' | 'escalations', id: string) => {
-      if (!authUser || cloudMode !== 'firebase') return;
-      void deleteFirestoreDoc(authUser.uid, sub, id).catch(() => {
-        // Ignore transient network error; item is removed from server store
-      });
+      if (!authUser) return;
+      const hashedId = safeDocId(id);
+      syncHashesRef.current[sub].delete(hashedId);
+      if (cloudMode !== 'firebase') {
+        if (cloudMode === 'drive' && cloudVerifiedRef.current) {
+          void runCloudPush(authUser.uid, true);
+        }
+        return;
+      }
+      void (async () => {
+        try {
+          await deleteFirestoreDoc(authUser.uid, sub, id);
+        } catch {
+          try {
+            await new Promise((r) => setTimeout(r, 800));
+            await deleteFirestoreDoc(authUser.uid, sub, id);
+          } catch {
+            setCloudError('ক্লাউড ডাটাবেস থেকে স্থায়ীভাবে মুছতে সমস্যা হয়েছে — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।');
+          }
+        }
+      })();
     },
-    [authUser, cloudMode]
+    [authUser, cloudMode, runCloudPush]
   );
 
   const visibleNavItems = NAV_ITEMS.filter(

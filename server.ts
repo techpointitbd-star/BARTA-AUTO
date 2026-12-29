@@ -51,6 +51,7 @@ import {
 } from './server-integrations';
 import {
   extractBdPhoneFromText,
+  extractCustomerNameFromText,
   normalizeBdPhoneLocal,
   stripBdPhonesFromText,
 } from './src/utils/contact';
@@ -171,6 +172,8 @@ interface StoreData {
   replyStats: ReplyStats;
   metaCloud: MetaCloudStore;
   integrations: ExternalIntegrationsStore;
+  deletedProductIds?: string[];
+  deletedOrderIds?: string[];
 }
 
 function createDefaultReplyStats(): ReplyStats {
@@ -333,6 +336,8 @@ const DEFAULT_STORE: StoreData = {
   replyStats: createDefaultReplyStats(),
   metaCloud: createDefaultMetaCloud(),
   integrations: createDefaultExternalIntegrations(),
+  deletedProductIds: [],
+  deletedOrderIds: [],
 };
 
 function ensureStoreFile(): StoreData {
@@ -435,6 +440,12 @@ function ensureStoreFile(): StoreData {
           }
         : createDefaultMetaCloud(),
       integrations: normalizeExternalIntegrations(parsed.integrations),
+      deletedProductIds: Array.isArray(parsed.deletedProductIds)
+        ? parsed.deletedProductIds.map((x) => String(x || '')).filter(Boolean).slice(-500)
+        : [],
+      deletedOrderIds: Array.isArray(parsed.deletedOrderIds)
+        ? parsed.deletedOrderIds.map((x) => String(x || '')).filter(Boolean).slice(-500)
+        : [],
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -860,6 +871,7 @@ function appendConversationTurn(
     phone?: string;
     address?: string;
     mediaType?: 'text' | 'image' | 'voice' | 'video';
+    confirmedName?: string;
   }
 ): void {
   const nowIso = new Date().toISOString();
@@ -882,10 +894,31 @@ function appendConversationTurn(
     },
   ].slice(-MAX_CUSTOMER_MESSAGES);
 
+  const incomingWaName = (meta?.displayName || '').trim().slice(0, 80);
+  const confirmedName = (meta?.confirmedName || '').trim().slice(0, 80);
+  const autoRenameEnabled = getAdvancedOptionsFromSettings(store.settings).autoUpdateCustomerNameFromChat;
+  const whatsappProfileName = (
+    existing?.whatsappProfileName ||
+    incomingWaName ||
+    existing?.displayName ||
+    ''
+  ).slice(0, 80);
+
+  let nextDisplayName = (existing?.displayName || incomingWaName || key).slice(0, 80);
+  let nextConfirmed = Boolean(existing?.nameConfirmedInChat);
+  if (autoRenameEnabled && confirmedName && confirmedName !== 'কাস্টমার') {
+    nextDisplayName = confirmedName;
+    nextConfirmed = true;
+  } else if (!existing?.nameConfirmedInChat && incomingWaName) {
+    nextDisplayName = incomingWaName;
+  }
+
   store.customers[norm] = {
     ...existing,
     key: norm,
-    displayName: (meta?.displayName || existing?.displayName || key).slice(0, 80),
+    displayName: nextDisplayName,
+    whatsappProfileName,
+    nameConfirmedInChat: nextConfirmed,
     platform: meta?.platform || existing?.platform || 'whatsapp',
     phone: normalizePhoneField(meta?.phone || existing?.phone || '') || (meta?.phone || existing?.phone || '').slice(0, 30),
     address: (meta?.address || existing?.address || '').slice(0, 260),
@@ -943,6 +976,9 @@ function isCustomerAiPaused(
     if (normName && c.displayName.trim().toLowerCase() === normName) {
       return { paused: true, until: c.aiPausedUntil || null, key: c.key };
     }
+    if (normName && c.whatsappProfileName && c.whatsappProfileName.trim().toLowerCase() === normName) {
+      return { paused: true, until: c.aiPausedUntil || null, key: c.key };
+    }
   }
   return { paused: false, until: null, key: null };
 }
@@ -971,10 +1007,23 @@ function appendCustomerOnlyMessage(
     },
   ].slice(-MAX_CUSTOMER_MESSAGES);
 
+  const incomingWaName = (meta?.displayName || '').trim().slice(0, 80);
+  const whatsappProfileName = (
+    existing?.whatsappProfileName ||
+    incomingWaName ||
+    existing?.displayName ||
+    ''
+  ).slice(0, 80);
+  const nextDisplayName = existing?.nameConfirmedInChat
+    ? existing.displayName
+    : (incomingWaName || existing?.displayName || key).slice(0, 80);
+
   store.customers[norm] = {
     ...existing,
     key: norm,
-    displayName: (meta?.displayName || existing?.displayName || key).slice(0, 80),
+    displayName: nextDisplayName,
+    whatsappProfileName,
+    nameConfirmedInChat: Boolean(existing?.nameConfirmedInChat),
     platform: meta?.platform || existing?.platform || 'whatsapp',
     phone: normalizePhoneField(meta?.phone || existing?.phone || '') || (meta?.phone || existing?.phone || '').slice(0, 30),
     address: existing?.address || '',
@@ -1380,10 +1429,30 @@ function autoTagCustomerOnOrder(order: Order): void {
     channel: 'order',
   };
 
+  const autoRename = getAdvancedOptionsFromSettings(store.settings).autoUpdateCustomerNameFromChat;
+  const orderRealName = (order.customerName || '').trim().slice(0, 80);
+  const orderWaName = (order.senderName || '').trim().slice(0, 80);
+  const hasRealNameFromOrder = Boolean(
+    autoRename &&
+      orderRealName &&
+      orderRealName !== 'কাস্টমার' &&
+      orderRealName.toLowerCase() !== orderWaName.toLowerCase()
+  );
+  const whatsappProfileName = (
+    existing?.whatsappProfileName ||
+    orderWaName ||
+    existing?.displayName ||
+    ''
+  ).slice(0, 80);
+
   store.customers[targetKey] = {
     ...existing,
     key: targetKey,
-    displayName: existing?.displayName || order.customerName || order.senderName || 'কাস্টমার',
+    displayName: hasRealNameFromOrder
+      ? orderRealName
+      : existing?.displayName || orderRealName || orderWaName || 'কাস্টমার',
+    whatsappProfileName,
+    nameConfirmedInChat: hasRealNameFromOrder ? true : Boolean(existing?.nameConfirmedInChat),
     platform: existing?.platform || order.platform || 'whatsapp',
     phone: cleanPhone || existing?.phone || order.phone || '',
     address: order.address || existing?.address || '',
@@ -1404,14 +1473,18 @@ function getCustomerOrdersList(senderName?: string, convKey?: string): Order[] {
   const normSender = (senderName || '').trim().toLowerCase();
   const profile = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
   const knownPhone = (profile?.phone || '').replace(/\D+/g, '');
+  const knownWa = (profile?.whatsappProfileName || '').trim().toLowerCase();
+  const knownDisplay = (profile?.displayName || '').trim().toLowerCase();
 
   return store.orders.filter((o) => {
     const orderSender = (o.senderName || '').trim().toLowerCase();
     const orderName = (o.customerName || '').trim().toLowerCase();
     const orderPhone = (o.phone || '').replace(/\D+/g, '');
     if (knownPhone && orderPhone && orderPhone === knownPhone) return true;
-    if (normSender && normSender.length >= 2) {
-      if (orderSender === normSender || orderName === normSender) return true;
+    for (const alias of [normSender, knownWa, knownDisplay]) {
+      if (alias && alias.length >= 2 && (orderSender === alias || orderName === alias)) {
+        return true;
+      }
     }
     return false;
   });
@@ -1426,7 +1499,13 @@ function getCustomerSavedContact(
   const orderWithContact = (customerOrders || []).find((o) => (o.phone || '').trim().length >= 8 || (o.address || '').trim().length >= 6);
   const phone = (profile?.phone || orderWithContact?.phone || '').trim();
   const address = (profile?.address || orderWithContact?.address || '').trim();
-  const customerName = (orderWithContact?.customerName || profile?.displayName || senderName || 'কাস্টমার').trim();
+  const customerName = (
+    (profile?.nameConfirmedInChat ? profile.displayName : '') ||
+    orderWithContact?.customerName ||
+    profile?.displayName ||
+    senderName ||
+    'কাস্টমার'
+  ).trim();
   const deliveryArea: 'inside_dhaka' | 'outside_dhaka' | 'unknown' = address
     ? inferDeliveryArea(address, orderWithContact?.deliveryArea)
     : 'unknown';
@@ -1728,6 +1807,31 @@ async function generateProductReply(
         createdEscalation: esc,
       };
     }
+  }
+
+  const explicitChatName =
+    !hasMediaData && advOpts.autoUpdateCustomerNameFromChat
+      ? extractCustomerNameFromText(customerMessage)
+      : '';
+  if (explicitChatName && convKey && options?.recordMemory !== false) {
+    const norm = normalizeCustomerKey(convKey);
+    const prev = store.customers[norm];
+    const nowIso = new Date().toISOString();
+    store.customers[norm] = {
+      ...prev,
+      key: norm,
+      displayName: explicitChatName.slice(0, 80),
+      whatsappProfileName: (prev?.whatsappProfileName || senderName || prev?.displayName || '').slice(0, 80),
+      nameConfirmedInChat: true,
+      platform: prev?.platform || platform,
+      phone: prev?.phone || '',
+      address: prev?.address || '',
+      firstSeenAt: prev?.firstSeenAt || nowIso,
+      lastSeenAt: nowIso,
+      totalMessages: prev?.totalMessages || 0,
+      messages: prev?.messages || [],
+    };
+    saveStore();
   }
 
   const savedContact = getCustomerSavedContact(senderName, convKey, customerOrders);
@@ -2100,7 +2204,7 @@ async function generateProductReply(
           platform,
           source: options?.source || 'phone_notification',
           senderName: senderName || 'কাস্টমার',
-          customerName: savedContact.customerName || senderName || 'কাস্টমার',
+          customerName: explicitChatName || savedContact.customerName || senderName || 'কাস্টমার',
           phone: phoneToUse,
           address: addrToUse || savedContact.address || '',
           product: parsedItems[0].product,
@@ -2274,7 +2378,8 @@ ${greetingRule}
 ১১. আগের অর্ডারের একই পণ্যের পরিমাণ বদলাতে বললে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
 ১২. স্পষ্টভাবে "এই অর্ডারের সাথে [অন্য পণ্য]ও দেন" বললে orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
 ১৩. আগের অর্ডারের বাইরে অন্য পণ্যের নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন।
-১৪. ভুল পণ্যের অভিযোগ করলে কখনোই action = "modify" দেবেন না — নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।`;
+১৪. ভুল পণ্যের অভিযোগ করলে কখনোই action = "modify" দেবেন না — নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।
+১৫. কাস্টমার চ্যাটিংয়ের যেকোনো সময় নিজের আসল নাম বললে (অর্ডার না করলেও) অবশ্যই orderDraft.customerName ফিল্ডে সেই নামটি লিখুন।`;
 
   const interactionInput = hasMediaData
     ? options!.mediaMimeType!.startsWith('image/')
@@ -2463,7 +2568,7 @@ ${greetingRule}
     phoneVal || ((reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === 'create') ? savedContact.phone : '');
   const effectiveAddress =
     addressVal || ((reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === 'create') ? savedContact.address : '');
-  const effectiveCustomerName = (draft?.customerName || savedContact.customerName || senderName || 'কাস্টমার').trim();
+  const effectiveCustomerName = (explicitChatName || draft?.customerName || savedContact.customerName || senderName || 'কাস্টমার').trim();
 
   // Handle AI-detected order cancel request (keep pending + alert admin/moderator!)
   if (
@@ -2610,8 +2715,18 @@ ${greetingRule}
   }
 
   if (convKey && options?.recordMemory !== false) {
+    const aiDraftName = (draft?.customerName || '').trim().slice(0, 80);
+    const confirmedNameForTurn =
+      explicitChatName ||
+      (advOpts.autoUpdateCustomerNameFromChat &&
+      aiDraftName &&
+      aiDraftName !== 'কাস্টমার' &&
+      aiDraftName.toLowerCase() !== (senderName || '').trim().toLowerCase()
+        ? aiDraftName
+        : '');
     appendConversationTurn(convKey, customerMessage, cleanReply, {
       displayName: senderName || 'কাস্টমার',
+      confirmedName: confirmedNameForTurn || undefined,
       platform,
       phone: phoneVal || undefined,
       address: addressVal || undefined,
@@ -3376,21 +3491,36 @@ async function startServer() {
       return;
     }
     const mode: 'restore' | 'merge' = b.mode === 'restore' ? 'restore' : 'merge';
-    const DEFAULT_PRODUCT_IDS = new Set(['prod-1', 'prod-2', 'prod-3']);
+    const replaceProducts = mode === 'restore' || b.replaceProducts === true;
+    const deletedProdSet = new Set(Array.isArray(store.deletedProductIds) ? store.deletedProductIds : []);
+    const deletedOrderSet = new Set(Array.isArray(store.deletedOrderIds) ? store.deletedOrderIds : []);
+    const DEFAULT_PRODUCT_IDS = new Set([
+      'prod-1',
+      'prod-2',
+      'prod-3',
+      ...FONY_BAZAR_PRODUCTS.map((p) => p.id),
+    ]);
     const localOnlyDefaultProducts =
       store.products.length === 0 ||
-      (store.products.length <= 3 && store.products.every((p) => DEFAULT_PRODUCT_IDS.has(p.id)));
+      store.products.every((p) => DEFAULT_PRODUCT_IDS.has(p.id));
 
-    if (Array.isArray(b.products) && b.products.length > 0) {
-      if (mode === 'restore' || localOnlyDefaultProducts) {
-        store.products = b.products.slice(0, 200);
+    if (Array.isArray(b.products)) {
+      const incomingProducts = (b.products as Product[])
+        .filter((p) => p && typeof p.id === 'string' && !deletedProdSet.has(p.id))
+        .slice(0, 200);
+      if (replaceProducts || localOnlyDefaultProducts) {
+        // Firebase Firestore is the authoritative master catalog — NEVER let stale container store.json products resurrect after Republish!
+        store.products = incomingProducts;
+        if (mode === 'restore') {
+          store.deletedProductIds = [];
+        }
       } else {
         const mergedMap = new Map<string, Product>();
-        for (const p of b.products.slice(0, 200)) {
-          if (p && typeof p.id === 'string') mergedMap.set(p.id, p);
+        for (const p of incomingProducts) {
+          mergedMap.set(p.id, p);
         }
         for (const p of store.products) {
-          if (!mergedMap.has(p.id) && !DEFAULT_PRODUCT_IDS.has(p.id)) {
+          if (!mergedMap.has(p.id) && !DEFAULT_PRODUCT_IDS.has(p.id) && !deletedProdSet.has(p.id)) {
             mergedMap.set(p.id, p);
           }
         }
@@ -3491,12 +3621,14 @@ async function startServer() {
     if (Array.isArray(b.orders)) {
       if (mode === 'restore') {
         store.orders = b.orders.slice(0, MAX_ORDERS);
+        store.deletedOrderIds = [];
       } else {
         const map = new Map<string, Order>();
         for (const o of b.orders as Order[]) {
-          if (o && typeof o.id === 'string') map.set(o.id, o);
+          if (o && typeof o.id === 'string' && !deletedOrderSet.has(o.id)) map.set(o.id, o);
         }
         for (const o of store.orders) {
+          if (deletedOrderSet.has(o.id)) continue;
           const prev = map.get(o.id);
           if (!prev) {
             map.set(o.id, o);
@@ -4973,12 +5105,16 @@ class BartaNotificationService : NotificationListenerService() {
   });
 
   app.delete('/api/products/:id', (req: Request, res: Response) => {
+    const targetId = String(req.params.id || '').trim();
     const before = store.products.length;
-    store.products = store.products.filter((p) => p.id !== req.params.id);
+    store.products = store.products.filter((p) => p.id !== targetId);
     if (store.products.length === before) {
       res.status(404).json({ error: 'প্রোডাক্ট পাওয়া যায়নি।' });
       return;
     }
+    store.deletedProductIds = Array.from(
+      new Set([...(store.deletedProductIds || []), targetId])
+    ).slice(-500);
     saveStore();
     res.json({ ok: true });
   });
@@ -4993,6 +5129,9 @@ class BartaNotificationService : NotificationListenerService() {
     }
     const deletedIds = store.products.filter((p) => idSet.has(p.id)).map((p) => p.id);
     store.products = store.products.filter((p) => !idSet.has(p.id));
+    store.deletedProductIds = Array.from(
+      new Set([...(store.deletedProductIds || []), ...deletedIds])
+    ).slice(-500);
     saveStore();
     res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, products: store.products });
   });
@@ -5205,6 +5344,10 @@ class BartaNotificationService : NotificationListenerService() {
       wholesaleReplyText: typeof b.wholesaleReplyText === 'string' ? b.wholesaleReplyText : undefined,
       humanTakeoverPauseMinutes:
         b.humanTakeoverPauseMinutes !== undefined ? b.humanTakeoverPauseMinutes : undefined,
+      autoUpdateCustomerNameFromChat:
+        b.autoUpdateCustomerNameFromChat !== undefined
+          ? Boolean(b.autoUpdateCustomerNameFromChat)
+          : undefined,
     });
     store.settings.knowledgeParagraph = nextParagraph.slice(0, 10000);
     store.settings.updatedAt = new Date().toISOString();
@@ -5280,7 +5423,9 @@ class BartaNotificationService : NotificationListenerService() {
   // 1-click load/reset Fony Bazar complete 14-product catalog & latest Smart MOQ instructions
   app.post('/api/catalog/apply-fony-bazar', (_req: Request, res: Response) => {
     const nowIso = new Date().toISOString();
+    const presetIds = new Set(FONY_BAZAR_PRODUCTS.map((p) => p.id));
     store.products = FONY_BAZAR_PRODUCTS.map((p) => ({ ...p }));
+    store.deletedProductIds = (store.deletedProductIds || []).filter((id) => !presetIds.has(id));
     store.settings = {
       ...store.settings,
       shopName: FONY_BAZAR_BRAND.shopName,
@@ -5658,12 +5803,16 @@ class BartaNotificationService : NotificationListenerService() {
   }
 
   function handleDeleteOrder(req: Request, res: Response) {
+    const targetId = String(req.params.id || '').trim();
     const before = store.orders.length;
-    store.orders = store.orders.filter((o) => o.id !== req.params.id);
+    store.orders = store.orders.filter((o) => o.id !== targetId);
     if (store.orders.length === before) {
       res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
       return;
     }
+    store.deletedOrderIds = Array.from(
+      new Set([...(store.deletedOrderIds || []), targetId])
+    ).slice(-500);
     saveStore();
     res.json({ ok: true });
   }
@@ -5708,6 +5857,9 @@ class BartaNotificationService : NotificationListenerService() {
     }
     const deletedIds = store.orders.filter((o) => idSet.has(o.id)).map((o) => o.id);
     store.orders = store.orders.filter((o) => !idSet.has(o.id));
+    store.deletedOrderIds = Array.from(
+      new Set([...(store.deletedOrderIds || []), ...deletedIds])
+    ).slice(-500);
     saveStore();
     res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, orders: store.orders });
   });
@@ -6100,7 +6252,13 @@ class BartaNotificationService : NotificationListenerService() {
     res.json(updated);
   });
   app.delete('/api/mobile/products/:id', requireMobileToken, (req: Request, res: Response) => {
-    store.products = store.products.filter((p) => p.id !== req.params.id);
+    const targetId = String(req.params.id || '').trim();
+    store.products = store.products.filter((p) => p.id !== targetId);
+    if (targetId) {
+      store.deletedProductIds = Array.from(
+        new Set([...(store.deletedProductIds || []), targetId])
+      ).slice(-500);
+    }
     saveStore();
     res.json({ ok: true });
   });
@@ -6356,6 +6514,8 @@ class BartaNotificationService : NotificationListenerService() {
       lastContactedAt: existing?.lastContactedAt || '',
       interactionLog: existing?.interactionLog || [],
       aiPausedUntil: existing?.aiPausedUntil || '',
+      whatsappProfileName: existing?.whatsappProfileName || '',
+      nameConfirmedInChat: existing?.nameConfirmedInChat ?? true,
     };
     saveStore();
     res.status(201).json({ ok: true, customer: store.customers[key] });
@@ -6401,6 +6561,11 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.lastContactedAt === 'string' ? b.lastContactedAt.trim().slice(0, 40) : existing?.lastContactedAt || '',
       interactionLog: Array.isArray(existing?.interactionLog) ? existing!.interactionLog : [],
       aiPausedUntil: existing?.aiPausedUntil || '',
+      whatsappProfileName: existing?.whatsappProfileName || existing?.displayName || '',
+      nameConfirmedInChat:
+        typeof b.displayName === 'string' && b.displayName.trim()
+          ? true
+          : Boolean(existing?.nameConfirmedInChat),
     };
     store.customers[rawKey] = updated;
     saveStore();
@@ -6446,6 +6611,8 @@ class BartaNotificationService : NotificationListenerService() {
       lastContactedAt: nowIso,
       interactionLog: [entry, ...prevLogs].slice(0, 100),
       aiPausedUntil: existing?.aiPausedUntil || '',
+      whatsappProfileName: existing?.whatsappProfileName || '',
+      nameConfirmedInChat: Boolean(existing?.nameConfirmedInChat),
     };
     saveStore();
     res.status(201).json({ ok: true, customer: store.customers[rawKey], entry });

@@ -130,6 +130,69 @@ export function stripBdPhonesFromText(text: string): string {
   return ascii.replace(pattern, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 
+const INVALID_NAME_TOKENS = new Set([
+  'কি', 'কী', 'কত', 'কোন', 'কবে', 'কোথায়', 'কেমন', 'কেন', 'হবে', 'দেন', 'দিন', 'দাও', 'নিব', 'নেব',
+  'লাগবে', 'চাই', 'আছে', 'নেই', 'নাই', 'ভাই', 'ভাইয়া', 'ভাইয়া', 'আপু', 'বস', 'স্যার', 'বলুন', 'বলেন',
+  'ঠিকানা', 'মোবাইল', 'ফোন', 'নাম্বার', 'নম্বর', 'অর্ডার', 'ডেলিভারি', 'দাম', 'প্রাইস', 'টাকা', 'কেজি',
+  'গ্রাম', 'লিটার', 'পিস', 'বক্স', 'প্যাকেট', 'বোতল', 'কাস্টমার', 'আমি', 'আমার',
+  'phone', 'mobile', 'number', 'address', 'order', 'delivery', 'price', 'yes', 'no', 'ok', 'okay',
+  'hi', 'hello', 'hey', 'salam', 'sir', 'vai', 'bhai', 'apu', 'what', 'koto', 'lagbe', 'chai', 'den',
+  'din', 'daw', 'nibo', 'nebo', 'kg', 'pcs', 'liter', 'gm', 'dhaka', 'customer', 'name', 'nam',
+]);
+
+/**
+ * Extracts a customer's real name when explicitly provided in chat (Bangla, Banglish, or English).
+ * Examples: "আমার নাম রফিকুল ইসলাম", "নাম: করিম আহমেদ", "Name: Tanvir", "my name is Rahim".
+ */
+export function extractCustomerNameFromText(text: string): string {
+  const raw = (text || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!raw || raw.length < 4 || raw.length > 400) return '';
+
+  const patterns: RegExp[] = [
+    /(?:^|[\s,;|।!?\n])(?:আমার\s+নাম|amr\s+nam|amar\s+nam|amar\s+name|my\s+name(?:\s+is)?)\s*[:=\-–—]?\s*([^\n,;।|!?]{2,60})/i,
+    /(?:^|[\s,;|।!?\n])(?:নাম|nam|name)\s*[:=\-–—]\s*([^\n,;।|!?]{2,60})/i,
+    /(?:^|\n)\s*(?:নাম|nam|name)\s+([^\n,;।|!?]{2,50})/i,
+    /(?:^|[\s,;|।!?\n])(?:i\s*am|i'm|this\s+is)\s+([A-Za-z][A-Za-z.\s]{1,40})/i,
+  ];
+
+  for (const re of patterns) {
+    const match = raw.match(re);
+    if (!match?.[1]) continue;
+    let candidate = stripBdPhonesFromText(match[1]);
+
+    // Trim at trailing address/phone/order markers on the same line (Unicode-safe — avoids ASCII \b bug on Bengali text)
+    candidate = candidate
+      .split(
+        /\s+(?:ঠিকানা|thikana|address|addr|মোবাইল|ফোন|নাম্বার|নম্বর|mobile|phone|number|cell|বাসা|house|রোড|road|গ্রাম|gram|থানা|thana|জেলা|district|পোস্ট|অর্ডার|order|লাগবে|lagbe|চাই|chai|দেন|den|দিন|din|নিব|নেব|nibo|nebo|পাঠান|পাঠাও|কেজি|kg|গ্রাম|gm|লিটার|liter|পিস|pcs|এবং|আর|ও)(?=$|[\s:.,;\-–—])/i
+      )[0]
+      .trim();
+
+    // Remove stray punctuation & leading/trailing hyphens or colons
+    candidate = candidate
+      .replace(/^[\s:.,;\-–—"'`()[\]{}]+|[\s:.,;\-–—"'`()[\]{}]+$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+    // Reject if it contains digits, is too short/long, or has too many words
+    if (candidate.length < 2 || candidate.length > 50) continue;
+    if (/\d|[০-৯]/.test(candidate)) continue;
+    if (/[?!@#$%^*+=<>~\\/]/.test(candidate)) continue;
+    const words = candidate.split(/\s+/).filter(Boolean);
+    if (words.length < 1 || words.length > 5) continue;
+
+    // Reject if all words are stopwords/generic terms or first word is clearly a question/command
+    const lowerWords = words.map((w) => w.toLowerCase());
+    if (lowerWords.every((w) => INVALID_NAME_TOKENS.has(w))) continue;
+    if (words.length === 1 && INVALID_NAME_TOKENS.has(lowerWords[0])) continue;
+    if (/(হবে|দেন|দিন|দাও|কত|কোথায়|বলুন|বলেন|কেন|কবে)\s*$/.test(candidate)) continue;
+    if (/^(কি|কী|কোন|কত|হয়|না|হ্যাঁ|হ্যা|জি|জ্বি)$/i.test(lowerWords[0])) continue;
+
+    return candidate;
+  }
+
+  return '';
+}
+
 /** International WhatsApp-ready format: "8801XXXXXXXXX" */
 export function normalizeBdPhone(phone: string): string {
   const local = normalizeBdPhoneLocal(phone);

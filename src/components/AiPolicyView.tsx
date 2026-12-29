@@ -216,6 +216,9 @@ export function AiPolicyView({
   const [advPauseMinutes, setAdvPauseMinutes] = useState<AutoPauseMinutes>(
     initialAdvOpts.humanTakeoverPauseMinutes
   );
+  const [advAutoRename, setAdvAutoRename] = useState(
+    initialAdvOpts.autoUpdateCustomerNameFromChat
+  );
   const [advDirty, setAdvDirty] = useState(false);
   const [savingAdv, setSavingAdv] = useState(false);
 
@@ -269,6 +272,7 @@ export function AiPolicyView({
       setAdvDiscountReply(parsed.discountReplyText);
       setAdvWholesaleReply(parsed.wholesaleReplyText);
       setAdvPauseMinutes(parsed.humanTakeoverPauseMinutes);
+      setAdvAutoRename(parsed.autoUpdateCustomerNameFromChat);
     }
   }, [settings.knowledgeParagraph, advDirty]);
 
@@ -305,6 +309,7 @@ export function AiPolicyView({
       discountReplyText: advDiscountReply,
       wholesaleReplyText: advWholesaleReply,
       humanTakeoverPauseMinutes: advPauseMinutes,
+      autoUpdateCustomerNameFromChat: advAutoRename,
     });
   }
 
@@ -321,6 +326,7 @@ export function AiPolicyView({
           discountReplyText: advDiscountReply,
           wholesaleReplyText: advWholesaleReply,
           humanTakeoverPauseMinutes: advPauseMinutes,
+          autoUpdateCustomerNameFromChat: advAutoRename,
         }),
       });
       const data = await res.json();
@@ -851,6 +857,21 @@ export function AiPolicyView({
             </label>
             <p className="text-[11px] text-slate-500 leading-relaxed">
               চালু থাকলে “দাম কমান”, “ডিসকাউন্ট”, “কম হবে?” ইত্যাদি মেসেজে AI নিজে দামাদামি করবে না — নিচের রিপ্লাই দিয়ে এডমিনকে নোটিফিকেশন পাঠাবে।
+            </p>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer pt-2">
+              <input
+                type="checkbox"
+                checked={advAutoRename}
+                onChange={(e) => {
+                  setAdvAutoRename(e.target.checked);
+                  setAdvDirty(true);
+                }}
+                className="h-4 w-4 accent-teal-700 rounded"
+              />
+              চ্যাটে নাম দিলে WhatsApp নাম পরিবর্তন করে আসল নাম সংরক্ষণ করুন
+            </label>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              প্রথমে কাস্টমারের WhatsApp নাম সেভ থাকবে; পরে চ্যাটে নিজের নাম দিলে (যেমন “আমার নাম রফিকুল ইসলাম”) আসল নামটি আপডেট হয়ে যাবে এবং পুরোনো WhatsApp নামও রেফারেন্স হিসেবে থাকবে।
             </p>
           </div>
 

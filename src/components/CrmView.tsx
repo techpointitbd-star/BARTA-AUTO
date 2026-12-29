@@ -235,6 +235,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
       if (!q) return true;
       return (
         c.displayName.toLowerCase().includes(q) ||
+        (c.whatsappProfileName || '').toLowerCase().includes(q) ||
         (c.phone || '').toLowerCase().includes(q) ||
         (c.address || '').toLowerCase().includes(q) ||
         (c.notes || '').toLowerCase().includes(q) ||
@@ -776,6 +777,13 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                         <span className="text-sm font-semibold text-slate-900">
                           {cust.displayName}
                         </span>
+                        {cust.whatsappProfileName &&
+                          cust.whatsappProfileName.trim().toLowerCase() !==
+                            cust.displayName.trim().toLowerCase() && (
+                            <span className="text-[11px] text-slate-500">
+                              WhatsApp: {cust.whatsappProfileName}
+                            </span>
+                          )}
                         {cust.phone && (
                           <span className="text-xs font-mono text-slate-600 tabular-nums">
                             {cust.phone}

@@ -10,6 +10,7 @@ export interface AdvancedAutomationOptions {
   discountReplyText: string;
   wholesaleReplyText: string;
   humanTakeoverPauseMinutes: AutoPauseMinutes;
+  autoUpdateCustomerNameFromChat: boolean;
 }
 
 export const DEFAULT_DISCOUNT_REPLY =
@@ -23,6 +24,7 @@ export const DEFAULT_ADVANCED_OPTIONS: AdvancedAutomationOptions = {
   discountReplyText: DEFAULT_DISCOUNT_REPLY,
   wholesaleReplyText: DEFAULT_WHOLESALE_REPLY,
   humanTakeoverPauseMinutes: 30,
+  autoUpdateCustomerNameFromChat: true,
 };
 
 function sanitizePauseMinutes(val: unknown): AutoPauseMinutes {
@@ -60,6 +62,8 @@ export function parseAdvancedAutomationOptions(
       out.wholesaleReplyText = val.slice(0, 400);
     } else if (key === 'humanTakeoverPauseMinutes') {
       out.humanTakeoverPauseMinutes = sanitizePauseMinutes(val);
+    } else if (key === 'autoUpdateCustomerNameFromChat') {
+      out.autoUpdateCustomerNameFromChat = val !== 'false' && val !== '0';
     }
   }
   return out;
@@ -87,6 +91,10 @@ export function upsertAdvancedAutomationOptions(
       opts.humanTakeoverPauseMinutes !== undefined
         ? sanitizePauseMinutes(opts.humanTakeoverPauseMinutes)
         : current.humanTakeoverPauseMinutes,
+    autoUpdateCustomerNameFromChat:
+      opts.autoUpdateCustomerNameFromChat !== undefined
+        ? Boolean(opts.autoUpdateCustomerNameFromChat)
+        : current.autoUpdateCustomerNameFromChat,
   };
 
   const blockRegex = /\[অ্যাডভান্সড অটোমেশন অপশন\][\s\S]*?\[\/অ্যাডভান্সড অটোমেশন অপশন\]/g;
@@ -99,6 +107,7 @@ export function upsertAdvancedAutomationOptions(
     ADVANCED_OPTS_START,
     `discountEscalationEnabled=${next.discountEscalationEnabled ? 'true' : 'false'}`,
     `humanTakeoverPauseMinutes=${next.humanTakeoverPauseMinutes}`,
+    `autoUpdateCustomerNameFromChat=${next.autoUpdateCustomerNameFromChat ? 'true' : 'false'}`,
     `discountReplyText=${next.discountReplyText.replace(/\r?\n/g, ' ')}`,
     `wholesaleReplyText=${next.wholesaleReplyText.replace(/\r?\n/g, ' ')}`,
     ADVANCED_OPTS_END,

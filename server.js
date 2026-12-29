@@ -126,12 +126,12 @@ jobs:
           retention-days: 30
 `,
   "README_BANGLA.md": '# \u09AC\u09BE\u09B0\u09CD\u09A4\u09BE \u0985\u099F\u09CB \u2014 \u09A8\u09BF\u099C\u09B8\u09CD\u09AC Android APK \u09AA\u09CD\u09B0\u099C\u09C7\u0995\u09CD\u099F\n\n\u098F\u0987 \u09AB\u09CB\u09B2\u09CD\u09A1\u09BE\u09B0\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 (\u09AC\u09BE\u09B0\u09CD\u09A4\u09BE \u0985\u099F\u09CB) \u099C\u09A8\u09CD\u09AF \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4 Android Studio (Kotlin) \u09AA\u09CD\u09B0\u099C\u09C7\u0995\u09CD\u099F \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u0986\u099B\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09CD\u099F\u09CB\u09B0\u09C7\u09B0 \u09B2\u09BE\u0987\u09AD Webhook URL \u098F\u09AC\u0982 \u099F\u09CB\u0995\u09C7\u09A8 \u0986\u0997\u09C7 \u09A5\u09C7\u0995\u09C7\u0987 \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u2014\u0995\u09CB\u09A8\u09CB \u0995\u09CB\u09A1 \u098F\u09A1\u09BF\u099F \u0995\u09B0\u09A4\u09C7 \u09B9\u09AC\u09C7 \u09A8\u09BE!\n\n## \u0989\u09AA\u09BE\u09AF\u09BC \u09E7: \u0995\u09AE\u09CD\u09AA\u09BF\u0989\u099F\u09BE\u09B0\u09C7 \u09AD\u09BE\u09B0\u09C0 \u09B8\u09AB\u099F\u0993\u09AF\u09BC\u09CD\u09AF\u09BE\u09B0 \u099B\u09BE\u09A1\u09BC\u09BE\u0987 APK \u09AC\u09BE\u09A8\u09BE\u09A8 (\u09B8\u09AC\u099A\u09C7\u09AF\u09BC\u09C7 \u09B8\u09B9\u099C)\n\u09E7. GitHub-\u098F \u098F\u0995\u099F\u09BF \u09AB\u09CD\u09B0\u09BF \u09A8\u09A4\u09C1\u09A8 \u09AA\u09CD\u09B0\u09BE\u0987\u09AD\u09C7\u099F Repository \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09C1\u09A8\u0964\n\u09E8. \u098F\u0987 ZIP-\u098F\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7\u09B0 \u09B8\u09AC \u09AB\u09BE\u0987\u09B2 \u09B8\u09C7\u0996\u09BE\u09A8\u09C7 \u0986\u09AA\u09B2\u09CB\u09A1 \u0995\u09B0\u09C1\u09A8 (\u09B8\u09A4\u09B0\u09CD\u0995 \u09A5\u09BE\u0995\u09C1\u09A8 \u09AF\u09C7\u09A8 `.github/workflows/build-apk.yml` \u09AB\u09BE\u0987\u09B2\u099F\u09BF\u0993 \u0986\u09AA\u09B2\u09CB\u09A1 \u09B9\u09AF\u09BC)\u0964\n\u09E9. Repository-\u098F\u09B0 **Actions** \u099F\u09CD\u09AF\u09BE\u09AC\u09C7 \u09AF\u09BE\u09A8 \u2192 **Build Barta Auto APK** \u09B8\u09CD\u09AC\u09AF\u09BC\u0982\u0995\u09CD\u09B0\u09BF\u09AF\u09BC\u09AD\u09BE\u09AC\u09C7 \u099A\u09BE\u09B2\u09C1 \u09B9\u09AC\u09C7\u0964\n\u09EA. \u09E8\u2013\u09E9 \u09AE\u09BF\u09A8\u09BF\u099F \u09AA\u09B0 \u09AC\u09BF\u09B2\u09CD\u09A1 \u09B6\u09C7\u09B7 \u09B9\u09B2\u09C7 **Artifacts \u2192 barta-auto-apk** \u09A5\u09C7\u0995\u09C7 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0987\u09A8\u09B8\u09CD\u099F\u09B2\u09AF\u09CB\u0997\u09CD\u09AF `app-debug.apk` \u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u0995\u09B0\u09C1\u09A8!\n\n## \u0989\u09AA\u09BE\u09AF\u09BC \u09E8: Android Studio \u09A6\u09BF\u09AF\u09BC\u09C7 APK \u09AC\u09BE\u09A8\u09BE\u09A8\n\u09E7. Android Studio-\u09A4\u09C7 \u098F\u0987 `barta-auto-android-apk` \u09AB\u09CB\u09B2\u09CD\u09A1\u09BE\u09B0\u099F\u09BF Open \u0995\u09B0\u09C1\u09A8\u0964\n\u09E8. Gradle sync \u09B6\u09C7\u09B7 \u09B9\u09B2\u09C7 \u09AE\u09C7\u09A8\u09C1 \u09A5\u09C7\u0995\u09C7 **Build \u2192 Build Bundle(s) / APK(s) \u2192 Build APK(s)** \u099A\u09BE\u09AA\u09C1\u09A8\u0964\n\u09E9. \u09A4\u09C8\u09B0\u09BF \u09B9\u0993\u09AF\u09BC\u09BE `app/build/outputs/apk/debug/app-debug.apk` \u09AB\u09BE\u0987\u09B2\u099F\u09BF \u09AB\u09CB\u09A8\u09C7 \u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09C1\u09A8\u0964\n\n## \u09AB\u09CB\u09A8\u09C7 \u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09BE\u09B0 \u09AA\u09B0 (\u09E7 \u09AE\u09BF\u09A8\u09BF\u099F\u09C7\u09B0 \u0995\u09BE\u099C)\n\u09E7. \u0985\u09CD\u09AF\u09BE\u09AA\u099F\u09BF \u0996\u09C1\u09B2\u09C7 **"\u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09AA\u09BE\u09B0\u09AE\u09BF\u09B6\u09A8 \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8"** \u09AC\u09BE\u099F\u09A8\u09C7 \u099A\u09BE\u09AA \u09A6\u09BF\u09AF\u09BC\u09C7 **\u09AC\u09BE\u09B0\u09CD\u09A4\u09BE \u0985\u099F\u09CB** \u0985\u09A8\u09C1\u09AE\u09CB\u09A6\u09A8 \u0995\u09B0\u09C1\u09A8\u0964\n\u09E8. Xiaomi / Samsung / Oppo / Vivo \u09AB\u09CB\u09A8\u09C7 **"\u09AC\u09CD\u09AF\u09BE\u099F\u09BE\u09B0\u09BF \u0985\u09AA\u09CD\u099F\u09BF\u09AE\u09BE\u0987\u099C\u09C7\u09B6\u09A8 \u09AC\u09A8\u09CD\u09A7 \u0995\u09B0\u09C1\u09A8"** \u09AC\u09BE\u099F\u09A8\u09C7 \u099A\u09BE\u09AA \u09A6\u09BF\u09AF\u09BC\u09C7 **Unrestricted / No restrictions** \u09B8\u09C7\u099F \u0995\u09B0\u09C1\u09A8, \u09AF\u09BE\u09A4\u09C7 \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8 \u09AC\u09A8\u09CD\u09A7 \u09A5\u09BE\u0995\u09B2\u09C7\u0993 \u09E8\u09EA \u0998\u09A3\u09CD\u099F\u09BE \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u099A\u09BE\u09B2\u09C1 \u09A5\u09BE\u0995\u09C7\u0964\n\u09E9. **"\u0995\u09BE\u09A8\u09C7\u0995\u09B6\u09A8 \u099F\u09C7\u09B8\u09CD\u099F"** \u09AC\u09BE\u099F\u09A8\u09C7 \u099A\u09BE\u09AA \u09A6\u09BF\u09AF\u09BC\u09C7 \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09C1\u09A8\u0964 \u09AC\u09CD\u09AF\u09B8\u2014\u098F\u0996\u09A8 \u09B9\u09CB\u09AF\u09BC\u09BE\u099F\u09B8\u0985\u09CD\u09AF\u09BE\u09AA \u0993 \u09AE\u09C7\u09B8\u09C7\u099E\u09CD\u099C\u09BE\u09B0\u09C7 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u0986\u09B8\u09BE \u09AE\u09BE\u09A4\u09CD\u09B0 \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u099A\u09B2\u09C7 \u09AF\u09BE\u09AC\u09C7!\n',
-  "app/build.gradle.kts": 'plugins {\n    id("com.android.application")\n    id("org.jetbrains.kotlin.android")\n}\n\nandroid {\n    namespace = "com.bartaauto.bridge"\n    compileSdk = 35\n\n    defaultConfig {\n        applicationId = "com.bartaauto.bridge"\n        minSdk = 24\n        targetSdk = 35\n        versionCode = 16\n        versionName = "1.7.0"\n    }\n\n    signingConfigs {\n        getByName("debug") {\n            val sharedKeystore = file("${System.getProperty("user.home")}/.android/debug.keystore")\n            if (sharedKeystore.exists()) {\n                storeFile = sharedKeystore\n                storePassword = "android"\n                keyAlias = "androiddebugkey"\n                keyPassword = "android"\n            }\n        }\n    }\n\n    buildTypes {\n        debug {\n            signingConfig = signingConfigs.getByName("debug")\n        }\n        release {\n            isMinifyEnabled = false\n        }\n    }\n\n    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }\n\n    kotlinOptions {\n        jvmTarget = "17"\n    }\n}\n\ndependencies {\n    implementation("androidx.core:core-ktx:1.15.0")\n    implementation("androidx.appcompat:appcompat:1.7.0")\n}\n',
+  "app/build.gradle.kts": 'plugins {\n    id("com.android.application")\n    id("org.jetbrains.kotlin.android")\n}\n\nandroid {\n    namespace = "com.bartaauto.bridge"\n    compileSdk = 35\n\n    defaultConfig {\n        applicationId = "com.bartaauto.bridge"\n        minSdk = 24\n        targetSdk = 35\n        versionCode = 17\n        versionName = "1.7.1"\n    }\n\n    signingConfigs {\n        getByName("debug") {\n            val sharedKeystore = file("${System.getProperty("user.home")}/.android/debug.keystore")\n            if (sharedKeystore.exists()) {\n                storeFile = sharedKeystore\n                storePassword = "android"\n                keyAlias = "androiddebugkey"\n                keyPassword = "android"\n            }\n        }\n    }\n\n    buildTypes {\n        debug {\n            signingConfig = signingConfigs.getByName("debug")\n        }\n        release {\n            isMinifyEnabled = false\n        }\n    }\n\n    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }\n\n    kotlinOptions {\n        jvmTarget = "17"\n    }\n}\n\ndependencies {\n    implementation("androidx.core:core-ktx:1.15.0")\n    implementation("androidx.appcompat:appcompat:1.7.0")\n}\n',
   "app/src/main/AndroidManifest.xml": '<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n    <application\n        android:allowBackup="true"\n        android:label="@string/app_name"\n        android:supportsRtl="true"\n        android:usesCleartextTraffic="false"\n        android:theme="@style/Theme.BartaAuto">\n\n        <activity\n            android:name=".MainActivity"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.MAIN" />\n                <category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>\n        </activity>\n\n        <service\n            android:name=".BartaNotificationService"\n            android:label="@string/service_label"\n            android:exported="true"\n            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">\n            <intent-filter>\n                <action android:name="android.service.notification.NotificationListenerService" />\n            </intent-filter>\n        </service>\n\n        <service\n            android:name=".BartaAccessibilityService"\n            android:label="@string/accessibility_service_label"\n            android:exported="true"\n            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">\n            <intent-filter>\n                <action android:name="android.accessibilityservice.AccessibilityService" />\n            </intent-filter>\n            <meta-data\n                android:name="android.accessibilityservice"\n                android:resource="@xml/accessibility_service_config" />\n        </service>\n\n        <provider\n            android:name="androidx.core.content.FileProvider"\n            android:authorities="${applicationId}.fileprovider"\n            android:exported="false"\n            android:grantUriPermissions="true">\n            <meta-data\n                android:name="android.support.FILE_PROVIDER_PATHS"\n                android:resource="@xml/file_paths" />\n        </provider>\n\n    </application>\n</manifest>\n',
-  "app/src/main/java/com/bartaauto/bridge/BartaAccessibilityService.kt": 'package com.bartaauto.bridge\n\nimport android.accessibilityservice.AccessibilityService\nimport android.content.Intent\nimport android.os.Bundle\nimport android.os.Handler\nimport android.os.Looper\nimport android.view.accessibility.AccessibilityEvent\nimport android.view.accessibility.AccessibilityNodeInfo\nimport java.text.SimpleDateFormat\nimport java.util.Date\nimport java.util.Locale\n\nclass BartaAccessibilityService : AccessibilityService() {\n\n    private val handler = Handler(Looper.getMainLooper())\n    @Volatile private var isSending: Boolean = false\n    @Volatile private var lastAttemptAt: Long = 0L\n\n    private val retryRunnable = object : Runnable {\n        override fun run() {\n            val pending = MetaReplyBridge.peekFresh() ?: return\n            if (isSending) return\n            attemptFillAndSend(pending, attempt = 0)\n        }\n    }\n\n    override fun onServiceConnected() {\n        super.onServiceConnected()\n        MetaReplyBridge.setServiceConnected(true)\n    }\n\n    override fun onUnbind(intent: Intent?): Boolean {\n        MetaReplyBridge.setServiceConnected(false)\n        handler.removeCallbacksAndMessages(null)\n        return super.onUnbind(intent)\n    }\n\n    override fun onInterrupt() {\n        // No-op\n    }\n\n    override fun onDestroy() {\n        MetaReplyBridge.setServiceConnected(false)\n        handler.removeCallbacksAndMessages(null)\n        super.onDestroy()\n    }\n\n    override fun onAccessibilityEvent(event: AccessibilityEvent?) {\n        val pending = MetaReplyBridge.peekFresh() ?: return\n        val pkg = event?.packageName?.toString()\n        if (!MetaReplyBridge.isMetaPackage(pkg)) return\n        if (isSending) return\n\n        val type = event?.eventType ?: return\n        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&\n            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&\n            type != AccessibilityEvent.TYPE_VIEW_FOCUSED\n        ) {\n            return\n        }\n\n        val now = System.currentTimeMillis()\n        if (now - lastAttemptAt < 250L) return\n        lastAttemptAt = now\n\n        handler.removeCallbacks(retryRunnable)\n        handler.postDelayed(retryRunnable, 300L)\n    }\n\n    private fun attemptFillAndSend(pending: MetaReplyBridge.PendingReply, attempt: Int) {\n        if (isSending) return\n        val fresh = MetaReplyBridge.peekFresh() ?: return\n        if (fresh.queuedAt != pending.queuedAt) return\n\n        val root = rootInActiveWindow\n        if (root == null || !MetaReplyBridge.isMetaPackage(root.packageName?.toString())) {\n            scheduleRetry(pending, attempt)\n            return\n        }\n\n        val inputNode = findReplyInputNode(root)\n        if (inputNode == null) {\n            scheduleRetry(pending, attempt)\n            return\n        }\n\n        isSending = true\n        try {\n            inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)\n            inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)\n            val args = Bundle().apply {\n                putCharSequence(\n                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,\n                    pending.replyText\n                )\n            }\n            val setOk = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)\n            if (!setOk) {\n                isSending = false\n                scheduleRetry(pending, attempt)\n                return\n            }\n\n            // Wait briefly for the Send button to appear/enable after text is inserted\n            handler.postDelayed({\n                try {\n                    val activeRoot = rootInActiveWindow\n                    val sendNode = if (activeRoot != null) findSendButton(activeRoot) else null\n                    val clicked = sendNode?.let { clickNodeOrParent(it) } ?: false\n                    if (clicked) {\n                        MetaReplyBridge.clear()\n                        recordStatus("\u09B8\u09AB\u09B2 (${pending.sender} \xB7 Business Suite \u0985\u099F\u09CB-\u0993\u09AA\u09C7\u09A8)\\n\u09AE\u09C7\u09B8\u09C7\u099C: ${pending.originalMessage}\\n\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987: ${pending.replyText}")\n                        handler.postDelayed({\n                            try {\n                                performGlobalAction(GLOBAL_ACTION_BACK)\n                            } catch (_: Exception) {\n                            }\n                            isSending = false\n                        }, 450L)\n                    } else {\n                        isSending = false\n                        if (attempt < 6) {\n                            scheduleRetry(pending, attempt + 1)\n                        } else {\n                            MetaReplyBridge.clear()\n                            recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF (${pending.sender} \xB7 Business Suite): \u099F\u09C7\u0995\u09CD\u09B8\u099F \u09AC\u09B8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 Send \u09AC\u09BE\u099F\u09A8 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF")\n                        }\n                    }\n                } catch (_: Exception) {\n                    isSending = false\n                    scheduleRetry(pending, attempt)\n                }\n            }, 320L)\n        } catch (_: Exception) {\n            isSending = false\n            scheduleRetry(pending, attempt)\n        }\n    }\n\n    private fun scheduleRetry(pending: MetaReplyBridge.PendingReply, attempt: Int) {\n        if (attempt >= 8 || MetaReplyBridge.peekFresh() == null) return\n        handler.postDelayed({ attemptFillAndSend(pending, attempt + 1) }, 450L)\n    }\n\n    private fun findReplyInputNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {\n        val candidates = mutableListOf<AccessibilityNodeInfo>()\n        collectEditableNodes(root, candidates)\n        return candidates.firstOrNull { node ->\n            val hint = (node.hintText?.toString().orEmpty() + " " + node.contentDescription?.toString().orEmpty())\n                .lowercase(Locale.ROOT)\n            !hint.contains("search") && !hint.contains("\u09B8\u09BE\u09B0\u09CD\u099A") && !hint.contains("\u0996\u09C1\u0981\u099C\u09C1\u09A8")\n        }\n    }\n\n    private fun collectEditableNodes(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {\n        if (node == null) return\n        val cls = node.className?.toString().orEmpty()\n        if (node.isVisibleToUser && (node.isEditable || cls == "android.widget.EditText")) {\n            out.add(node)\n        }\n        for (i in 0 until node.childCount) {\n            collectEditableNodes(node.getChild(i), out)\n        }\n    }\n\n    private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {\n        val matches = mutableListOf<AccessibilityNodeInfo>()\n        collectSendNodes(root, matches)\n        return matches.firstOrNull { it.isEnabled && it.isVisibleToUser }\n    }\n\n    private fun collectSendNodes(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {\n        if (node == null) return\n        val text = node.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()\n        val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()\n        val viewId = node.viewIdResourceName?.trim()?.lowercase(Locale.ROOT).orEmpty()\n\n        val looksLikeSend = text == "send" || text == "\u09AA\u09BE\u09A0\u09BE\u09A8" ||\n            desc == "send" || desc == "send message" || desc == "\u09AA\u09BE\u09A0\u09BE\u09A8" ||\n            desc.contains("send button") || desc.contains("\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8") ||\n            (viewId.contains("send") && !viewId.contains("sender") && !viewId.contains("resend"))\n\n        if (looksLikeSend && node.isVisibleToUser && !node.isEditable) {\n            out.add(node)\n        }\n        for (i in 0 until node.childCount) {\n            collectSendNodes(node.getChild(i), out)\n        }\n    }\n\n    private fun clickNodeOrParent(node: AccessibilityNodeInfo): Boolean {\n        var current: AccessibilityNodeInfo? = node\n        var depth = 0\n        while (current != null && depth < 4) {\n            if (current.isClickable && current.isEnabled) {\n                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true\n            }\n            current = current.parent\n            depth++\n        }\n        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)\n    }\n\n    private fun recordStatus(text: String) {\n        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())\n        Prefs.setLastReply(this, "$time \xB7 $text")\n        sendBroadcast(Intent(Prefs.ACTION_REPLY_LOGGED).setPackage(packageName))\n    }\n}\n',
-  "app/src/main/java/com/bartaauto/bridge/BartaNotificationService.kt": 'package com.bartaauto.bridge\n\nimport android.app.Notification\nimport android.app.RemoteInput\nimport android.content.ComponentName\nimport android.content.Intent\nimport android.graphics.Bitmap\nimport android.net.Uri\nimport android.os.Build\nimport android.os.Bundle\nimport android.provider.Settings\nimport android.service.notification.NotificationListenerService\nimport android.service.notification.StatusBarNotification\nimport android.util.Base64\nimport org.json.JSONObject\nimport java.io.ByteArrayOutputStream\nimport java.io.IOException\nimport java.io.OutputStreamWriter\nimport java.net.HttpURLConnection\nimport java.net.SocketTimeoutException\nimport java.net.URL\nimport java.net.URLEncoder\nimport java.text.SimpleDateFormat\nimport java.util.Date\nimport java.util.Locale\nimport java.util.concurrent.ConcurrentHashMap\nimport java.util.concurrent.Executors\n\nclass BartaNotificationService : NotificationListenerService() {\n\n    private val executor = Executors.newFixedThreadPool(3)\n    private val recentMessages = ConcurrentHashMap<String, Long>()\n    private val senderCooldowns = ConcurrentHashMap<String, Long>()\n    private val sentReplies = ConcurrentHashMap<String, Long>()\n    @Volatile private var lastBridgeSyncAt: Long = 0L\n\n    override fun onListenerConnected() {\n        super.onListenerConnected()\n        if (Prefs.lastReply(this).isBlank()) {\n            recordStatus("\u09B2\u09BF\u09B8\u09C7\u09A8\u09BE\u09B0 \u099A\u09BE\u09B2\u09C1 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 \u09A8\u09A4\u09C1\u09A8 \u09AE\u09C7\u09B8\u09C7\u099C\u09C7\u09B0 \u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09BE\u09AF\u09BC")\n        }\n    }\n\n    override fun onListenerDisconnected() {\n        super.onListenerDisconnected()\n        try {\n            requestRebind(ComponentName(this, BartaNotificationService::class.java))\n        } catch (_: Exception) {\n        }\n    }\n\n    override fun onNotificationPosted(sbn: StatusBarNotification) {\n        maybeSyncBridgeFromServer()\n        if (!Prefs.isEnabled(this)) return\n\n        val pkg = sbn.packageName ?: return\n        val pkgLower = pkg.lowercase(Locale.ROOT)\n        val isWhatsappBusiness = pkgLower == "com.whatsapp.w4b"\n        val isMetaBusiness = MetaReplyBridge.isMetaPackage(pkg)\n\n        if (!isWhatsappBusiness && !isMetaBusiness) return\n        if (isWhatsappBusiness && !Prefs.allowWhatsappBusiness(this)) return\n        if (isMetaBusiness && !Prefs.allowMetaBusiness(this)) return\n\n        val notification = sbn.notification ?: return\n        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return\n\n        val extras = notification.extras ?: return\n        val extracted = extractSenderAndMessage(extras)\n        if (extracted == null) {\n            recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($pkg): \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8\u09C7 \u09AE\u09C7\u09B8\u09C7\u099C \u099F\u09C7\u0995\u09CD\u09B8\u099F \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF (\u09B2\u0995 \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8\u09C7 \u09AA\u09CD\u09B0\u09BF\u09AD\u09BF\u0989 \u0985\u09A8 \u0986\u099B\u09C7 \u0995\u09BF \u09A8\u09BE \u09A6\u09C7\u0996\u09C1\u09A8)")\n            return\n        }\n\n        val sender = cleanSenderName(extracted.first)\n        val message = extracted.second\n\n        // Skip generic system placeholder notifications\n        if (isSystemPlaceholder(message)) return\n\n        val isGroup = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n            extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)\n        } else {\n            false\n        }\n        if (!isMetaBusiness && isGroup && Prefs.ignoreGroups(this)) {\n            recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender): \u0997\u09CD\u09B0\u09C1\u09AA \u099A\u09CD\u09AF\u09BE\u099F\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C \u09AC\u09BE\u09A6 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7")\n            return\n        }\n\n        // Build full searchable context so Meta Business Suite multi-page notifications match cleanly\n        val extraTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()\n        val extraConv = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()\n        val extraSub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()\n        val extraSummary = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim().orEmpty()\n        val extraText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()\n        val contextForFilter = listOf(sender, extraTitle, extraConv, extraSub, extraSummary, extraText)\n            .filter { it.isNotEmpty() }\n            .joinToString(" | ")\n        val contextLower = contextForFilter.lowercase(Locale.ROOT)\n\n        // Multi-page filter applies to Meta Business Suite; WhatsApp Business replies to all except blocklist\n        if (isMetaBusiness) {\n            val allowTokens = Prefs.allowedPages(this)\n                .split(",")\n                .map { it.trim().lowercase(Locale.ROOT) }\n                .filter { it.isNotEmpty() }\n            if (allowTokens.isNotEmpty() && allowTokens.none { contextLower.contains(it) }) {\n                recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender): \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u09AA\u09C7\u0987\u099C \u09A4\u09BE\u09B2\u09BF\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7")\n                return\n            }\n        }\n\n        val blockTokens = Prefs.ignoredContacts(this)\n            .split(",")\n            .map { it.trim().lowercase(Locale.ROOT) }\n            .filter { it.isNotEmpty() }\n        if (blockTokens.isNotEmpty() && blockTokens.any { contextLower.contains(it) }) {\n            recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender): \u09AC\u09CD\u09B2\u0995 \u0995\u09B0\u09BE \u09A4\u09BE\u09B2\u09BF\u0995\u09BE\u09AD\u09C1\u0995\u09CD\u09A4 \u099A\u09CD\u09AF\u09BE\u099F")\n            return\n        }\n\n        // Prevent replying to our own echoed reply notification\n        val now = System.currentTimeMillis()\n        val lastSent = sentReplies[message]\n        if (lastSent != null && now - lastSent < 30_000L) return\n\n        val replyAction = findReplyAction(notification)\n        var useMetaAutoOpen = false\n        if (replyAction == null) {\n            if (isMetaBusiness) {\n                val cloudRaw = Prefs.cloudMetaPages(this)\n                val handledByCloud = cloudRaw.isNotBlank() && cloudRaw\n                    .split("||")\n                    .map { it.trim().lowercase(Locale.ROOT) }\n                    .filter { it.isNotEmpty() }\n                    .any { contextLower.contains(it) }\n                if (handledByCloud) {\n                    recordStatus("\u0995\u09CD\u09B2\u09BE\u0989\u09A1 API \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7 ($sender \xB7 Business Suite) \u2014 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09A5\u09C7\u0995\u09C7\u0987 \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AF\u09BE\u09AC\u09C7")\n                    return\n                }\n                if (!isAccessibilityServiceEnabled()) {\n                    recordStatus("Meta Business Suite \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987\u09AF\u09BC\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0985\u09CD\u09AF\u09BE\u09AA \u09A5\u09C7\u0995\u09C7 Accessibility \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8 ($sender)")\n                    return\n                }\n                if (notification.contentIntent == null) {\n                    recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender \xB7 Business Suite): \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u0993\u09AA\u09C7\u09A8 \u0995\u09B0\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF")\n                    return\n                }\n                useMetaAutoOpen = true\n            } else {\n                recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender \xB7 $pkg): \u098F\u0987 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8\u09C7 Direct Reply \u09AC\u09BE\u099F\u09A8 \u09A8\u09C7\u0987")\n                return\n            }\n        }\n\n        // Avoid duplicate notifications fired by Android within 3s (different messages reply immediately)\n        val dedupKey = "$pkg|$sender|$message"\n        val lastSame = recentMessages[dedupKey]\n        if (lastSame != null && now - lastSame < 3_000L) return\n        recentMessages[dedupKey] = now\n\n        // Respect per-sender cooldown (only updated after a reply actually succeeds)\n        val cooldownMs = Prefs.cooldownMs(this)\n        val senderKey = "$pkg|$sender"\n        val lastReplyAt = senderCooldowns[senderKey]\n        if (cooldownMs > 0L && lastReplyAt != null && now - lastReplyAt < cooldownMs) {\n            recordStatus("\u09AC\u09BF\u09B0\u09A4\u09BF ($sender): \u0995\u09BF\u099B\u09C1\u0995\u09CD\u09B7\u09A3 \u0986\u0997\u09C7\u0987 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7")\n            return\n        }\n\n        if (recentMessages.size > 300) recentMessages.clear()\n        if (senderCooldowns.size > 300) senderCooldowns.clear()\n        if (sentReplies.size > 300) sentReplies.clear()\n\n        val targetUrl = Prefs.webhookUrl(this)\n        if (!targetUrl.startsWith("https://")) {\n            recentMessages.remove(dedupKey)\n            recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: \u09B8\u09A0\u09BF\u0995 https:// \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987")\n            return\n        }\n\n        val mediaInfo = extractMediaHint(extras, message)\n        recordStatus("\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u0997\u09C7\u099B\u09C7 ($sender): $message \u2014 \u0989\u09A4\u09CD\u09A4\u09B0 \u0986\u09A8\u09BE \u09B9\u099A\u09CD\u099B\u09C7...")\n\n        executor.execute {\n            val payload = JSONObject().apply {\n                put("app", pkg)\n                put("sender", sender)\n                put("context", contextForFilter)\n                put("message", message)\n                put("isGroup", isGroup)\n                if (mediaInfo.first != "text") {\n                    put("mediaType", mediaInfo.first)\n                }\n                if (!mediaInfo.second.isNullOrBlank()) {\n                    put("mediaBase64", mediaInfo.second)\n                    put("mediaMimeType", "image/jpeg")\n                }\n            }.toString()\n\n            var lastError: Exception? = null\n            for (attempt in 0..1) {\n                var conn: HttpURLConnection? = null\n                try {\n                    if (attempt == 1) {\n                        recordStatus("\u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09BE \u09B9\u099A\u09CD\u099B\u09C7 ($sender) \u2014 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u099A\u09BE\u09B2\u09C1 \u09B9\u099A\u09CD\u099B\u09C7...")\n                        Thread.sleep(1500L)\n                    }\n\n                    conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {\n                        requestMethod = "POST"\n                        connectTimeout = 15000\n                        readTimeout = 45000\n                        doOutput = true\n                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")\n                        setRequestProperty("Connection", "close")\n                    }\n\n                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->\n                        writer.write(payload)\n                        writer.flush()\n                    }\n\n                    val code = conn.responseCode\n                    val bodyStream = if (code in 200..299) conn.inputStream else conn.errorStream\n                    val responseText = bodyStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""\n                    conn.disconnect()\n                    conn = null\n\n                    if (code !in 200..299) {\n                        if (code in 502..504 && attempt == 0) {\n                            lastError = IOException("HTTP $code")\n                            continue\n                        }\n                        recentMessages.remove(dedupKey)\n                        recordStatus("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($code): ${responseText.take(120)}")\n                        return@execute\n                    }\n\n                    val json = JSONObject(responseText)\n                    val skipped = json.optBoolean("skipped", false)\n                    val replyText = json.optString("reply", "").trim()\n\n                    if (skipped) {\n                        recordStatus("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B8\u09CD\u0995\u09BF\u09AA \u0995\u09B0\u09C7\u099B\u09C7 ($sender): ${json.optString("reason")}")\n                        return@execute\n                    }\n\n                    if (replyText.isNotEmpty()) {\n                        sentReplies[replyText] = System.currentTimeMillis()\n                        senderCooldowns[senderKey] = System.currentTimeMillis()\n                        if (replyAction != null) {\n                            val sentOk = sendDirectReply(replyAction, replyText)\n                            if (sentOk) {\n                                recordStatus("\u09B8\u09AB\u09B2 ($sender \xB7 ${if (isMetaBusiness) "Business Suite" else "WA Business"})\\n\u09AE\u09C7\u09B8\u09C7\u099C: $message\\n\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987: $replyText")\n                            } else {\n                                recentMessages.remove(dedupKey)\n                                recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender \xB7 $pkg): Direct Reply \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF (\u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8\u099F\u09BF \u09AC\u09A8\u09CD\u09A7 \u09B9\u09AF\u09BC\u09C7 \u0997\u09C7\u099B\u09C7 \u09AC\u09BE \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u09A8\u09C7\u0987)")\n                            }\n                        } else if (useMetaAutoOpen && notification.contentIntent != null) {\n                            try {\n                                MetaReplyBridge.enqueue(pkg, sender, message, replyText)\n                                notification.contentIntent.send()\n                                recordStatus("Business Suite \u0993\u09AA\u09C7\u09A8 \u0995\u09B0\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u099A\u09CD\u099B\u09C7 ($sender)...")\n                            } catch (e: Exception) {\n                                MetaReplyBridge.clear()\n                                recentMessages.remove(dedupKey)\n                                recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender \xB7 Business Suite): \u099A\u09CD\u09AF\u09BE\u099F \u0993\u09AA\u09C7\u09A8 \u0995\u09B0\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF (${e.message ?: "\u0985\u099C\u09BE\u09A8\u09BE \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"})")\n                            }\n                        }\n                    } else {\n                        recentMessages.remove(dedupKey)\n                        recordStatus("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09A5\u09C7\u0995\u09C7 \u0996\u09BE\u09B2\u09BF \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u098F\u09B8\u09C7\u099B\u09C7 ($sender)")\n                    }\n                    return@execute\n                } catch (e: SocketTimeoutException) {\n                    lastError = e\n                } catch (e: IOException) {\n                    lastError = e\n                } catch (e: Exception) {\n                    recentMessages.remove(dedupKey)\n                    recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender): ${e.message ?: "\u0985\u099C\u09BE\u09A8\u09BE \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"}")\n                    return@execute\n                } finally {\n                    try {\n                        conn?.disconnect()\n                    } catch (_: Exception) {\n                    }\n                }\n            }\n\n            recentMessages.remove(dedupKey)\n            val errDetail = if (lastError is SocketTimeoutException) {\n                "\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B8\u09BE\u09A1\u09BC\u09BE \u09A6\u09BF\u09A4\u09C7 \u09A6\u09C7\u09B0\u09BF \u0995\u09B0\u09C7\u099B\u09C7 (timeout)"\n            } else {\n                lastError?.message ?: "\u09A8\u09C7\u099F\u0993\u09AF\u09BC\u09BE\u09B0\u09CD\u0995 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"\n            }\n            recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender): $errDetail")\n        }\n    }\n\n    private fun cleanSenderName(raw: String): String {\n        val trimmed = raw.trim()\n        val parts = trimmed.split(": ").map { it.trim() }.filter { it.isNotEmpty() }\n        if (parts.size >= 2 && parts.size % 2 == 0) {\n            val half = parts.size / 2\n            val firstHalf = parts.subList(0, half).joinToString(": ")\n            val secondHalf = parts.subList(half, parts.size).joinToString(": ")\n            if (firstHalf.equals(secondHalf, ignoreCase = true)) {\n                return firstHalf\n            }\n        }\n        return trimmed\n    }\n\n    private fun extractSenderAndMessage(extras: Bundle): Pair<String, String>? {\n        val defaultTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()\n        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()\n\n        // 1. Prefer MessagingStyle EXTRA_MESSAGES (latest incoming text on modern WhatsApp/Messenger)\n        @Suppress("DEPRECATION")\n        val rawMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)\n        if (!rawMessages.isNullOrEmpty()) {\n            val lastBundle = rawMessages.lastOrNull() as? Bundle\n            if (lastBundle != null) {\n                val msgText = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()\n                val msgSender = lastBundle.getCharSequence("sender")?.toString()?.trim().orEmpty()\n                val finalSender = msgSender.ifEmpty { convTitle.ifEmpty { defaultTitle } }\n                if (finalSender.isNotEmpty() && msgText.isNotEmpty()) {\n                    return Pair(finalSender, msgText)\n                }\n            }\n        }\n\n        // 2. Fallback to EXTRA_BIG_TEXT / EXTRA_TEXT\n        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()\n        val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()\n        val text = plainText.ifEmpty { bigText }\n        val sender = defaultTitle.ifEmpty { convTitle }\n        if (sender.isNotEmpty() && text.isNotEmpty()) {\n            return Pair(sender, text)\n        }\n\n        // 3. Fallback to EXTRA_TEXT_LINES\n        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)\n        if (!lines.isNullOrEmpty() && sender.isNotEmpty()) {\n            val lastLine = lines.lastOrNull()?.toString()?.trim().orEmpty()\n            if (lastLine.isNotEmpty()) return Pair(sender, lastLine)\n        }\n\n        return null\n    }\n\n    private fun isSystemPlaceholder(text: String): Boolean {\n        val lower = text.lowercase(Locale.ROOT)\n        return lower == "contents hidden" ||\n            lower == "checking for new messages" ||\n            lower.endsWith("new messages") ||\n            lower == "incoming voice call" ||\n            lower == "incoming video call" ||\n            lower == "ongoing call"\n    }\n\n    private fun findReplyAction(notification: Notification): Notification.Action? {\n        val directActions = notification.actions ?: emptyArray()\n        val wearableActions = Notification.WearableExtender(notification).actions.toTypedArray()\n        val allActions = directActions + wearableActions\n\n        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n            allActions.firstOrNull { action ->\n                action.semanticAction == Notification.Action.SEMANTIC_ACTION_REPLY &&\n                    !action.remoteInputs.isNullOrEmpty()\n            }?.let { return it }\n        }\n\n        allActions.firstOrNull { action ->\n            val inputs = action.remoteInputs\n            inputs != null && inputs.any { it.allowFreeFormInput }\n        }?.let { return it }\n\n        return allActions.firstOrNull { action ->\n            !action.remoteInputs.isNullOrEmpty()\n        }\n    }\n\n    private fun isAccessibilityServiceEnabled(): Boolean {\n        if (MetaReplyBridge.isServiceConnected()) return true\n        return try {\n            val cn = ComponentName(this, BartaAccessibilityService::class.java)\n            val flat = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)\n            flat != null && (flat.contains(cn.flattenToString()) || flat.contains(cn.flattenToShortString()))\n        } catch (_: Exception) {\n            false\n        }\n    }\n\n    private fun sendDirectReply(action: Notification.Action, replyText: String): Boolean {\n        return try {\n            val remoteInputs = action.remoteInputs ?: return false\n            val intent = Intent()\n            val bundle = Bundle()\n            for (input in remoteInputs) {\n                bundle.putCharSequence(input.resultKey, replyText)\n            }\n            RemoteInput.addResultsToIntent(remoteInputs, intent, bundle)\n            action.actionIntent.send(this, 0, intent)\n            true\n        } catch (_: Exception) {\n            false\n        }\n    }\n\n    private fun maybeSyncBridgeFromServer() {\n        val now = System.currentTimeMillis()\n        if (now - lastBridgeSyncAt < 25_000L) return\n        lastBridgeSyncAt = now\n        val raw = Prefs.webhookUrl(this)\n        if (!raw.startsWith("https://")) return\n        executor.execute {\n            var conn: HttpURLConnection? = null\n            try {\n                val uri = Uri.parse(raw)\n                val base = "${uri.scheme}://${uri.authority}"\n                val token = URLEncoder.encode(uri.getQueryParameter("token").orEmpty(), "UTF-8")\n                val connection = (URL("$base/api/mobile/bridge?token=$token").openConnection() as HttpURLConnection).apply {\n                    requestMethod = "GET"\n                    connectTimeout = 8000\n                    readTimeout = 10000\n                    setRequestProperty("Accept", "application/json")\n                    setRequestProperty("Connection", "close")\n                }\n                conn = connection\n                if (connection.responseCode in 200..299) {\n                    val text = connection.inputStream.bufferedReader(Charsets.UTF_8).readText()\n                    val j = JSONObject(text)\n                    if (j.has("enabled")) Prefs.setEnabled(this, j.optBoolean("enabled", true))\n                    Prefs.setAllowWhatsapp(this, false)\n                    if (j.has("allowWhatsappBusiness")) Prefs.setAllowWhatsappBusiness(this, j.optBoolean("allowWhatsappBusiness", true))\n                    Prefs.setAllowMessenger(this, false)\n                    if (j.has("allowMetaBusiness")) Prefs.setAllowMetaBusiness(this, j.optBoolean("allowMetaBusiness", true))\n                    if (j.has("ignoreGroups")) Prefs.setIgnoreGroups(this, j.optBoolean("ignoreGroups", true))\n                    if (j.has("allowedPages")) Prefs.setAllowedPages(this, j.optString("allowedPages", ""))\n                    if (j.has("ignoredContacts")) Prefs.setIgnoredContacts(this, j.optString("ignoredContacts", ""))\n                    if (j.has("cooldownSeconds")) Prefs.setCooldownMs(this, j.optInt("cooldownSeconds", 0).coerceAtLeast(0) * 1000L)\n                    if (j.has("cloudMetaPageNames")) {\n                        val arr = j.optJSONArray("cloudMetaPageNames")\n                        val names = mutableListOf<String>()\n                        if (arr != null) {\n                            for (i in 0 until arr.length()) {\n                                val n = arr.optString(i, "").trim()\n                                if (n.isNotEmpty()) names.add(n)\n                            }\n                        }\n                        Prefs.setCloudMetaPages(this, names.joinToString("||"))\n                    }\n                }\n            } catch (_: Exception) {\n                // Silent background sync failure; retry on next notification\n            } finally {\n                try {\n                    conn?.disconnect()\n                } catch (_: Exception) {\n                }\n            }\n        }\n    }\n\n    private fun extractMediaHint(extras: Bundle, message: String): Pair<String, String?> {\n        val lower = message.lowercase(Locale.ROOT)\n        val isPhotoText = lower.contains("\u{1F4F7}") || lower.contains("photo") || lower.contains("image") ||\n            lower.contains("\u099B\u09AC\u09BF")\n        val isVoiceText = lower.contains("\u{1F3A4}") || lower.contains("voice") || lower.contains("audio") ||\n            lower.contains("\u09AD\u09AF\u09BC\u09C7\u09B8")\n        val isVideoText = lower.contains("\u{1F3A5}") || lower.contains("video") || lower.contains("\u09AD\u09BF\u09A1\u09BF\u0993")\n\n        val bmp: Bitmap? = try {\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n                extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)\n            } else {\n                @Suppress("DEPRECATION")\n                extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)\n            }\n        } catch (_: Exception) {\n            null\n        }\n\n        if (bmp != null) {\n            try {\n                val maxSide = 768\n                val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {\n                    val ratio = minOf(maxSide.toFloat() / bmp.width, maxSide.toFloat() / bmp.height)\n                    Bitmap.createScaledBitmap(\n                        bmp,\n                        (bmp.width * ratio).toInt().coerceAtLeast(1),\n                        (bmp.height * ratio).toInt().coerceAtLeast(1),\n                        true\n                    )\n                } else {\n                    bmp\n                }\n                val out = ByteArrayOutputStream()\n                scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)\n                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)\n                return Pair("image", b64)\n            } catch (_: Exception) {\n            }\n        }\n\n        if (isPhotoText) return Pair("image", null)\n        if (isVoiceText) return Pair("voice", null)\n        if (isVideoText) return Pair("video", null)\n        return Pair("text", null)\n    }\n\n    private fun recordStatus(text: String) {\n        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())\n        Prefs.setLastReply(this, "$time \xB7 $text")\n        sendBroadcast(Intent(Prefs.ACTION_REPLY_LOGGED).setPackage(packageName))\n    }\n\n    override fun onDestroy() {\n        executor.shutdown()\n        super.onDestroy()\n    }\n}\n',
+  "app/src/main/java/com/bartaauto/bridge/BartaAccessibilityService.kt": 'package com.bartaauto.bridge\n\nimport android.accessibilityservice.AccessibilityService\nimport android.content.Intent\nimport android.os.Bundle\nimport android.os.Handler\nimport android.os.Looper\nimport android.view.accessibility.AccessibilityEvent\nimport android.view.accessibility.AccessibilityNodeInfo\nimport java.text.SimpleDateFormat\nimport java.util.Date\nimport java.util.Locale\n\nclass BartaAccessibilityService : AccessibilityService() {\n\n    private val handler = Handler(Looper.getMainLooper())\n    @Volatile private var isSending: Boolean = false\n    @Volatile private var sendingStartedAt: Long = 0L\n    @Volatile private var lastAttemptAt: Long = 0L\n\n    private fun clearStaleSendingLock() {\n        if (isSending && System.currentTimeMillis() - sendingStartedAt > 6_000L) {\n            isSending = false\n            sendingStartedAt = 0L\n        }\n    }\n\n    private val retryRunnable = object : Runnable {\n        override fun run() {\n            clearStaleSendingLock()\n            val pending = MetaReplyBridge.peekFresh() ?: return\n            if (isSending) return\n            attemptFillAndSend(pending, attempt = 0)\n        }\n    }\n\n    override fun onServiceConnected() {\n        super.onServiceConnected()\n        isSending = false\n        sendingStartedAt = 0L\n        MetaReplyBridge.setServiceConnected(true)\n    }\n\n    override fun onUnbind(intent: Intent?): Boolean {\n        isSending = false\n        sendingStartedAt = 0L\n        MetaReplyBridge.setServiceConnected(false)\n        handler.removeCallbacksAndMessages(null)\n        return super.onUnbind(intent)\n    }\n\n    override fun onInterrupt() {\n        isSending = false\n        sendingStartedAt = 0L\n    }\n\n    override fun onDestroy() {\n        isSending = false\n        sendingStartedAt = 0L\n        MetaReplyBridge.setServiceConnected(false)\n        handler.removeCallbacksAndMessages(null)\n        super.onDestroy()\n    }\n\n    override fun onAccessibilityEvent(event: AccessibilityEvent?) {\n        clearStaleSendingLock()\n        val pending = MetaReplyBridge.peekFresh() ?: return\n        val pkg = event?.packageName?.toString()\n        if (!MetaReplyBridge.isMetaPackage(pkg)) return\n        if (isSending) return\n\n        val type = event?.eventType ?: return\n        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&\n            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&\n            type != AccessibilityEvent.TYPE_VIEW_FOCUSED\n        ) {\n            return\n        }\n\n        val now = System.currentTimeMillis()\n        if (now - lastAttemptAt < 250L) return\n        lastAttemptAt = now\n\n        handler.removeCallbacks(retryRunnable)\n        handler.postDelayed(retryRunnable, 300L)\n    }\n\n    private fun attemptFillAndSend(pending: MetaReplyBridge.PendingReply, attempt: Int) {\n        clearStaleSendingLock()\n        if (isSending) return\n        val fresh = MetaReplyBridge.peekFresh() ?: return\n        if (fresh.queuedAt != pending.queuedAt) return\n\n        val root = rootInActiveWindow\n        if (root == null || !MetaReplyBridge.isMetaPackage(root.packageName?.toString())) {\n            scheduleRetry(pending, attempt)\n            return\n        }\n\n        val inputNode = findReplyInputNode(root)\n        if (inputNode == null) {\n            scheduleRetry(pending, attempt)\n            return\n        }\n\n        isSending = true\n        sendingStartedAt = System.currentTimeMillis()\n        try {\n            inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)\n            inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)\n            val args = Bundle().apply {\n                putCharSequence(\n                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,\n                    pending.replyText\n                )\n            }\n            val setOk = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)\n            if (!setOk) {\n                isSending = false\n                sendingStartedAt = 0L\n                scheduleRetry(pending, attempt)\n                return\n            }\n\n            // Wait briefly for the Send button to appear/enable after text is inserted\n            handler.postDelayed({\n                try {\n                    val activeRoot = rootInActiveWindow\n                    val sendNode = if (activeRoot != null) findSendButton(activeRoot) else null\n                    val clicked = sendNode?.let { clickNodeOrParent(it) } ?: false\n                    if (clicked) {\n                        MetaReplyBridge.clear()\n                        recordStatus("\u09B8\u09AB\u09B2 (${pending.sender} \xB7 Business Suite \u0985\u099F\u09CB-\u0993\u09AA\u09C7\u09A8)\\n\u09AE\u09C7\u09B8\u09C7\u099C: ${pending.originalMessage}\\n\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987: ${pending.replyText}")\n                        handler.postDelayed({\n                            try {\n                                performGlobalAction(GLOBAL_ACTION_BACK)\n                            } catch (_: Exception) {\n                            }\n                            isSending = false\n                            sendingStartedAt = 0L\n                        }, 450L)\n                    } else {\n                        isSending = false\n                        sendingStartedAt = 0L\n                        if (attempt < 10) {\n                            scheduleRetry(pending, attempt + 1)\n                        } else {\n                            MetaReplyBridge.clear()\n                            recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF (${pending.sender} \xB7 Business Suite): \u099F\u09C7\u0995\u09CD\u09B8\u099F \u09AC\u09B8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 Send \u09AC\u09BE\u099F\u09A8 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF")\n                        }\n                    }\n                } catch (_: Exception) {\n                    isSending = false\n                    sendingStartedAt = 0L\n                    scheduleRetry(pending, attempt)\n                }\n            }, 380L)\n        } catch (_: Exception) {\n            isSending = false\n            sendingStartedAt = 0L\n            scheduleRetry(pending, attempt)\n        }\n    }\n\n    private fun scheduleRetry(pending: MetaReplyBridge.PendingReply, attempt: Int) {\n        if (attempt >= 14 || MetaReplyBridge.peekFresh() == null) return\n        handler.postDelayed({ attemptFillAndSend(pending, attempt + 1) }, 500L)\n    }\n\n    private fun findReplyInputNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {\n        val candidates = mutableListOf<AccessibilityNodeInfo>()\n        collectEditableNodes(root, candidates)\n        return candidates.lastOrNull { node ->\n            val hint = (node.hintText?.toString().orEmpty() + " " + node.contentDescription?.toString().orEmpty())\n                .lowercase(Locale.ROOT)\n            !hint.contains("search") && !hint.contains("\u09B8\u09BE\u09B0\u09CD\u099A") && !hint.contains("\u0996\u09C1\u0981\u099C\u09C1\u09A8")\n        }\n    }\n\n    private fun collectEditableNodes(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {\n        if (node == null) return\n        val cls = node.className?.toString().orEmpty()\n        if (node.isVisibleToUser && (node.isEditable || cls == "android.widget.EditText")) {\n            out.add(node)\n        }\n        for (i in 0 until node.childCount) {\n            collectEditableNodes(node.getChild(i), out)\n        }\n    }\n\n    private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {\n        val matches = mutableListOf<AccessibilityNodeInfo>()\n        collectSendNodes(root, matches)\n        return matches.firstOrNull { it.isEnabled && it.isVisibleToUser }\n    }\n\n    private fun collectSendNodes(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {\n        if (node == null) return\n        val text = node.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()\n        val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()\n        val viewId = node.viewIdResourceName?.trim()?.lowercase(Locale.ROOT).orEmpty()\n\n        val looksLikeSend = text == "send" || text == "\u09AA\u09BE\u09A0\u09BE\u09A8" ||\n            desc == "send" || desc == "send message" || desc == "\u09AA\u09BE\u09A0\u09BE\u09A8" ||\n            desc.contains("send button") || desc.contains("\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8") ||\n            (desc.contains("send") && !desc.contains("sender") && !desc.contains("resend") && node.isClickable) ||\n            (viewId.contains("send") && !viewId.contains("sender") && !viewId.contains("resend"))\n\n        if (looksLikeSend && node.isVisibleToUser && !node.isEditable) {\n            out.add(node)\n        }\n        for (i in 0 until node.childCount) {\n            collectSendNodes(node.getChild(i), out)\n        }\n    }\n\n    private fun clickNodeOrParent(node: AccessibilityNodeInfo): Boolean {\n        var current: AccessibilityNodeInfo? = node\n        var depth = 0\n        while (current != null && depth < 4) {\n            if (current.isClickable && current.isEnabled) {\n                if (current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true\n            }\n            current = current.parent\n            depth++\n        }\n        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)\n    }\n\n    private fun recordStatus(text: String) {\n        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())\n        Prefs.setLastReply(this, "$time \xB7 $text")\n        sendBroadcast(Intent(Prefs.ACTION_REPLY_LOGGED).setPackage(packageName))\n    }\n}\n',
+  "app/src/main/java/com/bartaauto/bridge/BartaNotificationService.kt": 'package com.bartaauto.bridge\n\nimport android.app.ActivityOptions\nimport android.app.Notification\nimport android.app.RemoteInput\nimport android.content.ComponentName\nimport android.content.Intent\nimport android.graphics.Bitmap\nimport android.net.Uri\nimport android.os.Build\nimport android.os.Bundle\nimport android.provider.Settings\nimport android.service.notification.NotificationListenerService\nimport android.service.notification.StatusBarNotification\nimport android.util.Base64\nimport org.json.JSONObject\nimport java.io.ByteArrayOutputStream\nimport java.io.IOException\nimport java.io.OutputStreamWriter\nimport java.net.HttpURLConnection\nimport java.net.SocketTimeoutException\nimport java.net.URL\nimport java.net.URLEncoder\nimport java.text.SimpleDateFormat\nimport java.util.Date\nimport java.util.Locale\nimport java.util.concurrent.ConcurrentHashMap\nimport java.util.concurrent.Executors\n\nclass BartaNotificationService : NotificationListenerService() {\n\n    private val executor = Executors.newFixedThreadPool(3)\n    private val recentMessages = ConcurrentHashMap<String, Long>()\n    private val senderCooldowns = ConcurrentHashMap<String, Long>()\n    private val sentReplies = ConcurrentHashMap<String, Long>()\n    @Volatile private var lastBridgeSyncAt: Long = 0L\n\n    override fun onListenerConnected() {\n        super.onListenerConnected()\n        if (Prefs.lastReply(this).isBlank()) {\n            recordStatus("\u09B2\u09BF\u09B8\u09C7\u09A8\u09BE\u09B0 \u099A\u09BE\u09B2\u09C1 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 \u09A8\u09A4\u09C1\u09A8 \u09AE\u09C7\u09B8\u09C7\u099C\u09C7\u09B0 \u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09BE\u09AF\u09BC")\n        }\n    }\n\n    override fun onListenerDisconnected() {\n        super.onListenerDisconnected()\n        try {\n            requestRebind(ComponentName(this, BartaNotificationService::class.java))\n        } catch (_: Exception) {\n        }\n    }\n\n    override fun onNotificationPosted(sbn: StatusBarNotification) {\n        maybeSyncBridgeFromServer()\n        if (!Prefs.isEnabled(this)) return\n\n        val pkg = sbn.packageName ?: return\n        val pkgLower = pkg.lowercase(Locale.ROOT)\n        val isWhatsappBusiness = pkgLower == "com.whatsapp.w4b"\n        val isMetaBusiness = MetaReplyBridge.isMetaPackage(pkg)\n\n        if (!isWhatsappBusiness && !isMetaBusiness) return\n        if (isWhatsappBusiness && !Prefs.allowWhatsappBusiness(this)) return\n        if (isMetaBusiness && !Prefs.allowMetaBusiness(this)) return\n\n        val notification = sbn.notification ?: return\n        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return\n\n        val extras = notification.extras ?: return\n        val extracted = extractSenderAndMessage(extras)\n        if (extracted == null) {\n            recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($pkg): \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8\u09C7 \u09AE\u09C7\u09B8\u09C7\u099C \u099F\u09C7\u0995\u09CD\u09B8\u099F \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF (\u09B2\u0995 \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8\u09C7 \u09AA\u09CD\u09B0\u09BF\u09AD\u09BF\u0989 \u0985\u09A8 \u0986\u099B\u09C7 \u0995\u09BF \u09A8\u09BE \u09A6\u09C7\u0996\u09C1\u09A8)")\n            return\n        }\n\n        val sender = cleanSenderName(extracted.first)\n        val message = extracted.second\n\n        // Skip generic system placeholder notifications\n        if (isSystemPlaceholder(message)) return\n\n        val isGroup = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n            extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)\n        } else {\n            false\n        }\n        if (!isMetaBusiness && isGroup && Prefs.ignoreGroups(this)) {\n            recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender): \u0997\u09CD\u09B0\u09C1\u09AA \u099A\u09CD\u09AF\u09BE\u099F\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C \u09AC\u09BE\u09A6 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7")\n            return\n        }\n\n        // Build full searchable context so Meta Business Suite multi-page notifications match cleanly\n        val extraTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()\n        val extraConv = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()\n        val extraSub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()\n        val extraSummary = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim().orEmpty()\n        val extraText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()\n        val contextForFilter = listOf(sender, extraTitle, extraConv, extraSub, extraSummary, extraText)\n            .filter { it.isNotEmpty() }\n            .joinToString(" | ")\n        val contextLower = contextForFilter.lowercase(Locale.ROOT)\n\n        // Multi-page filter applies to Meta Business Suite; WhatsApp Business replies to all except blocklist\n        if (isMetaBusiness) {\n            val allowTokens = Prefs.allowedPages(this)\n                .split(",")\n                .map { it.trim().lowercase(Locale.ROOT) }\n                .filter { it.isNotEmpty() }\n            if (allowTokens.isNotEmpty() && allowTokens.none { contextLower.contains(it) }) {\n                recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender): \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u09AA\u09C7\u0987\u099C \u09A4\u09BE\u09B2\u09BF\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7")\n                return\n            }\n        }\n\n        val blockTokens = Prefs.ignoredContacts(this)\n            .split(",")\n            .map { it.trim().lowercase(Locale.ROOT) }\n            .filter { it.isNotEmpty() }\n        if (blockTokens.isNotEmpty() && blockTokens.any { contextLower.contains(it) }) {\n            recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender): \u09AC\u09CD\u09B2\u0995 \u0995\u09B0\u09BE \u09A4\u09BE\u09B2\u09BF\u0995\u09BE\u09AD\u09C1\u0995\u09CD\u09A4 \u099A\u09CD\u09AF\u09BE\u099F")\n            return\n        }\n\n        // Prevent replying to our own echoed reply notification\n        val now = System.currentTimeMillis()\n        val lastSent = sentReplies[message]\n        if (lastSent != null && now - lastSent < 30_000L) return\n\n        val replyAction = findReplyAction(notification)\n        var useMetaAutoOpen = false\n        if (replyAction == null) {\n            if (isMetaBusiness) {\n                val cloudRaw = Prefs.cloudMetaPages(this)\n                val handledByCloud = cloudRaw.isNotBlank() && cloudRaw\n                    .split("||")\n                    .map { it.trim().lowercase(Locale.ROOT) }\n                    .filter { it.isNotEmpty() }\n                    .any { contextLower.contains(it) }\n                if (handledByCloud) {\n                    recordStatus("\u0995\u09CD\u09B2\u09BE\u0989\u09A1 API \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7 ($sender \xB7 Business Suite) \u2014 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09A5\u09C7\u0995\u09C7\u0987 \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AF\u09BE\u09AC\u09C7")\n                    return\n                }\n                if (!isAccessibilityServiceEnabled()) {\n                    recordStatus("Meta Business Suite \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987\u09AF\u09BC\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0985\u09CD\u09AF\u09BE\u09AA \u09A5\u09C7\u0995\u09C7 Accessibility \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8 ($sender)")\n                    return\n                }\n                if (notification.contentIntent == null) {\n                    recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender \xB7 Business Suite): \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u0993\u09AA\u09C7\u09A8 \u0995\u09B0\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF")\n                    return\n                }\n                useMetaAutoOpen = true\n            } else {\n                recordStatus("\u09B8\u09CD\u0995\u09BF\u09AA ($sender \xB7 $pkg): \u098F\u0987 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8\u09C7 Direct Reply \u09AC\u09BE\u099F\u09A8 \u09A8\u09C7\u0987")\n                return\n            }\n        }\n\n        // Avoid duplicate notifications fired by Android within 3s (different messages reply immediately)\n        val dedupKey = "$pkg|$sender|$message"\n        val lastSame = recentMessages[dedupKey]\n        if (lastSame != null && now - lastSame < 3_000L) return\n        recentMessages[dedupKey] = now\n\n        // Respect per-sender cooldown (only updated after a reply actually succeeds)\n        val cooldownMs = Prefs.cooldownMs(this)\n        val senderKey = "$pkg|$sender"\n        val lastReplyAt = senderCooldowns[senderKey]\n        if (cooldownMs > 0L && lastReplyAt != null && now - lastReplyAt < cooldownMs) {\n            recordStatus("\u09AC\u09BF\u09B0\u09A4\u09BF ($sender): \u0995\u09BF\u099B\u09C1\u0995\u09CD\u09B7\u09A3 \u0986\u0997\u09C7\u0987 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7")\n            return\n        }\n\n        if (recentMessages.size > 300) recentMessages.clear()\n        if (senderCooldowns.size > 300) senderCooldowns.clear()\n        if (sentReplies.size > 300) sentReplies.clear()\n\n        val targetUrl = Prefs.webhookUrl(this)\n        if (!targetUrl.startsWith("https://")) {\n            recentMessages.remove(dedupKey)\n            recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: \u09B8\u09A0\u09BF\u0995 https:// \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987")\n            return\n        }\n\n        val mediaInfo = extractMediaHint(extras, message)\n        recordStatus("\u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u0997\u09C7\u099B\u09C7 ($sender): $message \u2014 \u0989\u09A4\u09CD\u09A4\u09B0 \u0986\u09A8\u09BE \u09B9\u099A\u09CD\u099B\u09C7...")\n\n        executor.execute {\n            val payload = JSONObject().apply {\n                put("app", pkg)\n                put("sender", sender)\n                put("context", contextForFilter)\n                put("message", message)\n                put("isGroup", isGroup)\n                if (mediaInfo.first != "text") {\n                    put("mediaType", mediaInfo.first)\n                }\n                if (!mediaInfo.second.isNullOrBlank()) {\n                    put("mediaBase64", mediaInfo.second)\n                    put("mediaMimeType", "image/jpeg")\n                }\n            }.toString()\n\n            var lastError: Exception? = null\n            for (attempt in 0..1) {\n                var conn: HttpURLConnection? = null\n                try {\n                    if (attempt == 1) {\n                        recordStatus("\u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09BE \u09B9\u099A\u09CD\u099B\u09C7 ($sender) \u2014 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u099A\u09BE\u09B2\u09C1 \u09B9\u099A\u09CD\u099B\u09C7...")\n                        Thread.sleep(1500L)\n                    }\n\n                    conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {\n                        requestMethod = "POST"\n                        connectTimeout = 15000\n                        readTimeout = 45000\n                        doOutput = true\n                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")\n                        setRequestProperty("Connection", "close")\n                    }\n\n                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->\n                        writer.write(payload)\n                        writer.flush()\n                    }\n\n                    val code = conn.responseCode\n                    val bodyStream = if (code in 200..299) conn.inputStream else conn.errorStream\n                    val responseText = bodyStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""\n                    conn.disconnect()\n                    conn = null\n\n                    if (code !in 200..299) {\n                        if (code in 502..504 && attempt == 0) {\n                            lastError = IOException("HTTP $code")\n                            continue\n                        }\n                        recentMessages.remove(dedupKey)\n                        recordStatus("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($code): ${responseText.take(120)}")\n                        return@execute\n                    }\n\n                    val json = JSONObject(responseText)\n                    val skipped = json.optBoolean("skipped", false)\n                    val replyText = json.optString("reply", "").trim()\n\n                    if (skipped) {\n                        recordStatus("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B8\u09CD\u0995\u09BF\u09AA \u0995\u09B0\u09C7\u099B\u09C7 ($sender): ${json.optString("reason")}")\n                        return@execute\n                    }\n\n                    if (replyText.isNotEmpty()) {\n                        if (replyAction != null) {\n                            val sentOk = sendDirectReply(replyAction, replyText)\n                            if (sentOk) {\n                                sentReplies[replyText] = System.currentTimeMillis()\n                                senderCooldowns[senderKey] = System.currentTimeMillis()\n                                recordStatus("\u09B8\u09AB\u09B2 ($sender \xB7 ${if (isMetaBusiness) "Business Suite" else "WA Business"})\\n\u09AE\u09C7\u09B8\u09C7\u099C: $message\\n\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987: $replyText")\n                            } else {\n                                recentMessages.remove(dedupKey)\n                                recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender \xB7 $pkg): Direct Reply \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF (\u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8\u099F\u09BF \u09AC\u09A8\u09CD\u09A7 \u09B9\u09AF\u09BC\u09C7 \u0997\u09C7\u099B\u09C7 \u09AC\u09BE \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u09A8\u09C7\u0987)")\n                            }\n                        } else if (useMetaAutoOpen && notification.contentIntent != null) {\n                            try {\n                                MetaReplyBridge.enqueue(pkg, sender, message, replyText)\n                                if (Build.VERSION.SDK_INT >= 34) {\n                                    val opts = ActivityOptions.makeBasic()\n                                    opts.pendingIntentBackgroundActivityStartMode =\n                                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED\n                                    notification.contentIntent.send(\n                                        this@BartaNotificationService,\n                                        0,\n                                        null,\n                                        null,\n                                        null,\n                                        null,\n                                        opts.toBundle()\n                                    )\n                                } else {\n                                    notification.contentIntent.send()\n                                }\n                                sentReplies[replyText] = System.currentTimeMillis()\n                                senderCooldowns[senderKey] = System.currentTimeMillis()\n                                recordStatus("Business Suite \u0993\u09AA\u09C7\u09A8 \u0995\u09B0\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u099A\u09CD\u099B\u09C7 ($sender)...")\n                            } catch (e: Exception) {\n                                MetaReplyBridge.clear()\n                                recentMessages.remove(dedupKey)\n                                recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender \xB7 Business Suite): \u099A\u09CD\u09AF\u09BE\u099F \u0993\u09AA\u09C7\u09A8 \u0995\u09B0\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF (${e.message ?: "\u0985\u099C\u09BE\u09A8\u09BE \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"})")\n                            }\n                        }\n                    } else {\n                        recentMessages.remove(dedupKey)\n                        recordStatus("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09A5\u09C7\u0995\u09C7 \u0996\u09BE\u09B2\u09BF \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u098F\u09B8\u09C7\u099B\u09C7 ($sender)")\n                    }\n                    return@execute\n                } catch (e: SocketTimeoutException) {\n                    lastError = e\n                } catch (e: IOException) {\n                    lastError = e\n                } catch (e: Exception) {\n                    recentMessages.remove(dedupKey)\n                    recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender): ${e.message ?: "\u0985\u099C\u09BE\u09A8\u09BE \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"}")\n                    return@execute\n                } finally {\n                    try {\n                        conn?.disconnect()\n                    } catch (_: Exception) {\n                    }\n                }\n            }\n\n            recentMessages.remove(dedupKey)\n            val errDetail = if (lastError is SocketTimeoutException) {\n                "\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B8\u09BE\u09A1\u09BC\u09BE \u09A6\u09BF\u09A4\u09C7 \u09A6\u09C7\u09B0\u09BF \u0995\u09B0\u09C7\u099B\u09C7 (timeout)"\n            } else {\n                lastError?.message ?: "\u09A8\u09C7\u099F\u0993\u09AF\u09BC\u09BE\u09B0\u09CD\u0995 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"\n            }\n            recordStatus("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($sender): $errDetail")\n        }\n    }\n\n    private fun cleanSenderName(raw: String): String {\n        val trimmed = raw.trim()\n        val parts = trimmed.split(": ").map { it.trim() }.filter { it.isNotEmpty() }\n        if (parts.size >= 2 && parts.size % 2 == 0) {\n            val half = parts.size / 2\n            val firstHalf = parts.subList(0, half).joinToString(": ")\n            val secondHalf = parts.subList(half, parts.size).joinToString(": ")\n            if (firstHalf.equals(secondHalf, ignoreCase = true)) {\n                return firstHalf\n            }\n        }\n        return trimmed\n    }\n\n    private fun extractSenderAndMessage(extras: Bundle): Pair<String, String>? {\n        val defaultTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()\n        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()\n\n        // 1. Prefer MessagingStyle EXTRA_MESSAGES (latest incoming text on modern WhatsApp/Messenger)\n        @Suppress("DEPRECATION")\n        val rawMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)\n        if (!rawMessages.isNullOrEmpty()) {\n            val lastBundle = rawMessages.lastOrNull() as? Bundle\n            if (lastBundle != null) {\n                val msgText = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()\n                val msgSender = lastBundle.getCharSequence("sender")?.toString()?.trim().orEmpty()\n                val finalSender = msgSender.ifEmpty { convTitle.ifEmpty { defaultTitle } }\n                if (finalSender.isNotEmpty() && msgText.isNotEmpty()) {\n                    return Pair(finalSender, msgText)\n                }\n            }\n        }\n\n        // 2. Fallback to EXTRA_BIG_TEXT / EXTRA_TEXT\n        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()\n        val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()\n        val text = plainText.ifEmpty { bigText }\n        val sender = defaultTitle.ifEmpty { convTitle }\n        if (sender.isNotEmpty() && text.isNotEmpty()) {\n            return Pair(sender, text)\n        }\n\n        // 3. Fallback to EXTRA_TEXT_LINES\n        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)\n        if (!lines.isNullOrEmpty() && sender.isNotEmpty()) {\n            val lastLine = lines.lastOrNull()?.toString()?.trim().orEmpty()\n            if (lastLine.isNotEmpty()) return Pair(sender, lastLine)\n        }\n\n        return null\n    }\n\n    private fun isSystemPlaceholder(text: String): Boolean {\n        val lower = text.lowercase(Locale.ROOT)\n        return lower == "contents hidden" ||\n            lower == "checking for new messages" ||\n            lower.endsWith("new messages") ||\n            lower == "incoming voice call" ||\n            lower == "incoming video call" ||\n            lower == "ongoing call"\n    }\n\n    private fun findReplyAction(notification: Notification): Notification.Action? {\n        val directActions = notification.actions ?: emptyArray()\n        val wearableActions = Notification.WearableExtender(notification).actions.toTypedArray()\n        val allActions = directActions + wearableActions\n\n        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n            allActions.firstOrNull { action ->\n                action.semanticAction == Notification.Action.SEMANTIC_ACTION_REPLY &&\n                    !action.remoteInputs.isNullOrEmpty()\n            }?.let { return it }\n        }\n\n        allActions.firstOrNull { action ->\n            val inputs = action.remoteInputs\n            inputs != null && inputs.any { it.allowFreeFormInput }\n        }?.let { return it }\n\n        return allActions.firstOrNull { action ->\n            !action.remoteInputs.isNullOrEmpty()\n        }\n    }\n\n    private fun isAccessibilityServiceEnabled(): Boolean {\n        if (MetaReplyBridge.isServiceConnected()) return true\n        return try {\n            val cn = ComponentName(this, BartaAccessibilityService::class.java)\n            val flat = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)\n            flat != null && (flat.contains(cn.flattenToString()) || flat.contains(cn.flattenToShortString()))\n        } catch (_: Exception) {\n            false\n        }\n    }\n\n    private fun sendDirectReply(action: Notification.Action, replyText: String): Boolean {\n        return try {\n            val remoteInputs = action.remoteInputs ?: return false\n            val intent = Intent()\n            val bundle = Bundle()\n            for (input in remoteInputs) {\n                bundle.putCharSequence(input.resultKey, replyText)\n            }\n            RemoteInput.addResultsToIntent(remoteInputs, intent, bundle)\n            action.actionIntent.send(this, 0, intent)\n            true\n        } catch (_: Exception) {\n            false\n        }\n    }\n\n    private fun maybeSyncBridgeFromServer() {\n        val now = System.currentTimeMillis()\n        if (now - lastBridgeSyncAt < 25_000L) return\n        lastBridgeSyncAt = now\n        val raw = Prefs.webhookUrl(this)\n        if (!raw.startsWith("https://")) return\n        executor.execute {\n            var conn: HttpURLConnection? = null\n            try {\n                val uri = Uri.parse(raw)\n                val base = "${uri.scheme}://${uri.authority}"\n                val token = URLEncoder.encode(uri.getQueryParameter("token").orEmpty(), "UTF-8")\n                val connection = (URL("$base/api/mobile/bridge?token=$token").openConnection() as HttpURLConnection).apply {\n                    requestMethod = "GET"\n                    connectTimeout = 8000\n                    readTimeout = 10000\n                    setRequestProperty("Accept", "application/json")\n                    setRequestProperty("Connection", "close")\n                }\n                conn = connection\n                if (connection.responseCode in 200..299) {\n                    val text = connection.inputStream.bufferedReader(Charsets.UTF_8).readText()\n                    val j = JSONObject(text)\n                    if (j.has("enabled")) Prefs.setEnabled(this, j.optBoolean("enabled", true))\n                    Prefs.setAllowWhatsapp(this, false)\n                    if (j.has("allowWhatsappBusiness")) Prefs.setAllowWhatsappBusiness(this, j.optBoolean("allowWhatsappBusiness", true))\n                    Prefs.setAllowMessenger(this, false)\n                    if (j.has("allowMetaBusiness")) Prefs.setAllowMetaBusiness(this, j.optBoolean("allowMetaBusiness", true))\n                    if (j.has("ignoreGroups")) Prefs.setIgnoreGroups(this, j.optBoolean("ignoreGroups", true))\n                    if (j.has("allowedPages")) Prefs.setAllowedPages(this, j.optString("allowedPages", ""))\n                    if (j.has("ignoredContacts")) Prefs.setIgnoredContacts(this, j.optString("ignoredContacts", ""))\n                    if (j.has("cooldownSeconds")) Prefs.setCooldownMs(this, j.optInt("cooldownSeconds", 0).coerceAtLeast(0) * 1000L)\n                    if (j.has("cloudMetaPageNames")) {\n                        val arr = j.optJSONArray("cloudMetaPageNames")\n                        val names = mutableListOf<String>()\n                        if (arr != null) {\n                            for (i in 0 until arr.length()) {\n                                val n = arr.optString(i, "").trim()\n                                if (n.isNotEmpty()) names.add(n)\n                            }\n                        }\n                        Prefs.setCloudMetaPages(this, names.joinToString("||"))\n                    }\n                }\n            } catch (_: Exception) {\n                // Silent background sync failure; retry on next notification\n            } finally {\n                try {\n                    conn?.disconnect()\n                } catch (_: Exception) {\n                }\n            }\n        }\n    }\n\n    private fun extractMediaHint(extras: Bundle, message: String): Pair<String, String?> {\n        val lower = message.lowercase(Locale.ROOT)\n        val isPhotoText = lower.contains("\u{1F4F7}") || lower.contains("photo") || lower.contains("image") ||\n            lower.contains("\u099B\u09AC\u09BF")\n        val isVoiceText = lower.contains("\u{1F3A4}") || lower.contains("voice") || lower.contains("audio") ||\n            lower.contains("\u09AD\u09AF\u09BC\u09C7\u09B8")\n        val isVideoText = lower.contains("\u{1F3A5}") || lower.contains("video") || lower.contains("\u09AD\u09BF\u09A1\u09BF\u0993")\n\n        val bmp: Bitmap? = try {\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n                extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)\n            } else {\n                @Suppress("DEPRECATION")\n                extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)\n            }\n        } catch (_: Exception) {\n            null\n        }\n\n        if (bmp != null) {\n            try {\n                val maxSide = 768\n                val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {\n                    val ratio = minOf(maxSide.toFloat() / bmp.width, maxSide.toFloat() / bmp.height)\n                    Bitmap.createScaledBitmap(\n                        bmp,\n                        (bmp.width * ratio).toInt().coerceAtLeast(1),\n                        (bmp.height * ratio).toInt().coerceAtLeast(1),\n                        true\n                    )\n                } else {\n                    bmp\n                }\n                val out = ByteArrayOutputStream()\n                scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)\n                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)\n                return Pair("image", b64)\n            } catch (_: Exception) {\n            }\n        }\n\n        if (isPhotoText) return Pair("image", null)\n        if (isVoiceText) return Pair("voice", null)\n        if (isVideoText) return Pair("video", null)\n        return Pair("text", null)\n    }\n\n    private fun recordStatus(text: String) {\n        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())\n        Prefs.setLastReply(this, "$time \xB7 $text")\n        sendBroadcast(Intent(Prefs.ACTION_REPLY_LOGGED).setPackage(packageName))\n    }\n\n    override fun onDestroy() {\n        executor.shutdown()\n        super.onDestroy()\n    }\n}\n',
   "app/src/main/java/com/bartaauto/bridge/MainActivity.kt": 'package com.bartaauto.bridge\n\nimport android.content.BroadcastReceiver\nimport android.content.ClipData\nimport android.content.ClipboardManager\nimport android.content.ComponentName\nimport android.content.Context\nimport android.content.Intent\nimport android.content.IntentFilter\nimport android.content.pm.PackageInfo\nimport android.content.pm.PackageManager\nimport android.net.Uri\nimport android.os.Build\nimport android.os.Bundle\nimport android.provider.Settings\nimport android.service.notification.NotificationListenerService\nimport android.view.View\nimport android.webkit.CookieManager\nimport android.webkit.WebResourceRequest\nimport android.webkit.WebSettings\nimport android.webkit.WebView\nimport android.webkit.WebViewClient\nimport android.widget.ArrayAdapter\nimport android.widget.Button\nimport android.widget.CheckBox\nimport android.widget.EditText\nimport android.widget.LinearLayout\nimport android.widget.ScrollView\nimport android.widget.Spinner\nimport android.widget.Switch\nimport android.widget.TextView\nimport android.widget.Toast\nimport androidx.appcompat.app.AlertDialog\nimport androidx.appcompat.app.AppCompatActivity\nimport androidx.core.content.FileProvider\nimport org.json.JSONArray\nimport org.json.JSONObject\nimport java.io.File\nimport java.io.FileOutputStream\nimport java.io.IOException\nimport java.io.OutputStreamWriter\nimport java.net.HttpURLConnection\nimport java.net.SocketTimeoutException\nimport java.net.URL\nimport java.net.URLEncoder\nimport java.security.MessageDigest\nimport java.util.concurrent.Executors\n\nclass MainActivity : AppCompatActivity() {\n\n    private val executor = Executors.newFixedThreadPool(3)\n\n    private lateinit var tvShopName: TextView\n    private lateinit var tvAppVersion: TextView\n\n    private lateinit var tabControl: Button\n    private lateinit var tabDashboard: Button\n    private lateinit var tabOrders: Button\n    private lateinit var tabEscalations: Button\n    private lateinit var tabProducts: Button\n    private lateinit var tabSettings: Button\n\n    private lateinit var scrollNative: ScrollView\n    private lateinit var sectionWebDashboard: LinearLayout\n    private lateinit var webDashboard: WebView\n    private lateinit var tvWebStatus: TextView\n    private var webDashboardLoaded: Boolean = false\n    private var activeTabIndex: Int = 0\n\n    private lateinit var sectionControl: LinearLayout\n    private lateinit var sectionOrders: LinearLayout\n    private lateinit var sectionEscalations: LinearLayout\n    private lateinit var sectionProducts: LinearLayout\n    private lateinit var sectionSettings: LinearLayout\n\n    private lateinit var layoutUpdateBanner: LinearLayout\n    private lateinit var tvUpdateTitle: TextView\n    private lateinit var tvUpdateNotes: TextView\n    private lateinit var btnInstallUpdate: Button\n    private lateinit var tvUpdateProgress: TextView\n    private lateinit var btnCheckUpdate: Button\n    private lateinit var tvCheckUpdateStatus: TextView\n\n    private lateinit var tvPermissionStatus: TextView\n    private lateinit var tvAccessibilityStatus: TextView\n    private lateinit var tvLastReply: TextView\n    private lateinit var tvTestResult: TextView\n    private lateinit var etWebhookUrl: EditText\n    private lateinit var swEnabled: Switch\n    private lateinit var cbWhatsappBusiness: CheckBox\n    private lateinit var cbMetaBusiness: CheckBox\n    private lateinit var cbIgnoreGroups: CheckBox\n    private lateinit var etAllowedPages: EditText\n    private lateinit var etIgnoredContacts: EditText\n    private lateinit var btnSaveFilters: Button\n\n    // Orders views\n    private lateinit var tvOrdersSummary: TextView\n    private lateinit var tvOrdersStatus: TextView\n    private lateinit var containerOrders: LinearLayout\n    private var cachedProducts: JSONArray = JSONArray()\n    private var deliveryInsideCharge: Int = 70\n    private var deliveryOutsideCharge: Int = 130\n\n    // Escalations (bargaining & wholesale) views\n    private lateinit var tvEscalationsSummary: TextView\n    private lateinit var tvEscalationsStatus: TextView\n    private lateinit var containerEscalations: LinearLayout\n\n    // Products views\n    private lateinit var etKnowledgeParagraph: EditText\n    private lateinit var btnParseKnowledge: Button\n    private lateinit var tvKnowledgeStatus: TextView\n    private lateinit var etNewProdName: EditText\n    private lateinit var etNewProdPrice: EditText\n    private lateinit var etNewProdStock: EditText\n    private lateinit var etNewProdDesc: EditText\n    private lateinit var tvProductsStatus: TextView\n    private lateinit var containerProducts: LinearLayout\n    private var suppressBridgePush: Boolean = false\n\n    // Settings views\n    private lateinit var etShopName: EditText\n    private lateinit var etDeliveryInside: EditText\n    private lateinit var etDeliveryOutside: EditText\n    private lateinit var etOrderPhone: EditText\n    private lateinit var etDeliveryTime: EditText\n    private lateinit var etReplyInstruction: EditText\n    private lateinit var tvSettingsStatus: TextView\n\n    private var pendingDownloadUrl: String? = null\n    private var pendingGithubUrl: String? = null\n    private var pendingCanDirectDownload: Boolean = false\n    private var pendingVersionName: String = ""\n    private var downloadedApkFile: File? = null\n    private var waitingForInstallPermission: Boolean = false\n    private var isDownloadingUpdate: Boolean = false\n\n    private val replyReceiver = object : BroadcastReceiver() {\n        override fun onReceive(context: Context?, intent: Intent?) {\n            refreshLastReply()\n        }\n    }\n\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        setContentView(R.layout.activity_main)\n\n        tvShopName = findViewById(R.id.tvShopName)\n        tvAppVersion = findViewById(R.id.tvAppVersion)\n\n        tabControl = findViewById(R.id.tabControl)\n        tabDashboard = findViewById(R.id.tabDashboard)\n        tabOrders = findViewById(R.id.tabOrders)\n        tabEscalations = findViewById(R.id.tabEscalations)\n        tabProducts = findViewById(R.id.tabProducts)\n        tabSettings = findViewById(R.id.tabSettings)\n\n        scrollNative = findViewById(R.id.scrollNative)\n        sectionWebDashboard = findViewById(R.id.sectionWebDashboard)\n        webDashboard = findViewById(R.id.webDashboard)\n        tvWebStatus = findViewById(R.id.tvWebStatus)\n        initWebDashboard()\n\n        sectionControl = findViewById(R.id.sectionControl)\n        sectionOrders = findViewById(R.id.sectionOrders)\n        sectionEscalations = findViewById(R.id.sectionEscalations)\n        sectionProducts = findViewById(R.id.sectionProducts)\n        sectionSettings = findViewById(R.id.sectionSettings)\n\n        layoutUpdateBanner = findViewById(R.id.layoutUpdateBanner)\n        tvUpdateTitle = findViewById(R.id.tvUpdateTitle)\n        tvUpdateNotes = findViewById(R.id.tvUpdateNotes)\n        btnInstallUpdate = findViewById(R.id.btnInstallUpdate)\n        tvUpdateProgress = findViewById(R.id.tvUpdateProgress)\n        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)\n        tvCheckUpdateStatus = findViewById(R.id.tvCheckUpdateStatus)\n\n        tvPermissionStatus = findViewById(R.id.tvPermissionStatus)\n        tvAccessibilityStatus = findViewById(R.id.tvAccessibilityStatus)\n        tvLastReply = findViewById(R.id.tvLastReply)\n        tvTestResult = findViewById(R.id.tvTestResult)\n        etWebhookUrl = findViewById(R.id.etWebhookUrl)\n        swEnabled = findViewById(R.id.swEnabled)\n        cbWhatsappBusiness = findViewById(R.id.cbWhatsappBusiness)\n        cbMetaBusiness = findViewById(R.id.cbMetaBusiness)\n        cbIgnoreGroups = findViewById(R.id.cbIgnoreGroups)\n        etAllowedPages = findViewById(R.id.etAllowedPages)\n        etIgnoredContacts = findViewById(R.id.etIgnoredContacts)\n        btnSaveFilters = findViewById(R.id.btnSaveFilters)\n\n        tvOrdersSummary = findViewById(R.id.tvOrdersSummary)\n        tvOrdersStatus = findViewById(R.id.tvOrdersStatus)\n        containerOrders = findViewById(R.id.containerOrders)\n\n        tvEscalationsSummary = findViewById(R.id.tvEscalationsSummary)\n        tvEscalationsStatus = findViewById(R.id.tvEscalationsStatus)\n        containerEscalations = findViewById(R.id.containerEscalations)\n\n        etKnowledgeParagraph = findViewById(R.id.etKnowledgeParagraph)\n        btnParseKnowledge = findViewById(R.id.btnParseKnowledge)\n        tvKnowledgeStatus = findViewById(R.id.tvKnowledgeStatus)\n        etNewProdName = findViewById(R.id.etNewProdName)\n        etNewProdPrice = findViewById(R.id.etNewProdPrice)\n        etNewProdStock = findViewById(R.id.etNewProdStock)\n        etNewProdDesc = findViewById(R.id.etNewProdDesc)\n        tvProductsStatus = findViewById(R.id.tvProductsStatus)\n        containerProducts = findViewById(R.id.containerProducts)\n\n        etShopName = findViewById(R.id.etShopName)\n        etDeliveryInside = findViewById(R.id.etDeliveryInside)\n        etDeliveryOutside = findViewById(R.id.etDeliveryOutside)\n        etOrderPhone = findViewById(R.id.etOrderPhone)\n        etDeliveryTime = findViewById(R.id.etDeliveryTime)\n        etReplyInstruction = findViewById(R.id.etReplyInstruction)\n        tvSettingsStatus = findViewById(R.id.tvSettingsStatus)\n\n        tvAppVersion.text = "v${getCurrentVersionName()}"\n\n        swEnabled.isChecked = Prefs.isEnabled(this)\n        cbWhatsappBusiness.isChecked = Prefs.allowWhatsappBusiness(this)\n        cbMetaBusiness.isChecked = Prefs.allowMetaBusiness(this)\n        cbIgnoreGroups.isChecked = Prefs.ignoreGroups(this)\n        etAllowedPages.setText(Prefs.allowedPages(this))\n        etIgnoredContacts.setText(Prefs.ignoredContacts(this))\n        etWebhookUrl.setText(Prefs.webhookUrl(this))\n\n        tabControl.setOnClickListener { selectTab(0) }\n        tabDashboard.setOnClickListener {\n            selectTab(1)\n            ensureWebDashboardLoaded()\n        }\n        tabOrders.setOnClickListener {\n            selectTab(2)\n            loadOrdersFromServer()\n        }\n        tabEscalations.setOnClickListener {\n            selectTab(3)\n            loadEscalationsFromServer()\n        }\n        tabProducts.setOnClickListener {\n            selectTab(4)\n            loadProductsFromServer()\n        }\n        tabSettings.setOnClickListener {\n            selectTab(5)\n            loadSettingsFromServer()\n        }\n\n        findViewById<Button>(R.id.btnWebBack).setOnClickListener {\n            if (webDashboard.canGoBack()) webDashboard.goBack()\n        }\n        findViewById<Button>(R.id.btnWebReload).setOnClickListener {\n            webDashboardLoaded = false\n            ensureWebDashboardLoaded(forceReload = true)\n        }\n\n        swEnabled.setOnCheckedChangeListener { _, isChecked ->\n            Prefs.setEnabled(this, isChecked)\n            if (!suppressBridgePush) pushBridgeToServer(showToast = false)\n        }\n        cbWhatsappBusiness.setOnCheckedChangeListener { _, isChecked ->\n            Prefs.setAllowWhatsappBusiness(this, isChecked)\n            if (!suppressBridgePush) pushBridgeToServer(showToast = false)\n        }\n        cbMetaBusiness.setOnCheckedChangeListener { _, isChecked ->\n            Prefs.setAllowMetaBusiness(this, isChecked)\n            if (!suppressBridgePush) pushBridgeToServer(showToast = false)\n        }\n        cbIgnoreGroups.setOnCheckedChangeListener { _, isChecked ->\n            Prefs.setIgnoreGroups(this, isChecked)\n            if (!suppressBridgePush) pushBridgeToServer(showToast = false)\n        }\n        btnSaveFilters.setOnClickListener {\n            Prefs.setAllowedPages(this, etAllowedPages.text.toString())\n            Prefs.setIgnoredContacts(this, etIgnoredContacts.text.toString())\n            pushBridgeToServer(showToast = true)\n        }\n\n        findViewById<Button>(R.id.btnOpenPermission).setOnClickListener {\n            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))\n        }\n\n        findViewById<Button>(R.id.btnBatterySettings).setOnClickListener {\n            try {\n                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))\n            } catch (_: Exception) {\n                startActivity(Intent(Settings.ACTION_SETTINGS))\n            }\n        }\n\n        findViewById<Button>(R.id.btnOpenAccessibility).setOnClickListener {\n            try {\n                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))\n            } catch (_: Exception) {\n                startActivity(Intent(Settings.ACTION_SETTINGS))\n            }\n        }\n\n        findViewById<Button>(R.id.btnRefreshOrders).setOnClickListener { loadOrdersFromServer() }\n        findViewById<Button>(R.id.btnRefreshEscalations).setOnClickListener { loadEscalationsFromServer() }\n        findViewById<Button>(R.id.btnRefreshProducts).setOnClickListener { loadProductsFromServer() }\n        btnParseKnowledge.setOnClickListener { parseKnowledgeParagraphOnServer() }\n        findViewById<Button>(R.id.btnAddProduct).setOnClickListener { addProductOnServer() }\n        findViewById<Button>(R.id.btnSaveShopSettings).setOnClickListener { saveSettingsToServer() }\n\n        findViewById<Button>(R.id.btnSaveUrl).setOnClickListener {\n            val url = etWebhookUrl.text.toString().trim()\n            if (!url.startsWith("https://")) {\n                Toast.makeText(this, "\u09B8\u09A0\u09BF\u0995 https:// \u09B2\u09BF\u0982\u0995 \u09A6\u09BF\u09A8", Toast.LENGTH_SHORT).show()\n                return@setOnClickListener\n            }\n            Prefs.setWebhookUrl(this, url)\n            Toast.makeText(this, "\u09B2\u09BF\u0982\u0995 \u09B8\u0982\u09B0\u0995\u09CD\u09B7\u09A3 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", Toast.LENGTH_SHORT).show()\n            checkForAppUpdate(manual = false)\n            syncBridgeFromServer()\n            loadSettingsFromServer()\n        }\n\n        findViewById<Button>(R.id.btnTestConnection).setOnClickListener { runConnectionTest() }\n        btnCheckUpdate.setOnClickListener { checkForAppUpdate(manual = true) }\n        btnInstallUpdate.setOnClickListener { startInAppUpdateFlow() }\n\n        val filter = IntentFilter(Prefs.ACTION_REPLY_LOGGED)\n        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n            registerReceiver(replyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)\n        } else {\n            registerReceiver(replyReceiver, filter)\n        }\n\n        checkForAppUpdate(manual = false)\n        syncBridgeFromServer()\n        loadSettingsFromServer()\n    }\n\n    private fun initWebDashboard() {\n        val ws: WebSettings = webDashboard.settings\n        ws.javaScriptEnabled = true\n        ws.domStorageEnabled = true\n        ws.loadWithOverviewMode = true\n        ws.useWideViewPort = true\n        ws.builtInZoomControls = false\n        ws.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW\n        val cookieManager = CookieManager.getInstance()\n        cookieManager.setAcceptCookie(true)\n        cookieManager.setAcceptThirdPartyCookies(webDashboard, true)\n        webDashboard.webViewClient = object : WebViewClient() {\n            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {\n                val url = request?.url ?: return false\n                val scheme = url.scheme?.lowercase() ?: return false\n                return if (scheme == "https" || scheme == "http") {\n                    false\n                } else {\n                    try {\n                        startActivity(Intent(Intent.ACTION_VIEW, url))\n                    } catch (_: Exception) {\n                    }\n                    true\n                }\n            }\n\n            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {\n                tvWebStatus.text = "\u09B2\u09CB\u09A1 \u09B9\u099A\u09CD\u099B\u09C7..."\n            }\n\n            override fun onPageFinished(view: WebView?, url: String?) {\n                tvWebStatus.text = "\u09AA\u09C2\u09B0\u09CD\u09A3 \u0993\u09AF\u09BC\u09C7\u09AC \u09A1\u09CD\u09AF\u09BE\u09B6\u09AC\u09CB\u09B0\u09CD\u09A1"\n                cookieManager.flush()\n            }\n        }\n    }\n\n    private fun resolveDashboardBaseUrl(): String? {\n        val raw = Prefs.webhookUrl(this).trim()\n        if (!raw.startsWith("https://")) return null\n        return try {\n            val uri = Uri.parse(raw)\n            val authority = uri.authority ?: return null\n            "https://$authority/"\n        } catch (_: Exception) {\n            null\n        }\n    }\n\n    private fun ensureWebDashboardLoaded(forceReload: Boolean = false) {\n        val baseUrl = resolveDashboardBaseUrl()\n        if (baseUrl == null) {\n            tvWebStatus.text = "\u09B8\u09C7\u099F\u09BF\u0982\u09B8 \u099F\u09CD\u09AF\u09BE\u09AC\u09C7 \u09B8\u09A0\u09BF\u0995 https:// \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8"\n            return\n        }\n        if (forceReload || !webDashboardLoaded) {\n            webDashboardLoaded = true\n            webDashboard.loadUrl(baseUrl)\n        }\n    }\n\n    private fun selectTab(index: Int) {\n        activeTabIndex = index\n        val isWeb = index == 1\n        sectionWebDashboard.visibility = if (isWeb) View.VISIBLE else View.GONE\n        scrollNative.visibility = if (isWeb) View.GONE else View.VISIBLE\n\n        val nativeSections = mapOf(\n            0 to sectionControl,\n            2 to sectionOrders,\n            3 to sectionEscalations,\n            4 to sectionProducts,\n            5 to sectionSettings\n        )\n        for ((idx, view) in nativeSections) {\n            view.visibility = if (idx == index) View.VISIBLE else View.GONE\n        }\n\n        val buttons = listOf(tabControl, tabDashboard, tabOrders, tabEscalations, tabProducts, tabSettings)\n        for (i in buttons.indices) {\n            val active = i == index\n            buttons[i].backgroundTintList = android.content.res.ColorStateList.valueOf(\n                getColor(if (active) R.color.brand_teal else R.color.bg_canvas)\n            )\n            buttons[i].setTextColor(getColor(if (active) R.color.surface else R.color.text_primary))\n        }\n    }\n\n    @Deprecated("Deprecated in Java")\n    override fun onBackPressed() {\n        if (activeTabIndex == 1 && webDashboard.canGoBack()) {\n            webDashboard.goBack()\n            return\n        }\n        @Suppress("DEPRECATION")\n        super.onBackPressed()\n    }\n\n    override fun onResume() {\n        super.onResume()\n        refreshPermissionStatus()\n        if (isNotificationAccessGranted()) {\n            try {\n                NotificationListenerService.requestRebind(\n                    ComponentName(this, BartaNotificationService::class.java)\n                )\n            } catch (_: Exception) {\n            }\n        }\n        refreshLastReply()\n        syncBridgeFromServer()\n\n        if (waitingForInstallPermission) {\n            waitingForInstallPermission = false\n            val readyFile = downloadedApkFile\n            if (canInstallUnknownApps() && readyFile != null && readyFile.exists()) {\n                launchApkInstaller(readyFile)\n            }\n        }\n    }\n\n    override fun onDestroy() {\n        unregisterReceiver(replyReceiver)\n        executor.shutdown()\n        super.onDestroy()\n    }\n\n    private fun getCurrentVersionCode(): Long {\n        return try {\n            val info = packageManager.getPackageInfo(packageName, 0)\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode\n            else @Suppress("DEPRECATION") info.versionCode.toLong()\n        } catch (_: Exception) {\n            1L\n        }\n    }\n\n    private fun getCurrentVersionName(): String {\n        return try {\n            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"\n        } catch (_: Exception) {\n            "1.0.0"\n        }\n    }\n\n    private fun deriveBaseAndToken(): Pair<String, String>? {\n        val raw = etWebhookUrl.text.toString().trim().ifEmpty { Prefs.webhookUrl(this) }\n        if (!raw.startsWith("https://")) return null\n        return try {\n            val uri = Uri.parse(raw)\n            val scheme = uri.scheme ?: return null\n            val authority = uri.authority ?: return null\n            val token = uri.getQueryParameter("token").orEmpty()\n            Pair("$scheme://$authority", token)\n        } catch (_: Exception) {\n            null\n        }\n    }\n\n    private fun mobileApiRequest(\n        method: String,\n        path: String,\n        bodyJson: JSONObject? = null\n    ): Pair<Int, String> {\n        val pair = deriveBaseAndToken() ?: throw IOException("\u09B8\u09A0\u09BF\u0995 https:// \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987")\n        val sep = if (path.contains("?")) "&" else "?"\n        val tokenEnc = URLEncoder.encode(pair.second, "UTF-8")\n        val url = "${pair.first}$path${sep}token=$tokenEnc"\n        val conn = (URL(url).openConnection() as HttpURLConnection).apply {\n            requestMethod = method\n            connectTimeout = 15000\n            readTimeout = 30000\n            setRequestProperty("Accept", "application/json")\n            setRequestProperty("Connection", "close")\n            if (bodyJson != null) {\n                doOutput = true\n                setRequestProperty("Content-Type", "application/json; charset=UTF-8")\n            }\n        }\n        try {\n            if (bodyJson != null) {\n                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->\n                    w.write(bodyJson.toString())\n                    w.flush()\n                }\n            }\n            val code = conn.responseCode\n            val stream = if (code in 200..299) conn.inputStream else conn.errorStream\n            val text = stream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""\n            return Pair(code, text)\n        } finally {\n            conn.disconnect()\n        }\n    }\n\n    private fun normalizeBdPhone(raw: String): String {\n        val digits = raw.replace(Regex("\\\\D+"), "")\n        if (digits.isEmpty()) return ""\n        if (digits.startsWith("880") && digits.length >= 13) return digits\n        if (digits.startsWith("01") && digits.length == 11) return "88$digits"\n        if (digits.startsWith("1") && digits.length == 10) return "880$digits"\n        return digits\n    }\n\n    private fun openDialer(phone: String) {\n        val clean = phone.replace(Regex("[^\\\\d+]"), "")\n        if (clean.isEmpty()) {\n            Toast.makeText(this, "\u09AB\u09CB\u09A8 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A8\u09C7\u0987", Toast.LENGTH_SHORT).show()\n            return\n        }\n        try {\n            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")))\n        } catch (_: Exception) {\n            Toast.makeText(this, "\u0995\u09B2 \u0985\u09CD\u09AF\u09BE\u09AA \u0996\u09CB\u09B2\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF", Toast.LENGTH_SHORT).show()\n        }\n    }\n\n    private fun openWhatsAppWithText(phone: String, message: String) {\n        val waPhone = normalizeBdPhone(phone)\n        if (waPhone.isEmpty()) {\n            Toast.makeText(this, "\u09B8\u09A0\u09BF\u0995 \u09AB\u09CB\u09A8 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A8\u09C7\u0987", Toast.LENGTH_SHORT).show()\n            return\n        }\n        try {\n            val encoded = URLEncoder.encode(message, "UTF-8")\n            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waPhone?text=$encoded")))\n        } catch (_: Exception) {\n            Toast.makeText(this, "WhatsApp \u0996\u09CB\u09B2\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF", Toast.LENGTH_SHORT).show()\n        }\n    }\n\n    private fun buildOrderWhatsAppMessage(o: JSONObject): String {\n        val code = o.optString("orderCode")\n        val status = o.optString("status", "pending")\n        val statusBn = when (status) {\n            "confirmed" -> "\u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1"\n            "shipped" -> "\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 / \u09AA\u09A5\u09C7"\n            "delivered" -> "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09CD\u09A1"\n            "cancelled" -> "\u09AC\u09BE\u09A4\u09BF\u09B2"\n            else -> "\u09A8\u09A4\u09C1\u09A8 / \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982"\n        }\n        val sb = StringBuilder()\n        sb.append("\u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE\u09C1 \u0986\u09B2\u09BE\u0987\u0995\u09C1\u09AE! ").append(tvShopName.text.toString()).append(" \u09A5\u09C7\u0995\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4:\\n\\n")\n        sb.append("\u{1F9FE} \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ").append(code).append("\\n")\n        sb.append("\u{1F4CC} \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8: ").append(statusBn).append("\\n")\n        sb.append("\u{1F464} \u09A8\u09BE\u09AE: ").append(o.optString("customerName")).append("\\n")\n        val phone = o.optString("phone")\n        if (phone.isNotBlank()) sb.append("\u{1F4DE} \u09AE\u09CB\u09AC\u09BE\u0987\u09B2: ").append(phone).append("\\n")\n        val addr = o.optString("address")\n        if (addr.isNotBlank()) sb.append("\u{1F4CD} \u09A0\u09BF\u0995\u09BE\u09A8\u09BE: ").append(addr).append("\\n")\n        sb.append("\\n\u{1F4E6} \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF:\\n\\n")\n        var subtotal = 0\n        val itemsArr = o.optJSONArray("items")\n        if (itemsArr != null && itemsArr.length() > 0) {\n            for (k in 0 until itemsArr.length()) {\n                val it = itemsArr.getJSONObject(k)\n                val nm = it.optString("productName")\n                val q = it.optInt("quantity", 1).coerceAtLeast(1)\n                val up = it.optInt("unitPrice", 0).coerceAtLeast(0)\n                val lineTotal = up * q\n                subtotal += lineTotal\n                sb.append("${k + 1}. ").append(nm).append("\\n")\n                if (up > 0) {\n                    sb.append("   ${q} \xD7 \u09F3${up} = \u09F3${lineTotal}\\n\\n")\n                } else {\n                    sb.append("   \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3: ${q}\u099F\u09BF\\n\\n")\n                }\n            }\n        } else {\n            val q = o.optInt("quantity", 1).coerceAtLeast(1)\n            val up = o.optInt("unitPrice", 0).coerceAtLeast(0)\n            subtotal = up * q\n            sb.append("1. ").append(o.optString("productName")).append("\\n")\n            if (up > 0) {\n                sb.append("   ${q} \xD7 \u09F3${up} = \u09F3${subtotal}\\n\\n")\n            } else {\n                sb.append("   \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3: ${q}\u099F\u09BF\\n\\n")\n            }\n        }\n        val dc = o.optInt("deliveryCharge", 0)\n        val total = o.optInt("totalAmount", 0)\n        val areaLabel = if (o.optString("deliveryArea") == "inside_dhaka") "\u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7" else "\u09A2\u09BE\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7"\n        sb.append("\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\\n")\n        if (subtotal > 0) sb.append("\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3").append(subtotal).append("\\n")\n        if (dc > 0) sb.append("\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C (").append(areaLabel).append("): \u09F3").append(dc).append("\\n")\n        if (total > 0) sb.append("\u09AE\u09CB\u099F \u09AC\u09BF\u09B2: \u09F3").append(total).append("\\n")\n        val problem = o.optString("customerProblem")\n        if (problem.isNotBlank()) sb.append("\u{1F4DD} \u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F/\u09B8\u09AE\u09B8\u09CD\u09AF\u09BE: ").append(problem).append("\\n")\n        sb.append("\\n\u0995\u09CB\u09A8\u09CB \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u09AC\u09BE \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09A5\u09BE\u0995\u09B2\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u0995\u09B0\u09C1\u09A8\u0964 \u09A7\u09A8\u09CD\u09AF\u09AC\u09BE\u09A6!")\n        return sb.toString().trim()\n    }\n\n    private fun loadOrdersFromServer() {\n        tvOrdersStatus.text = "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B2\u09CB\u09A1 \u09B9\u099A\u09CD\u099B\u09C7..."\n        executor.execute {\n            try {\n                val (code, body) = mobileApiRequest("GET", "/api/mobile/orders")\n                var loadedProducts = cachedProducts\n                try {\n                    val (pCode, pBody) = mobileApiRequest("GET", "/api/mobile/products")\n                    if (pCode in 200..299) {\n                        loadedProducts = JSONObject(pBody).optJSONArray("products") ?: JSONArray()\n                    }\n                } catch (_: Exception) {\n                }\n                runOnUiThread {\n                    cachedProducts = loadedProducts\n                    if (code !in 200..299) {\n                        tvOrdersStatus.text = "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B2\u09CB\u09A1 \u09B9\u09AF\u09BC\u09A8\u09BF ($code): \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u0993 \u099F\u09CB\u0995\u09C7\u09A8 \u099A\u09C7\u0995 \u0995\u09B0\u09C1\u09A8\u0964"\n                        return@runOnUiThread\n                    }\n                    val json = JSONObject(body)\n                    deliveryInsideCharge = json.optInt("deliveryInsideDhaka", deliveryInsideCharge)\n                    deliveryOutsideCharge = json.optInt("deliveryOutsideDhaka", deliveryOutsideCharge)\n                    val orders = json.optJSONArray("orders") ?: JSONArray()\n                    val summary = json.optJSONObject("summary")\n                    val total = summary?.optInt("total", orders.length()) ?: orders.length()\n                    val pending = summary?.optInt("pending", 0) ?: 0\n                    val rev = summary?.optInt("revenue", 0) ?: 0\n                    tvOrdersSummary.text = "\u09AE\u09CB\u099F $total \xB7 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 $pending \xB7 \u09F3$rev"\n                    tvOrdersStatus.text = if (orders.length() == 0) {\n                        "\u098F\u0996\u09A8\u09CB \u0995\u09CB\u09A8\u09CB \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09C7\u0987\u0964 \u099A\u09CD\u09AF\u09BE\u099F\u09C7 \u09AB\u09CB\u09A8 \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7\u0987 \u0985\u099F\u09CB-\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u09B8\u09AC\u09C7\u0964"\n                    } else {\n                        "\u09AE\u09CB\u099F ${orders.length()}\u099F\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A6\u09C7\u0996\u09BE\u099A\u09CD\u099B\u09C7\u0964"\n                    }\n                    renderOrderCards(orders)\n                }\n            } catch (e: Exception) {\n                runOnUiThread { tvOrdersStatus.text = "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message ?: "\u09A8\u09C7\u099F\u0993\u09AF\u09BC\u09BE\u09B0\u09CD\u0995 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"}" }\n            }\n        }\n    }\n\n    private fun renderOrderCards(orders: JSONArray) {\n        containerOrders.removeAllViews()\n        val dp = resources.displayMetrics.density\n        val pad = (12 * dp).toInt()\n        val gap = (10 * dp).toInt()\n\n        for (i in 0 until orders.length()) {\n            val o = orders.getJSONObject(i)\n            val id = o.optString("id")\n            val code = o.optString("orderCode")\n            val status = o.optString("status", "pending")\n            val phone = o.optString("phone")\n            val statusBn = when (status) {\n                "confirmed" -> "\u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1"\n                "shipped" -> "\u09B6\u09BF\u09AA\u09A1 / \u09AA\u09A5\u09C7"\n                "delivered" -> "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09CD\u09A1"\n                "cancelled" -> "\u09AC\u09BE\u09A4\u09BF\u09B2"\n                else -> "\u09A8\u09A4\u09C1\u09A8 / \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982"\n            }\n\n            val card = LinearLayout(this).apply {\n                orientation = LinearLayout.VERTICAL\n                setBackgroundColor(getColor(R.color.surface))\n                setPadding(pad, pad, pad, pad)\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { bottomMargin = gap }\n            }\n\n            val title = TextView(this).apply {\n                text = "$code \xB7 $statusBn"\n                setTextColor(getColor(if (status == "cancelled") R.color.status_error else R.color.brand_teal))\n                textSize = 13f\n                setTypeface(null, android.graphics.Typeface.BOLD)\n            }\n            val cust = TextView(this).apply {\n                text = "${o.optString("customerName")}${if (phone.isNotBlank()) " \xB7 $phone" else ""}"\n                setTextColor(getColor(R.color.text_primary))\n                textSize = 14f\n                setTypeface(null, android.graphics.Typeface.BOLD)\n            }\n\n            // Direct Call & WhatsApp buttons row when phone exists\n            val contactRow = LinearLayout(this).apply {\n                orientation = LinearLayout.HORIZONTAL\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { topMargin = (6 * dp).toInt() }\n            }\n            if (phone.isNotBlank()) {\n                val btnCall = Button(this).apply {\n                    text = "\u{1F4DE} \u0995\u09B2 \u0995\u09B0\u09C1\u09A8"\n                    isAllCaps = false\n                    textSize = 11f\n                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))\n                    setTextColor(getColor(R.color.text_primary))\n                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {\n                        marginEnd = (4 * dp).toInt()\n                    }\n                    setOnClickListener { openDialer(phone) }\n                }\n                val btnWa = Button(this).apply {\n                    text = "\u{1F4AC} WhatsApp-\u098F \u0985\u09B0\u09CD\u09A1\u09BE\u09B0"\n                    isAllCaps = false\n                    textSize = 11f\n                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.brand_teal_soft))\n                    setTextColor(getColor(R.color.brand_teal))\n                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1.3f)\n                    setOnClickListener { openWhatsAppWithText(phone, buildOrderWhatsAppMessage(o)) }\n                }\n                contactRow.addView(btnCall)\n                contactRow.addView(btnWa)\n            }\n\n            val itemsArr = o.optJSONArray("items")\n            val itemLines = if (itemsArr != null && itemsArr.length() > 0) {\n                val list = mutableListOf<String>()\n                for (k in 0 until itemsArr.length()) {\n                    val it = itemsArr.getJSONObject(k)\n                    val up = it.optInt("unitPrice", 0)\n                    val q = it.optInt("quantity", 1)\n                    list.add("\u2022 ${it.optString("productName")} \xD7 $q${if (up > 0) " (\u09F3${up * q})" else ""}")\n                }\n                list.joinToString("\\n")\n            } else {\n                "\u2022 ${o.optString("productName")} \xD7 ${o.optInt("quantity", 1)}"\n            }\n\n            val details = TextView(this).apply {\n                val totalAmt = o.optInt("totalAmount", 0)\n                val deliveryAmt = o.optInt("deliveryCharge", 0)\n                val addr = o.optString("address")\n                val problem = o.optString("customerProblem")\n                val courierName = o.optString("courierName")\n                val trackingCode = o.optString("trackingCode")\n                val courierStatus = o.optString("courierStatus")\n                val courierLine = listOf(\n                    courierName,\n                    if (trackingCode.isNotBlank()) "\u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982: $trackingCode" else "",\n                    courierStatus\n                ).filter { it.isNotBlank() }.joinToString(" \xB7 ")\n                text = itemLines +\n                    (if (totalAmt > 0) "\\n\u09AE\u09CB\u099F: \u09F3$totalAmt (\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09F3$deliveryAmt)" else "") +\n                    (if (addr.isNotBlank()) "\\n\u09A0\u09BF\u0995\u09BE\u09A8\u09BE: $addr" else "") +\n                    (if (problem.isNotBlank()) "\\n\u09B8\u09AE\u09B8\u09CD\u09AF\u09BE/\u09A8\u09CB\u099F: $problem" else "") +\n                    (if (courierLine.isNotBlank()) "\\n\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0: $courierLine" else "")\n                setTextColor(getColor(R.color.text_secondary))\n                textSize = 12f\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { topMargin = (4 * dp).toInt() }\n            }\n\n            val row = LinearLayout(this).apply {\n                orientation = LinearLayout.HORIZONTAL\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { topMargin = (8 * dp).toInt() }\n            }\n\n            val actions = listOf(\n                Pair("\u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE", "confirmed"),\n                Pair("\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7", "shipped"),\n                Pair("\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09CD\u09A1", "delivered"),\n                Pair("\u09AC\u09BE\u09A4\u09BF\u09B2", "cancelled")\n            )\n            for ((label, nextStatus) in actions) {\n                val btn = Button(this).apply {\n                    text = label\n                    isAllCaps = false\n                    textSize = 10f\n                    setPadding(0, 0, 0, 0)\n                    backgroundTintList = android.content.res.ColorStateList.valueOf(\n                        getColor(if (status == nextStatus) R.color.brand_teal else R.color.bg_canvas)\n                    )\n                    setTextColor(getColor(if (status == nextStatus) R.color.surface else R.color.text_primary))\n                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {\n                        marginEnd = (4 * dp).toInt()\n                    }\n                    setOnClickListener { updateOrderStatus(id, nextStatus) }\n                }\n                row.addView(btn)\n            }\n\n            val toolsRow = LinearLayout(this).apply {\n                orientation = LinearLayout.HORIZONTAL\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { topMargin = (6 * dp).toInt() }\n            }\n            val btnEdit = Button(this).apply {\n                text = "\u270F\uFE0F \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u098F\u09A1\u09BF\u099F / \u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997"\n                isAllCaps = false\n                textSize = 11f\n                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))\n                setTextColor(getColor(R.color.text_primary))\n                layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f).apply {\n                    marginEnd = (4 * dp).toInt()\n                }\n                setOnClickListener { showEditOrderDialog(o) }\n            }\n            val btnCourier = Button(this).apply {\n                text = "\u{1F69A} \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A4\u09A5\u09CD\u09AF"\n                isAllCaps = false\n                textSize = 11f\n                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))\n                setTextColor(getColor(R.color.brand_teal))\n                layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f)\n                setOnClickListener {\n                    showCourierDialog(\n                        id,\n                        code,\n                        o.optString("courierName"),\n                        o.optString("trackingCode"),\n                        o.optString("courierStatus")\n                    )\n                }\n            }\n            toolsRow.addView(btnEdit)\n            toolsRow.addView(btnCourier)\n\n            card.addView(title)\n            card.addView(cust)\n            if (phone.isNotBlank()) card.addView(contactRow)\n            card.addView(details)\n            if (status == "cancelled") {\n                val btnRestore = Button(this).apply {\n                    text = "\u21A9\uFE0F \u09AC\u09BE\u09A4\u09BF\u09B2 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u09AC\u09BE\u09B0 \u09AB\u09BF\u09B0\u09BF\u09AF\u09BC\u09C7 \u0986\u09A8\u09C1\u09A8 (\u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982)"\n                    isAllCaps = false\n                    textSize = 11f\n                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.brand_teal))\n                    setTextColor(getColor(R.color.surface))\n                    layoutParams = LinearLayout.LayoutParams(\n                        LinearLayout.LayoutParams.MATCH_PARENT,\n                        (38 * dp).toInt()\n                    ).apply { topMargin = (8 * dp).toInt() }\n                    setOnClickListener { updateOrderStatus(id, "pending") }\n                }\n                card.addView(btnRestore)\n            }\n            card.addView(row)\n            card.addView(toolsRow)\n            containerOrders.addView(card)\n        }\n    }\n\n    private fun showEditOrderDialog(order: JSONObject) {\n        val orderId = order.optString("id")\n        val orderCode = order.optString("orderCode")\n        val dp = resources.displayMetrics.density\n        val pad = (14 * dp).toInt()\n\n        val scroll = ScrollView(this)\n        val box = LinearLayout(this).apply {\n            orientation = LinearLayout.VERTICAL\n            setPadding(pad, pad / 2, pad, pad / 2)\n        }\n        scroll.addView(box)\n\n        val etName = EditText(this).apply {\n            hint = "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BE\u09AE"\n            setText(order.optString("customerName"))\n        }\n        val etPhone = EditText(this).apply {\n            hint = "\u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0"\n            setText(order.optString("phone"))\n        }\n        val etAddr = EditText(this).apply {\n            hint = "\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE"\n            setText(order.optString("address"))\n        }\n        val etProblem = EditText(this).apply {\n            hint = "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE / \u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F"\n            setText(order.optString("customerProblem"))\n        }\n        val cbInsideDhaka = CheckBox(this).apply {\n            text = "\u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 (\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09F3$deliveryInsideCharge; \u0986\u09A8\u099A\u09C7\u0995 \u0995\u09B0\u09B2\u09C7 \u09F3$deliveryOutsideCharge)"\n            isChecked = order.optString("deliveryArea", "outside_dhaka") == "inside_dhaka"\n        }\n\n        // Mutable working list of items\n        val itemsList = mutableListOf<JSONObject>()\n        val existingArr = order.optJSONArray("items")\n        if (existingArr != null && existingArr.length() > 0) {\n            for (k in 0 until existingArr.length()) {\n                val src = existingArr.getJSONObject(k)\n                itemsList.add(JSONObject(src.toString()))\n            }\n        } else {\n            itemsList.add(\n                JSONObject().apply {\n                    put("productId", if (order.isNull("productId")) JSONObject.NULL else order.optString("productId"))\n                    put("productName", order.optString("productName", "\u09AA\u09A3\u09CD\u09AF"))\n                    put("quantity", order.optInt("quantity", 1).coerceAtLeast(1))\n                    put("unitPrice", order.optInt("unitPrice", 0).coerceAtLeast(0))\n                }\n            )\n        }\n\n        val itemsContainer = LinearLayout(this).apply {\n            orientation = LinearLayout.VERTICAL\n        }\n        val tvTotalPreview = TextView(this).apply {\n            setTextColor(getColor(R.color.brand_teal))\n            textSize = 13f\n            setTypeface(null, android.graphics.Typeface.BOLD)\n            setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())\n        }\n\n        fun refreshItemViews() {\n            itemsContainer.removeAllViews()\n            var subtotal = 0\n            for (idx in itemsList.indices) {\n                val item = itemsList[idx]\n                val q = item.optInt("quantity", 1).coerceAtLeast(1)\n                val up = item.optInt("unitPrice", 0).coerceAtLeast(0)\n                subtotal += q * up\n\n                val itemRow = LinearLayout(this).apply {\n                    orientation = LinearLayout.HORIZONTAL\n                    setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())\n                }\n                val tvItem = TextView(this).apply {\n                    text = "${item.optString("productName")} \xD7 $q (\u09F3${up * q})"\n                    textSize = 12f\n                    setTextColor(getColor(R.color.text_primary))\n                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)\n                }\n                val btnPlus = Button(this).apply {\n                    text = "+"\n                    textSize = 12f\n                    setPadding(0, 0, 0, 0)\n                    layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (32 * dp).toInt())\n                    setOnClickListener {\n                        item.put("quantity", (q + 1).coerceAtMost(99))\n                        refreshItemViews()\n                    }\n                }\n                val btnMinus = Button(this).apply {\n                    text = "-"\n                    textSize = 12f\n                    setPadding(0, 0, 0, 0)\n                    layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (32 * dp).toInt())\n                    setOnClickListener {\n                        if (q > 1) {\n                            item.put("quantity", q - 1)\n                        } else {\n                            itemsList.removeAt(idx)\n                        }\n                        refreshItemViews()\n                    }\n                }\n                itemRow.addView(tvItem)\n                itemRow.addView(btnMinus)\n                itemRow.addView(btnPlus)\n                itemsContainer.addView(itemRow)\n            }\n            val dc = if (subtotal > 0) {\n                if (cbInsideDhaka.isChecked) deliveryInsideCharge else deliveryOutsideCharge\n            } else 0\n            tvTotalPreview.text = "\u09B8\u09BE\u09AC\u099F\u09CB\u099F\u09BE\u09B2: \u09F3$subtotal + \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: \u09F3$dc = \u09AE\u09CB\u099F: \u09F3${subtotal + dc}"\n        }\n\n        cbInsideDhaka.setOnCheckedChangeListener { _, _ -> refreshItemViews() }\n\n        val lblItems = TextView(this).apply {\n            text = "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AA\u09A3\u09CD\u09AF\u09B8\u09AE\u09C2\u09B9:"\n            textSize = 12f\n            setTypeface(null, android.graphics.Typeface.BOLD)\n            setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())\n        }\n\n        box.addView(etName)\n        box.addView(etPhone)\n        box.addView(etAddr)\n        box.addView(etProblem)\n        box.addView(cbInsideDhaka)\n        box.addView(lblItems)\n        box.addView(itemsContainer)\n\n        // Product catalog dropdown to add more products\n        if (cachedProducts.length() > 0) {\n            val labels = mutableListOf<String>()\n            for (pIdx in 0 until cachedProducts.length()) {\n                val p = cachedProducts.getJSONObject(pIdx)\n                labels.add("${p.optString("name")} \u2014 \u09F3${p.optInt("price", 0)}")\n            }\n            val spinner = Spinner(this).apply {\n                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)\n            }\n            val btnAddProd = Button(this).apply {\n                text = "+ \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09BF\u09A4 \u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8"\n                isAllCaps = false\n                textSize = 12f\n                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))\n                setTextColor(getColor(R.color.brand_teal))\n                setOnClickListener {\n                    val pos = spinner.selectedItemPosition\n                    if (pos in 0 until cachedProducts.length()) {\n                        val chosen = cachedProducts.getJSONObject(pos)\n                        val pid = chosen.optString("id")\n                        val existing = itemsList.firstOrNull { it.optString("productId") == pid }\n                        if (existing != null) {\n                            existing.put("quantity", (existing.optInt("quantity", 1) + 1).coerceAtMost(99))\n                        } else {\n                            itemsList.add(\n                                JSONObject().apply {\n                                    put("productId", pid)\n                                    put("productName", chosen.optString("name"))\n                                    put("quantity", 1)\n                                    put("unitPrice", chosen.optInt("price", 0))\n                                }\n                            )\n                        }\n                        refreshItemViews()\n                    }\n                }\n            }\n            box.addView(spinner)\n            box.addView(btnAddProd)\n        }\n\n        box.addView(tvTotalPreview)\n        refreshItemViews()\n\n        AlertDialog.Builder(this)\n            .setTitle("$orderCode \u2014 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u098F\u09A1\u09BF\u099F \u0995\u09B0\u09C1\u09A8")\n            .setView(scroll)\n            .setNegativeButton("\u09AC\u09BE\u09A4\u09BF\u09B2", null)\n            .setPositiveButton("\u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8") { _, _ ->\n                val itemsJson = JSONArray()\n                for (item in itemsList) itemsJson.put(item)\n                val payload = JSONObject().apply {\n                    put("customerName", etName.text.toString().trim())\n                    put("phone", etPhone.text.toString().trim())\n                    put("address", etAddr.text.toString().trim())\n                    put("customerProblem", etProblem.text.toString().trim())\n                    put("deliveryArea", if (cbInsideDhaka.isChecked) "inside_dhaka" else "outside_dhaka")\n                    if (itemsJson.length() > 0) put("items", itemsJson)\n                }\n                executor.execute {\n                    try {\n                        val (resCode, _) = mobileApiRequest("PUT", "/api/mobile/orders/$orderId", payload)\n                        runOnUiThread {\n                            if (resCode in 200..299) {\n                                Toast.makeText(this@MainActivity, "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u09AA\u09A1\u09C7\u099F \u0993 \u0993\u09AF\u09BC\u09C7\u09AC\u09B8\u09BE\u0987\u099F\u09C7 \u09B8\u09BF\u0999\u09CD\u0995 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", Toast.LENGTH_SHORT).show()\n                                loadOrdersFromServer()\n                            } else {\n                                Toast.makeText(this@MainActivity, "\u09B8\u09C7\u09AD \u09B9\u09AF\u09BC\u09A8\u09BF ($resCode)", Toast.LENGTH_SHORT).show()\n                            }\n                        }\n                    } catch (e: Exception) {\n                        runOnUiThread { Toast.makeText(this@MainActivity, "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}", Toast.LENGTH_SHORT).show() }\n                    }\n                }\n            }\n            .show()\n    }\n\n    private fun showCourierDialog(\n        orderId: String,\n        orderCode: String,\n        currentCourier: String,\n        currentTracking: String,\n        currentStatus: String\n    ) {\n        val dp = resources.displayMetrics.density\n        val pad = (16 * dp).toInt()\n        val box = LinearLayout(this).apply {\n            orientation = LinearLayout.VERTICAL\n            setPadding(pad, pad / 2, pad, 0)\n        }\n        val etCourier = EditText(this).apply {\n            hint = "\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BE\u09AE (Steadfast / Pathao / RedX)"\n            setText(currentCourier)\n        }\n        val etTrack = EditText(this).apply {\n            hint = "\u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u0995\u09CB\u09A1 / \u0995\u09A8\u09B8\u09BE\u0987\u09A8\u09AE\u09C7\u09A8\u09CD\u099F \u0986\u0987\u09A1\u09BF"\n            setText(currentTracking)\n        }\n        val etCStatus = EditText(this).apply {\n            hint = "\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 (\u09AF\u09C7\u09AE\u09A8: \u099F\u09CD\u09B0\u09BE\u09A8\u099C\u09BF\u099F\u09C7 \u0986\u099B\u09C7)"\n            setText(currentStatus)\n        }\n        box.addView(etCourier)\n        box.addView(etTrack)\n        box.addView(etCStatus)\n\n        AlertDialog.Builder(this)\n            .setTitle("$orderCode \u2014 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A4\u09A5\u09CD\u09AF")\n            .setView(box)\n            .setNegativeButton("\u09AC\u09BE\u09A4\u09BF\u09B2", null)\n            .setPositiveButton("\u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8") { _, _ ->\n                val payload = JSONObject().apply {\n                    put("status", "shipped")\n                    put("courierName", etCourier.text.toString().trim())\n                    put("trackingCode", etTrack.text.toString().trim())\n                    put("courierStatus", etCStatus.text.toString().trim())\n                }\n                executor.execute {\n                    try {\n                        val (resCode, _) = mobileApiRequest("PUT", "/api/mobile/orders/$orderId", payload)\n                        runOnUiThread {\n                            if (resCode in 200..299) {\n                                Toast.makeText(this@MainActivity, "\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A4\u09A5\u09CD\u09AF \u09B8\u09C7\u09AD \u0993 \u0993\u09AF\u09BC\u09C7\u09AC\u09B8\u09BE\u0987\u099F\u09C7 \u09B8\u09BF\u0999\u09CD\u0995 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", Toast.LENGTH_SHORT).show()\n                                loadOrdersFromServer()\n                            } else {\n                                Toast.makeText(this@MainActivity, "\u09B8\u09C7\u09AD \u09B9\u09AF\u09BC\u09A8\u09BF ($resCode)", Toast.LENGTH_SHORT).show()\n                            }\n                        }\n                    } catch (e: Exception) {\n                        runOnUiThread { Toast.makeText(this@MainActivity, "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}", Toast.LENGTH_SHORT).show() }\n                    }\n                }\n            }\n            .show()\n    }\n\n    private fun updateOrderStatus(orderId: String, status: String) {\n        executor.execute {\n            try {\n                val (code, _) = mobileApiRequest(\n                    "PUT",\n                    "/api/mobile/orders/$orderId",\n                    JSONObject().put("status", status)\n                )\n                runOnUiThread {\n                    if (code in 200..299) {\n                        Toast.makeText(this, "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 \u0986\u09AA\u09A1\u09C7\u099F \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", Toast.LENGTH_SHORT).show()\n                        loadOrdersFromServer()\n                    } else {\n                        Toast.makeText(this, "\u0986\u09AA\u09A1\u09C7\u099F \u09B9\u09AF\u09BC\u09A8\u09BF ($code)", Toast.LENGTH_SHORT).show()\n                    }\n                }\n            } catch (e: Exception) {\n                runOnUiThread { Toast.makeText(this, "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}", Toast.LENGTH_SHORT).show() }\n            }\n        }\n    }\n\n    private fun loadEscalationsFromServer() {\n        tvEscalationsStatus.text = "\u09B2\u09CB\u09A1 \u09B9\u099A\u09CD\u099B\u09C7..."\n        executor.execute {\n            try {\n                val (code, body) = mobileApiRequest("GET", "/api/mobile/escalations")\n                runOnUiThread {\n                    if (code !in 200..299) {\n                        tvEscalationsStatus.text = "\u09B2\u09CB\u09A1 \u09B9\u09AF\u09BC\u09A8\u09BF ($code): \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u0993 \u099F\u09CB\u0995\u09C7\u09A8 \u099A\u09C7\u0995 \u0995\u09B0\u09C1\u09A8\u0964"\n                        return@runOnUiThread\n                    }\n                    val json = JSONObject(body)\n                    val list = json.optJSONArray("escalations") ?: JSONArray()\n                    val openCount = json.optInt("openCount", 0)\n                    tvEscalationsSummary.text = "\u09A6\u09BE\u09AE\u09BE\u09A6\u09BE\u09AE\u09BF \u0993 \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 (${list.length()}) \xB7 \u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09AE\u09BE\u09A3 $openCount"\n                    tvEscalationsStatus.text = if (list.length() == 0) {\n                        "\u098F\u0996\u09A8\u09CB \u0995\u09CB\u09A8\u09CB \u09A6\u09BE\u09AE\u09BE\u09A6\u09BE\u09AE\u09BF \u09AC\u09BE \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 \u09B0\u09BF\u0995\u09CB\u09AF\u09BC\u09C7\u09B8\u09CD\u099F \u0986\u09B8\u09C7\u09A8\u09BF\u0964"\n                    } else {\n                        "\u09AE\u09CB\u099F ${list.length()}\u099F\u09BF \u099A\u09CD\u09AF\u09BE\u099F \u09AB\u09B2\u09CB-\u0986\u09AA\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE \u0995\u09B0\u09BE \u0986\u099B\u09C7\u0964"\n                    }\n                    renderEscalationCards(list)\n                }\n            } catch (e: Exception) {\n                runOnUiThread { tvEscalationsStatus.text = "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message ?: "\u09A8\u09C7\u099F\u0993\u09AF\u09BC\u09BE\u09B0\u09CD\u0995 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE"}" }\n            }\n        }\n    }\n\n    private fun renderEscalationCards(list: JSONArray) {\n        containerEscalations.removeAllViews()\n        val dp = resources.displayMetrics.density\n        val pad = (12 * dp).toInt()\n        val gap = (10 * dp).toInt()\n\n        for (i in 0 until list.length()) {\n            val item = list.getJSONObject(i)\n            val id = item.optString("id")\n            val sender = item.optString("senderName")\n            val phone = item.optString("phone")\n            val category = item.optString("category", "discount")\n            val status = item.optString("status", "open")\n            val catBn = when (category) {\n                "wholesale" -> "\u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 / \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF"\n                "both" -> "\u09A6\u09BE\u09AE\u09BE\u09A6\u09BE\u09AE\u09BF \u0993 \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2"\n                else -> "\u09A6\u09BE\u09AE\u09BE\u09A6\u09BE\u09AE\u09BF / \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F"\n            }\n            val stBn = when (status) {\n                "contacted" -> "\u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7"\n                "resolved" -> "\u09B8\u09AE\u09BE\u09A7\u09BE\u09A8"\n                else -> "\u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09AE\u09BE\u09A3"\n            }\n\n            val card = LinearLayout(this).apply {\n                orientation = LinearLayout.VERTICAL\n                setBackgroundColor(getColor(R.color.surface))\n                setPadding(pad, pad, pad, pad)\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { bottomMargin = gap }\n            }\n\n            val badge = TextView(this).apply {\n                text = "$catBn \xB7 $stBn"\n                setTextColor(getColor(if (status == "open") R.color.status_warn else R.color.brand_teal))\n                textSize = 12f\n                setTypeface(null, android.graphics.Typeface.BOLD)\n            }\n            val nameView = TextView(this).apply {\n                text = "$sender${if (phone.isNotBlank()) " \xB7 $phone" else ""}"\n                setTextColor(getColor(R.color.text_primary))\n                textSize = 14f\n                setTypeface(null, android.graphics.Typeface.BOLD)\n            }\n            val msgView = TextView(this).apply {\n                val prod = item.optString("matchedProductName")\n                text = (if (prod.isNotBlank()) "\u09AA\u09A3\u09CD\u09AF: $prod\\n" else "") +\n                    "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0: ${item.optString("customerMessage")}"\n                setTextColor(getColor(R.color.text_secondary))\n                textSize = 12f\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { topMargin = (4 * dp).toInt() }\n            }\n\n            card.addView(badge)\n            card.addView(nameView)\n            card.addView(msgView)\n\n            if (phone.isNotBlank()) {\n                val contactRow = LinearLayout(this).apply {\n                    orientation = LinearLayout.HORIZONTAL\n                    layoutParams = LinearLayout.LayoutParams(\n                        LinearLayout.LayoutParams.MATCH_PARENT,\n                        LinearLayout.LayoutParams.WRAP_CONTENT\n                    ).apply { topMargin = (6 * dp).toInt() }\n                }\n                val btnCall = Button(this).apply {\n                    text = "\u{1F4DE} \u0995\u09B2"\n                    isAllCaps = false\n                    textSize = 11f\n                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))\n                    setTextColor(getColor(R.color.text_primary))\n                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {\n                        marginEnd = (4 * dp).toInt()\n                    }\n                    setOnClickListener { openDialer(phone) }\n                }\n                val btnWa = Button(this).apply {\n                    text = "\u{1F4AC} WhatsApp"\n                    isAllCaps = false\n                    textSize = 11f\n                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.brand_teal_soft))\n                    setTextColor(getColor(R.color.brand_teal))\n                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f)\n                    setOnClickListener {\n                        openWhatsAppWithText(\n                            phone,\n                            "\u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE\u09C1 \u0986\u09B2\u09BE\u0987\u0995\u09C1\u09AE $sender! \u0986\u09AA\u09A8\u09BE\u09B0 $catBn \u09B8\u0982\u0995\u09CD\u09B0\u09BE\u09A8\u09CD\u09A4 \u09AE\u09C7\u09B8\u09C7\u099C\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09BF\u0964 \u0986\u09AA\u09A8\u09BF \u0995\u09AF\u09BC \u09AA\u09BF\u09B8 \u09A8\u09BF\u09A4\u09C7 \u099A\u09BE\u09A8 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u0986\u09AE\u09B0\u09BE \u09B8\u09C7\u09B0\u09BE \u09A6\u09BE\u09AE\u099F\u09BF \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09CB\u0964"\n                        )\n                    }\n                }\n                contactRow.addView(btnCall)\n                contactRow.addView(btnWa)\n                card.addView(contactRow)\n            }\n\n            val stRow = LinearLayout(this).apply {\n                orientation = LinearLayout.HORIZONTAL\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { topMargin = (6 * dp).toInt() }\n            }\n            for ((label, nextSt) in listOf(Pair("\u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", "contacted"), Pair("\u09B8\u09AE\u09BE\u09A7\u09BE\u09A8", "resolved"))) {\n                val btn = Button(this).apply {\n                    text = label\n                    isAllCaps = false\n                    textSize = 11f\n                    backgroundTintList = android.content.res.ColorStateList.valueOf(\n                        getColor(if (status == nextSt) R.color.brand_teal else R.color.bg_canvas)\n                    )\n                    setTextColor(getColor(if (status == nextSt) R.color.surface else R.color.text_primary))\n                    layoutParams = LinearLayout.LayoutParams(0, (34 * dp).toInt(), 1f).apply {\n                        marginEnd = (4 * dp).toInt()\n                    }\n                    setOnClickListener { updateEscalationStatus(id, nextSt) }\n                }\n                stRow.addView(btn)\n            }\n            card.addView(stRow)\n            containerEscalations.addView(card)\n        }\n    }\n\n    private fun updateEscalationStatus(escId: String, status: String) {\n        executor.execute {\n            try {\n                val (code, _) = mobileApiRequest(\n                    "PUT",\n                    "/api/mobile/escalations/$escId",\n                    JSONObject().put("status", status)\n                )\n                runOnUiThread {\n                    if (code in 200..299) {\n                        Toast.makeText(this, "\u0986\u09AA\u09A1\u09C7\u099F \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", Toast.LENGTH_SHORT).show()\n                        loadEscalationsFromServer()\n                    } else {\n                        Toast.makeText(this, "\u0986\u09AA\u09A1\u09C7\u099F \u09B9\u09AF\u09BC\u09A8\u09BF ($code)", Toast.LENGTH_SHORT).show()\n                    }\n                }\n            } catch (e: Exception) {\n                runOnUiThread { Toast.makeText(this, "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}", Toast.LENGTH_SHORT).show() }\n            }\n        }\n    }\n\n    private fun loadProductsFromServer() {\n        tvProductsStatus.visibility = View.VISIBLE\n        tvProductsStatus.text = "\u09AA\u09A3\u09CD\u09AF \u09B2\u09CB\u09A1 \u09B9\u099A\u09CD\u099B\u09C7..."\n        executor.execute {\n            try {\n                val (code, body) = mobileApiRequest("GET", "/api/mobile/products")\n                runOnUiThread {\n                    if (code !in 200..299) {\n                        tvProductsStatus.text = "\u09AA\u09A3\u09CD\u09AF \u09B2\u09CB\u09A1 \u09B9\u09AF\u09BC\u09A8\u09BF ($code)\u0964"\n                        return@runOnUiThread\n                    }\n                    val products = JSONObject(body).optJSONArray("products") ?: JSONArray()\n                    cachedProducts = products\n                    tvProductsStatus.text = "\u09AE\u09CB\u099F ${products.length()}\u099F\u09BF \u09AA\u09A3\u09CD\u09AF\u0964"\n                    renderProductCards(products)\n                }\n            } catch (e: Exception) {\n                runOnUiThread { tvProductsStatus.text = "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}" }\n            }\n        }\n    }\n\n    private fun renderProductCards(products: JSONArray) {\n        containerProducts.removeAllViews()\n        val dp = resources.displayMetrics.density\n        val pad = (12 * dp).toInt()\n        val gap = (10 * dp).toInt()\n\n        for (i in 0 until products.length()) {\n            val p = products.getJSONObject(i)\n            val id = p.optString("id")\n            val inStock = p.optBoolean("inStock", true)\n\n            val card = LinearLayout(this).apply {\n                orientation = LinearLayout.VERTICAL\n                setBackgroundColor(getColor(R.color.surface))\n                setPadding(pad, pad, pad, pad)\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { bottomMargin = gap }\n            }\n\n            val nameView = TextView(this).apply {\n                text = p.optString("name")\n                setTextColor(getColor(R.color.text_primary))\n                textSize = 14f\n                setTypeface(null, android.graphics.Typeface.BOLD)\n            }\n            val metaView = TextView(this).apply {\n                val stockLabel = if (inStock) "\u09B8\u09CD\u099F\u0995 \u0986\u099B\u09C7 (${p.optInt("stock", 0)})" else "\u09B8\u09CD\u099F\u0995 \u09B6\u09C7\u09B7"\n                text = "\u09F3${p.optInt("price", 0)} \xB7 $stockLabel"\n                setTextColor(getColor(if (inStock) R.color.brand_teal else R.color.status_error))\n                textSize = 12f\n            }\n\n            val row = LinearLayout(this).apply {\n                orientation = LinearLayout.HORIZONTAL\n                layoutParams = LinearLayout.LayoutParams(\n                    LinearLayout.LayoutParams.MATCH_PARENT,\n                    LinearLayout.LayoutParams.WRAP_CONTENT\n                ).apply { topMargin = (8 * dp).toInt() }\n            }\n\n            val btnToggle = Button(this).apply {\n                text = if (inStock) "\u09B8\u09CD\u099F\u0995 \u09B6\u09C7\u09B7 \u0995\u09B0\u09C1\u09A8" else "\u09B8\u09CD\u099F\u0995 \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8"\n                isAllCaps = false\n                textSize = 11f\n                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))\n                setTextColor(getColor(R.color.text_primary))\n                layoutParams = LinearLayout.LayoutParams(0, (36 * dp).toInt(), 1f).apply {\n                    marginEnd = (6 * dp).toInt()\n                }\n                setOnClickListener {\n                    executor.execute {\n                        mobileApiRequest("PUT", "/api/mobile/products/$id", JSONObject().put("inStock", !inStock))\n                        runOnUiThread { loadProductsFromServer() }\n                    }\n                }\n            }\n            val btnDel = Button(this).apply {\n                text = "\u09AE\u09C1\u099B\u09C1\u09A8"\n                isAllCaps = false\n                textSize = 11f\n                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.bg_canvas))\n                setTextColor(getColor(R.color.status_error))\n                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (36 * dp).toInt())\n                setOnClickListener {\n                    executor.execute {\n                        mobileApiRequest("DELETE", "/api/mobile/products/$id")\n                        runOnUiThread { loadProductsFromServer() }\n                    }\n                }\n            }\n            row.addView(btnToggle)\n            row.addView(btnDel)\n            card.addView(nameView)\n            card.addView(metaView)\n            card.addView(row)\n            containerProducts.addView(card)\n        }\n    }\n\n    private fun addProductOnServer() {\n        val name = etNewProdName.text.toString().trim()\n        val price = etNewProdPrice.text.toString().trim().toIntOrNull() ?: -1\n        val stock = etNewProdStock.text.toString().trim().toIntOrNull() ?: 10\n        val desc = etNewProdDesc.text.toString().trim()\n        if (name.isEmpty() || price < 0) {\n            Toast.makeText(this, "\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u0993 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE \u09A6\u09BF\u09A8", Toast.LENGTH_SHORT).show()\n            return\n        }\n        val payload = JSONObject().apply {\n            put("name", name)\n            put("price", price)\n            put("stock", stock)\n            put("inStock", stock > 0)\n            put("shortDescription", desc)\n        }\n        executor.execute {\n            try {\n                val (code, _) = mobileApiRequest("POST", "/api/mobile/products", payload)\n                runOnUiThread {\n                    if (code in 200..299) {\n                        etNewProdName.setText("")\n                        etNewProdPrice.setText("")\n                        etNewProdStock.setText("")\n                        etNewProdDesc.setText("")\n                        Toast.makeText(this, "\u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", Toast.LENGTH_SHORT).show()\n                        loadProductsFromServer()\n                    } else {\n                        Toast.makeText(this, "\u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997 \u09B9\u09AF\u09BC\u09A8\u09BF ($code)", Toast.LENGTH_SHORT).show()\n                    }\n                }\n            } catch (e: Exception) {\n                runOnUiThread { Toast.makeText(this, "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}", Toast.LENGTH_SHORT).show() }\n            }\n        }\n    }\n\n    private fun syncBridgeFromServer() {\n        val raw = Prefs.webhookUrl(this)\n        if (!raw.startsWith("https://")) return\n        executor.execute {\n            try {\n                val (code, body) = mobileApiRequest("GET", "/api/mobile/bridge")\n                if (code !in 200..299) return@execute\n                val j = JSONObject(body)\n                runOnUiThread {\n                    suppressBridgePush = true\n                    try {\n                        if (j.has("enabled")) {\n                            val v = j.optBoolean("enabled", true)\n                            Prefs.setEnabled(this, v)\n                            swEnabled.isChecked = v\n                        }\n                        Prefs.setAllowWhatsapp(this, false)\n                        if (j.has("allowWhatsappBusiness")) {\n                            val v = j.optBoolean("allowWhatsappBusiness", true)\n                            Prefs.setAllowWhatsappBusiness(this, v)\n                            cbWhatsappBusiness.isChecked = v\n                        }\n                        Prefs.setAllowMessenger(this, false)\n                        if (j.has("allowMetaBusiness")) {\n                            val v = j.optBoolean("allowMetaBusiness", true)\n                            Prefs.setAllowMetaBusiness(this, v)\n                            cbMetaBusiness.isChecked = v\n                        }\n                        if (j.has("ignoreGroups")) {\n                            val v = j.optBoolean("ignoreGroups", true)\n                            Prefs.setIgnoreGroups(this, v)\n                            cbIgnoreGroups.isChecked = v\n                        }\n                        if (j.has("allowedPages")) {\n                            val v = j.optString("allowedPages", "")\n                            Prefs.setAllowedPages(this, v)\n                            if (!etAllowedPages.hasFocus()) etAllowedPages.setText(v)\n                        }\n                        if (j.has("ignoredContacts")) {\n                            val v = j.optString("ignoredContacts", "")\n                            Prefs.setIgnoredContacts(this, v)\n                            if (!etIgnoredContacts.hasFocus()) etIgnoredContacts.setText(v)\n                        }\n                        if (j.has("cooldownSeconds")) {\n                            Prefs.setCooldownMs(this, j.optInt("cooldownSeconds", 0).coerceAtLeast(0) * 1000L)\n                        }\n                    } finally {\n                        suppressBridgePush = false\n                    }\n                }\n            } catch (_: Exception) {\n            }\n        }\n    }\n\n    private fun pushBridgeToServer(showToast: Boolean) {\n        val raw = Prefs.webhookUrl(this)\n        if (!raw.startsWith("https://")) {\n            if (showToast) Toast.makeText(this, "\u0986\u0997\u09C7 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8", Toast.LENGTH_SHORT).show()\n            return\n        }\n        val payload = JSONObject().apply {\n            put("enabled", Prefs.isEnabled(this@MainActivity))\n            put("allowWhatsapp", false)\n            put("allowWhatsappBusiness", Prefs.allowWhatsappBusiness(this@MainActivity))\n            put("allowMessenger", false)\n            put("allowMetaBusiness", Prefs.allowMetaBusiness(this@MainActivity))\n            put("ignoreGroups", Prefs.ignoreGroups(this@MainActivity))\n            put("allowedPages", Prefs.allowedPages(this@MainActivity))\n            put("ignoredContacts", Prefs.ignoredContacts(this@MainActivity))\n        }\n        executor.execute {\n            try {\n                val (code, _) = mobileApiRequest("PUT", "/api/mobile/bridge", payload)\n                if (showToast) {\n                    runOnUiThread {\n                        if (code in 200..299) {\n                            Toast.makeText(this, "\u09AB\u09BF\u09B2\u09CD\u099F\u09BE\u09B0 \u09B8\u09C7\u09AD \u0993 \u0993\u09AF\u09BC\u09C7\u09AC\u09B8\u09BE\u0987\u099F\u09C7 \u09B8\u09BF\u0999\u09CD\u0995 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7", Toast.LENGTH_SHORT).show()\n                        } else {\n                            Toast.makeText(this, "\u09AB\u09CB\u09A8\u09C7 \u09B8\u09C7\u09AD \u09B9\u09AF\u09BC\u09C7\u099B\u09C7, \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0\u09C7 \u09B8\u09BF\u0999\u09CD\u0995 \u09B9\u09AF\u09BC\u09A8\u09BF ($code)", Toast.LENGTH_SHORT).show()\n                        }\n                    }\n                }\n            } catch (_: Exception) {\n                if (showToast) {\n                    runOnUiThread {\n                        Toast.makeText(this, "\u09AB\u09CB\u09A8\u09C7 \u09B8\u09C7\u09AD \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 (\u0987\u09A8\u09CD\u099F\u09BE\u09B0\u09A8\u09C7\u099F/\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B8\u0982\u09AF\u09CB\u0997 \u099A\u09C7\u0995 \u0995\u09B0\u09C1\u09A8)", Toast.LENGTH_SHORT).show()\n                    }\n                }\n            }\n        }\n    }\n\n    private fun parseKnowledgeParagraphOnServer() {\n        val text = etKnowledgeParagraph.text.toString().trim()\n        if (text.length < 10) {\n            tvKnowledgeStatus.visibility = View.VISIBLE\n            tvKnowledgeStatus.setTextColor(getColor(R.color.status_error))\n            tvKnowledgeStatus.text = "\u0995\u09AE\u09AA\u0995\u09CD\u09B7\u09C7 \u09E7\u09E6 \u0985\u0995\u09CD\u09B7\u09B0\u09C7\u09B0 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09B2\u09BF\u0996\u09C1\u09A8\u0964"\n            return\n        }\n        btnParseKnowledge.isEnabled = false\n        tvKnowledgeStatus.visibility = View.VISIBLE\n        tvKnowledgeStatus.setTextColor(getColor(R.color.brand_teal))\n        tvKnowledgeStatus.text = "AI \u09AC\u09BF\u09B6\u09CD\u09B2\u09C7\u09B7\u09A3 \u0995\u09B0\u09C7 \u09AA\u09A3\u09CD\u09AF \u0993 \u09A8\u09BF\u09AF\u09BC\u09AE \u09B8\u09BE\u099C\u09BE\u099A\u09CD\u099B\u09C7..."\n        executor.execute {\n            try {\n                val (code, body) = mobileApiRequest(\n                    "POST",\n                    "/api/mobile/parse-knowledge",\n                    JSONObject().put("text", text)\n                )\n                runOnUiThread {\n                    btnParseKnowledge.isEnabled = true\n                    if (code in 200..299) {\n                        val j = JSONObject(body)\n                        val added = j.optInt("addedCount", 0)\n                        val updated = j.optInt("updatedCount", 0)\n                        tvKnowledgeStatus.setTextColor(getColor(R.color.brand_teal))\n                        tvKnowledgeStatus.text = "\u09B8\u09AB\u09B2! \u09A8\u09A4\u09C1\u09A8 ${added}\u099F\u09BF \u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997 \u0993 ${updated}\u099F\u09BF \u0986\u09AA\u09A1\u09C7\u099F \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 (\u0993\u09AF\u09BC\u09C7\u09AC\u09B8\u09BE\u0987\u099F\u09C7\u0993 \u09B8\u09BF\u0999\u09CD\u0995 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7)\u0964"\n                        loadProductsFromServer()\n                        loadSettingsFromServer()\n                    } else {\n                        tvKnowledgeStatus.setTextColor(getColor(R.color.status_error))\n                        tvKnowledgeStatus.text = "\u09AC\u09BF\u09B6\u09CD\u09B2\u09C7\u09B7\u09A3 \u09B9\u09AF\u09BC\u09A8\u09BF ($code)\u0964"\n                    }\n                }\n            } catch (e: Exception) {\n                runOnUiThread {\n                    btnParseKnowledge.isEnabled = true\n                    tvKnowledgeStatus.setTextColor(getColor(R.color.status_error))\n                    tvKnowledgeStatus.text = "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}"\n                }\n            }\n        }\n    }\n\n    private fun loadSettingsFromServer() {\n        executor.execute {\n            try {\n                val (code, body) = mobileApiRequest("GET", "/api/mobile/settings")\n                if (code !in 200..299) return@execute\n                val json = JSONObject(body)\n                runOnUiThread {\n                    val shop = json.optString("shopName")\n                    if (shop.isNotBlank()) {\n                        tvShopName.text = shop\n                        etShopName.setText(shop)\n                    }\n                    etDeliveryInside.setText(json.optInt("deliveryInsideDhaka", 70).toString())\n                    etDeliveryOutside.setText(json.optInt("deliveryOutsideDhaka", 130).toString())\n                    etOrderPhone.setText(json.optString("orderPhone"))\n                    etDeliveryTime.setText(json.optString("deliveryTime"))\n                    etReplyInstruction.setText(json.optString("fallbackInstruction"))\n                    val para = json.optString("knowledgeParagraph")\n                    if (para.isNotBlank() && !etKnowledgeParagraph.hasFocus()) {\n                        etKnowledgeParagraph.setText(para)\n                    }\n                }\n            } catch (_: Exception) {\n            }\n        }\n    }\n\n    private fun saveSettingsToServer() {\n        val payload = JSONObject().apply {\n            put("shopName", etShopName.text.toString().trim())\n            put("deliveryInsideDhaka", etDeliveryInside.text.toString().trim().toIntOrNull() ?: 70)\n            put("deliveryOutsideDhaka", etDeliveryOutside.text.toString().trim().toIntOrNull() ?: 130)\n            put("orderPhone", etOrderPhone.text.toString().trim())\n            put("deliveryTime", etDeliveryTime.text.toString().trim())\n            put("fallbackInstruction", etReplyInstruction.text.toString().trim())\n        }\n        tvSettingsStatus.visibility = View.VISIBLE\n        tvSettingsStatus.text = "\u09B8\u09C7\u09AD \u09B9\u099A\u09CD\u099B\u09C7..."\n        executor.execute {\n            try {\n                val (code, _) = mobileApiRequest("PUT", "/api/mobile/settings", payload)\n                runOnUiThread {\n                    if (code in 200..299) {\n                        val s = etShopName.text.toString().trim()\n                        if (s.isNotEmpty()) tvShopName.text = s\n                        tvSettingsStatus.text = "\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0\u09C7 \u09B8\u09C7\u09AD \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964"\n                        tvSettingsStatus.setTextColor(getColor(R.color.brand_teal))\n                    } else {\n                        tvSettingsStatus.text = "\u09B8\u09C7\u09AD \u09B9\u09AF\u09BC\u09A8\u09BF ($code)\u0964"\n                        tvSettingsStatus.setTextColor(getColor(R.color.status_error))\n                    }\n                }\n            } catch (e: Exception) {\n                runOnUiThread {\n                    tvSettingsStatus.text = "\u09A4\u09CD\u09B0\u09C1\u099F\u09BF: ${e.message}"\n                    tvSettingsStatus.setTextColor(getColor(R.color.status_error))\n                }\n            }\n        }\n    }\n\n    private fun isNotificationAccessGranted(): Boolean {\n        val cn = ComponentName(this, BartaNotificationService::class.java)\n        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")\n        return flat != null && flat.contains(cn.flattenToString())\n    }\n\n    private fun isAccessibilityEnabled(): Boolean {\n        if (MetaReplyBridge.isServiceConnected()) return true\n        val cn = ComponentName(this, BartaAccessibilityService::class.java)\n        val flat = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)\n        return flat != null && (flat.contains(cn.flattenToString()) || flat.contains(cn.flattenToShortString()))\n    }\n\n    private fun refreshPermissionStatus() {\n        if (isNotificationAccessGranted()) {\n            tvPermissionStatus.text = "\u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7 \u2014 \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987\u09AF\u09BC\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4"\n            tvPermissionStatus.setTextColor(getColor(R.color.brand_teal))\n        } else {\n            tvPermissionStatus.text = "\u09AC\u09A8\u09CD\u09A7 \u0986\u099B\u09C7 \u2014 \u09A8\u09BF\u099A\u09C7\u09B0 \u09AC\u09BE\u099F\u09A8\u09C7 \u099A\u09BE\u09AA \u09A6\u09BF\u09AF\u09BC\u09C7 \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8"\n            tvPermissionStatus.setTextColor(getColor(R.color.status_warn))\n        }\n\n        if (isAccessibilityEnabled()) {\n            tvAccessibilityStatus.text = "\u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7 \u2014 Meta Business Suite \u0985\u099F\u09CB-\u0993\u09AA\u09C7\u09A8 \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4"\n            tvAccessibilityStatus.setTextColor(getColor(R.color.brand_teal))\n        } else {\n            tvAccessibilityStatus.text = "\u09AC\u09A8\u09CD\u09A7 \u0986\u099B\u09C7 \u2014 Meta Business Suite-\u098F \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u099A\u09BE\u0987\u09B2\u09C7 \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8"\n            tvAccessibilityStatus.setTextColor(getColor(R.color.status_warn))\n        }\n    }\n\n    private fun refreshLastReply() {\n        val last = Prefs.lastReply(this)\n        if (last.isNotBlank()) tvLastReply.text = last\n    }\n\n    private fun checkForAppUpdate(manual: Boolean) {\n        val pair = deriveBaseAndToken()\n        if (pair == null) {\n            if (manual) showCheckUpdateStatus("\u09AA\u09CD\u09B0\u09A5\u09AE\u09C7 \u09B8\u09A0\u09BF\u0995 https:// \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8", isError = true)\n            return\n        }\n        val baseUrl = pair.first\n\n        if (manual) {\n            btnCheckUpdate.isEnabled = false\n            showCheckUpdateStatus("\u09A8\u09A4\u09C1\u09A8 \u0986\u09AA\u09A1\u09C7\u099F \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09BE \u09B9\u099A\u09CD\u099B\u09C7...", isError = false)\n        }\n\n        val checkUrl = if (manual) "$baseUrl/api/app-update/latest?refresh=1" else "$baseUrl/api/app-update/latest"\n\n        executor.execute {\n            var conn: HttpURLConnection? = null\n            try {\n                conn = (URL(checkUrl).openConnection() as HttpURLConnection).apply {\n                    requestMethod = "GET"\n                    connectTimeout = 15000\n                    readTimeout = 20000\n                    setRequestProperty("Accept", "application/json")\n                    setRequestProperty("Connection", "close")\n                }\n\n                val code = conn.responseCode\n                val contentType = (conn.contentType ?: "").lowercase()\n                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)\n                    ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""\n                conn.disconnect()\n                conn = null\n\n                if (code !in 200..299 || contentType.contains("text/html") || body.trimStart().startsWith("<")) {\n                    if (manual) {\n                        runOnUiThread {\n                            btnCheckUpdate.isEnabled = true\n                            showCheckUpdateStatus("\u0986\u09AA\u09A1\u09C7\u099F \u09A4\u09A5\u09CD\u09AF \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF", isError = true)\n                        }\n                    }\n                    return@execute\n                }\n\n                val json = JSONObject(body)\n                val remoteCode = json.optLong("versionCode", 0L)\n                val remoteName = json.optString("versionName", "")\n                val notes = json.optString("releaseNotes", "").trim()\n                val downloadUrl = json.optString("downloadUrl", "").trim()\n                val githubUrl = json.optString("githubReleaseUrl", "").trim()\n                val canDirect = json.optBoolean("canDirectDownload", false)\n                val currentCode = getCurrentVersionCode()\n\n                runOnUiThread {\n                    btnCheckUpdate.isEnabled = true\n                    if (remoteCode > currentCode && remoteName.isNotEmpty()) {\n                        pendingDownloadUrl = downloadUrl\n                        pendingGithubUrl = githubUrl\n                        pendingCanDirectDownload = canDirect\n                        pendingVersionName = remoteName\n\n                        tvUpdateTitle.text = "\u09A8\u09A4\u09C1\u09A8 \u0986\u09AA\u09A1\u09C7\u099F \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u0997\u09C7\u099B\u09C7 (v$remoteName)"\n                        tvUpdateNotes.text = notes.ifEmpty { "\u09A8\u09A4\u09C1\u09A8 \u0989\u09A8\u09CD\u09A8\u09A4\u09BF \u0993 \u09AC\u09BE\u0997 \u09AB\u09BF\u0995\u09CD\u09B8\u09B8\u09B9 \u0986\u09AA\u09A1\u09C7\u099F \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4\u0964" }\n                        btnInstallUpdate.text = if (canDirect) "\u098F\u0996\u09A8\u0987 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09C1\u09A8" else "\u09B0\u09BF\u09B2\u09BF\u099C \u09AA\u09C7\u099C \u09A5\u09C7\u0995\u09C7 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09C1\u09A8"\n                        layoutUpdateBanner.visibility = View.VISIBLE\n                        if (manual) showCheckUpdateStatus("\u09A8\u09A4\u09C1\u09A8 \u09AD\u09BE\u09B0\u09CD\u09B8\u09A8 v$remoteName \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u0997\u09C7\u099B\u09C7 \u2014 \u0989\u09AA\u09B0\u09C7 \u099A\u09BE\u09AA \u09A6\u09BF\u09A8\u0964", isError = false)\n                    } else {\n                        layoutUpdateBanner.visibility = View.GONE\n                        if (manual) showCheckUpdateStatus("\u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09CD\u09AF\u09BE\u09AA\u099F\u09BF \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09AD\u09BE\u09B0\u09CD\u09B8\u09A8\u09C7\u0987 (v${getCurrentVersionName()}) \u0986\u099B\u09C7\u0964", isError = false)\n                    }\n                }\n            } catch (_: Exception) {\n                if (manual) {\n                    runOnUiThread {\n                        btnCheckUpdate.isEnabled = true\n                        showCheckUpdateStatus("\u098F\u0987 \u09AE\u09C1\u09B9\u09C2\u09B0\u09CD\u09A4\u09C7 \u0986\u09AA\u09A1\u09C7\u099F \u099A\u09C7\u0995 \u0995\u09B0\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964", isError = true)\n                    }\n                }\n            } finally {\n                try {\n                    conn?.disconnect()\n                } catch (_: Exception) {\n                }\n            }\n        }\n    }\n\n    private fun startInAppUpdateFlow() {\n        if (isDownloadingUpdate) return\n\n        val readyFile = downloadedApkFile\n        if (readyFile != null && readyFile.exists() && readyFile.length() > 500_000L) {\n            verifyAndInstallApk(readyFile)\n            return\n        }\n\n        val dlUrl = pendingDownloadUrl\n        val ghUrl = pendingGithubUrl\n        if (!pendingCanDirectDownload || dlUrl.isNullOrBlank()) {\n            openGithubFallback(ghUrl, "\u09AC\u09CD\u09B0\u09BE\u0989\u099C\u09BE\u09B0 \u09A5\u09C7\u0995\u09C7 \u09B0\u09BF\u09B2\u09BF\u099C \u09AA\u09C7\u099C \u0996\u09CB\u09B2\u09BE \u09B9\u099A\u09CD\u099B\u09C7...")\n            return\n        }\n\n        isDownloadingUpdate = true\n        btnInstallUpdate.isEnabled = false\n        showUpdateProgress("\u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u09B6\u09C1\u09B0\u09C1 \u09B9\u099A\u09CD\u099B\u09C7...")\n\n        executor.execute {\n            var conn: HttpURLConnection? = null\n            try {\n                val updatesDir = File(cacheDir, "updates").apply { mkdirs() }\n                val targetFile = File(updatesDir, "barta-auto-v${pendingVersionName.ifEmpty { "latest" }}.apk")\n                if (targetFile.exists()) targetFile.delete()\n\n                conn = (URL(dlUrl).openConnection() as HttpURLConnection).apply {\n                    requestMethod = "GET"\n                    instanceFollowRedirects = true\n                    connectTimeout = 20000\n                    readTimeout = 60000\n                    setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")\n                }\n\n                val code = conn.responseCode\n                if (code !in 200..299) {\n                    conn.disconnect()\n                    conn = null\n                    runOnUiThread {\n                        isDownloadingUpdate = false\n                        btnInstallUpdate.isEnabled = true\n                        openGithubFallback(ghUrl, "\u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u0995\u09B0\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF ($code)\u0964 \u09B0\u09BF\u09B2\u09BF\u099C \u09AA\u09C7\u099C \u0996\u09CB\u09B2\u09BE \u09B9\u099A\u09CD\u099B\u09C7...")\n                    }\n                    return@execute\n                }\n\n                val totalBytes = conn.contentLengthLong\n                var downloaded = 0L\n                var lastPct = -1\n\n                conn.inputStream.use { input ->\n                    FileOutputStream(targetFile).use { output ->\n                        val buffer = ByteArray(16 * 1024)\n                        while (true) {\n                            val read = input.read(buffer)\n                            if (read == -1) break\n                            output.write(buffer, 0, read)\n                            downloaded += read\n                            if (totalBytes > 0L) {\n                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)\n                                if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {\n                                    lastPct = pct\n                                    runOnUiThread { showUpdateProgress("\u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u09B9\u099A\u09CD\u099B\u09C7... $pct%") }\n                                }\n                            }\n                        }\n                        output.flush()\n                    }\n                }\n                conn.disconnect()\n                conn = null\n\n                val isZipApk = targetFile.length() > 500_000L && targetFile.inputStream().use { s ->\n                    s.read() == 0x50 && s.read() == 0x4B\n                }\n                if (!isZipApk) {\n                    targetFile.delete()\n                    runOnUiThread {\n                        isDownloadingUpdate = false\n                        btnInstallUpdate.isEnabled = true\n                        showUpdateProgress("\u09B8\u09A0\u09BF\u0995 APK \u09AB\u09BE\u0987\u09B2 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964")\n                    }\n                    return@execute\n                }\n\n                downloadedApkFile = targetFile\n                runOnUiThread {\n                    isDownloadingUpdate = false\n                    btnInstallUpdate.isEnabled = true\n                    btnInstallUpdate.text = "\u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09C1\u09A8"\n                    verifyAndInstallApk(targetFile)\n                }\n            } catch (e: Exception) {\n                runOnUiThread {\n                    isDownloadingUpdate = false\n                    btnInstallUpdate.isEnabled = true\n                    showUpdateProgress("\u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE: ${e.message ?: "\u09A8\u09C7\u099F\u0993\u09AF\u09BC\u09BE\u09B0\u09CD\u0995 \u09A4\u09CD\u09B0\u09C1\u099F\u09BF"}")\n                }\n            } finally {\n                try {\n                    conn?.disconnect()\n                } catch (_: Exception) {\n                }\n            }\n        }\n    }\n\n    private fun verifyAndInstallApk(apkFile: File) {\n        val currentCode = getCurrentVersionCode()\n        val archiveCode = getApkVersionCode(apkFile)\n        if (archiveCode != null && archiveCode <= currentCode) {\n            showUpdateProgress("\u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u0995\u09B0\u09BE \u09AB\u09BE\u0987\u09B2\u099F\u09BF \u09A8\u09A4\u09C1\u09A8 \u09AD\u09BE\u09B0\u09CD\u09B8\u09A8 \u09A8\u09AF\u09BC (v${pendingVersionName})\u0964")\n            return\n        }\n\n        val installedSha = getInstalledCertSha256()\n        val apkSha = getApkCertSha256(apkFile)\n        if (!installedSha.isNullOrBlank() && !apkSha.isNullOrBlank() && !installedSha.equals(apkSha, ignoreCase = true)) {\n            showUpdateProgress("\u09B8\u09BF\u0997\u09A8\u09C7\u099A\u09BE\u09B0 \u09AD\u09BF\u09A8\u09CD\u09A8 \u09B9\u0993\u09AF\u09BC\u09BE\u09AF\u09BC \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09AF\u09BE\u099A\u09CD\u099B\u09C7 \u09A8\u09BE\u0964 \u09A8\u09BF\u099A\u09C7\u09B0 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE \u09A6\u09C7\u0996\u09C1\u09A8\u0964")\n            showSignatureConflictDialog()\n            return\n        }\n\n        showUpdateProgress("\u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8! \u0987\u09A8\u09B8\u09CD\u099F\u09B2\u09BE\u09B0 \u0996\u09CB\u09B2\u09BE \u09B9\u099A\u09CD\u099B\u09C7...")\n        if (!canInstallUnknownApps()) {\n            requestUnknownAppsPermission()\n        } else {\n            launchApkInstaller(apkFile)\n        }\n    }\n\n    private fun getApkVersionCode(apkFile: File): Long? {\n        return try {\n            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n                packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(0))\n            } else {\n                @Suppress("DEPRECATION")\n                packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)\n            } ?: return null\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode\n            else @Suppress("DEPRECATION") info.versionCode.toLong()\n        } catch (_: Exception) {\n            null\n        }\n    }\n\n    private fun getInstalledCertSha256(): String? {\n        return try {\n            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)\n            } else {\n                @Suppress("DEPRECATION")\n                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)\n            }\n            extractCertSha256(info)\n        } catch (_: Exception) {\n            null\n        }\n    }\n\n    private fun getApkCertSha256(apkFile: File): String? {\n        return try {\n            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n                packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)\n            } else {\n                @Suppress("DEPRECATION")\n                packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)\n            } ?: return null\n            extractCertSha256(info)\n        } catch (_: Exception) {\n            null\n        }\n    }\n\n    private fun extractCertSha256(info: PackageInfo): String? {\n        val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {\n            val signingInfo = info.signingInfo ?: return null\n            val sigs = if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory\n            sigs?.firstOrNull()?.toByteArray()\n        } else {\n            @Suppress("DEPRECATION")\n            info.signatures?.firstOrNull()?.toByteArray()\n        } ?: return null\n\n        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)\n        return digest.joinToString(":") { b -> "%02X".format(b) }\n    }\n\n    private fun showSignatureConflictDialog() {\n        val serverLink = Prefs.webhookUrl(this).trim()\n        val downloadLink = pendingDownloadUrl?.takeIf { it.startsWith("https://") }\n            ?: pendingGithubUrl?.takeIf { it.startsWith("https://") }\n\n        val message = "\u0986\u0997\u09C7\u09B0 \u09AD\u09BE\u09B0\u09CD\u09B8\u09A8\u099F\u09BF (v${getCurrentVersionName()}) \u09AD\u09BF\u09A8\u09CD\u09A8 \u09B8\u09BF\u0997\u09A8\u09C7\u099A\u09BE\u09B0 \u0995\u09C0 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09A4\u09C8\u09B0\u09BF \u09B9\u0993\u09AF\u09BC\u09BE\u09AF\u09BC Android \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0993\u09AD\u09BE\u09B0\u09B0\u09BE\u0987\u099F \u0995\u09B0\u09A4\u09C7 \u09A6\u09C7\u09AF\u09BC \u09A8\u09BE\u0964\\n\\n" +\n            "\u09B8\u09AE\u09BE\u09A7\u09BE\u09A8 (\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0995\u09AC\u09BE\u09B0): \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u0995\u09AA\u09BF \u0995\u09B0\u09C7 \u09AA\u09C1\u09B0\u09CB\u09A8\u09CB \u0985\u09CD\u09AF\u09BE\u09AA\u099F\u09BF \u0986\u09A8\u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09C1\u09A8, \u09A4\u09BE\u09B0\u09AA\u09B0 \u09A8\u09A4\u09C1\u09A8 \u09AD\u09BE\u09B0\u09CD\u09B8\u09A8\u099F\u09BF \u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09C1\u09A8\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09AC \u09AA\u09A3\u09CD\u09AF, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0993 \u09B8\u09C7\u099F\u09BF\u0982\u09B8 \u0995\u09CD\u09B2\u09BE\u0989\u09A1\u09C7 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A8\u09BF\u09B0\u09BE\u09AA\u09A6 \u0986\u099B\u09C7\u0964"\n\n        AlertDialog.Builder(this)\n            .setTitle("\u098F\u0995\u09AC\u09BE\u09B0 \u0986\u09A8\u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09C7 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09C1\u09A8")\n            .setMessage(message)\n            .setPositiveButton("\u09B2\u09BF\u0982\u0995 \u0995\u09AA\u09BF \u0993 \u0986\u09A8\u0987\u09A8\u09B8\u09CD\u099F\u09B2") { _, _ ->\n                if (serverLink.isNotEmpty()) {\n                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager\n                    cm.setPrimaryClip(ClipData.newPlainText("Barta Auto Link", serverLink))\n                    Toast.makeText(this, "\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995 \u0995\u09AA\u09BF \u09B9\u09AF\u09BC\u09C7\u099B\u09C7! \u0986\u09A8\u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u09B6\u09C7\u09B7\u09C7 \u09A8\u09A4\u09C1\u09A8 APK \u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09C7 \u09AA\u09C7\u09B8\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964", Toast.LENGTH_LONG).show()\n                }\n                try {\n                    val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")).apply {\n                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n                    }\n                    startActivity(uninstallIntent)\n                } catch (_: Exception) {\n                    Toast.makeText(this, "\u09B8\u09C7\u099F\u09BF\u0982\u09B8 \u09A5\u09C7\u0995\u09C7 \u0985\u09CD\u09AF\u09BE\u09AA\u099F\u09BF \u0986\u09A8\u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09C1\u09A8\u0964", Toast.LENGTH_LONG).show()\n                }\n            }\n            .setNeutralButton("\u09AC\u09CD\u09B0\u09BE\u0989\u099C\u09BE\u09B0\u09C7 \u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1") { _, _ ->\n                if (downloadLink != null) {\n                    openGithubFallback(downloadLink, "\u09AC\u09CD\u09B0\u09BE\u0989\u099C\u09BE\u09B0\u09C7 \u09A8\u09A4\u09C1\u09A8 APK \u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u09B6\u09C1\u09B0\u09C1 \u09B9\u099A\u09CD\u099B\u09C7...")\n                } else {\n                    Toast.makeText(this, "\u09A1\u09BE\u0989\u09A8\u09B2\u09CB\u09A1 \u09B2\u09BF\u0982\u0995 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964", Toast.LENGTH_SHORT).show()\n                }\n            }\n            .setNegativeButton("\u09AA\u09B0\u09C7 \u0995\u09B0\u09AC", null)\n            .show()\n    }\n\n    private fun canInstallUnknownApps(): Boolean {\n        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) packageManager.canRequestPackageInstalls() else true\n    }\n\n    private fun requestUnknownAppsPermission() {\n        waitingForInstallPermission = true\n        showUpdateProgress("\u0987\u09A8\u09B8\u09CD\u099F\u09B2 \u0995\u09B0\u09A4\u09C7 \u09AA\u09B0\u09C7\u09B0 \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8\u09C7 \'Allow from this source\' \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8\u0964")\n        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))\n        }\n    }\n\n    private fun launchApkInstaller(apkFile: File) {\n        try {\n            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)\n            val intent = Intent(Intent.ACTION_VIEW).apply {\n                setDataAndType(uri, "application/vnd.android.package-archive")\n                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)\n                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n            }\n            startActivity(intent)\n        } catch (e: Exception) {\n            showUpdateProgress("\u0987\u09A8\u09B8\u09CD\u099F\u09B2\u09BE\u09B0 \u0996\u09CB\u09B2\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF: ${e.message}")\n        }\n    }\n\n    private fun openGithubFallback(url: String?, message: String) {\n        Toast.makeText(this, message, Toast.LENGTH_LONG).show()\n        if (!url.isNullOrBlank() && url.startsWith("https://")) {\n            try {\n                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))\n            } catch (_: Exception) {\n            }\n        }\n    }\n\n    private fun showUpdateProgress(text: String) {\n        tvUpdateProgress.visibility = View.VISIBLE\n        tvUpdateProgress.text = text\n    }\n\n    private fun showCheckUpdateStatus(text: String, isError: Boolean) {\n        tvCheckUpdateStatus.visibility = View.VISIBLE\n        tvCheckUpdateStatus.text = text\n        tvCheckUpdateStatus.setTextColor(getColor(if (isError) R.color.status_error else R.color.brand_teal))\n    }\n\n    private fun runConnectionTest() {\n        val targetUrl = etWebhookUrl.text.toString().trim()\n        if (!targetUrl.startsWith("https://")) {\n            showTestMessage("\u09B8\u09A0\u09BF\u0995 https:// \u09B2\u09BF\u0982\u0995 \u09A6\u09BF\u09A8", isError = true)\n            return\n        }\n        Prefs.setWebhookUrl(this, targetUrl)\n        showTestMessage("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09BE \u09B9\u099A\u09CD\u099B\u09C7...", isError = false)\n\n        executor.execute {\n            val payload = JSONObject().apply {\n                put("app", "com.whatsapp.w4b")\n                put("sender", "Android APK \u099F\u09C7\u09B8\u09CD\u099F")\n                put("message", "\u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE\u09C1 \u0986\u09B2\u09BE\u0987\u0995\u09C1\u09AE, \u0986\u09AA\u09A8\u09BE\u09A6\u09C7\u09B0 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A6\u09BE\u09AE \u0995\u09A4?")\n                put("isTest", true)\n            }.toString()\n\n            var lastError: Exception? = null\n            for (attempt in 0..1) {\n                var conn: HttpURLConnection? = null\n                try {\n                    if (attempt == 1) {\n                        runOnUiThread { showTestMessage("\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u099A\u09BE\u09B2\u09C1 \u09B9\u099A\u09CD\u099B\u09C7, \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09BE \u09B9\u099A\u09CD\u099B\u09C7...", isError = false) }\n                        Thread.sleep(1500L)\n                    }\n                    conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {\n                        requestMethod = "POST"\n                        connectTimeout = 15000\n                        readTimeout = 45000\n                        doOutput = true\n                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")\n                        setRequestProperty("Connection", "close")\n                    }\n                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->\n                        writer.write(payload)\n                        writer.flush()\n                    }\n                    val code = conn.responseCode\n                    val contentType = (conn.contentType ?: "").lowercase()\n                    val finalUrl = conn.url?.toString() ?: ""\n                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)\n                        ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""\n                    conn.disconnect()\n                    conn = null\n\n                    if (code in 502..504 && attempt == 0) {\n                        lastError = IOException("HTTP $code")\n                        continue\n                    }\n\n                    runOnUiThread {\n                        if (finalUrl.contains("accounts.google.com") || contentType.contains("text/html") || body.trimStart().startsWith("<")) {\n                            showTestMessage("\u098F\u099F\u09BF \u09AA\u09CD\u09B0\u09BF\u09AD\u09BF\u0989 \u09B2\u09BF\u0982\u0995 \u2014 Publish \u0995\u09B0\u09BE \u09AA\u09BE\u09AC\u09B2\u09BF\u0995 \u09B2\u09BF\u0982\u0995 \u09AC\u09B8\u09BE\u09A8\u0964", isError = true)\n                            return@runOnUiThread\n                        }\n                        if (code in 200..299) {\n                            try {\n                                val json = JSONObject(body)\n                                val reply = json.optString("reply", "").trim()\n                                if (reply.isNotEmpty()) showTestMessage("\u09B8\u0982\u09AF\u09CB\u0997 \u09B8\u09AB\u09B2!\\n$reply", isError = false)\n                                else showTestMessage("\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u0996\u09BE\u09B2\u09BF \u098F\u09B8\u09C7\u099B\u09C7\u0964", isError = true)\n                            } catch (_: Exception) {\n                                showTestMessage("JSON \u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($code)", isError = true)\n                            }\n                        } else {\n                            showTestMessage("\u09A4\u09CD\u09B0\u09C1\u099F\u09BF ($code): ${body.take(160)}", isError = true)\n                        }\n                    }\n                    return@execute\n                } catch (e: SocketTimeoutException) {\n                    lastError = e\n                } catch (e: IOException) {\n                    lastError = e\n                } finally {\n                    try {\n                        conn?.disconnect()\n                    } catch (_: Exception) {\n                    }\n                }\n            }\n            runOnUiThread {\n                showTestMessage("\u09B8\u0982\u09AF\u09CB\u0997 \u0995\u09B0\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF: ${lastError?.message ?: "timeout"}", isError = true)\n            }\n        }\n    }\n\n    private fun showTestMessage(text: String, isError: Boolean) {\n        tvTestResult.visibility = View.VISIBLE\n        tvTestResult.text = text\n        tvTestResult.setTextColor(getColor(if (isError) R.color.status_error else R.color.brand_teal))\n    }\n}\n',
-  "app/src/main/java/com/bartaauto/bridge/MetaReplyBridge.kt": 'package com.bartaauto.bridge\n\nimport java.util.Locale\n\nobject MetaReplyBridge {\n\n    private const val TTL_MS = 20_000L\n\n    data class PendingReply(\n        val packageName: String,\n        val sender: String,\n        val replyText: String,\n        val originalMessage: String,\n        val queuedAt: Long\n    )\n\n    @Volatile\n    private var pending: PendingReply? = null\n\n    @Volatile\n    private var serviceConnected: Boolean = false\n\n    fun isMetaPackage(pkg: String?): Boolean {\n        if (pkg.isNullOrBlank()) return false\n        val lower = pkg.lowercase(Locale.ROOT)\n        return lower == "com.facebook.pages.app" ||\n            lower == "com.facebook.biz.suite" ||\n            (lower.startsWith("com.facebook.") &&\n                (lower.contains("pages") || lower.contains("business") || lower.contains("suite")))\n    }\n\n    fun setServiceConnected(connected: Boolean) {\n        serviceConnected = connected\n    }\n\n    fun isServiceConnected(): Boolean = serviceConnected\n\n    fun enqueue(pkg: String, sender: String, originalMessage: String, replyText: String) {\n        if (!isMetaPackage(pkg) || replyText.isBlank()) return\n        pending = PendingReply(\n            packageName = pkg,\n            sender = sender,\n            replyText = replyText.trim(),\n            originalMessage = originalMessage,\n            queuedAt = System.currentTimeMillis()\n        )\n    }\n\n    fun peekFresh(pkg: String? = null): PendingReply? {\n        val current = pending ?: return null\n        if (System.currentTimeMillis() - current.queuedAt > TTL_MS) {\n            pending = null\n            return null\n        }\n        if (pkg != null && !isMetaPackage(pkg)) {\n            return null\n        }\n        return current\n    }\n\n    fun clear() {\n        pending = null\n    }\n}\n',
+  "app/src/main/java/com/bartaauto/bridge/MetaReplyBridge.kt": 'package com.bartaauto.bridge\n\nimport java.util.Locale\n\nobject MetaReplyBridge {\n\n    private const val TTL_MS = 35_000L\n\n    data class PendingReply(\n        val packageName: String,\n        val sender: String,\n        val replyText: String,\n        val originalMessage: String,\n        val queuedAt: Long\n    )\n\n    @Volatile\n    private var pending: PendingReply? = null\n\n    @Volatile\n    private var serviceConnected: Boolean = false\n\n    fun isMetaPackage(pkg: String?): Boolean {\n        if (pkg.isNullOrBlank()) return false\n        val lower = pkg.lowercase(Locale.ROOT)\n        return lower == "com.facebook.pages.app" ||\n            lower == "com.facebook.biz.suite" ||\n            (lower.startsWith("com.facebook.") &&\n                (lower.contains("pages") || lower.contains("business") || lower.contains("suite")))\n    }\n\n    fun setServiceConnected(connected: Boolean) {\n        serviceConnected = connected\n    }\n\n    fun isServiceConnected(): Boolean = serviceConnected\n\n    fun enqueue(pkg: String, sender: String, originalMessage: String, replyText: String) {\n        if (!isMetaPackage(pkg) || replyText.isBlank()) return\n        pending = PendingReply(\n            packageName = pkg,\n            sender = sender,\n            replyText = replyText.trim(),\n            originalMessage = originalMessage,\n            queuedAt = System.currentTimeMillis()\n        )\n    }\n\n    fun peekFresh(pkg: String? = null): PendingReply? {\n        val current = pending ?: return null\n        if (System.currentTimeMillis() - current.queuedAt > TTL_MS) {\n            pending = null\n            return null\n        }\n        if (pkg != null && !isMetaPackage(pkg)) {\n            return null\n        }\n        return current\n    }\n\n    fun clear() {\n        pending = null\n    }\n}\n',
   "app/src/main/res/layout/activity_main.xml": '<?xml version="1.0" encoding="utf-8"?>\n<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"\n    android:layout_width="match_parent"\n    android:layout_height="match_parent"\n    android:background="@color/bg_canvas"\n    android:orientation="vertical">\n\n    <!-- Top Header + Version -->\n    <LinearLayout\n        android:layout_width="match_parent"\n        android:layout_height="wrap_content"\n        android:background="@color/surface"\n        android:gravity="center_vertical"\n        android:orientation="horizontal"\n        android:paddingStart="16dp"\n        android:paddingEnd="16dp"\n        android:paddingTop="12dp"\n        android:paddingBottom="10dp">\n\n        <LinearLayout\n            android:layout_width="0dp"\n            android:layout_height="wrap_content"\n            android:layout_weight="1"\n            android:orientation="vertical">\n\n            <TextView\n                android:layout_width="wrap_content"\n                android:layout_height="wrap_content"\n                android:text="\u09AC\u09BE\u09B0\u09CD\u09A4\u09BE \u0985\u099F\u09CB"\n                android:textColor="@color/text_primary"\n                android:textSize="20sp"\n                android:textStyle="bold" />\n\n            <TextView\n                android:id="@+id/tvShopName"\n                android:layout_width="wrap_content"\n                android:layout_height="wrap_content"\n                android:text="@string/default_shop_name"\n                android:textColor="@color/text_secondary"\n                android:textSize="12sp" />\n        </LinearLayout>\n\n        <TextView\n            android:id="@+id/tvAppVersion"\n            android:layout_width="wrap_content"\n            android:layout_height="wrap_content"\n            android:background="@color/bg_canvas"\n            android:paddingStart="10dp"\n            android:paddingEnd="10dp"\n            android:paddingTop="4dp"\n            android:paddingBottom="4dp"\n            android:text="v1.7.0"\n            android:textColor="@color/text_secondary"\n            android:textSize="11sp" />\n    </LinearLayout>\n\n    <!-- 6-Tab Bar (includes Full Web Dashboard for 100% Web-to-App Parity) -->\n    <LinearLayout\n        android:layout_width="match_parent"\n        android:layout_height="wrap_content"\n        android:background="@color/surface"\n        android:orientation="horizontal"\n        android:paddingStart="6dp"\n        android:paddingEnd="6dp"\n        android:paddingBottom="10dp">\n\n        <Button\n            android:id="@+id/tabControl"\n            android:layout_width="0dp"\n            android:layout_height="36dp"\n            android:layout_marginEnd="2dp"\n            android:layout_weight="1"\n            android:backgroundTint="@color/brand_teal"\n            android:padding="0dp"\n            android:text="\u09A8\u09BF\u09AF\u09BC\u09A8\u09CD\u09A4\u09CD\u09B0\u09A3"\n            android:textAllCaps="false"\n            android:textColor="@color/surface"\n            android:textSize="10sp" />\n\n        <Button\n            android:id="@+id/tabDashboard"\n            android:layout_width="0dp"\n            android:layout_height="36dp"\n            android:layout_marginStart="2dp"\n            android:layout_marginEnd="2dp"\n            android:layout_weight="1.15"\n            android:backgroundTint="@color/bg_canvas"\n            android:padding="0dp"\n            android:text="\u09A1\u09CD\u09AF\u09BE\u09B6\u09AC\u09CB\u09B0\u09CD\u09A1"\n            android:textAllCaps="false"\n            android:textColor="@color/text_primary"\n            android:textSize="10sp" />\n\n        <Button\n            android:id="@+id/tabOrders"\n            android:layout_width="0dp"\n            android:layout_height="36dp"\n            android:layout_marginStart="2dp"\n            android:layout_marginEnd="2dp"\n            android:layout_weight="0.9"\n            android:backgroundTint="@color/bg_canvas"\n            android:padding="0dp"\n            android:text="\u0985\u09B0\u09CD\u09A1\u09BE\u09B0"\n            android:textAllCaps="false"\n            android:textColor="@color/text_primary"\n            android:textSize="10sp" />\n\n        <Button\n            android:id="@+id/tabEscalations"\n            android:layout_width="0dp"\n            android:layout_height="36dp"\n            android:layout_marginStart="2dp"\n            android:layout_marginEnd="2dp"\n            android:layout_weight="1"\n            android:backgroundTint="@color/bg_canvas"\n            android:padding="0dp"\n            android:text="\u09B9\u09CB\u09B2\u09B8\u09C7\u09B2"\n            android:textAllCaps="false"\n            android:textColor="@color/text_primary"\n            android:textSize="10sp" />\n\n        <Button\n            android:id="@+id/tabProducts"\n            android:layout_width="0dp"\n            android:layout_height="36dp"\n            android:layout_marginStart="2dp"\n            android:layout_marginEnd="2dp"\n            android:layout_weight="0.85"\n            android:backgroundTint="@color/bg_canvas"\n            android:padding="0dp"\n            android:text="\u09AA\u09A3\u09CD\u09AF"\n            android:textAllCaps="false"\n            android:textColor="@color/text_primary"\n            android:textSize="10sp" />\n\n        <Button\n            android:id="@+id/tabSettings"\n            android:layout_width="0dp"\n            android:layout_height="36dp"\n            android:layout_marginStart="2dp"\n            android:layout_weight="0.9"\n            android:backgroundTint="@color/bg_canvas"\n            android:padding="0dp"\n            android:text="\u09B8\u09C7\u099F\u09BF\u0982\u09B8"\n            android:textAllCaps="false"\n            android:textColor="@color/text_primary"\n            android:textSize="10sp" />\n    </LinearLayout>\n\n    <!-- Full Live Web Dashboard (100% Web-to-App Control Parity) -->\n    <LinearLayout\n        android:id="@+id/sectionWebDashboard"\n        android:layout_width="match_parent"\n        android:layout_height="0dp"\n        android:layout_weight="1"\n        android:orientation="vertical"\n        android:visibility="gone">\n\n        <LinearLayout\n            android:layout_width="match_parent"\n            android:layout_height="wrap_content"\n            android:background="@color/surface"\n            android:gravity="center_vertical"\n            android:orientation="horizontal"\n            android:paddingStart="10dp"\n            android:paddingEnd="10dp"\n            android:paddingTop="6dp"\n            android:paddingBottom="6dp">\n\n            <Button\n                android:id="@+id/btnWebBack"\n                android:layout_width="wrap_content"\n                android:layout_height="34dp"\n                android:backgroundTint="@color/bg_canvas"\n                android:paddingStart="10dp"\n                android:paddingEnd="10dp"\n                android:text="\u2190 \u09AA\u09BF\u099B\u09A8\u09C7"\n                android:textAllCaps="false"\n                android:textColor="@color/text_primary"\n                android:textSize="11sp" />\n\n            <TextView\n                android:id="@+id/tvWebStatus"\n                android:layout_width="0dp"\n                android:layout_height="wrap_content"\n                android:layout_marginStart="8dp"\n                android:layout_marginEnd="8dp"\n                android:layout_weight="1"\n                android:ellipsize="end"\n                android:maxLines="1"\n                android:text="\u09AA\u09C2\u09B0\u09CD\u09A3 \u0993\u09AF\u09BC\u09C7\u09AC \u09A1\u09CD\u09AF\u09BE\u09B6\u09AC\u09CB\u09B0\u09CD\u09A1"\n                android:textColor="@color/text_secondary"\n                android:textSize="11sp" />\n\n            <Button\n                android:id="@+id/btnWebReload"\n                android:layout_width="wrap_content"\n                android:layout_height="34dp"\n                android:backgroundTint="@color/brand_teal"\n                android:paddingStart="12dp"\n                android:paddingEnd="12dp"\n                android:text="\u09B0\u09BF\u09AB\u09CD\u09B0\u09C7\u09B6"\n                android:textAllCaps="false"\n                android:textColor="@color/surface"\n                android:textSize="11sp" />\n        </LinearLayout>\n\n        <WebView\n            android:id="@+id/webDashboard"\n            android:layout_width="match_parent"\n            android:layout_height="0dp"\n            android:layout_weight="1" />\n    </LinearLayout>\n\n    <ScrollView\n        android:id="@+id/scrollNative"\n        android:layout_width="match_parent"\n        android:layout_height="0dp"\n        android:layout_weight="1"\n        android:fillViewport="true">\n\n        <LinearLayout\n            android:layout_width="match_parent"\n            android:layout_height="wrap_content"\n            android:orientation="vertical"\n            android:padding="16dp">\n\n            <!-- Auto-Update Banner (visible on any tab when update available) -->\n            <LinearLayout\n                android:id="@+id/layoutUpdateBanner"\n                android:layout_width="match_parent"\n                android:layout_height="wrap_content"\n                android:layout_marginBottom="12dp"\n                android:background="@color/brand_teal_soft"\n                android:orientation="vertical"\n                android:padding="14dp"\n                android:visibility="gone">\n\n                <TextView\n                    android:id="@+id/tvUpdateTitle"\n                    android:layout_width="wrap_content"\n                    android:layout_height="wrap_content"\n                    android:text="\u09A8\u09A4\u09C1\u09A8 \u0986\u09AA\u09A1\u09C7\u099F \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u0997\u09C7\u099B\u09C7"\n                    android:textColor="@color/brand_teal"\n                    android:textSize="14sp"\n                    android:textStyle="bold" />\n\n                <TextView\n                    android:id="@+id/tvUpdateNotes"\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="4dp"\n                    android:textColor="@color/text_primary"\n                    android:textSize="12sp" />\n\n                <Button\n                    android:id="@+id/btnInstallUpdate"\n                    android:layout_width="match_parent"\n                    android:layout_height="44dp"\n                    android:layout_marginTop="10dp"\n                    android:backgroundTint="@color/brand_teal"\n                    android:text="\u098F\u0996\u09A8\u0987 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09C1\u09A8"\n                    android:textAllCaps="false"\n                    android:textColor="@color/surface"\n                    android:textSize="13sp" />\n\n                <TextView\n                    android:id="@+id/tvUpdateProgress"\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="6dp"\n                    android:textColor="@color/text_secondary"\n                    android:textSize="12sp"\n                    android:visibility="gone" />\n            </LinearLayout>\n\n            <!-- SECTION 1: CONTROL -->\n            <LinearLayout\n                android:id="@+id/sectionControl"\n                android:layout_width="match_parent"\n                android:layout_height="wrap_content"\n                android:orientation="vertical">\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <TextView\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:text="\u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u0985\u09CD\u09AF\u09BE\u0995\u09CD\u09B8\u09C7\u09B8 \u0985\u09AC\u09B8\u09CD\u09A5\u09BE"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n\n                    <TextView\n                        android:id="@+id/tvPermissionStatus"\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="4dp"\n                        android:text="\u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09BE \u09B9\u099A\u09CD\u099B\u09C7..."\n                        android:textColor="@color/text_primary"\n                        android:textSize="15sp"\n                        android:textStyle="bold" />\n\n                    <Button\n                        android:id="@+id/btnOpenPermission"\n                        android:layout_width="match_parent"\n                        android:layout_height="46dp"\n                        android:layout_marginTop="10dp"\n                        android:backgroundTint="@color/brand_teal"\n                        android:text="\u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09AA\u09BE\u09B0\u09AE\u09BF\u09B6\u09A8 \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8"\n                        android:textAllCaps="false"\n                        android:textColor="@color/surface"\n                        android:textSize="13sp" />\n\n                    <Button\n                        android:id="@+id/btnBatterySettings"\n                        android:layout_width="match_parent"\n                        android:layout_height="42dp"\n                        android:layout_marginTop="8dp"\n                        android:backgroundTint="@color/bg_canvas"\n                        android:text="\u09AC\u09CD\u09AF\u09BE\u099F\u09BE\u09B0\u09BF \u0985\u09AA\u09CD\u099F\u09BF\u09AE\u09BE\u0987\u099C\u09C7\u09B6\u09A8 \u09AC\u09A8\u09CD\u09A7 \u0995\u09B0\u09C1\u09A8"\n                        android:textAllCaps="false"\n                        android:textColor="@color/text_primary"\n                        android:textSize="12sp" />\n\n                    <View\n                        android:layout_width="match_parent"\n                        android:layout_height="1dp"\n                        android:layout_marginTop="12dp"\n                        android:background="@color/bg_canvas" />\n\n                    <TextView\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="10dp"\n                        android:text="Meta Business Suite \u0985\u099F\u09CB-\u0993\u09AA\u09C7\u09A8 (Accessibility)"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n\n                    <TextView\n                        android:id="@+id/tvAccessibilityStatus"\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="4dp"\n                        android:text="\u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09BE \u09B9\u099A\u09CD\u099B\u09C7..."\n                        android:textColor="@color/text_primary"\n                        android:textSize="13sp"\n                        android:textStyle="bold" />\n\n                    <Button\n                        android:id="@+id/btnOpenAccessibility"\n                        android:layout_width="match_parent"\n                        android:layout_height="44dp"\n                        android:layout_marginTop="8dp"\n                        android:backgroundTint="@color/bg_canvas"\n                        android:text="Accessibility \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8 (Meta Business Suite)"\n                        android:textAllCaps="false"\n                        android:textColor="@color/text_primary"\n                        android:textSize="12sp" />\n                </LinearLayout>\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="12dp"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <Switch\n                        android:id="@+id/swEnabled"\n                        android:layout_width="match_parent"\n                        android:layout_height="44dp"\n                        android:text="\u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u099A\u09BE\u09B2\u09C1 \u09B0\u09BE\u0996\u09C1\u09A8"\n                        android:textColor="@color/text_primary"\n                        android:textSize="14sp"\n                        android:textStyle="bold" />\n\n                    <CheckBox\n                        android:id="@+id/cbWhatsappBusiness"\n                        android:layout_width="match_parent"\n                        android:layout_height="40dp"\n                        android:text="WhatsApp Business"\n                        android:textColor="@color/text_primary"\n                        android:textSize="13sp" />\n\n                    <CheckBox\n                        android:id="@+id/cbMetaBusiness"\n                        android:layout_width="match_parent"\n                        android:layout_height="40dp"\n                        android:text="Meta Business Suite (\u09AA\u09C7\u0987\u099C \u09AE\u09C7\u09B8\u09C7\u099C)"\n                        android:textColor="@color/text_primary"\n                        android:textSize="13sp" />\n\n                    <CheckBox\n                        android:id="@+id/cbIgnoreGroups"\n                        android:layout_width="match_parent"\n                        android:layout_height="40dp"\n                        android:text="\u0997\u09CD\u09B0\u09C1\u09AA \u099A\u09CD\u09AF\u09BE\u099F\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C \u09AC\u09BE\u09A6 \u09A6\u09BF\u09A8"\n                        android:textColor="@color/text_primary"\n                        android:textSize="13sp" />\n\n                    <TextView\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:text="Meta Business Suite-\u098F \u0995\u09CB\u09A8 \u0995\u09CB\u09A8 \u09AA\u09C7\u0987\u099C\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AF\u09BE\u09AC\u09C7 (\u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09B9\u09B2\u09C7 \u0995\u09AE\u09BE \u09A6\u09BF\u09A8; \u0996\u09BE\u09B2\u09BF \u09B0\u09BE\u0996\u09B2\u09C7 \u09B8\u09AC \u09AA\u09C7\u0987\u099C)"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n\n                    <EditText\n                        android:id="@+id/etAllowedPages"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="4dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u09AF\u09C7\u09AE\u09A8: \u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u09C7\u0987\u099C \u09E7, \u09AA\u09C7\u0987\u099C \u09E8"\n                        android:inputType="text"\n                        android:padding="10dp"\n                        android:textColor="@color/text_primary"\n                        android:textSize="12sp" />\n\n                    <TextView\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:text="\u09AF\u09BE\u09A6\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09A6\u09C7\u09AC\u09C7 \u09A8\u09BE (WhatsApp Business \u0993 Meta Business Suite)"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n\n                    <EditText\n                        android:id="@+id/etIgnoredContacts"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="4dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u09AF\u09C7\u09AE\u09A8: \u0986\u09AE\u09CD\u09AE\u09C1, \u09AA\u09BE\u09B0\u09CD\u09B8\u09CB\u09A8\u09BE\u09B2"\n                        android:inputType="text"\n                        android:padding="10dp"\n                        android:textColor="@color/text_primary"\n                        android:textSize="12sp" />\n\n                    <Button\n                        android:id="@+id/btnSaveFilters"\n                        android:layout_width="match_parent"\n                        android:layout_height="42dp"\n                        android:layout_marginTop="10dp"\n                        android:backgroundTint="@color/text_primary"\n                        android:text="\u09AA\u09C7\u0987\u099C \u0993 \u099A\u09CD\u09AF\u09BE\u099F \u09AB\u09BF\u09B2\u09CD\u099F\u09BE\u09B0 \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8"\n                        android:textAllCaps="false"\n                        android:textColor="@color/surface"\n                        android:textSize="12sp" />\n                </LinearLayout>\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="12dp"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <TextView\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:text="\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u0985\u099F\u09CB-\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n\n                    <TextView\n                        android:id="@+id/tvLastReply"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="6dp"\n                        android:text="\u098F\u0996\u09A8\u09CB \u0995\u09CB\u09A8\u09CB \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09A8\u09BF\u0964"\n                        android:textColor="@color/text_primary"\n                        android:textSize="13sp" />\n                </LinearLayout>\n            </LinearLayout>\n\n            <!-- SECTION 2: ORDERS -->\n            <LinearLayout\n                android:id="@+id/sectionOrders"\n                android:layout_width="match_parent"\n                android:layout_height="wrap_content"\n                android:orientation="vertical"\n                android:visibility="gone">\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <LinearLayout\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:gravity="center_vertical"\n                        android:orientation="horizontal">\n\n                        <TextView\n                            android:id="@+id/tvOrdersSummary"\n                            android:layout_width="0dp"\n                            android:layout_height="wrap_content"\n                            android:layout_weight="1"\n                            android:text="\u09AE\u09CB\u099F \u09E6 \xB7 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09E6"\n                            android:textColor="@color/text_primary"\n                            android:textSize="14sp"\n                            android:textStyle="bold" />\n\n                        <Button\n                            android:id="@+id/btnRefreshOrders"\n                            android:layout_width="wrap_content"\n                            android:layout_height="38dp"\n                            android:backgroundTint="@color/brand_teal"\n                            android:text="\u09B0\u09BF\u09AB\u09CD\u09B0\u09C7\u09B6"\n                            android:textAllCaps="false"\n                            android:textColor="@color/surface"\n                            android:textSize="12sp" />\n                    </LinearLayout>\n\n                    <TextView\n                        android:id="@+id/tvOrdersStatus"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="6dp"\n                        android:text="\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09C7 \u09AB\u09CB\u09A8 \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7\u0987 \u098F\u0996\u09BE\u09A8\u09C7 \u0985\u099F\u09CB-\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09C8\u09B0\u09BF \u09B9\u09AC\u09C7\u0964"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n                </LinearLayout>\n\n                <LinearLayout\n                    android:id="@+id/containerOrders"\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="10dp"\n                    android:orientation="vertical" />\n            </LinearLayout>\n\n            <!-- SECTION 2B: ESCALATIONS (BARGAINING & WHOLESALE) -->\n            <LinearLayout\n                android:id="@+id/sectionEscalations"\n                android:layout_width="match_parent"\n                android:layout_height="wrap_content"\n                android:orientation="vertical"\n                android:visibility="gone">\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <LinearLayout\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:gravity="center_vertical"\n                        android:orientation="horizontal">\n\n                        <TextView\n                            android:id="@+id/tvEscalationsSummary"\n                            android:layout_width="0dp"\n                            android:layout_height="wrap_content"\n                            android:layout_weight="1"\n                            android:text="\u09A6\u09BE\u09AE\u09BE\u09A6\u09BE\u09AE\u09BF \u0993 \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 (\u09E6)"\n                            android:textColor="@color/text_primary"\n                            android:textSize="14sp"\n                            android:textStyle="bold" />\n\n                        <Button\n                            android:id="@+id/btnRefreshEscalations"\n                            android:layout_width="wrap_content"\n                            android:layout_height="38dp"\n                            android:backgroundTint="@color/brand_teal"\n                            android:text="\u09B0\u09BF\u09AB\u09CD\u09B0\u09C7\u09B6"\n                            android:textAllCaps="false"\n                            android:textColor="@color/surface"\n                            android:textSize="12sp" />\n                    </LinearLayout>\n\n                    <TextView\n                        android:id="@+id/tvEscalationsStatus"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="6dp"\n                        android:text="\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB \u09AC\u09BE \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 \u099A\u09BE\u0987\u09B2\u09C7 \u09B8\u09C7\u0987 \u099A\u09CD\u09AF\u09BE\u099F\u0997\u09C1\u09B2\u09CB \u098F\u0996\u09BE\u09A8\u09C7 \u0986\u09B2\u09BE\u09A6\u09BE \u0995\u09B0\u09C7 \u099C\u09AE\u09BE \u09B9\u09AC\u09C7\u0964"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n                </LinearLayout>\n\n                <LinearLayout\n                    android:id="@+id/containerEscalations"\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="10dp"\n                    android:orientation="vertical" />\n            </LinearLayout>\n\n            <!-- SECTION 3: PRODUCTS -->\n            <LinearLayout\n                android:id="@+id/sectionProducts"\n                android:layout_width="match_parent"\n                android:layout_height="wrap_content"\n                android:orientation="vertical"\n                android:visibility="gone">\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginBottom="10dp"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <TextView\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:text="\u098F\u0995 \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB\u09C7 \u09B8\u09AC \u09AA\u09A3\u09CD\u09AF \u0993 \u09A8\u09BF\u09AF\u09BC\u09AE \u09B8\u09C7\u099F\u0986\u09AA (AI)"\n                        android:textColor="@color/brand_teal"\n                        android:textSize="14sp"\n                        android:textStyle="bold" />\n\n                    <TextView\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="4dp"\n                        android:text="\u09B8\u09AC \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A6\u09BE\u09AE, \u09B8\u09CD\u099F\u0995, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0993 \u0986\u099A\u09B0\u09A3\u09C7\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE \u098F\u0995\u09B8\u09BE\u09A5\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09A8 \u2014 \u0985\u09CD\u09AF\u09BE\u09AA \u0993 \u0993\u09AF\u09BC\u09C7\u09AC\u09B8\u09BE\u0987\u099F\u09C7 \u0985\u099F\u09CB \u0986\u09AA\u09A1\u09C7\u099F \u09B9\u09AC\u09C7\u0964"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n\n                    <EditText\n                        android:id="@+id/etKnowledgeParagraph"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:background="@color/bg_canvas"\n                        android:gravity="top|start"\n                        android:hint="\u0986\u09AA\u09A8\u09BE\u09B0 \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE, \u09A6\u09BE\u09AE, \u09B8\u09CD\u099F\u0995, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0993 \u0995\u09A5\u09BE \u09AC\u09B2\u09BE\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE \u098F\u0995\u09B8\u09BE\u09A5\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8..."\n                        android:inputType="textMultiLine"\n                        android:minLines="3"\n                        android:padding="10dp"\n                        android:textColor="@color/text_primary"\n                        android:textSize="12sp" />\n\n                    <Button\n                        android:id="@+id/btnParseKnowledge"\n                        android:layout_width="match_parent"\n                        android:layout_height="42dp"\n                        android:layout_marginTop="8dp"\n                        android:backgroundTint="@color/brand_teal"\n                        android:text="\u0985\u099F\u09CB\u09AE\u09C7\u099F\u09BF\u0995 \u09B8\u09BE\u099C\u09BF\u09AF\u09BC\u09C7 \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8"\n                        android:textAllCaps="false"\n                        android:textColor="@color/surface"\n                        android:textSize="12sp" />\n\n                    <TextView\n                        android:id="@+id/tvKnowledgeStatus"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="6dp"\n                        android:textColor="@color/brand_teal"\n                        android:textSize="12sp"\n                        android:visibility="gone" />\n                </LinearLayout>\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <TextView\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:text="\u09A8\u09A4\u09C1\u09A8 \u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8"\n                        android:textColor="@color/text_primary"\n                        android:textSize="14sp"\n                        android:textStyle="bold" />\n\n                    <EditText\n                        android:id="@+id/etNewProdName"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE"\n                        android:padding="10dp"\n                        android:textSize="13sp" />\n\n                    <LinearLayout\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:orientation="horizontal">\n\n                        <EditText\n                            android:id="@+id/etNewProdPrice"\n                            android:layout_width="0dp"\n                            android:layout_height="wrap_content"\n                            android:layout_marginEnd="6dp"\n                            android:layout_weight="1"\n                            android:background="@color/bg_canvas"\n                            android:hint="\u09A6\u09BE\u09AE (\u099F\u09BE\u0995\u09BE)"\n                            android:inputType="number"\n                            android:padding="10dp"\n                            android:textSize="13sp" />\n\n                        <EditText\n                            android:id="@+id/etNewProdStock"\n                            android:layout_width="0dp"\n                            android:layout_height="wrap_content"\n                            android:layout_marginStart="6dp"\n                            android:layout_weight="1"\n                            android:background="@color/bg_canvas"\n                            android:hint="\u09B8\u09CD\u099F\u0995 \u09B8\u0982\u0996\u09CD\u09AF\u09BE"\n                            android:inputType="number"\n                            android:padding="10dp"\n                            android:textSize="13sp" />\n                    </LinearLayout>\n\n                    <EditText\n                        android:id="@+id/etNewProdDesc"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u09AC\u09BF\u09AC\u09B0\u09A3 / \u0995\u09BE\u09B2\u09BE\u09B0 / \u0993\u09AF\u09BC\u09BE\u09B0\u09C7\u09A8\u09CD\u099F\u09BF"\n                        android:padding="10dp"\n                        android:textSize="13sp" />\n\n                    <LinearLayout\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="10dp"\n                        android:orientation="horizontal">\n\n                        <Button\n                            android:id="@+id/btnAddProduct"\n                            android:layout_width="0dp"\n                            android:layout_height="44dp"\n                            android:layout_marginEnd="6dp"\n                            android:layout_weight="1"\n                            android:backgroundTint="@color/brand_teal"\n                            android:text="\u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8"\n                            android:textAllCaps="false"\n                            android:textColor="@color/surface"\n                            android:textSize="13sp" />\n\n                        <Button\n                            android:id="@+id/btnRefreshProducts"\n                            android:layout_width="wrap_content"\n                            android:layout_height="44dp"\n                            android:backgroundTint="@color/bg_canvas"\n                            android:text="\u09B0\u09BF\u09AB\u09CD\u09B0\u09C7\u09B6"\n                            android:textAllCaps="false"\n                            android:textColor="@color/text_primary"\n                            android:textSize="12sp" />\n                    </LinearLayout>\n                </LinearLayout>\n\n                <TextView\n                    android:id="@+id/tvProductsStatus"\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="8dp"\n                    android:textColor="@color/text_secondary"\n                    android:textSize="12sp"\n                    android:visibility="gone" />\n\n                <LinearLayout\n                    android:id="@+id/containerProducts"\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="10dp"\n                    android:orientation="vertical" />\n            </LinearLayout>\n\n            <!-- SECTION 4: SETTINGS & LINK -->\n            <LinearLayout\n                android:id="@+id/sectionSettings"\n                android:layout_width="match_parent"\n                android:layout_height="wrap_content"\n                android:orientation="vertical"\n                android:visibility="gone">\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <TextView\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:text="\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF (\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09B8\u09BF\u0999\u09CD\u0995)"\n                        android:textColor="@color/text_primary"\n                        android:textSize="14sp"\n                        android:textStyle="bold" />\n\n                    <EditText\n                        android:id="@+id/etShopName"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A8\u09BE\u09AE"\n                        android:padding="10dp"\n                        android:textSize="13sp" />\n\n                    <LinearLayout\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:orientation="horizontal">\n\n                        <EditText\n                            android:id="@+id/etDeliveryInside"\n                            android:layout_width="0dp"\n                            android:layout_height="wrap_content"\n                            android:layout_marginEnd="6dp"\n                            android:layout_weight="1"\n                            android:background="@color/bg_canvas"\n                            android:hint="\u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 (\u09F3)"\n                            android:inputType="number"\n                            android:padding="10dp"\n                            android:textSize="13sp" />\n\n                        <EditText\n                            android:id="@+id/etDeliveryOutside"\n                            android:layout_width="0dp"\n                            android:layout_height="wrap_content"\n                            android:layout_marginStart="6dp"\n                            android:layout_weight="1"\n                            android:background="@color/bg_canvas"\n                            android:hint="\u09A2\u09BE\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7 (\u09F3)"\n                            android:inputType="number"\n                            android:padding="10dp"\n                            android:textSize="13sp" />\n                    </LinearLayout>\n\n                    <EditText\n                        android:id="@+id/etOrderPhone"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AB\u09CB\u09A8 \u09A8\u09AE\u09CD\u09AC\u09B0"\n                        android:padding="10dp"\n                        android:textSize="13sp" />\n\n                    <EditText\n                        android:id="@+id/etDeliveryTime"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC"\n                        android:padding="10dp"\n                        android:textSize="13sp" />\n\n                    <EditText\n                        android:id="@+id/etReplyInstruction"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:background="@color/bg_canvas"\n                        android:hint="\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987\u09AF\u09BC\u09C7\u09B0 \u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE"\n                        android:padding="10dp"\n                        android:textSize="12sp" />\n\n                    <Button\n                        android:id="@+id/btnSaveShopSettings"\n                        android:layout_width="match_parent"\n                        android:layout_height="44dp"\n                        android:layout_marginTop="10dp"\n                        android:backgroundTint="@color/brand_teal"\n                        android:text="\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8"\n                        android:textAllCaps="false"\n                        android:textColor="@color/surface"\n                        android:textSize="13sp" />\n\n                    <TextView\n                        android:id="@+id/tvSettingsStatus"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="6dp"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp"\n                        android:visibility="gone" />\n                </LinearLayout>\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="12dp"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <TextView\n                        android:layout_width="wrap_content"\n                        android:layout_height="wrap_content"\n                        android:text="\u09B8\u0982\u09AF\u09C1\u0995\u09CD\u09A4 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09B2\u09BF\u0982\u0995"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp" />\n\n                    <EditText\n                        android:id="@+id/etWebhookUrl"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="6dp"\n                        android:background="@color/bg_canvas"\n                        android:inputType="textUri"\n                        android:padding="10dp"\n                        android:textColor="@color/text_primary"\n                        android:textSize="11sp" />\n\n                    <LinearLayout\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="10dp"\n                        android:orientation="horizontal">\n\n                        <Button\n                            android:id="@+id/btnSaveUrl"\n                            android:layout_width="0dp"\n                            android:layout_height="44dp"\n                            android:layout_marginEnd="6dp"\n                            android:layout_weight="1"\n                            android:backgroundTint="@color/text_primary"\n                            android:text="\u09B2\u09BF\u0982\u0995 \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8"\n                            android:textAllCaps="false"\n                            android:textColor="@color/surface"\n                            android:textSize="12sp" />\n\n                        <Button\n                            android:id="@+id/btnTestConnection"\n                            android:layout_width="0dp"\n                            android:layout_height="44dp"\n                            android:layout_marginStart="6dp"\n                            android:layout_weight="1"\n                            android:backgroundTint="@color/brand_teal"\n                            android:text="\u0995\u09BE\u09A8\u09C7\u0995\u09B6\u09A8 \u099F\u09C7\u09B8\u09CD\u099F"\n                            android:textAllCaps="false"\n                            android:textColor="@color/surface"\n                            android:textSize="12sp" />\n                    </LinearLayout>\n\n                    <TextView\n                        android:id="@+id/tvTestResult"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp"\n                        android:visibility="gone" />\n                </LinearLayout>\n\n                <LinearLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="12dp"\n                    android:background="@color/surface"\n                    android:orientation="vertical"\n                    android:padding="14dp">\n\n                    <Button\n                        android:id="@+id/btnCheckUpdate"\n                        android:layout_width="match_parent"\n                        android:layout_height="44dp"\n                        android:backgroundTint="@color/bg_canvas"\n                        android:text="\u09A8\u09A4\u09C1\u09A8 \u0986\u09AA\u09A1\u09C7\u099F \u099A\u09C7\u0995 \u0995\u09B0\u09C1\u09A8"\n                        android:textAllCaps="false"\n                        android:textColor="@color/text_primary"\n                        android:textSize="13sp" />\n\n                    <TextView\n                        android:id="@+id/tvCheckUpdateStatus"\n                        android:layout_width="match_parent"\n                        android:layout_height="wrap_content"\n                        android:layout_marginTop="8dp"\n                        android:textColor="@color/text_secondary"\n                        android:textSize="12sp"\n                        android:visibility="gone" />\n                </LinearLayout>\n            </LinearLayout>\n\n        </LinearLayout>\n    </ScrollView>\n</LinearLayout>\n',
   "app/src/main/res/values/colors.xml": '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="bg_canvas">#F8FAFC</color>\n    <color name="surface">#FFFFFF</color>\n    <color name="border_subtle">#E2E8F0</color>\n    <color name="text_primary">#0F172A</color>\n    <color name="text_secondary">#64748B</color>\n    <color name="brand_teal">#0F766E</color>\n    <color name="brand_teal_soft">#F0FDFA</color>\n    <color name="status_warn">#B45309</color>\n    <color name="status_error">#B91C1C</color>\n</resources>\n',
   "app/src/main/res/values/styles.xml": '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <style name="Theme.BartaAuto" parent="Theme.AppCompat.Light.NoActionBar">\n        <item name="colorPrimary">@color/brand_teal</item>\n        <item name="colorPrimaryDark">@color/brand_teal</item>\n        <item name="colorAccent">@color/brand_teal</item>\n        <item name="android:windowBackground">@color/bg_canvas</item>\n        <item name="android:statusBarColor">@color/surface</item>\n        <item name="android:windowLightStatusBar">true</item>\n    </style>\n</resources>\n',
@@ -321,6 +321,1592 @@ async function verifyFirebaseIdToken(token) {
   } catch {
     return null;
   }
+}
+
+// src/utils/contact.ts
+var UNICODE_DIGIT_MAP = {
+  // Bengali digits
+  "\u09E6": "0",
+  "\u09E7": "1",
+  "\u09E8": "2",
+  "\u09E9": "3",
+  "\u09EA": "4",
+  "\u09EB": "5",
+  "\u09EC": "6",
+  "\u09ED": "7",
+  "\u09EE": "8",
+  "\u09EF": "9",
+  // Arabic-Indic digits
+  "\u0660": "0",
+  "\u0661": "1",
+  "\u0662": "2",
+  "\u0663": "3",
+  "\u0664": "4",
+  "\u0665": "5",
+  "\u0666": "6",
+  "\u0667": "7",
+  "\u0668": "8",
+  "\u0669": "9",
+  // Persian / Extended Arabic-Indic digits
+  "\u06F0": "0",
+  "\u06F1": "1",
+  "\u06F2": "2",
+  "\u06F3": "3",
+  "\u06F4": "4",
+  "\u06F5": "5",
+  "\u06F6": "6",
+  "\u06F7": "7",
+  "\u06F8": "8",
+  "\u06F9": "9"
+};
+var SPOKEN_DIGIT_WORDS = [
+  [/(?:^|[\s,;|])(জিরো|শূন্য|শূণ্য|zero|oh)(?=$|[\s,;|])/gi, "0"],
+  [/(?:^|[\s,;|])(ওয়ান|ওয়ান|এক|one)(?=$|[\s,;|])/gi, "1"],
+  [/(?:^|[\s,;|])(টু|দুই|two)(?=$|[\s,;|])/gi, "2"],
+  [/(?:^|[\s,;|])(থ্রি|থ্রী|তিন|three)(?=$|[\s,;|])/gi, "3"],
+  [/(?:^|[\s,;|])(ফোর|চার|four)(?=$|[\s,;|])/gi, "4"],
+  [/(?:^|[\s,;|])(ফাইভ|পাঁচ|পাচ|five)(?=$|[\s,;|])/gi, "5"],
+  [/(?:^|[\s,;|])(সিক্স|ছয়|ছয়|six)(?=$|[\s,;|])/gi, "6"],
+  [/(?:^|[\s,;|])(সেভেন|সাত|seven)(?=$|[\s,;|])/gi, "7"],
+  [/(?:^|[\s,;|])(এইট|আট|eight)(?=$|[\s,;|])/gi, "8"],
+  [/(?:^|[\s,;|])(নাইন|নয়|নয়|nine)(?=$|[\s,;|])/gi, "9"]
+];
+function digitsToEnglish(input) {
+  return (input || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/[০-৯٠-٩۰-۹]/g, (ch) => UNICODE_DIGIT_MAP[ch] || ch);
+}
+function replaceSpokenDigits(input) {
+  let out = input;
+  for (let i = 0; i < 2; i++) {
+    for (const [re, digit] of SPOKEN_DIGIT_WORDS) {
+      out = out.replace(re, ` ${digit} `);
+    }
+  }
+  return out;
+}
+function normalizeBdPhoneLocal(phone) {
+  const ascii = digitsToEnglish(phone || "");
+  let digits = ascii.replace(/\D+/g, "");
+  if (digits.length < 10) {
+    digits = replaceSpokenDigits(ascii).replace(/\D+/g, "");
+  }
+  if (!digits) return "";
+  if (digits.startsWith("00880") && digits.length >= 15) {
+    const local = `0${digits.slice(5, 15)}`;
+    if (/^01[3-9]\d{8}$/.test(local)) return local;
+  }
+  if (digits.startsWith("880") && digits.length >= 13) {
+    const local = `0${digits.slice(3, 13)}`;
+    if (/^01[3-9]\d{8}$/.test(local)) return local;
+  }
+  if (digits.startsWith("8801") && digits.length >= 13) {
+    const local = digits.slice(2, 13);
+    if (/^01[3-9]\d{8}$/.test(local)) return local;
+  }
+  if (digits.startsWith("01") && digits.length === 11 && /^01[3-9]\d{8}$/.test(digits)) {
+    return digits;
+  }
+  if (digits.startsWith("1") && digits.length === 10 && /^1[3-9]\d{8}$/.test(digits)) {
+    return `0${digits}`;
+  }
+  const embedded = digits.match(/(?:00880|880|88)?(0?1[3-9]\d{8})/);
+  if (embedded?.[1]) {
+    return embedded[1].length === 10 ? `0${embedded[1]}` : embedded[1];
+  }
+  return digits;
+}
+function extractBdPhoneFromText(text) {
+  const ascii = digitsToEnglish(text || "");
+  const sep = "[\\s\\-._/()|]*";
+  const pattern = new RegExp(
+    `(?:(?:\\+|00)?88${sep})?(?:0${sep})?1${sep}[3-9](?:${sep}\\d){8}(?!\\d)`,
+    "g"
+  );
+  const match = ascii.match(pattern);
+  if (match && match.length > 0) {
+    const normalized = normalizeBdPhoneLocal(match[0]);
+    if (/^01[3-9]\d{8}$/.test(normalized)) return normalized;
+  }
+  const spokenConverted = replaceSpokenDigits(ascii);
+  const spokenMatch = spokenConverted.match(pattern);
+  if (spokenMatch && spokenMatch.length > 0) {
+    const normalized = normalizeBdPhoneLocal(spokenMatch[0]);
+    if (/^01[3-9]\d{8}$/.test(normalized)) return normalized;
+  }
+  return "";
+}
+function stripBdPhonesFromText(text) {
+  const ascii = digitsToEnglish(text || "");
+  const sep = "[\\s\\-._/()|]*";
+  const pattern = new RegExp(
+    `(?:(?:\\+|00)?88${sep})?(?:0${sep})?1${sep}[3-9](?:${sep}\\d){8}(?!\\d)`,
+    "g"
+  );
+  return ascii.replace(pattern, " ").replace(/\s{2,}/g, " ").trim();
+}
+var INVALID_NAME_TOKENS = /* @__PURE__ */ new Set([
+  "\u0995\u09BF",
+  "\u0995\u09C0",
+  "\u0995\u09A4",
+  "\u0995\u09CB\u09A8",
+  "\u0995\u09AC\u09C7",
+  "\u0995\u09CB\u09A5\u09BE\u09AF\u09BC",
+  "\u0995\u09C7\u09AE\u09A8",
+  "\u0995\u09C7\u09A8",
+  "\u09B9\u09AC\u09C7",
+  "\u09A6\u09C7\u09A8",
+  "\u09A6\u09BF\u09A8",
+  "\u09A6\u09BE\u0993",
+  "\u09A8\u09BF\u09AC",
+  "\u09A8\u09C7\u09AC",
+  "\u09B2\u09BE\u0997\u09AC\u09C7",
+  "\u099A\u09BE\u0987",
+  "\u0986\u099B\u09C7",
+  "\u09A8\u09C7\u0987",
+  "\u09A8\u09BE\u0987",
+  "\u09AD\u09BE\u0987",
+  "\u09AD\u09BE\u0987\u09AF\u09BC\u09BE",
+  "\u09AD\u09BE\u0987\u09DF\u09BE",
+  "\u0986\u09AA\u09C1",
+  "\u09AC\u09B8",
+  "\u09B8\u09CD\u09AF\u09BE\u09B0",
+  "\u09AC\u09B2\u09C1\u09A8",
+  "\u09AC\u09B2\u09C7\u09A8",
+  "\u09A0\u09BF\u0995\u09BE\u09A8\u09BE",
+  "\u09AE\u09CB\u09AC\u09BE\u0987\u09B2",
+  "\u09AB\u09CB\u09A8",
+  "\u09A8\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0",
+  "\u09A8\u09AE\u09CD\u09AC\u09B0",
+  "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0",
+  "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF",
+  "\u09A6\u09BE\u09AE",
+  "\u09AA\u09CD\u09B0\u09BE\u0987\u09B8",
+  "\u099F\u09BE\u0995\u09BE",
+  "\u0995\u09C7\u099C\u09BF",
+  "\u0997\u09CD\u09B0\u09BE\u09AE",
+  "\u09B2\u09BF\u099F\u09BE\u09B0",
+  "\u09AA\u09BF\u09B8",
+  "\u09AC\u0995\u09CD\u09B8",
+  "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F",
+  "\u09AC\u09CB\u09A4\u09B2",
+  "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+  "\u0986\u09AE\u09BF",
+  "\u0986\u09AE\u09BE\u09B0",
+  "phone",
+  "mobile",
+  "number",
+  "address",
+  "order",
+  "delivery",
+  "price",
+  "yes",
+  "no",
+  "ok",
+  "okay",
+  "hi",
+  "hello",
+  "hey",
+  "salam",
+  "sir",
+  "vai",
+  "bhai",
+  "apu",
+  "what",
+  "koto",
+  "lagbe",
+  "chai",
+  "den",
+  "din",
+  "daw",
+  "nibo",
+  "nebo",
+  "kg",
+  "pcs",
+  "liter",
+  "gm",
+  "dhaka",
+  "customer",
+  "name",
+  "nam"
+]);
+function extractCustomerNameFromText(text) {
+  const raw = (text || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  if (!raw || raw.length < 4 || raw.length > 400) return "";
+  const patterns = [
+    /(?:^|[\s,;|।!?\n])(?:আমার\s+নাম|amr\s+nam|amar\s+nam|amar\s+name|my\s+name(?:\s+is)?)\s*[:=\-–—]?\s*([^\n,;।|!?]{2,60})/i,
+    /(?:^|[\s,;|।!?\n])(?:নাম|nam|name)\s*[:=\-–—]\s*([^\n,;।|!?]{2,60})/i,
+    /(?:^|\n)\s*(?:নাম|nam|name)\s+([^\n,;।|!?]{2,50})/i,
+    /(?:^|[\s,;|।!?\n])(?:i\s*am|i'm|this\s+is)\s+([A-Za-z][A-Za-z.\s]{1,40})/i
+  ];
+  for (const re of patterns) {
+    const match = raw.match(re);
+    if (!match?.[1]) continue;
+    let candidate = stripBdPhonesFromText(match[1]);
+    candidate = candidate.split(
+      /\s+(?:ঠিকানা|thikana|address|addr|মোবাইল|ফোন|নাম্বার|নম্বর|mobile|phone|number|cell|বাসা|house|রোড|road|গ্রাম|gram|থানা|thana|জেলা|district|পোস্ট|অর্ডার|order|লাগবে|lagbe|চাই|chai|দেন|den|দিন|din|নিব|নেব|nibo|nebo|পাঠান|পাঠাও|কেজি|kg|গ্রাম|gm|লিটার|liter|পিস|pcs|এবং|আর|ও)(?=$|[\s:.,;\-–—])/i
+    )[0].trim();
+    candidate = candidate.replace(/^[\s:.,;\-–—"'`()[\]{}]+|[\s:.,;\-–—"'`()[\]{}]+$/g, "").replace(/\s{2,}/g, " ").trim();
+    if (candidate.length < 2 || candidate.length > 50) continue;
+    if (/\d|[০-৯]/.test(candidate)) continue;
+    if (/[?!@#$%^*+=<>~\\/]/.test(candidate)) continue;
+    const words = candidate.split(/\s+/).filter(Boolean);
+    if (words.length < 1 || words.length > 5) continue;
+    const lowerWords = words.map((w) => w.toLowerCase());
+    if (lowerWords.every((w) => INVALID_NAME_TOKENS.has(w))) continue;
+    if (words.length === 1 && INVALID_NAME_TOKENS.has(lowerWords[0])) continue;
+    if (/(হবে|দেন|দিন|দাও|কত|কোথায়|বলুন|বলেন|কেন|কবে)\s*$/.test(candidate)) continue;
+    if (/^(কি|কী|কোন|কত|হয়|না|হ্যাঁ|হ্যা|জি|জ্বি)$/i.test(lowerWords[0])) continue;
+    return candidate;
+  }
+  return "";
+}
+
+// src/utils/delivery.ts
+var DELIVERY_BLOCK_START = "[\u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09BF\u09AF\u09BC\u09AE]";
+var DELIVERY_BLOCK_END = "[/\u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09BF\u09AF\u09BC\u09AE]";
+var DELIVERY_PARA_START = "[\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09B2\u09BF\u09B8\u09BF \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB]";
+var DELIVERY_PARA_END = "[/\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09B2\u09BF\u09B8\u09BF \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB]";
+function extractDeliveryPolicyParagraph(knowledgeParagraph) {
+  if (!knowledgeParagraph) return "";
+  const startIdx = knowledgeParagraph.indexOf(DELIVERY_PARA_START);
+  const endIdx = knowledgeParagraph.indexOf(DELIVERY_PARA_END);
+  if (startIdx >= 0 && endIdx > startIdx) {
+    return knowledgeParagraph.slice(startIdx + DELIVERY_PARA_START.length, endIdx).trim();
+  }
+  return "";
+}
+function upsertDeliveryPolicyParagraph(knowledgeParagraph, deliveryParagraph) {
+  const raw = (knowledgeParagraph || "").trim();
+  const blockRegex = /\[ডেলিভারি পলিসি প্যারাগ্রাফ\][\s\S]*?\[\/ডেলিভারি পলিসি প্যারাগ্রাফ\]/g;
+  const stripped = raw.replace(blockRegex, "").replace(/\n{3,}/g, "\n\n").trim();
+  const clean = (deliveryParagraph || "").trim();
+  if (!clean) return stripped;
+  const wrapped = `${DELIVERY_PARA_START}
+${clean}
+${DELIVERY_PARA_END}`;
+  return stripped ? `${stripped}
+
+${wrapped}` : wrapped;
+}
+function parseMoneyValue(raw) {
+  const clean = digitsToEnglish(raw || "").replace(/,/g, "").trim();
+  if (/^(ফ্রি|বিনামূল্যে|free|০|0)$/i.test(clean)) return 0;
+  const n = Number(clean);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+function parseFreeformDeliveryPolicy(text) {
+  const result = {
+    insideDhaka: null,
+    outsideDhaka: null,
+    deliveryTime: null,
+    tiers: [],
+    freeMinWeightKg: null,
+    freeMinAmount: null
+  };
+  const raw = (text || "").trim();
+  if (!raw) return result;
+  const rawClauses = raw.split(/[\n।;]+/).map((s) => s.replace(/^[•\-*]\s*/, "").trim()).filter(Boolean);
+  for (let i = 0; i < rawClauses.length; i++) {
+    const origClause = rawClauses[i];
+    const clause = digitsToEnglish(origClause);
+    const low = clause.toLowerCase();
+    const freeAmtMatch = clause.match(
+      /(?:৳|tk\.?\s*)?([\d,]+)\s*(?:টাকা|taka|tk|৳)(?:\s*(?:বা\s*তার\s*বেশি|এর\s*বেশি|বা\s*বেশি|উপরে|\+|or\s*more|above))?[^।\n]{0,35}(?:ফ্রি\s*ডেলিভারি|ডেলিভারি(?:\s*চার্জ)?\s*(?:সম্পূর্ণ\s*|একদম\s*|পুরোপুরি\s*)?ফ্রি|free\s*delivery)/i
+    );
+    let matchedFreeThreshold = false;
+    if (freeAmtMatch) {
+      const amt = Number(freeAmtMatch[1].replace(/,/g, ""));
+      if (Number.isFinite(amt) && amt >= 100 && (result.freeMinAmount === null || amt < result.freeMinAmount)) {
+        result.freeMinAmount = Math.round(amt);
+        matchedFreeThreshold = true;
+      }
+    }
+    const freeWtMatch = clause.match(
+      /([\d.]+)\s*(?:কেজি|kg)(?:\s*(?:বা\s*তার\s*বেশি|এর\s*বেশি|বা\s*বেশি|উপরে|\+|or\s*more|above))?[^।\n]{0,55}(?:ফ্রি\s*ডেলিভারি|ডেলিভারি(?:\s*চার্জ)?\s*(?:সম্পূর্ণ\s*|একদম\s*|পুরোপুরি\s*)?(?:ফ্রি|০|0|নেই)|free\s*delivery)/i
+    );
+    if (freeWtMatch && !/(ঢাকা|বাইরে|inside|outside)/i.test(clause)) {
+      const kg = Number(freeWtMatch[1]);
+      if (Number.isFinite(kg) && kg > 0 && kg <= 200) {
+        result.freeMinWeightKg = Math.round(kg * 1e3) / 1e3;
+        matchedFreeThreshold = true;
+      }
+    }
+    if (matchedFreeThreshold) continue;
+    const rangeMatch = clause.match(
+      /([\d.]+)\s*(?:কেজি|kg)?\s*(?:-|–|—|থেকে|to)\s*([\d.]+)\s*(?:কেজি|kg)/i
+    );
+    const upToMatch = !rangeMatch ? clause.match(/([\d.]+)\s*(?:কেজি|kg)\s*(?:পর্যন্ত|up\s*to|নিচে|কম)/i) : null;
+    const plusMatch = !rangeMatch && !upToMatch ? clause.match(/([\d.]+)\s*(?:কেজি|kg)র?\s*(?:\+|এর\s*বেশি|বা\s*তার\s*বেশি|বেশি|উপরে|above|plus)/i) || clause.match(/([\d.]+)\s*\+\s*(?:কেজি|kg)/i) : null;
+    const insideInClause = clause.match(
+      /(?:ঢাকার\s*ভেতরে|ঢাকা\s*সিটি(?:র\s*ভেতরে)?|ঢাকা\s*মেট্রো|ঢাকায়|ঢাকায়|ঢাকা|inside\s*dhaka|dhaka)\s*[:\-]?\s*(?:ডেলিভারি\s*(?:চার্জ|ফি|খরচ)\s*)?(?:হলে\s*)?(?:৳|tk\.?\s*)?(ফ্রি|বিনামূল্যে|free|[\d,]+)(?!\s*(?:-|–|—)?\s*(?:[\d.]+\s*)?(?:ঘণ্টা|ঘন্টা|দিন|কার্যদিবস|hours?|days?|কেজি|kg|গ্রাম|gm))\s*(?:টাকা|taka|tk|৳)?/i
+    );
+    const outsideInClause = clause.match(
+      /(?:ঢাকার\s*বাইরে|বাইরে|outside\s*dhaka|outside)\s*[:\-]?\s*(?:ডেলিভারি\s*(?:চার্জ|ফি|খরচ)\s*)?(?:হলে\s*)?(?:৳|tk\.?\s*)?(ফ্রি|বিনামূল্যে|free|[\d,]+)(?!\s*(?:-|–|—)?\s*(?:[\d.]+\s*)?(?:ঘণ্টা|ঘন্টা|দিন|কার্যদিবস|hours?|days?|কেজি|kg|গ্রাম|gm))\s*(?:টাকা|taka|tk|৳)?/i
+    );
+    if ((rangeMatch || upToMatch || plusMatch) && (insideInClause || outsideInClause)) {
+      const minKg = rangeMatch ? Math.max(0, Number(rangeMatch[1]) || 0) : upToMatch ? 0 : Math.max(0, Number(plusMatch[1]) || 0);
+      const maxKg = rangeMatch ? Number(rangeMatch[2]) : upToMatch ? Number(upToMatch[1]) : null;
+      const inVal = insideInClause ? parseMoneyValue(insideInClause[1]) : null;
+      const outVal = outsideInClause ? parseMoneyValue(outsideInClause[1]) : null;
+      if (inVal !== null || outVal !== null) {
+        result.tiers.push({
+          id: `para-tier-${i + 1}`,
+          minKg: Math.round(minKg * 1e3) / 1e3,
+          maxKg: maxKg !== null && Number.isFinite(maxKg) ? Math.round(maxKg * 1e3) / 1e3 : null,
+          insideDhaka: inVal ?? outVal ?? 0,
+          outsideDhaka: outVal ?? inVal ?? 0
+        });
+        continue;
+      }
+    }
+    const isTimeOnlyClause = /(ঘণ্টা|ঘন্টা|দিন|days?|hours?|কার্যদিবস|পৌঁছে|পৌছাবে|পাবেন)/i.test(low) && !/(৳|টাকা|taka|tk|ফ্রি|free)/i.test(clause);
+    if (!rangeMatch && !upToMatch && !plusMatch && !isTimeOnlyClause) {
+      if (insideInClause && result.insideDhaka === null) {
+        const val = parseMoneyValue(insideInClause[1]);
+        if (val !== null) result.insideDhaka = val;
+      }
+      if (outsideInClause && result.outsideDhaka === null) {
+        const val = parseMoneyValue(outsideInClause[1]);
+        if (val !== null) result.outsideDhaka = val;
+      }
+    }
+    if (result.deliveryTime === null && /(ঘণ্টা|ঘন্টা|দিন|days?|hours?|কার্যদিবস|পৌঁছে|পৌছাবে|পাবেন)/i.test(low) && !/(ফ্রি\s*ডেলিভারি|৳|টাকা)/i.test(clause)) {
+      result.deliveryTime = origClause.replace(/^সময়\s*[:\-]\s*/i, "").trim().slice(0, 140);
+    }
+  }
+  result.tiers.sort((a, b) => a.minKg - b.minKg);
+  return result;
+}
+function isProductFreeDelivery(p) {
+  if (!p) return false;
+  const hay = `${p.variants || ""} ${p.shortDescription || ""}`.toLowerCase();
+  if (/(ডেলিভারি\s*চার্জ\s*(প্রযোজ্য|লাগবে)|ফ্রি\s*ডেলিভারি\s*(নয়|না|বন্ধ))/i.test(hay)) {
+    return false;
+  }
+  return /(ফ্রি\s*ডেলিভারি|ডেলিভারি\s*ফ্রি|free\s*delivery)/i.test(hay);
+}
+function isProductPackageMode(p) {
+  if (!p) return false;
+  const hay = digitsToEnglish(`${p.variants || ""} ${p.shortDescription || ""}`);
+  if (/(?:^|\|\s*|\s)একক\s*[:\-]\s*(?:কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|g|l|ml|pcs|bottle|packet)/i.test(hay)) {
+    return false;
+  }
+  return /প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*[\d.]+/i.test(hay);
+}
+function parseDeliveryPolicy(knowledgeParagraph) {
+  const empty = { tiers: [], freeMinWeightKg: null, freeMinAmount: null };
+  if (!knowledgeParagraph) return empty;
+  const startIdx = knowledgeParagraph.indexOf(DELIVERY_BLOCK_START);
+  const endIdx = knowledgeParagraph.indexOf(DELIVERY_BLOCK_END);
+  const section = startIdx >= 0 && endIdx > startIdx ? knowledgeParagraph.slice(startIdx + DELIVERY_BLOCK_START.length, endIdx) : "";
+  const tiers = [];
+  let freeMinWeightKg = null;
+  let freeMinAmount = null;
+  const lines = section.trim() ? section.split("\n").map((l) => digitsToEnglish(l).replace(/^[•\-*]\s*/, "").trim()).filter(Boolean) : [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const freeWeightMatch = line.match(/ফ্রি\s*ডেলিভারি\s*\(\s*সর্বনিম্ন\s*ওজন\s*\)\s*[:\-]\s*([\d.]+)/i);
+    if (freeWeightMatch) {
+      const val = Number(freeWeightMatch[1]);
+      if (Number.isFinite(val) && val > 0) freeMinWeightKg = Math.round(val * 1e3) / 1e3;
+      continue;
+    }
+    const freeAmountMatch = line.match(/ফ্রি\s*ডেলিভারি\s*\(\s*সর্বনিম্ন\s*বিল\s*\)\s*[:\-]\s*৳?\s*([\d,]+(?:\.\d+)?)/i);
+    if (freeAmountMatch) {
+      const val = Number(freeAmountMatch[1].replace(/,/g, ""));
+      if (Number.isFinite(val) && val > 0) freeMinAmount = Math.round(val);
+      continue;
+    }
+    const tierMatch = line.match(
+      /^([\d.]+)\s*(?:(?:-|–|—|থেকে)\s*([\d.]+)|\+|এর\s*বেশি)?\s*(?:কেজি|kg)\s*[:\-]\s*(?:ঢাকা|ঢাকার\s*ভেতরে)\s*৳?\s*([\d,]+)\s*[,|]\s*(?:বাইরে|ঢাকার\s*বাইরে)\s*৳?\s*([\d,]+)/i
+    );
+    if (tierMatch) {
+      const minKg = Math.max(0, Number(tierMatch[1]) || 0);
+      const maxKg = tierMatch[2] !== void 0 ? Number(tierMatch[2]) : null;
+      const insideDhaka = Math.max(0, Math.round(Number(tierMatch[3].replace(/,/g, "")) || 0));
+      const outsideDhaka = Math.max(0, Math.round(Number(tierMatch[4].replace(/,/g, "")) || 0));
+      tiers.push({
+        id: `tier-${i + 1}`,
+        minKg: Math.round(minKg * 1e3) / 1e3,
+        maxKg: maxKg !== null && Number.isFinite(maxKg) ? Math.round(maxKg * 1e3) / 1e3 : null,
+        insideDhaka,
+        outsideDhaka
+      });
+    }
+  }
+  tiers.sort((a, b) => a.minKg - b.minKg);
+  const freePara = extractDeliveryPolicyParagraph(knowledgeParagraph);
+  if (freePara) {
+    const parsedFree = parseFreeformDeliveryPolicy(freePara);
+    return {
+      tiers: tiers.length > 0 ? tiers : parsedFree.tiers,
+      freeMinWeightKg: freeMinWeightKg ?? parsedFree.freeMinWeightKg,
+      freeMinAmount: freeMinAmount ?? parsedFree.freeMinAmount
+    };
+  }
+  return { tiers, freeMinWeightKg, freeMinAmount };
+}
+function formatDeliveryPolicyBlock(policy) {
+  const lines = [];
+  const cleanTiers = policy.tiers.filter((t) => Number.isFinite(t.minKg) && t.minKg >= 0).sort((a, b) => a.minKg - b.minKg);
+  for (const t of cleanTiers) {
+    const range = t.maxKg === null ? `${t.minKg}+ \u0995\u09C7\u099C\u09BF` : `${t.minKg}-${t.maxKg} \u0995\u09C7\u099C\u09BF`;
+    lines.push(`\u2022 ${range}: \u09A2\u09BE\u0995\u09BE \u09F3${Math.max(0, Math.round(t.insideDhaka))}, \u09AC\u09BE\u0987\u09B0\u09C7 \u09F3${Math.max(0, Math.round(t.outsideDhaka))}`);
+  }
+  if (policy.freeMinWeightKg !== null && policy.freeMinWeightKg > 0) {
+    lines.push(`\u2022 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u0993\u099C\u09A8): ${policy.freeMinWeightKg} \u0995\u09C7\u099C\u09BF`);
+  }
+  if (policy.freeMinAmount !== null && policy.freeMinAmount > 0) {
+    lines.push(`\u2022 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09AC\u09BF\u09B2): \u09F3${Math.round(policy.freeMinAmount)}`);
+  }
+  if (lines.length === 0) return "";
+  return `${DELIVERY_BLOCK_START}
+${lines.join("\n")}
+${DELIVERY_BLOCK_END}`;
+}
+function upsertDeliveryPolicyInParagraph(paragraph, policy) {
+  const raw = (paragraph || "").trim();
+  const blockRegex = /\[ওজনভিত্তিক ডেলিভারি নিয়ম\][\s\S]*?\[\/ওজনভিত্তিক ডেলিভারি নিয়ম\]/g;
+  const stripped = raw.replace(blockRegex, "").replace(/\n{3,}/g, "\n\n").trim();
+  const nextBlock = formatDeliveryPolicyBlock(policy);
+  if (!nextBlock) return stripped;
+  return stripped ? `${stripped}
+
+${nextBlock}` : nextBlock;
+}
+function resolveItemProduct(it, products) {
+  if (it.productId) {
+    const byId = products.find((p) => p.id === it.productId);
+    if (byId) return byId;
+  }
+  const name = (it.productName || "").trim().toLowerCase();
+  if (name) {
+    return products.find((p) => p.name.trim().toLowerCase() === name);
+  }
+  return void 0;
+}
+function inferUnitFromProductOrName(it, product) {
+  if (it.unit) return it.unit;
+  const text = digitsToEnglish(`${product?.variants || ""} ${product?.name || ""} ${it.productName || ""}`).toLowerCase();
+  if (/(লিটার|liter|ltr|মিলি|ml|লিটারভিত্তিক)/i.test(text)) return "l";
+  if (/(কেজি|kg|গ্রাম|gm|gram)/i.test(text)) return "kg";
+  return "pcs";
+}
+function computeDeliveryCharge(params) {
+  const { items, products, deliveryArea, settings } = params;
+  const subtotal = items.reduce(
+    (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0, Number(it.quantity) || 0),
+    0
+  );
+  if (items.length === 0 || subtotal <= 0) {
+    return {
+      charge: 0,
+      isFree: true,
+      reason: "empty",
+      reasonLabel: "",
+      matchedTier: null,
+      eligibleWeightKg: 0
+    };
+  }
+  let hasFreeProduct = false;
+  let eligibleWeightKg = 0;
+  for (const it of items) {
+    const matched = resolveItemProduct(it, products);
+    if (it.freeDelivery || isProductFreeDelivery(matched)) {
+      hasFreeProduct = true;
+    }
+    const unit = inferUnitFromProductOrName(it, matched);
+    if (unit === "kg") {
+      eligibleWeightKg += Math.max(0, Number(it.quantity) || 0);
+    }
+  }
+  eligibleWeightKg = Math.round(eligibleWeightKg * 1e3) / 1e3;
+  if (hasFreeProduct) {
+    return {
+      charge: 0,
+      isFree: true,
+      reason: "free_product",
+      reasonLabel: "\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09A3\u09CD\u09AF)",
+      matchedTier: null,
+      eligibleWeightKg
+    };
+  }
+  const policy = parseDeliveryPolicy(settings.knowledgeParagraph);
+  if (policy.freeMinAmount !== null && subtotal >= policy.freeMinAmount) {
+    return {
+      charge: 0,
+      isFree: true,
+      reason: "free_min_amount",
+      reasonLabel: `\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09F3${policy.freeMinAmount}+ \u0985\u09B0\u09CD\u09A1\u09BE\u09B0)`,
+      matchedTier: null,
+      eligibleWeightKg
+    };
+  }
+  if (policy.freeMinWeightKg !== null && eligibleWeightKg + 1e-9 >= policy.freeMinWeightKg) {
+    return {
+      charge: 0,
+      isFree: true,
+      reason: "free_min_weight",
+      reasonLabel: `\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (${policy.freeMinWeightKg}+ \u0995\u09C7\u099C\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0)`,
+      matchedTier: null,
+      eligibleWeightKg
+    };
+  }
+  const isInside = deliveryArea === "inside_dhaka";
+  if (policy.tiers.length > 0 && eligibleWeightKg > 0) {
+    const tier = policy.tiers.find(
+      (t) => eligibleWeightKg + 1e-9 >= t.minKg && (t.maxKg === null || eligibleWeightKg <= t.maxKg + 1e-9)
+    );
+    if (tier) {
+      const charge = Math.max(0, Math.round(isInside ? tier.insideDhaka : tier.outsideDhaka));
+      const rangeText = tier.maxKg === null ? `${tier.minKg}+ \u0995\u09C7\u099C\u09BF` : `${tier.minKg}\u2013${tier.maxKg} \u0995\u09C7\u099C\u09BF`;
+      return {
+        charge,
+        isFree: charge === 0,
+        reason: "weight_tier",
+        reasonLabel: charge === 0 ? `\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (${rangeText})` : `\u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u099A\u09BE\u09B0\u09CD\u099C (${rangeText})`,
+        matchedTier: tier,
+        eligibleWeightKg
+      };
+    }
+  }
+  const defaultCharge = Math.max(
+    0,
+    Math.round(isInside ? settings.deliveryInsideDhaka : settings.deliveryOutsideDhaka)
+  );
+  return {
+    charge: defaultCharge,
+    isFree: defaultCharge === 0,
+    reason: "default",
+    reasonLabel: defaultCharge === 0 ? "\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "\u09A1\u09BF\u09AB\u09B2\u09CD\u099F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C",
+    matchedTier: null,
+    eligibleWeightKg
+  };
+}
+function computeDeliveryChargePair(params) {
+  const inside = computeDeliveryCharge({ ...params, deliveryArea: "inside_dhaka" });
+  const outside = computeDeliveryCharge({ ...params, deliveryArea: "outside_dhaka" });
+  const subtotal = Math.round(
+    params.items.reduce(
+      (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0, Number(it.quantity) || 0),
+      0
+    )
+  );
+  return {
+    inside,
+    outside,
+    eligibleWeightKg: inside.eligibleWeightKg,
+    subtotal,
+    isFree: inside.isFree && outside.isFree,
+    reasonLabel: inside.reasonLabel || outside.reasonLabel
+  };
+}
+function formatDeliveryPolicySummaryBn(settings) {
+  const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
+  if (freePara) {
+    return freePara;
+  }
+  const policy = parseDeliveryPolicy(settings.knowledgeParagraph);
+  const lines = [
+    `\u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 \u09F3${settings.deliveryInsideDhaka}, \u09A2\u09BE\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7 \u09F3${settings.deliveryOutsideDhaka}`
+  ];
+  for (const t of policy.tiers) {
+    const range = t.maxKg === null ? `${t.minKg}+ \u0995\u09C7\u099C\u09BF` : `${t.minKg}\u2013${t.maxKg} \u0995\u09C7\u099C\u09BF`;
+    lines.push(
+      `${range}: \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 ${t.insideDhaka === 0 ? "\u09AB\u09CD\u09B0\u09BF" : `\u09F3${t.insideDhaka}`}, \u09AC\u09BE\u0987\u09B0\u09C7 ${t.outsideDhaka === 0 ? "\u09AB\u09CD\u09B0\u09BF" : `\u09F3${t.outsideDhaka}`}`
+    );
+  }
+  if (policy.freeMinWeightKg !== null) {
+    lines.push(`${policy.freeMinWeightKg} \u0995\u09C7\u099C\u09BF \u09AC\u09BE \u09A4\u09BE\u09B0 \u09AC\u09C7\u09B6\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AB\u09CD\u09B0\u09BF`);
+  }
+  if (policy.freeMinAmount !== null) {
+    lines.push(`\u09F3${policy.freeMinAmount} \u09AC\u09BE \u09A4\u09BE\u09B0 \u09AC\u09C7\u09B6\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AB\u09CD\u09B0\u09BF`);
+  }
+  return lines.join("\n");
+}
+
+// server-moq-engine.ts
+var FONY_BAZAR_BRAND = {
+  shopName: "Fony Bazar",
+  tagline: "\u09B8\u09CD\u09AC\u09BE\u09A6\u09C7 \u09A6\u09C7\u09B6\u09BF, \u0997\u09C1\u09A3\u09C7 \u0996\u09BE\u0981\u099F\u09BF\u0964",
+  website: "www.fonybazar.com",
+  orderPhone: "01855663845",
+  mixedWeightThresholdKg: 10
+};
+var FONY_BAZAR_PRODUCTS = [
+  {
+    id: "fb-01",
+    name: "\u0986\u09AE\u09A8 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    sku: "FB-01",
+    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    price: 650,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09EC\u09EB\u09E6 (\u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-02",
+    name: "\u0986\u09AE\u09A8 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    sku: "FB-02",
+    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    price: 650,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09EC\u09EB\u09E6 (\u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-03",
+    name: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    sku: "FB-03",
+    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    price: 750,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09ED\u09EB\u09E6 (\u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-04",
+    name: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    sku: "FB-04",
+    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    price: 750,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09ED\u09EB\u09E6 (\u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-05",
+    name: "\u099F\u09C7\u09AA\u09BE \u09AC\u09CB\u09B0\u09CB \u099A\u09BE\u09B2",
+    sku: "FB-05",
+    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
+    price: 650,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09EC\u09EB\u09E6 (\u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-06",
+    name: "\u0995\u09BE\u0993\u09A8\u09C7\u09B0 \u099A\u09BE\u09B2",
+    sku: "FB-06",
+    category: "\u099A\u09BE\u09B2 \u0993 \u09B6\u09B8\u09CD\u09AF",
+    price: 380,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E8 \u0995\u09C7\u099C\u09BF | MOQ: \u09E8 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EF\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E8 \u0995\u09C7\u099C\u09BF = \u09F3\u09E9\u09EE\u09E6 (\u09F3\u09E7\u09EF\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E8 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-07",
+    name: "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4 \u09B2\u09BE\u09B2 \u09AE\u09C1\u09A1\u09BC\u09BF",
+    sku: "FB-07",
+    category: "\u09AE\u09C1\u09A1\u09BC\u09BF, \u099A\u09BF\u09A1\u09BC\u09BE \u0993 \u0996\u0987",
+    price: 360,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E8 \u0995\u09C7\u099C\u09BF | MOQ: \u09E8 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EE\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E8 \u0995\u09C7\u099C\u09BF = \u09F3\u09E9\u09EC\u09E6 (\u09F3\u09E7\u09EE\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E8 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-08",
+    name: "\u0986\u09AE\u09A8\u09C7\u09B0 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4 \u09B2\u09BE\u09B2 \u099A\u09BF\u09A1\u09BC\u09BE",
+    sku: "FB-08",
+    category: "\u09AE\u09C1\u09A1\u09BC\u09BF, \u099A\u09BF\u09A1\u09BC\u09BE \u0993 \u0996\u0987",
+    price: 120,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E8\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E7\u09E8\u09E6 (\u09F3\u09E7\u09E8\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-09",
+    name: "\u09A6\u09C7\u09B6\u09BF \u0997\u09AE\u09C7\u09B0 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4 \u09B2\u09BE\u09B2 \u0986\u099F\u09BE",
+    sku: "FB-09",
+    category: "\u0986\u099F\u09BE \u0993 \u099B\u09BE\u09A4\u09C1",
+    price: 90,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09EF\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09EF\u09E6 (\u09F3\u09EF\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-10",
+    name: "\u099C\u09AC\u09C7\u09B0 \u099B\u09BE\u09A4\u09C1",
+    sku: "FB-10",
+    category: "\u0986\u099F\u09BE \u0993 \u099B\u09BE\u09A4\u09C1",
+    price: 300,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E9\u09E6\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E9\u09E6\u09E6 (\u09F3\u09E9\u09E6\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-11",
+    name: "\u09A6\u09C7\u09B6\u09BF \u09A7\u09BE\u09A8\u09C7\u09B0 \u0996\u0987",
+    sku: "FB-11",
+    category: "\u09AE\u09C1\u09A1\u09BC\u09BF, \u099A\u09BF\u09A1\u09BC\u09BE \u0993 \u0996\u0987",
+    price: 250,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E8\u09EB\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E8\u09EB\u09E6 (\u09F3\u09E8\u09EB\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  },
+  {
+    id: "fb-12",
+    name: "\u0996\u09BE\u0981\u099F\u09BF \u0997\u09BE\u0993\u09AF\u09BC\u09BE \u0998\u09BF",
+    sku: "FB-12",
+    category: "\u0998\u09BF \u0993 \u09A4\u09C7\u09B2",
+    price: 800,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE | MOQ: \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EC\u09E6\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09F3\u09EE\u09E6\u09E6 (\u09F3\u09E7,\u09EC\u09E6\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09ED\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09E7 \u0995\u09C7\u099C\u09BF, \u09E7.\u09EB \u0995\u09C7\u099C\u09BF \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF; \u09E8\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE \u09A8\u09AF\u09BC\u0964"
+  },
+  {
+    id: "fb-13",
+    name: "\u0998\u09BE\u09A8\u09BF\u09A4\u09C7 \u09AD\u09BE\u0999\u09BE\u09A8\u09CB \u0996\u09BE\u0981\u099F\u09BF \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2",
+    sku: "FB-13",
+    category: "\u0998\u09BF \u0993 \u09A4\u09C7\u09B2",
+    price: 300,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u09B2\u09BF\u099F\u09BE\u09B0 | MOQ: \u09E7 \u09B2\u09BF\u099F\u09BE\u09B0 | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E9\u09E6\u09E6/\u09B2\u09BF\u099F\u09BE\u09B0 | \u09B2\u09BF\u099F\u09BE\u09B0\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 (\u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u0993\u099C\u09A8\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AF\u09BC \u09A8\u09BE)",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u09B2\u09BF\u099F\u09BE\u09B0 = \u09F3\u09E9\u09E6\u09E6 (\u09F3\u09E9\u09E6\u09E6/\u09B2\u09BF\u099F\u09BE\u09B0)\u0964 \u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09BF\u09AF\u09BC\u09AE: \u09A4\u09C7\u09B2\u09C7\u09B0 \u09B2\u09BF\u099F\u09BE\u09B0 \u0995\u0996\u09A8\u09CB\u0987 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 Mixed Order \u0993\u099C\u09A8\u09C7 \u09AF\u09CB\u0997 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC \u09A8\u09BE\u0964"
+  },
+  {
+    id: "fb-14",
+    name: "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC \u099A\u09BF\u09A8\u09BF\u0995\u09B2\u09C7 \u0989\u09CE\u09AA\u09BE\u09A6\u09BF\u09A4 \u09AE\u09CB\u099F\u09BE \u09A6\u09BE\u09A8\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF",
+    sku: "FB-14",
+    category: "\u099A\u09BF\u09A8\u09BF \u0993 \u09AE\u09BF\u09B7\u09CD\u099F\u09BF",
+    price: 170,
+    stock: 100,
+    inStock: true,
+    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09ED\u09E6/\u0995\u09C7\u099C\u09BF",
+    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E7\u09ED\u09E6 (\u09F3\u09E7\u09ED\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
+  }
+];
+var FONY_BAZAR_KNOWLEDGE_PARAGRAPH = `Fony Bazar \u2013 \u09B8\u09CD\u09AC\u09BE\u09A6\u09C7 \u09A6\u09C7\u09B6\u09BF, \u0997\u09C1\u09A3\u09C7 \u0996\u09BE\u0981\u099F\u09BF\u0964
+\u0993\u09AF\u09BC\u09C7\u09AC\u09B8\u09BE\u0987\u099F: www.fonybazar.com | WhatsApp / Hotline: 01855663845
+
+\u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F MOQ \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u09B9\u09BF\u09B8\u09BE\u09AC\u09C7\u09B0 \u099A\u09C2\u09A1\u09BC\u09BE\u09A8\u09CD\u09A4 \u09A8\u09BF\u09AF\u09BC\u09AE:
+1. \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF = \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09AE\u09C2\u09B2\u09CD\u09AF \xF7 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0964 \u09AE\u09CB\u099F \u09AE\u09C2\u09B2\u09CD\u09AF = \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF \xD7 \u099A\u09BE\u09B9\u09BF\u09A6\u09BE\u0995\u09C3\u09A4 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0964 \u0995\u09CB\u09A8\u09CB \u0985\u09A8\u09C1\u09AE\u09BE\u09A8 \u09AC\u09BE \u0985\u09A8\u09C1\u09AE\u09CB\u09A6\u09A8 \u099B\u09BE\u09A1\u09BC\u09BE \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE\u0964
+2. Single Product Order: MOQ-\u098F\u09B0 \u09B8\u09AE\u09BE\u09A8 \u09AC\u09BE \u09AC\u09C7\u09B6\u09BF \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF (MOQ \u0997\u09C1\u09A3\u09BF\u09A4\u0995 \u09A8\u09AF\u09BC)\u0964 \u09AF\u09C7\u09AE\u09A8 \u09EB \u0995\u09C7\u099C\u09BF MOQ \u09B9\u09B2\u09C7 \u09EB, \u09EC, \u09ED, \u09EE, \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09EA \u0995\u09C7\u099C\u09BF \u09A8\u09AF\u09BC\u0964 \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE MOQ \u09B9\u09B2\u09C7 \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09ED\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09E7 \u0995\u09C7\u099C\u09BF, \u09E7.\u09EB \u0995\u09C7\u099C\u09BF \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09E8\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE \u09A8\u09AF\u09BC\u0964
+3. Multiple / Mixed Product Order:
+   - \u09B8\u09AC \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BF\u099C\u09B8\u09CD\u09AC MOQ \u09AA\u09C2\u09B0\u09A3 \u09B9\u09B2\u09C7 \u09AE\u09CB\u099F \u0993\u099C\u09A8 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 \u0995\u09AE \u09B9\u09B2\u09C7\u0993 \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF\u0964
+   - \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 MOQ \u09AA\u09C2\u09B0\u09A3 \u09A8\u09BE \u09B9\u09B2\u09C7 \u09B8\u09AC \u09AF\u09CB\u0997\u09CD\u09AF \u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09AE\u09CB\u099F \u0993\u099C\u09A8 \u0995\u09AE\u09AA\u0995\u09CD\u09B7\u09C7 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u09B9\u09A4\u09C7 \u09B9\u09AC\u09C7 (\u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09E6.\u09EB \u0995\u09C7\u099C\u09BF, \u09ED\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09E6.\u09ED\u09EB \u0995\u09C7\u099C\u09BF, \u09E7,\u09E6\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09E7 \u0995\u09C7\u099C\u09BF)\u0964
+   - \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u09AC\u09BE \u09A4\u09BE\u09B0 \u09AC\u09C7\u09B6\u09BF \u09B9\u09B2\u09C7 \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F MOQ-\u098F\u09B0 \u09A8\u09BF\u099A\u09C7 (\u09AF\u09C7\u09AE\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF) \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964
+   - \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 \u0995\u09AE \u098F\u09AC\u0982 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F MOQ-\u098F\u09B0 \u09A8\u09BF\u099A\u09C7 \u09B9\u09B2\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0997\u09CD\u09B0\u09B9\u09A3 \u0995\u09B0\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE\u0964
+4. \u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09BF\u09AF\u09BC\u09AE (\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2): \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09B2\u09BF\u099F\u09BE\u09B0\u0995\u09C7 \u0995\u0996\u09A8\u09CB\u0987 \u0995\u09C7\u099C\u09BF\u09A4\u09C7 \u09B0\u09C2\u09AA\u09BE\u09A8\u09CD\u09A4\u09B0 \u0995\u09B0\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE \u098F\u09AC\u0982 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 Mixed Order \u0993\u099C\u09A8\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE\u0964 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7 \u09A6\u09C7\u0996\u09BE\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964
+5. \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09BE\u09B0 \u0986\u0997\u09C7 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BE\u09AE\u09BE\u09B0\u09BF (\u09AA\u09A3\u09CD\u09AF, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF, \u09AE\u09CB\u099F \u09AE\u09C2\u09B2\u09CD\u09AF, \u0986\u09B2\u09BE\u09A6\u09BE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0993 \u09B8\u09B0\u09CD\u09AC\u09AE\u09CB\u099F \u09AC\u09BF\u09B2) \u09A6\u09C7\u0996\u09BE\u09A4\u09C7 \u09B9\u09AC\u09C7 \u098F\u09AC\u0982 \u09A8\u09BE\u09AE, \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0, \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u099C\u09C7\u09B2\u09BE \u0993 \u0989\u09AA\u099C\u09C7\u09B2\u09BE/\u09A5\u09BE\u09A8\u09BE \u09B8\u0982\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964`;
+var MSG_MOQ_REJECTED = "\u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09BF\u09A4 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09BF\u09A4 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09AF\u09BC\u09BE\u09A8\u09CD\u099F\u09BF\u099F\u09BF\u09B0 \u099A\u09C7\u09AF\u09BC\u09C7 \u0995\u09AE\u0964 \u0986\u09AA\u09A8\u09BF \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09AC\u09BE\u09A1\u09BC\u09BF\u09AF\u09BC\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u0964 \u0985\u09A5\u09AC\u09BE \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AE\u09CB\u099F \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u09AC\u09BE \u09A4\u09BE\u09B0 \u09AC\u09C7\u09B6\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09B2\u09C7 \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0995\u09CB\u09AF\u09BC\u09BE\u09A8\u09CD\u099F\u09BF\u099F\u09BF\u09B0 \u099A\u09C7\u09AF\u09BC\u09C7 \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7\u0993 \u09A8\u09BF\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964";
+var MSG_ORDER_ACCEPTED_CTA = "\u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE \u0985\u09A8\u09C1\u09AF\u09BE\u09DF\u09C0 \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF\u0964 \u098F\u0996\u09A8 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BE\u09AE, \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0993 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09DF\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09C1\u09A8\u0964";
+function buildMixed10kgAcceptedMessage(eligibleWeightKg) {
+  const wText = formatNumberBn(eligibleWeightKg);
+  return `\u0986\u09AA\u09A8\u09BE\u09B0 \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AE\u09CB\u099F \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${wText} \u0995\u09C7\u099C\u09BF \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964 \u09A4\u09BE\u0987 \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09AC\u09BF\u09B6\u09C7\u09B7 Mixed Order \u09A8\u09BF\u09AF\u09BC\u09AE \u0985\u09A8\u09C1\u09AF\u09BE\u09DF\u09C0 \u0986\u09AA\u09A8\u09BF \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0995\u09CB\u09AF\u09BC\u09BE\u09A8\u09CD\u099F\u09BF\u099F\u09BF\u09B0 \u099A\u09C7\u09AF\u09BC\u09C7 \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7\u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964`;
+}
+function bnToAsciiDigits(input) {
+  const map = {
+    "\u09E6": "0",
+    "\u09E7": "1",
+    "\u09E8": "2",
+    "\u09E9": "3",
+    "\u09EA": "4",
+    "\u09EB": "5",
+    "\u09EC": "6",
+    "\u09ED": "7",
+    "\u09EE": "8",
+    "\u09EF": "9"
+  };
+  return (input || "").replace(/[০-৯]/g, (d) => map[d] || d);
+}
+function formatNumberBn(n) {
+  const rounded = Math.round(n * 1e3) / 1e3;
+  return String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+function formatQtyDisplay(qty, unit) {
+  const rounded = Math.round(qty * 1e3) / 1e3;
+  if (unit === "kg") {
+    if (rounded < 1) {
+      return `${Math.round(rounded * 1e3)} \u0997\u09CD\u09B0\u09BE\u09AE`;
+    }
+    return `${rounded} \u0995\u09C7\u099C\u09BF`;
+  }
+  if (unit === "l") {
+    if (rounded < 1) {
+      return `${Math.round(rounded * 1e3)} \u09AE\u09BF\u09B2\u09BF`;
+    }
+    return `${rounded} \u09B2\u09BF\u099F\u09BE\u09B0`;
+  }
+  return `${rounded}\u099F\u09BF`;
+}
+function parseQtyUnitPhrase(text) {
+  const ascii = bnToAsciiDigits(text || "").toLowerCase();
+  const m = ascii.match(
+    /(\d+(?:\.\d+)?)\s*(কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml)/i
+  );
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const u = m[2];
+  if (/^(কেজি|kg|k\.?g\.?)$/.test(u)) {
+    return { qtyBase: num, unit: "kg", label: formatQtyDisplay(num, "kg") };
+  }
+  if (/^(গ্রাম|gm|g|gram)$/.test(u)) {
+    const kg = Math.round(num / 1e3 * 1e4) / 1e4;
+    return { qtyBase: kg, unit: "kg", label: formatQtyDisplay(kg, "kg") };
+  }
+  if (/^(লিটার|liter|ltr|l)$/.test(u)) {
+    return { qtyBase: num, unit: "l", label: formatQtyDisplay(num, "l") };
+  }
+  if (/^(মিলি|ml)$/.test(u)) {
+    const ltr = Math.round(num / 1e3 * 1e4) / 1e4;
+    return { qtyBase: ltr, unit: "l", label: formatQtyDisplay(ltr, "l") };
+  }
+  return null;
+}
+function parseProductMoqSpec(p) {
+  const meta = `${p.variants || ""} ${p.shortDescription || ""} ${p.name || ""}`;
+  const asciiMeta = bnToAsciiDigits(meta);
+  const freeDelivery = isProductFreeDelivery(p);
+  const explicitUnitModeMatch = asciiMeta.match(/(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|gm|g|gram|liter|ltr|l|ml|pcs|bottle|packet)/i);
+  const pkgMode = isProductPackageMode(p);
+  const pricingMode = pkgMode ? "package" : "unit";
+  const pkgMatch = pkgMode ? asciiMeta.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([^|।\n]+)/i) : null;
+  const moqMatch = asciiMeta.match(/MOQ\s*[:\-]\s*([^|।\n]+)/i);
+  const pkgParsed = pkgMatch ? parseQtyUnitPhrase(pkgMatch[1]) : null;
+  const moqParsed = moqMatch ? parseQtyUnitPhrase(moqMatch[1]) : null;
+  let unitModeUnit = null;
+  if (explicitUnitModeMatch) {
+    const rawU = explicitUnitModeMatch[1].toLowerCase();
+    if (/^(লিটার|মিলি|liter|ltr|l|ml)$/.test(rawU)) unitModeUnit = "l";
+    else if (/^(পিস|বোতল|প্যাকেট|pcs|bottle|packet)$/.test(rawU)) unitModeUnit = "pcs";
+    else unitModeUnit = "kg";
+  }
+  const fallbackParsed = !pkgParsed && !moqParsed && !unitModeUnit ? parseQtyUnitPhrase(p.variants || p.name || "") : null;
+  const isManaged = Boolean(pkgParsed || moqParsed);
+  const resolvedPkg = pkgParsed || moqParsed || fallbackParsed;
+  const asciiVariantsOnly = bnToAsciiDigits(p.variants || "");
+  const varRegex = /(?:ভ্যারিয়েশন|ভেরিয়েন্ট|ভ্যারিয়েন্ট|variants?)\s*[:\-]\s*([^|\n]+)/i;
+  const varMatch = asciiVariantsOnly.match(varRegex) || asciiMeta.match(varRegex);
+  const variations = [];
+  if (varMatch) {
+    for (const entry of varMatch[1].split(",").map((s) => s.trim()).filter(Boolean)) {
+      const m = entry.match(/^(.+?)\s*(?:৳|tk\.?\s*|=\s*৳?)\s*([\d,]+(?:\.\d+)?)\s*(?:টাকা|taka|tk)?$/i);
+      if (m) {
+        const parsedPrice = Number(m[2].replace(/,/g, ""));
+        variations.push({
+          label: m[1].replace(/[-–—:\s]+$/, "").trim(),
+          price: Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : null
+        });
+      } else {
+        variations.push({ label: entry, price: null });
+      }
+    }
+  }
+  if (pricingMode === "unit") {
+    const unit2 = unitModeUnit || moqParsed?.unit || fallbackParsed?.unit || "pcs";
+    const rawPrice = Math.max(0, Number(p.price) || 0);
+    const moqQty2 = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : 0;
+    return {
+      productId: p.id,
+      isMoqManaged: moqQty2 > 0,
+      pricingMode: "unit",
+      freeDelivery,
+      unit: unit2,
+      eligibleForMixedWeight: unit2 === "kg",
+      packageQty: 1,
+      packageLabel: formatQtyDisplay(1, unit2),
+      packagePrice: rawPrice,
+      moqQty: moqQty2,
+      moqLabel: moqQty2 > 0 ? formatQtyDisplay(moqQty2, unit2) : "\u09A8\u09C7\u0987",
+      unitPrice: rawPrice,
+      unitLabelBn: unit2 === "kg" ? "\u0995\u09C7\u099C\u09BF" : unit2 === "l" ? "\u09B2\u09BF\u099F\u09BE\u09B0" : "\u09AA\u09BF\u09B8",
+      variations
+    };
+  }
+  if (!isManaged && !resolvedPkg) {
+    return {
+      productId: p.id,
+      isMoqManaged: false,
+      pricingMode: "unit",
+      freeDelivery,
+      unit: "pcs",
+      eligibleForMixedWeight: false,
+      packageQty: 1,
+      packageLabel: "\u09E7 \u09AA\u09BF\u09B8",
+      packagePrice: Math.max(0, Number(p.price) || 0),
+      moqQty: 0,
+      moqLabel: "\u09A8\u09C7\u0987",
+      unitPrice: Math.max(0, Number(p.price) || 0),
+      unitLabelBn: "\u09AA\u09BF\u09B8",
+      variations
+    };
+  }
+  const unit = resolvedPkg?.unit || "kg";
+  const packageQty = resolvedPkg && resolvedPkg.qtyBase > 0 ? resolvedPkg.qtyBase : 1;
+  const packagePrice = Math.max(0, Number(p.price) || 0);
+  const moqQty = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : packageQty;
+  const explicitUnitMatch = asciiMeta.match(
+    /একক\s*(?:মূল্য|দর)\s*[:\-]\s*৳?\s*([\d,]+(?:\.\d+)?)\s*\/\s*(কেজি|kg|লিটার|l|liter)/i
+  );
+  const exactFormulaPrice = Math.round(packagePrice / packageQty * 100) / 100;
+  const computedUnitPrice = explicitUnitMatch && Number(explicitUnitMatch[1].replace(/,/g, "")) > 0 && Math.abs(Number(explicitUnitMatch[1].replace(/,/g, "")) - exactFormulaPrice) <= 2 ? Number(explicitUnitMatch[1].replace(/,/g, "")) : exactFormulaPrice;
+  return {
+    productId: p.id,
+    isMoqManaged: isManaged,
+    pricingMode: "package",
+    freeDelivery,
+    unit,
+    eligibleForMixedWeight: unit === "kg",
+    // STRICT: liters NEVER count toward 10kg mixed order weight!
+    packageQty,
+    packageLabel: formatQtyDisplay(packageQty, unit),
+    packagePrice,
+    moqQty,
+    moqLabel: formatQtyDisplay(moqQty, unit),
+    unitPrice: computedUnitPrice,
+    unitLabelBn: unit === "kg" ? "\u0995\u09C7\u099C\u09BF" : unit === "l" ? "\u09B2\u09BF\u099F\u09BE\u09B0" : "\u09AA\u09BF\u09B8",
+    variations
+  };
+}
+function extractNormalizedQtyFromClause(clause, expectedUnit) {
+  const ascii = bnToAsciiDigits(stripBdPhonesFromText(clause || "")).toLowerCase().replace(/ord[-\s]?\d+/gi, " ");
+  if (/(আড়াই|আড়াই|arai)/i.test(ascii)) {
+    return { quantity: 2.5, rawQtyText: formatQtyDisplay(2.5, expectedUnit === "pcs" ? "kg" : expectedUnit) };
+  }
+  if (/(দেড়|দেড়|der)/i.test(ascii)) {
+    return { quantity: 1.5, rawQtyText: formatQtyDisplay(1.5, expectedUnit === "pcs" ? "kg" : expectedUnit) };
+  }
+  if (/(আধা|অর্ধেক|হাফ\s*কেজি|half\s*kg|half\s*liter|half\s*ltr)/i.test(ascii)) {
+    const u = expectedUnit === "l" ? "l" : "kg";
+    return { quantity: 0.5, rawQtyText: formatQtyDisplay(0.5, u) };
+  }
+  if (/(পোয়া|পোয়া|poa)/i.test(ascii)) {
+    return { quantity: 0.25, rawQtyText: formatQtyDisplay(0.25, "kg") };
+  }
+  const m = ascii.match(
+    /(\d+(?:\.\d+)?)\s*(কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml|পিস|pcs|pc|টা|টি|ta|ti)/i
+  );
+  if (m) {
+    const num = Number(m[1]);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const u = m[2];
+    if (/^(কেজি|kg|k\.?g\.?)$/.test(u)) {
+      if (num > 500) return null;
+      return { quantity: num, rawQtyText: formatQtyDisplay(num, "kg") };
+    }
+    if (/^(গ্রাম|gm|g|gram)$/.test(u)) {
+      const kg = Math.round(num / 1e3 * 1e4) / 1e4;
+      if (kg <= 0 || kg > 500) return null;
+      return { quantity: kg, rawQtyText: formatQtyDisplay(kg, "kg") };
+    }
+    if (/^(লিটার|liter|ltr|l)$/.test(u)) {
+      if (num > 500) return null;
+      return { quantity: num, rawQtyText: formatQtyDisplay(num, "l") };
+    }
+    if (/^(মিলি|ml)$/.test(u)) {
+      const ltr = Math.round(num / 1e3 * 1e4) / 1e4;
+      if (ltr <= 0 || ltr > 500) return null;
+      return { quantity: ltr, rawQtyText: formatQtyDisplay(ltr, "l") };
+    }
+    if (num > 500) return null;
+    return { quantity: num, rawQtyText: formatQtyDisplay(num, expectedUnit) };
+  }
+  const wordNumMap = [
+    [/(?:^|[\s,])(এক|ek|one)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 1],
+    [/(?:^|[\s,])(দুই|dui|two)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 2],
+    [/(?:^|[\s,])(তিন|tin|three)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 3],
+    [/(?:^|[\s,])(চার|char|four)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 4],
+    [/(?:^|[\s,])(পাঁচ|পাচ|panch|pach|five)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 5],
+    [/(?:^|[\s,])(দশ|dosh|ten)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 10]
+  ];
+  for (const [re, val] of wordNumMap) {
+    if (re.test(ascii)) {
+      return { quantity: val, rawQtyText: formatQtyDisplay(val, expectedUnit) };
+    }
+  }
+  return null;
+}
+function normalizeBanglaOrthography(text) {
+  return bnToAsciiDigits(text || "").toLowerCase().replace(/মুড়ি/g, "\u09AE\u09C1\u09A1\u09BC\u09BF").replace(/চিড়া/g, "\u099A\u09BF\u09A1\u09BC\u09BE").replace(/গাঞ্জিয়া/g, "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE").replace(/দেশীয়/g, "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC").replace(/চিনি\s*কলে/g, "\u099A\u09BF\u09A8\u09BF\u0995\u09B2\u09C7").replace(/খাঁটি/g, "\u0996\u09BE\u099F\u09BF").replace(/গাওয়া/g, "\u0997\u09BE\u0993\u09AF\u09BC\u09BE").replace(/দেড়/g, "\u09A6\u09C7\u09A1\u09BC").replace(/আড়াই/g, "\u0986\u09A1\u09BC\u09BE\u0987").replace(/আন্দাজ/g, "");
+}
+var FONY_SPECIFIC_ALIASES = [
+  { keywords: ["\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09AB\u09C1\u09B2", "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u09AB\u09C1\u09B2", "ganjia full", "ganziya full", "ganzia full"], matchNameIncludes: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09AB\u09C1\u09B2" },
+  { keywords: ["\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B9\u09BE\u09AB", "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u09B9\u09BE\u09AB", "ganjia half", "ganziya half", "ganzia half"], matchNameIncludes: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B9\u09BE\u09AB" },
+  { keywords: ["\u0986\u09AE\u09A8 \u09AB\u09C1\u09B2", "amon full", "aman full", "amorn full"], matchNameIncludes: "\u0986\u09AE\u09A8 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0" },
+  { keywords: ["\u0986\u09AE\u09A8 \u09B9\u09BE\u09AB", "amon half", "aman half", "amorn half"], matchNameIncludes: "\u0986\u09AE\u09A8 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0" },
+  { keywords: ["\u099F\u09C7\u09AA\u09BE \u09AC\u09CB\u09B0\u09CB", "\u099F\u09C7\u09AA\u09BE \u099A\u09BE\u09B2", "\u09AC\u09CB\u09B0\u09CB \u099A\u09BE\u09B2", "\u099F\u09C7\u09AA\u09BE", "tepa", "boro chal"], matchNameIncludes: "\u099F\u09C7\u09AA\u09BE \u09AC\u09CB\u09B0\u09CB" },
+  { keywords: ["\u0995\u09BE\u0993\u09A8\u09C7\u09B0 \u099A\u09BE\u09B2", "\u0995\u09BE\u0993\u09A8 \u099A\u09BE\u09B2", "\u0995\u09BE\u0993\u09A8", "kaon", "kaoner", "kawon", "kaun"], matchNameIncludes: "\u0995\u09BE\u0993\u09A8\u09C7\u09B0 \u099A\u09BE\u09B2" },
+  { keywords: ["\u09B2\u09BE\u09B2 \u09AE\u09C1\u09A1\u09BC\u09BF", "\u09AE\u09C1\u09A1\u09BC\u09BF", "muri", "red muri"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u09AE\u09C1\u09A1\u09BC\u09BF" },
+  { keywords: ["\u09B2\u09BE\u09B2 \u099A\u09BF\u09A1\u09BC\u09BE", "\u099A\u09BF\u09A1\u09BC\u09BE", "chira", "red chira"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A1\u09BC\u09BE" },
+  { keywords: ["\u09B2\u09BE\u09B2 \u0986\u099F\u09BE", "\u0997\u09AE\u09C7\u09B0 \u0986\u099F\u09BE", "\u0986\u099F\u09BE", "ata", "atta", "red atta"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u0986\u099F\u09BE" },
+  { keywords: ["\u099C\u09AC\u09C7\u09B0 \u099B\u09BE\u09A4\u09C1", "\u09AF\u09AC\u09C7\u09B0 \u099B\u09BE\u09A4\u09C1", "\u099B\u09BE\u09A4\u09C1", "chatu", "chhatu", "sattu", "satu"], matchNameIncludes: "\u099C\u09AC\u09C7\u09B0 \u099B\u09BE\u09A4\u09C1" },
+  { keywords: ["\u09A7\u09BE\u09A8\u09C7\u09B0 \u0996\u0987", "\u0996\u0987", "khoi"], matchNameIncludes: "\u09A7\u09BE\u09A8\u09C7\u09B0 \u0996\u0987" },
+  { keywords: ["\u0997\u09BE\u0993\u09AF\u09BC\u09BE \u0998\u09BF", "\u0998\u09BF", "ghi", "ghe", "ghee"], matchNameIncludes: "\u0997\u09BE\u0993\u09AF\u09BC\u09BE \u0998\u09BF" },
+  { keywords: ["\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2", "\u09B8\u09B0\u09BF\u09B7\u09BE \u09A4\u09C7\u09B2", "\u09A4\u09C7\u09B2", "sorisha", "shorisha", "sorisa", "mustard", "oil", "tel"], matchNameIncludes: "\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2" },
+  { keywords: ["\u09AE\u09CB\u099F\u09BE \u09A6\u09BE\u09A8\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF", "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF", "\u099A\u09BF\u09A8\u09BF", "chini", "sugar", "red sugar"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF" }
+];
+function detectProductAmbiguity(clauseOrText, products) {
+  const norm = normalizeBanglaOrthography(clauseOrText).trim();
+  if (!norm || products.length === 0) return null;
+  const hasFull = /(ফুল|full)/i.test(norm);
+  const hasHalf = /(হাফ|half)/i.test(norm);
+  if (!hasFull && !hasHalf && /(আমন|amon|aman|amorn)/i.test(norm) && !/(চিড়া|chira)/i.test(norm)) {
+    const opts = products.filter((p) => {
+      const n = normalizeBanglaOrthography(p.name);
+      return n.includes("\u0986\u09AE\u09A8") && (n.includes("\u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0") || n.includes("\u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0"));
+    });
+    if (opts.length >= 2) {
+      const first = parseProductMoqSpec(opts[0]);
+      const second = parseProductMoqSpec(opts[1]);
+      const priceNote = first.packagePrice === second.packagePrice ? `\u09A6\u09C1\u099F\u09CB\u0987 ${first.packageLabel} \u09F3${formatNumberBn(first.packagePrice)}` : `\u09AB\u09C1\u09B2 \u09F3${formatNumberBn(first.packagePrice)}, \u09B9\u09BE\u09AB \u09F3${formatNumberBn(second.packagePrice)}`;
+      return {
+        groupLabel: "\u0986\u09AE\u09A8 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2 (\u09AB\u09C1\u09B2 \u09A8\u09BE\u0995\u09BF \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0?)",
+        options: opts,
+        message: `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u0986\u09AE\u09A8 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2\u09C7 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u0993 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09A6\u09C1\u099F\u09CB\u0987 \u0986\u099B\u09C7 (${priceNote})\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u0995\u09CB\u09A8\u099F\u09BE \u09B2\u09BE\u0997\u09AC\u09C7 \u0986\u09B0 \u0995\u09A4\u099F\u09C1\u0995\u09C1?`
+      };
+    }
+  }
+  if (!hasFull && !hasHalf && /(গাঞ্জিয়া|ganjia|ganziya|ganzia)/i.test(norm)) {
+    const opts = products.filter((p) => {
+      const n = normalizeBanglaOrthography(p.name);
+      return n.includes("\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE") && (n.includes("\u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0") || n.includes("\u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0"));
+    });
+    if (opts.length >= 2) {
+      const first = parseProductMoqSpec(opts[0]);
+      const second = parseProductMoqSpec(opts[1]);
+      const priceNote = first.packagePrice === second.packagePrice ? `\u09A6\u09C1\u099F\u09CB\u0987 ${first.packageLabel} \u09F3${formatNumberBn(first.packagePrice)}` : `\u09AB\u09C1\u09B2 \u09F3${formatNumberBn(first.packagePrice)}, \u09B9\u09BE\u09AB \u09F3${formatNumberBn(second.packagePrice)}`;
+      return {
+        groupLabel: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2 (\u09AB\u09C1\u09B2 \u09A8\u09BE\u0995\u09BF \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0?)",
+        options: opts,
+        message: `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2\u09C7 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u0993 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09A6\u09C1\u099F\u09CB\u0987 \u0986\u099B\u09C7 (${priceNote})\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u0995\u09CB\u09A8\u099F\u09BE \u09B2\u09BE\u0997\u09AC\u09C7 \u0986\u09B0 \u0995\u09A4\u099F\u09C1\u0995\u09C1?`
+      };
+    }
+  }
+  return null;
+}
+function matchProductInClause(clause, products) {
+  const normClause = normalizeBanglaOrthography(clause).trim();
+  if (!normClause || products.length === 0) return null;
+  const byFull = products.find((p) => {
+    const pn = normalizeBanglaOrthography(p.name).trim();
+    return pn.length >= 3 && normClause.includes(pn);
+  });
+  if (byFull) return byFull;
+  const orderedAliases = [...FONY_SPECIFIC_ALIASES].sort(
+    (a, b) => Math.max(...b.keywords.map((k) => k.length)) - Math.max(...a.keywords.map((k) => k.length))
+  );
+  for (const rule of orderedAliases) {
+    const matchedKw = rule.keywords.find((kw) => {
+      const k = normalizeBanglaOrthography(kw);
+      if (/^[a-z0-9\s]+$/.test(k)) {
+        return new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i").test(normClause);
+      }
+      return normClause.includes(k);
+    });
+    if (matchedKw) {
+      const target = products.find(
+        (p) => normalizeBanglaOrthography(p.name).includes(normalizeBanglaOrthography(rule.matchNameIncludes))
+      );
+      if (target) return target;
+    }
+  }
+  const stopWords = /* @__PURE__ */ new Set(["\u0996\u09BE\u099F\u09BF", "\u0996\u09BE\u0981\u099F\u09BF", "\u09A6\u09C7\u09B6\u09BF", "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC", "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4", "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0", "\u09B2\u09BE\u09B2", "\u099A\u09BE\u09B2", "\u0995\u09C7\u099C\u09BF", "\u0997\u09CD\u09B0\u09BE\u09AE", "\u09B2\u09BF\u099F\u09BE\u09B0", "\u09A6\u09BE\u09AE", "\u0995\u09A4", "\u09A6\u09BF\u09A8", "\u09A6\u09C7\u09A8", "\u09B2\u09BE\u0997\u09AC\u09C7", "\u099A\u09BE\u0987", "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0", "kg", "gm", "g", "l", "ltr", "liter"]);
+  let best = null;
+  for (const p of products) {
+    const tokens = normalizeBanglaOrthography(p.name).split(/[\s\-_|/,()]+/).filter((t) => t.length >= 2 && !stopWords.has(t));
+    let score = 0;
+    for (const t of tokens) {
+      if (normClause.includes(t)) score += t.length >= 3 ? 5 : 3;
+    }
+    if (score >= 5 && (!best || score > best.score)) {
+      best = { p, score };
+    }
+  }
+  return best ? best.p : null;
+}
+function splitOrderClauses(text) {
+  let cleaned = stripBdPhonesFromText(text || "").replace(/ORD[-\s]?\d+/gi, " ");
+  cleaned = cleaned.replace(
+    /[\n,;+/]+|\s+(?:এবং|আর|সাথে|সহ|আবার|ও|and|plus|with)\s+/gi,
+    " || "
+  );
+  const firstPass = cleaned.split("||").map((c) => c.trim()).filter((c) => c.length >= 2);
+  const result = [];
+  const qtyUnitRegex = /(?:[০-৯\d]+(?:\.[০-৯\d]+)?)\s*(?:কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml|পিস|pcs|pc|টা|টি)/gi;
+  for (const seg of firstPass) {
+    const matches = Array.from(seg.matchAll(qtyUnitRegex));
+    if (matches.length <= 1) {
+      result.push(seg);
+      continue;
+    }
+    const startsWithQty = matches[0].index !== void 0 && matches[0].index <= 2;
+    if (startsWithQty) {
+      for (let i = 0; i < matches.length; i++) {
+        const start = matches[i].index ?? 0;
+        const end = i + 1 < matches.length ? matches[i + 1].index ?? seg.length : seg.length;
+        const piece = seg.slice(start, end).trim();
+        if (piece.length >= 2) result.push(piece);
+      }
+    } else {
+      let prevEnd = 0;
+      for (let i = 0; i < matches.length; i++) {
+        const end = (matches[i].index ?? 0) + matches[i][0].length;
+        const piece = seg.slice(prevEnd, end).trim();
+        if (piece.length >= 2) result.push(piece);
+        prevEnd = end;
+      }
+    }
+  }
+  return result.filter((c) => c.length >= 2);
+}
+function parseVariantQtyUnit(label) {
+  const weightOrLiquid = parseQtyUnitPhrase(label);
+  if (weightOrLiquid) return { qtyBase: weightOrLiquid.qtyBase, unit: weightOrLiquid.unit };
+  const ascii = bnToAsciiDigits(label || "").toLowerCase();
+  const countMatch = ascii.match(/(\d+(?:\.\d+)?)\s*(?:পিস|pcs|pc|টা|টি|বোতল|bottle|প্যাকেট|packet|বক্স|box)/i);
+  if (countMatch) {
+    const qty = Number(countMatch[1]);
+    if (Number.isFinite(qty) && qty > 0) return { qtyBase: qty, unit: "pcs" };
+  }
+  const dozMatch = ascii.match(/(\d+(?:\.\d+)?)\s*(?:ডজন|dozen)/i);
+  if (dozMatch) {
+    const qty = Number(dozMatch[1]);
+    if (Number.isFinite(qty) && qty > 0) return { qtyBase: qty * 12, unit: "pcs" };
+  }
+  return null;
+}
+function resolveVariantPriceForCartItem(spec, quantity, clauseText = "") {
+  const safeQty = Math.max(0.05, Number(quantity) || 1);
+  const pricedVars = (spec.variations || []).filter(
+    (v) => typeof v.price === "number" && Number.isFinite(v.price) && v.price > 0
+  );
+  if (pricedVars.length > 0) {
+    for (const v of pricedVars) {
+      const parsed = parseVariantQtyUnit(v.label);
+      if (parsed && parsed.unit === spec.unit && Math.abs(parsed.qtyBase - safeQty) < 1e-6) {
+        const lineTotal = Math.round(v.price);
+        const unitPrice = Math.round(lineTotal / safeQty * 100) / 100;
+        return { unitPrice, lineTotal, matchedVariantLabel: v.label };
+      }
+    }
+    const normClause = normalizeBanglaOrthography(clauseText || "").toLowerCase();
+    if (normClause) {
+      for (const v of pricedVars) {
+        const parsed = parseVariantQtyUnit(v.label);
+        if (parsed) continue;
+        const normLabel = normalizeBanglaOrthography(v.label).toLowerCase();
+        if (normLabel.length >= 2 && normClause.includes(normLabel)) {
+          const lineTotal = Math.round(v.price * safeQty);
+          return {
+            unitPrice: Math.round(v.price * 100) / 100,
+            lineTotal,
+            matchedVariantLabel: v.label
+          };
+        }
+      }
+    }
+    let bestMultiple = null;
+    for (const v of pricedVars) {
+      const parsed = parseVariantQtyUnit(v.label);
+      if (!parsed || parsed.unit !== spec.unit || parsed.qtyBase <= 0 || parsed.qtyBase >= safeQty) continue;
+      const ratio = safeQty / parsed.qtyBase;
+      if (Math.abs(ratio - Math.round(ratio)) < 1e-6 && Math.round(ratio) >= 2) {
+        const lineTotal = Math.round(v.price * Math.round(ratio));
+        const effUnitPrice = Math.round(lineTotal / safeQty * 100) / 100;
+        if (effUnitPrice < spec.unitPrice - 1e-6 && (!bestMultiple || lineTotal < bestMultiple.lineTotal)) {
+          bestMultiple = {
+            unitPrice: effUnitPrice,
+            lineTotal,
+            label: `${Math.round(ratio)} \xD7 ${v.label}`,
+            qtyBase: parsed.qtyBase
+          };
+        }
+      }
+    }
+    if (bestMultiple) {
+      return {
+        unitPrice: bestMultiple.unitPrice,
+        lineTotal: bestMultiple.lineTotal,
+        matchedVariantLabel: bestMultiple.label
+      };
+    }
+  }
+  return {
+    unitPrice: spec.unitPrice,
+    lineTotal: Math.round(safeQty * spec.unitPrice)
+  };
+}
+function extractOrderItemsFromText(text, products) {
+  if (!text || products.length === 0) return [];
+  const rawClauses = splitOrderClauses(text);
+  const merged = /* @__PURE__ */ new Map();
+  for (const clause of rawClauses) {
+    const prod = matchProductInClause(clause, products);
+    if (!prod) continue;
+    const spec = parseProductMoqSpec(prod);
+    const qtyInfo = extractNormalizedQtyFromClause(clause, spec.unit);
+    if (!qtyInfo) continue;
+    const existing = merged.get(prod.id);
+    if (existing) {
+      const nextQty = Math.round((existing.quantity + qtyInfo.quantity) * 1e3) / 1e3;
+      const priced = resolveVariantPriceForCartItem(spec, nextQty, clause);
+      merged.set(prod.id, {
+        ...existing,
+        quantity: nextQty,
+        rawQtyText: formatQtyDisplay(nextQty, spec.unit),
+        unitPrice: priced.unitPrice,
+        lineTotal: priced.lineTotal,
+        matchedVariantLabel: priced.matchedVariantLabel,
+        meetsOwnMoq: nextQty + 1e-9 >= spec.moqQty
+      });
+    } else {
+      const priced = resolveVariantPriceForCartItem(spec, qtyInfo.quantity, clause);
+      merged.set(prod.id, {
+        product: prod,
+        spec,
+        quantity: qtyInfo.quantity,
+        rawQtyText: qtyInfo.rawQtyText,
+        unitPrice: priced.unitPrice,
+        lineTotal: priced.lineTotal,
+        matchedVariantLabel: priced.matchedVariantLabel,
+        meetsOwnMoq: qtyInfo.quantity + 1e-9 >= spec.moqQty
+      });
+    }
+  }
+  return Array.from(merged.values());
+}
+function validateMoqOrder(items, thresholdKg = FONY_BAZAR_BRAND.mixedWeightThresholdKg) {
+  if (items.length === 0) {
+    return {
+      accepted: false,
+      reason: "empty",
+      items: [],
+      productCount: 0,
+      allIndividualMoqsSatisfied: false,
+      belowMoqItems: [],
+      eligibleWeightKg: 0,
+      oilLiters: 0,
+      subtotal: 0,
+      mixed10kgThreshold: thresholdKg,
+      remainingKgForMixedRule: thresholdKg,
+      policyMessage: "\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u0993 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u0995\u09B0\u09C1\u09A8\u0964"
+    };
+  }
+  const belowMoqItems = items.filter((it) => !it.meetsOwnMoq);
+  const allIndividualMoqsSatisfied = belowMoqItems.length === 0;
+  const eligibleWeightKg = Math.round(
+    items.filter((it) => it.spec.eligibleForMixedWeight).reduce((sum, it) => sum + it.quantity, 0) * 1e3
+  ) / 1e3;
+  const oilLiters = Math.round(
+    items.filter((it) => it.spec.unit === "l").reduce((sum, it) => sum + it.quantity, 0) * 1e3
+  ) / 1e3;
+  const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
+  const remainingKgForMixedRule = Math.max(0, Math.round((thresholdKg - eligibleWeightKg) * 1e3) / 1e3);
+  if (items.length === 1) {
+    if (allIndividualMoqsSatisfied) {
+      return {
+        accepted: true,
+        reason: "single_moq_ok",
+        items,
+        productCount: 1,
+        allIndividualMoqsSatisfied: true,
+        belowMoqItems: [],
+        eligibleWeightKg,
+        oilLiters,
+        subtotal,
+        mixed10kgThreshold: thresholdKg,
+        remainingKgForMixedRule,
+        policyMessage: MSG_ORDER_ACCEPTED_CTA
+      };
+    }
+    return {
+      accepted: false,
+      reason: "single_below_moq",
+      items,
+      productCount: 1,
+      allIndividualMoqsSatisfied: false,
+      belowMoqItems,
+      eligibleWeightKg,
+      oilLiters,
+      subtotal,
+      mixed10kgThreshold: thresholdKg,
+      remainingKgForMixedRule,
+      policyMessage: MSG_MOQ_REJECTED
+    };
+  }
+  if (allIndividualMoqsSatisfied) {
+    return {
+      accepted: true,
+      reason: "mixed_all_moq_ok",
+      items,
+      productCount: items.length,
+      allIndividualMoqsSatisfied: true,
+      belowMoqItems: [],
+      eligibleWeightKg,
+      oilLiters,
+      subtotal,
+      mixed10kgThreshold: thresholdKg,
+      remainingKgForMixedRule,
+      policyMessage: MSG_ORDER_ACCEPTED_CTA
+    };
+  }
+  if (eligibleWeightKg + 1e-9 >= thresholdKg) {
+    return {
+      accepted: true,
+      reason: "mixed_10kg_rule_ok",
+      items,
+      productCount: items.length,
+      allIndividualMoqsSatisfied: false,
+      belowMoqItems,
+      eligibleWeightKg,
+      oilLiters,
+      subtotal,
+      mixed10kgThreshold: thresholdKg,
+      remainingKgForMixedRule: 0,
+      policyMessage: `${buildMixed10kgAcceptedMessage(eligibleWeightKg)}
+${MSG_ORDER_ACCEPTED_CTA}`
+    };
+  }
+  return {
+    accepted: false,
+    reason: "mixed_below_10kg_and_moq",
+    items,
+    productCount: items.length,
+    allIndividualMoqsSatisfied: false,
+    belowMoqItems,
+    eligibleWeightKg,
+    oilLiters,
+    subtotal,
+    mixed10kgThreshold: thresholdKg,
+    remainingKgForMixedRule,
+    policyMessage: MSG_MOQ_REJECTED
+  };
+}
+function formatMoqSummaryReply(validation, settings) {
+  const deliveryPair = computeDeliveryChargePair({
+    items: validation.items.map((it) => ({
+      productId: it.product.id,
+      productName: it.product.name,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      unit: it.spec.unit,
+      freeDelivery: it.spec.freeDelivery
+    })),
+    products: validation.items.map((it) => it.product),
+    settings
+  });
+  if (!validation.accepted) {
+    const shortItems = validation.belowMoqItems.map((it) => `${it.product.name} \u0995\u09AE\u09AA\u0995\u09CD\u09B7\u09C7 ${it.spec.moqLabel}`).join(", ");
+    const mixedHint = validation.productCount > 1 && validation.remainingKgForMixedRule > 0 ? ` \u0986\u09B0 ${formatNumberBn(validation.remainingKgForMixedRule)} \u0995\u09C7\u099C\u09BF \u09AF\u09CB\u0997 \u0995\u09B0\u09B2\u09C7 \u09AE\u09CB\u099F \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09A4\u09C7 \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7\u0993 \u09A8\u09BF\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964` : "";
+    return `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${shortItems} \u09A8\u09BF\u09A4\u09C7 \u09B9\u09AF\u09BC\u0964${mixedHint} \u0995\u09A4\u099F\u09C1\u0995\u09C1 \u09A6\u09C7\u09AC\u09CB \u099C\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8?`;
+  }
+  if (validation.items.length === 1) {
+    const it = validation.items[0];
+    const deliveryText2 = deliveryPair.isFree ? "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF\u0964" : "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964";
+    return [
+      `\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${it.product.name} ${it.rawQtyText} \u09AE\u09CB\u099F \u09F3${formatNumberBn(it.lineTotal)}\u0964 ${deliveryText2}`,
+      "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09A8\u09BE\u09AE, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0986\u09B0 \u09AB\u09CB\u09A8 \u09A8\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0\u099F\u09BE \u09A6\u09BF\u09A8\u0964"
+    ].join("\n");
+  }
+  const itemLines = validation.items.map((it) => {
+    return `\u2022 ${it.product.name} ${it.rawQtyText} \u2014 \u09F3${formatNumberBn(it.lineTotal)}`;
+  });
+  const deliveryText = deliveryPair.isFree ? "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF\u0964" : "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964";
+  return [
+    "\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u0986\u09AA\u09A8\u09BE\u09B0 \u09B9\u09BF\u09B8\u09BE\u09AC:",
+    itemLines.join("\n"),
+    `\u09AE\u09CB\u099F \u09F3${formatNumberBn(validation.subtotal)}\u0964 ${deliveryText}`,
+    "\u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09A4\u09C7 \u09A8\u09BE\u09AE, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0986\u09B0 \u09AB\u09CB\u09A8 \u09A8\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0\u099F\u09BE \u09A6\u09BF\u09A8\u0964"
+  ].join("\n");
+}
+function hasExplicitMoqManagedProducts(products) {
+  return products.some((p) => parseProductMoqSpec(p).isMoqManaged);
+}
+function getDynamicMoqConfigFromInstruction(knowledgeParagraph) {
+  const raw = bnToAsciiDigits(knowledgeParagraph || "").toLowerCase();
+  if (!raw.trim()) return { enabled: true, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
+  if (/(moq\s*(বন্ধ|অফ|off|disable|নিয়ম\s*নেই|লাগবে\s*না)|মিনিমাম\s*কোয়ান্টিটি\s*(বন্ধ|নেই|লাগবে\s*না))/i.test(raw)) {
+    return { enabled: false, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
+  }
+  const threshMatch = raw.match(
+    /(?:mixed(?:\s*order)?|মোট\s*(?:যোগ্য\s*)?ওজন|একাধিক\s*প্রোডাক্ট)[^.\n\d]{0,45}(\d+(?:\.\d+)?)\s*(?:কেজি|kg)/i
+  );
+  if (threshMatch) {
+    const num = Number(threshMatch[1]);
+    if (Number.isFinite(num) && num >= 1 && num <= 100) {
+      return { enabled: true, mixedThresholdKg: num };
+    }
+  }
+  return { enabled: true, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
+}
+function tryMoqPolicyFaqReply(text, products, thresholdKg = FONY_BAZAR_BRAND.mixedWeightThresholdKg) {
+  const norm = normalizeBanglaOrthography(text).toLowerCase();
+  if (!hasExplicitMoqManagedProducts(products)) return null;
+  const isOrderAction = /(অর্ডার\s*(করব|কনফার্ম|দাও|দেন|দিন)|পাঠাও|পাঠান|নিব|নেব|01[3-9]\d{8})/i.test(
+    norm.replace(/[\s-]/g, "")
+  );
+  const parsedForFaq = extractOrderItemsFromText(text, products);
+  const asksOilRule = !isOrderAction && parsedForFaq.length < 2 && /(তেল|oil|tel|sorisha|shorisha)/i.test(norm) && /(?:(?:10|১০)\s*(?:কেজি|kg)|মিক্স|mixed|ওজন|ধরা|যুক্ত|যোগ)/i.test(norm) && /(?:কি|কী|হবে|হয়|ধরা|যুক্ত|যোগ|নিয়ম|rule|count|include|\?)/i.test(norm);
+  if (asksOilRule) {
+    return "\u09A8\u09BE, \u0998\u09BE\u09A8\u09BF\u09A4\u09C7 \u09AD\u09BE\u0999\u09BE\u09A8\u09CB \u0996\u09BE\u0981\u099F\u09BF \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2 \u09B2\u09BF\u099F\u09BE\u09B0\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09AA\u09A3\u09CD\u09AF\u0964 \u09A4\u09BE\u0987 \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09B2\u09BF\u099F\u09BE\u09B0 \u0995\u0996\u09A8\u09CB\u0987 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 Mixed Order \u0993\u099C\u09A8\u09C7 \u09AF\u09CB\u0997 \u09B9\u09AF\u09BC \u09A8\u09BE \u2014 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7 \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u0964";
+  }
+  if (parsedForFaq.length > 0) return null;
+  const asksMixedRule = /(মিক্স|mixed|মিশিয়ে|একাধিক\s*পণ্য|একাধিক\s*প্রোডাক্ট|(?:10|১০)\s*(?:কেজি|kg)\s*(?:নিয়ম|rule))/i.test(norm);
+  if (asksMixedRule) {
+    return [
+      `\u0986\u09AE\u09BE\u09A6\u09C7\u09B0 Mixed Order (${formatNumberBn(thresholdKg)} \u0995\u09C7\u099C\u09BF) \u09A8\u09BF\u09AF\u09BC\u09AE:`,
+      "",
+      "\u09E7. \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BF\u099C\u09B8\u09CD\u09AC \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (MOQ) \u09AA\u09C2\u09B0\u09A3 \u0995\u09B0\u09B2\u09C7 \u09AE\u09CB\u099F \u0993\u099C\u09A8 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 \u0995\u09AE \u09B9\u09B2\u09C7\u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u0964",
+      `\u09E8. \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F MOQ-\u098F\u09B0 \u0995\u09AE \u09A8\u09BF\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09B8\u09AC \u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AE\u09CB\u099F \u0995\u09AE\u09AA\u0995\u09CD\u09B7\u09C7 ${formatNumberBn(thresholdKg)} \u0995\u09C7\u099C\u09BF \u09B9\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964`,
+      "\u09E9. \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2 \u09B2\u09BF\u099F\u09BE\u09B0\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09B9\u0993\u09AF\u09BC\u09BE\u09AF\u09BC \u09A4\u09BE \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 \u0993\u099C\u09A8 \u09B9\u09BF\u09B8\u09BE\u09AC\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AF\u09BC \u09A8\u09BE\u0964"
+    ].join("\n");
+  }
+  const asksGeneralMoq = /(মিনিমাম\s*(কত|অর্ডার|কোয়ান্টিটি)|সর্বনিম্ন\s*(কত|অর্ডার)|moq\s*(কত|কি|কী|নিয়ম)|minimum\s*order)/i.test(norm);
+  if (asksGeneralMoq) {
+    const managed = products.filter((p) => parseProductMoqSpec(p).isMoqManaged);
+    if (managed.length === 0) return null;
+    const rows = managed.slice(0, 14).map((p, i) => {
+      const s = parseProductMoqSpec(p);
+      return `${i + 1}. ${p.name} \u2014 MOQ: ${s.moqLabel} (\u09F3${formatNumberBn(s.unitPrice)}/${s.unitLabelBn})`;
+    });
+    return [
+      "\u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (MOQ) \u0993 \u098F\u0995\u0995 \u09A6\u09B0:",
+      "",
+      rows.join("\n"),
+      "",
+      `\u09AC\u09BF\u09B6\u09C7\u09B7 \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE: \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09AA\u09A3\u09CD\u09AF \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AE\u09CB\u099F ${formatNumberBn(thresholdKg)} \u0995\u09C7\u099C\u09BF \u09B9\u09B2\u09C7 MOQ-\u098F\u09B0 \u099A\u09C7\u09AF\u09BC\u09C7 \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7\u0993 \u09A8\u09BF\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8 (\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 \u09B9\u09BF\u09B8\u09BE\u09AC\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u09A8\u09AF\u09BC)\u0964`
+    ].join("\n");
+  }
+  return null;
+}
+function analyzeMoqInquiry(message, products, settings) {
+  const cfg = getDynamicMoqConfigFromInstruction(settings.knowledgeParagraph);
+  const deliveryPolicy = parseDeliveryPolicy(settings.knowledgeParagraph);
+  const hasDeliveryRules = deliveryPolicy.tiers.length > 0 || deliveryPolicy.freeMinWeightKg !== null || deliveryPolicy.freeMinAmount !== null || products.some((p) => isProductFreeDelivery(p));
+  const hasMoq = hasExplicitMoqManagedProducts(products);
+  if (!cfg.enabled && !hasDeliveryRules) {
+    return {
+      enabled: false,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: null,
+      suggestedReply: null,
+      verdictCode: "disabled"
+    };
+  }
+  if (!hasMoq && !hasDeliveryRules) {
+    return {
+      enabled: false,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: null,
+      suggestedReply: null,
+      verdictCode: "disabled"
+    };
+  }
+  const faq = hasMoq ? tryMoqPolicyFaqReply(message, products, cfg.mixedThresholdKg) : null;
+  if (faq) {
+    return {
+      enabled: true,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: faq,
+      suggestedReply: faq,
+      verdictCode: "faq"
+    };
+  }
+  const clauses = splitOrderClauses(message);
+  const ambiguities = [];
+  for (const clause of clauses) {
+    const amb = detectProductAmbiguity(clause, products);
+    if (amb && !ambiguities.some((a) => a.groupLabel === amb.groupLabel)) {
+      ambiguities.push(amb);
+    }
+  }
+  const items = extractOrderItemsFromText(message, products);
+  if (ambiguities.length > 0) {
+    return {
+      enabled: true,
+      thresholdKg: cfg.mixedThresholdKg,
+      items,
+      ambiguities,
+      validation: items.length > 0 ? validateMoqOrder(items, cfg.mixedThresholdKg) : null,
+      policyFaqReply: null,
+      suggestedReply: ambiguities[0].message,
+      verdictCode: "ambiguity"
+    };
+  }
+  if (items.length === 0) {
+    return {
+      enabled: true,
+      thresholdKg: cfg.mixedThresholdKg,
+      items: [],
+      ambiguities: [],
+      validation: null,
+      policyFaqReply: null,
+      suggestedReply: null,
+      verdictCode: "no_items"
+    };
+  }
+  const validation = validateMoqOrder(items, cfg.mixedThresholdKg);
+  const suggestedReply = formatMoqSummaryReply(validation, settings);
+  const verdictCode = validation.accepted ? validation.reason === "mixed_10kg_rule_ok" ? "mixed_10kg_ok" : "accepted" : "rejected";
+  return {
+    enabled: true,
+    thresholdKg: cfg.mixedThresholdKg,
+    items,
+    ambiguities: [],
+    validation,
+    policyFaqReply: null,
+    suggestedReply,
+    verdictCode
+  };
+}
+function buildVerifiedMoqContextForAi(analysis, settings) {
+  if (!analysis.enabled) return "";
+  if (analysis.ambiguities.length > 0) {
+    return `
+
+[\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u09B8\u09A4\u09B0\u09CD\u0995\u09A4\u09BE \u2014 \u0985\u09A8\u09C1\u09AE\u09BE\u09A8 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE]:
+\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0985\u09B8\u09CD\u09AA\u09B7\u09CD\u099F \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u09B2\u09BF\u0996\u09C7\u099B\u09C7\u09A8 (${analysis.ambiguities.map((a) => a.groupLabel).join(", ")})\u0964 \u09A8\u09BF\u099C\u09C7\u09B0 \u09A5\u09C7\u0995\u09C7 \u0985\u09A8\u09C1\u09AE\u09BE\u09A8 \u0995\u09B0\u09C7 \u09A6\u09BE\u09AE \u09AC\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u09A8\u09BF\u099A\u09C7\u09B0 \u0985\u09AA\u09B6\u09A8\u0997\u09C1\u09B2\u09CB \u09A6\u09C7\u0996\u09BF\u09AF\u09BC\u09C7 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u09A8:
+${analysis.ambiguities[0].message}`;
+  }
+  if (!analysis.validation || analysis.items.length === 0) return "";
+  const v = analysis.validation;
+  const rows = v.items.map(
+    (it, i) => `${i + 1}. ${it.product.name} | \u09A7\u09B0\u09A8: ${it.spec.pricingMode === "package" ? "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C" : "\u098F\u0995\u0995"} | \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3: ${it.rawQtyText}${it.matchedVariantLabel ? ` | \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09BF\u09A4 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F: ${it.matchedVariantLabel} = \u09F3${it.lineTotal} (\u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u098F\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u09A6\u09BE\u09AE\u099F\u09BE\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8, \u09AA\u09CD\u09B0\u09A4\u09BF \u0995\u09C7\u099C\u09BF \u0997\u09C1\u09A3 \u0995\u09B0\u09C7 \u09AC\u09BE\u09A1\u09BC\u09A4\u09BF \u09A6\u09BE\u09AE \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE!)` : ""} | \u098F\u0995\u0995 \u09A6\u09B0: \u09F3${it.unitPrice}/${it.spec.unitLabelBn} | \u09B2\u09BE\u0987\u09A8 \u09AE\u09CB\u099F: \u09F3${it.lineTotal} | \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: ${it.spec.freeDelivery ? "\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "\u09A8\u09BF\u09AF\u09BC\u09AE \u0985\u09A8\u09C1\u09AF\u09BE\u09AF\u09BC\u09C0"} | \u09A8\u09BF\u099C\u09B8\u09CD\u09AC MOQ (${it.spec.moqLabel}): ${it.meetsOwnMoq ? "\u09AA\u09C2\u09B0\u09A3 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7" : "\u0995\u09AE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7"} | \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u0993\u099C\u09A8 \u09AF\u09CB\u0997\u09CD\u09AF: ${it.spec.eligibleForMixedWeight ? "\u09B9\u09CD\u09AF\u09BE\u0981" : "\u09A8\u09BE (\u09B2\u09BF\u099F\u09BE\u09B0)"}`
+  );
+  let deliveryInfo = "";
+  if (settings) {
+    const pair = computeDeliveryChargePair({
+      items: v.items.map((it) => ({
+        productId: it.product.id,
+        productName: it.product.name,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        unit: it.spec.unit,
+        freeDelivery: it.spec.freeDelivery
+      })),
+      products: v.items.map((it) => it.product),
+      settings
+    });
+    deliveryInfo = pair.isFree ? ` | \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C: \u09AB\u09CD\u09B0\u09BF (\u09F30 \u2014 ${pair.reasonLabel})` : ` | \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C (${pair.reasonLabel}): \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 \u09F3${pair.inside.charge}, \u09AC\u09BE\u0987\u09B0\u09C7 \u09F3${pair.outside.charge}`;
+  }
+  return `
+
+[\u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u0995\u09BE\u09B0\u09CD\u099F, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0993 MOQ \u09B9\u09BF\u09B8\u09BE\u09AC \u2014 \u09B9\u09C1\u09AC\u09B9\u09C1 \u098F\u0987 \u0985\u0999\u09CD\u0995 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8, \u09A8\u09BF\u099C\u09C7 \u0997\u09A3\u09A8\u09BE \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE]:
+${rows.join("\n")}
+\u09AF\u09CB\u0997\u09CD\u09AF \u09AE\u09CB\u099F \u0993\u099C\u09A8: ${formatNumberBn(v.eligibleWeightKg)} \u0995\u09C7\u099C\u09BF | \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2 (\u0986\u09B2\u09BE\u09A6\u09BE): ${formatNumberBn(v.oilLiters)} \u09B2\u09BF\u099F\u09BE\u09B0 | \u09AA\u09A3\u09CD\u09AF \u09B8\u09BE\u09AC\u099F\u09CB\u099F\u09BE\u09B2: \u09F3${formatNumberBn(v.subtotal)}${deliveryInfo} | MOQ \u09AB\u09B2\u09BE\u09AB\u09B2: ${v.accepted ? `\u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF (${v.reason})` : `\u09AA\u09CD\u09B0\u09A4\u09CD\u09AF\u09BE\u0996\u09CD\u09AF\u09BE\u09A4 \u2014 \u0986\u09B0\u0993 ${formatNumberBn(v.remainingKgForMixedRule)} \u0995\u09C7\u099C\u09BF \u09AF\u09CB\u0997\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF \u09A6\u09B0\u0995\u09BE\u09B0`}`;
 }
 
 // server-ai-engine.ts
@@ -597,7 +2183,7 @@ function findRequestedProductInComplaint(text, products) {
   return null;
 }
 function extractRequestedQuantity(text) {
-  const cleaned = bnDigitsToAscii(text || "").toLowerCase().replace(/ord[-\s]?\d+/gi, " ").replace(/(\+?88)?01[3-9]\d{8}/g, " ");
+  const cleaned = bnDigitsToAscii(stripBdPhonesFromText(text || "")).toLowerCase().replace(/ord[-\s]?\d+/gi, " ");
   const unitMatch = cleaned.match(
     /(\d{1,2})\s*(?:কেজি|kg|k\.?g\.?|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জার|jar|জোড়া|জোড়া|pair|ডজন|প্যাক|pack|লিটার|liter|ltr)/i
   );
@@ -642,7 +2228,7 @@ function detectQuantityChange(text) {
   if (isWrongProductComplaint(text) || isExplicitAddToExistingOrder(text)) {
     return null;
   }
-  const ascii = bnDigitsToAscii(text || "").toLowerCase().replace(/ord[-\s]?\d+/gi, " ").replace(/(\+?88)?01[3-9]\d{8}/g, " ");
+  const ascii = bnDigitsToAscii(stripBdPhonesFromText(text || "")).toLowerCase().replace(/ord[-\s]?\d+/gi, " ");
   const replaceMatch = ascii.match(
     /(?:না|na|নয়|নয়|noy|বদলে|bodole|পরিবর্তে|instead|change\s*(?:to|kore)?|update\s*(?:to|kore)?|make\s*it)\s*[^\d]{0,12}(\d{1,2})\s*(?:কেজি|kg|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জোড়া|জোড়া|pair|ডজন)?/i
   );
@@ -661,54 +2247,74 @@ function detectQuantityChange(text) {
   }
   return null;
 }
-function formatSpacedCatalogReply(products, settings) {
-  if (products.length === 0) {
-    return `${settings.shopName}-\u098F \u098F\u0996\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AF\u09C1\u0995\u09CD\u09A4 \u09A8\u09C7\u0987\u0964`;
+function formatCatalogItemBlock(p, idx) {
+  const spec = parseProductMoqSpec(p);
+  const prefix = typeof idx === "number" ? `${idx + 1}. ` : "";
+  const outTag = p.inStock && p.stock > 0 ? "" : " (\u098F\u0996\u09A8 \u09B8\u09CD\u099F\u0995 \u09A8\u09C7\u0987)";
+  const freeTag = spec.freeDelivery ? " \xB7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "";
+  const priceText = spec.pricingMode === "package" && spec.isMoqManaged ? `${spec.packageLabel} \u09F3${formatNumberBn(spec.packagePrice)}` : `\u09F3${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}`;
+  const varPart = spec.variations.length > 0 ? ` (${spec.variations.map((v) => v.price ? `${v.label} \u09F3${formatNumberBn(v.price)}` : v.label).join(", ")})` : "";
+  return `${prefix}${p.name} \u2014 ${priceText}${varPart}${freeTag}${outTag}`;
+}
+function buildCatalogDeliveryHint(list) {
+  const flags = list.map((p) => parseProductMoqSpec(p).freeDelivery);
+  const hasFree = flags.some(Boolean);
+  const hasPaid = flags.some((f) => !f);
+  if (hasFree && !hasPaid) {
+    return "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF\u0964";
   }
-  const items = products.slice(0, 30).map((p, idx) => {
-    const stockText = p.inStock && p.stock > 0 ? "\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7" : "\u09B8\u09CD\u099F\u0995 \u0986\u0989\u099F";
-    const variantPart = p.variants ? ` (${p.variants})` : "";
-    return `${idx + 1}. ${p.name}${variantPart}
-   \u09A6\u09BE\u09AE: \u09F3${p.price} | ${stockText}`;
-  });
+  if (hasFree && hasPaid) {
+    return "\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09A3\u09CD\u09AF\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF\u0964 \u09AC\u09BE\u0995\u09BF \u09AA\u09A3\u09CD\u09AF\u09C7 \u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u2014\u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964";
+  }
+  return "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964";
+}
+function formatSpacedCatalogReply(products, _settings) {
+  if (products.length === 0) {
+    return "\u098F\u0996\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4 \u09A8\u09C7\u0987\u0964";
+  }
+  const shown = products.slice(0, 30);
+  const items = shown.map((p, idx) => formatCatalogItemBlock(p, idx));
   return [
-    `\u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09AC\u09B0\u09CD\u09A4\u09AE\u09BE\u09A8 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0993 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE:`,
+    "\u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09AA\u09A3\u09CD\u09AF \u0993 \u09A6\u09BE\u09AE:",
     "",
-    items.join("\n\n"),
+    items.join("\n"),
     "",
-    `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C: \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 \u09F3${settings.deliveryInsideDhaka}, \u09AC\u09BE\u0987\u09B0\u09C7 \u09F3${settings.deliveryOutsideDhaka}\u0964`,
-    "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0993 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A6\u09BF\u09A8\u0964"
+    `${buildCatalogDeliveryHint(shown)} \u0995\u09CB\u09A8\u099F\u09BE \u09B2\u09BE\u0997\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964`
   ].join("\n");
 }
-function formatSingleProductReply(p, settings) {
-  const stockText = p.inStock && p.stock > 0 ? `\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7 (${p.stock}\u099F\u09BF)` : "\u09AC\u09B0\u09CD\u09A4\u09AE\u09BE\u09A8\u09C7 \u09B8\u09CD\u099F\u0995 \u0986\u0989\u099F";
-  const lines = [
-    p.name,
-    `\u09A6\u09BE\u09AE: \u09F3${p.price}`,
-    `\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8: ${stockText}`,
-    p.variants ? `\u09AD\u09CD\u09AF\u09BE\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F: ${p.variants}` : "",
-    p.shortDescription ? `\u09AC\u09BF\u09AC\u09B0\u09A3: ${p.shortDescription}` : "",
-    "",
-    `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 \u09F3${settings.deliveryInsideDhaka}, \u09AC\u09BE\u0987\u09B0\u09C7 \u09F3${settings.deliveryOutsideDhaka} (${settings.deliveryTime})`,
-    "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BE\u09AE, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0993 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A6\u09BF\u09A8\u0964"
-  ].filter((l, i, arr) => l === "" ? i > 0 && arr[i - 1] !== "" : true);
-  return lines.join("\n");
+function formatSingleProductReply(p, _settings) {
+  const spec = parseProductMoqSpec(p);
+  if (!p.inStock || p.stock <= 0) {
+    return `\u09A6\u09C1\u0983\u0996\u09BF\u09A4 \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${p.name} \u098F\u0996\u09A8 \u09B6\u09C7\u09B7 \u09B9\u09AF\u09BC\u09C7 \u0997\u09C7\u099B\u09C7\u0964 \u098F\u09B2\u09C7\u0987 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09CB\u0964`;
+  }
+  const deliveryPart = spec.freeDelivery ? "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF\u0964" : "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964";
+  if (spec.variations.length > 0) {
+    const varLines = spec.variations.map(
+      (v) => v.price ? `\u2022 ${v.label} \u2014 \u09F3${formatNumberBn(v.price)}` : `\u2022 ${v.label}`
+    );
+    return [
+      `\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${p.name}-\u098F\u09B0 \u098F\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u0997\u09C1\u09B2\u09CB \u0986\u099B\u09C7:`,
+      ...varLines,
+      deliveryPart,
+      "\u0995\u09CB\u09A8\u099F\u09BE \u09A8\u09C7\u09AC\u09C7\u09A8, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0986\u09B0 \u09AB\u09CB\u09A8 \u09A8\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0\u099F\u09BE \u099C\u09BE\u09A8\u09BE\u09B2\u09C7\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964"
+    ].join("\n");
+  }
+  const pricePart = spec.pricingMode === "package" && spec.isMoqManaged ? spec.packageQty === 1 ? `\u09AA\u09CD\u09B0\u09A4\u09BF ${spec.unitLabelBn} \u09F3${formatNumberBn(spec.unitPrice)}` : `${spec.packageLabel} \u09F3${formatNumberBn(spec.packagePrice)} (\u09AA\u09CD\u09B0\u09A4\u09BF ${spec.unitLabelBn} \u09F3${formatNumberBn(spec.unitPrice)})` : `\u09AA\u09CD\u09B0\u09A4\u09BF ${spec.unitLabelBn} \u09F3${formatNumberBn(spec.unitPrice)}`;
+  return [
+    `\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${p.name} ${pricePart}\u0964 ${deliveryPart}`,
+    "\u09A8\u09BF\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0986\u09B0 \u09AB\u09CB\u09A8 \u09A8\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0\u099F\u09BE \u09A6\u09BF\u09A8\u0964"
+  ].join("\n");
 }
 function formatMultiProductReply(list, settings) {
   if (list.length === 1) return formatSingleProductReply(list[0], settings);
-  const items = list.slice(0, 10).map((p, idx) => {
-    const stockText = p.inStock && p.stock > 0 ? "\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7" : "\u09B8\u09CD\u099F\u0995 \u0986\u0989\u099F";
-    const variantPart = p.variants ? ` (${p.variants})` : "";
-    return `${idx + 1}. ${p.name}${variantPart}
-   \u09A6\u09BE\u09AE: \u09F3${p.price} | ${stockText}`;
-  });
+  const shown = list.slice(0, 6);
+  const items = shown.map((p, idx) => formatCatalogItemBlock(p, idx));
   return [
-    "\u0986\u09AA\u09A8\u09BE\u09B0 \u0996\u09CB\u0981\u099C\u09BE \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE \u0993 \u09B8\u09CD\u099F\u0995:",
+    "\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u098F\u0987 \u0986\u0987\u099F\u09C7\u09AE\u0997\u09C1\u09B2\u09CB \u0986\u099B\u09C7:",
     "",
-    items.join("\n\n"),
+    items.join("\n"),
     "",
-    `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 \u09F3${settings.deliveryInsideDhaka}, \u09AC\u09BE\u0987\u09B0\u09C7 \u09F3${settings.deliveryOutsideDhaka} (${settings.deliveryTime})`,
-    "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0993 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A6\u09BF\u09A8\u0964"
+    `${buildCatalogDeliveryHint(shown)} \u0995\u09CB\u09A8\u099F\u09BE \u09A8\u09C7\u09AC\u09C7\u09A8 \u099C\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8\u0964`
   ].join("\n");
 }
 var ORDER_STATUS_BN = {
@@ -724,7 +2330,7 @@ function tryLocalZeroTokenReply(params) {
   const raw = (message || "").trim();
   if (!raw || raw.length > 260) return null;
   const lower = raw.toLowerCase();
-  if (/01[3-9]\d{8}/.test(raw.replace(/[\s-]/g, ""))) return null;
+  if (extractBdPhoneFromText(raw).length >= 10) return null;
   if (detectCancelRequest(raw)) return null;
   if (detectQuantityChange(raw) !== null) return null;
   if (isWrongProductComplaint(raw)) return null;
@@ -736,6 +2342,9 @@ function tryLocalZeroTokenReply(params) {
   if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address)/i.test(lower)) {
     return null;
   }
+  if (tryMoqPolicyFaqReply(raw, products)) return null;
+  if (detectProductAmbiguity(raw, products)) return null;
+  if (extractOrderItemsFromText(raw, products).length > 0) return null;
   const rules = Array.isArray(settings.quickReplies) ? settings.quickReplies : [];
   for (const rule of rules) {
     if (!rule.enabled || !rule.keywords?.trim() || !rule.reply?.trim()) continue;
@@ -811,8 +2420,9 @@ function tryLocalZeroTokenReply(params) {
     const matches = findAllMatchingProducts(lower, products, 5);
     if (matches.length > 0) {
       const topScore = matches[0].score;
-      const closeMatches = matches.filter((m) => m.score >= Math.max(5, topScore - 3)).map((m) => m.product);
-      const selected = closeMatches.length === 1 || matches.length >= 2 && matches[0].score - matches[1].score >= 5 ? [matches[0].product] : closeMatches;
+      const closeMatches = matches.filter((m) => m.score >= Math.max(5, topScore - 1)).map((m) => m.product);
+      const isPluralAsk = /(কোনগুলো|কোন\s*কোন|সব|ধরন|গুলো|list|all)/i.test(lower);
+      const selected = !isPluralAsk && (matches.length === 1 || matches[0].score >= matches[1].score + 1) ? [matches[0].product] : closeMatches.slice(0, 4);
       return {
         reply: formatMultiProductReply(selected, settings),
         matchedProductId: selected.length === 1 ? selected[0].id : null,
@@ -822,13 +2432,21 @@ function tryLocalZeroTokenReply(params) {
     }
   }
   if (/(ডেলিভারি\s*(চার্জ|ফি|খরচ|কত|সময়)|delivery\s*(charge|fee|cost|time)|ঢাকার\s*(ভেতরে|বাইরে)|কবে\s*পাব)/i.test(lower)) {
+    const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
+    if (freePara && (freePara.length > 180 || /(কেজি|kg|অগ্রিম|advance|সাব|গাজীপুর|সাভার|কেরানীগঞ্জ|শুক্রবার|রিটার্ন|চেক)/i.test(lower))) {
+      return null;
+    }
+    if (freePara) {
+      return {
+        reply: freePara,
+        matchedProductId: null,
+        matchedProductName: null,
+        intent: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
+      };
+    }
+    const summary = formatDeliveryPolicySummaryBn(settings);
     return {
-      reply: [
-        "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0993 \u09B8\u09AE\u09AF\u09BC:",
-        `\u2022 \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7: \u09F3${settings.deliveryInsideDhaka}`,
-        `\u2022 \u09A2\u09BE\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7: \u09F3${settings.deliveryOutsideDhaka}`,
-        `\u2022 \u09B8\u09AE\u09AF\u09BC: ${settings.deliveryTime}`
-      ].join("\n"),
+      reply: `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF ${summary}\u0964 \u09B8\u09AE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7 ${settings.deliveryTime}\u0964`,
       matchedProductId: null,
       matchedProductName: null,
       intent: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
@@ -916,607 +2534,6 @@ IMPORTANT: Return ONLY valid JSON with keys: reply (string), matchedProductId (s
   } finally {
     clearTimeout(timer);
   }
-}
-
-// server-moq-engine.ts
-var FONY_BAZAR_BRAND = {
-  shopName: "Fony Bazar",
-  tagline: "\u09B8\u09CD\u09AC\u09BE\u09A6\u09C7 \u09A6\u09C7\u09B6\u09BF, \u0997\u09C1\u09A3\u09C7 \u0996\u09BE\u0981\u099F\u09BF\u0964",
-  website: "www.fonybazar.com",
-  orderPhone: "01855663845",
-  mixedWeightThresholdKg: 10
-};
-var FONY_BAZAR_PRODUCTS = [
-  {
-    id: "fb-01",
-    name: "\u0986\u09AE\u09A8 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    sku: "FB-01",
-    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    price: 650,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09EC\u09EB\u09E6 (\u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-02",
-    name: "\u0986\u09AE\u09A8 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    sku: "FB-02",
-    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    price: 650,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09EC\u09EB\u09E6 (\u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-03",
-    name: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    sku: "FB-03",
-    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    price: 750,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09ED\u09EB\u09E6 (\u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-04",
-    name: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    sku: "FB-04",
-    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    price: 750,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09ED\u09EB\u09E6 (\u09F3\u09E7\u09EB\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-05",
-    name: "\u099F\u09C7\u09AA\u09BE \u09AC\u09CB\u09B0\u09CB \u099A\u09BE\u09B2",
-    sku: "FB-05",
-    category: "\u09B2\u09BE\u09B2 \u099A\u09BE\u09B2",
-    price: 650,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB \u0995\u09C7\u099C\u09BF | MOQ: \u09EB \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB \u0995\u09C7\u099C\u09BF = \u09F3\u09EC\u09EB\u09E6 (\u09F3\u09E7\u09E9\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09EB \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-06",
-    name: "\u0995\u09BE\u0993\u09A8\u09C7\u09B0 \u099A\u09BE\u09B2",
-    sku: "FB-06",
-    category: "\u099A\u09BE\u09B2 \u0993 \u09B6\u09B8\u09CD\u09AF",
-    price: 380,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E8 \u0995\u09C7\u099C\u09BF | MOQ: \u09E8 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EF\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E8 \u0995\u09C7\u099C\u09BF = \u09F3\u09E9\u09EE\u09E6 (\u09F3\u09E7\u09EF\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E8 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-07",
-    name: "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4 \u09B2\u09BE\u09B2 \u09AE\u09C1\u09A1\u09BC\u09BF",
-    sku: "FB-07",
-    category: "\u09AE\u09C1\u09A1\u09BC\u09BF, \u099A\u09BF\u09A1\u09BC\u09BE \u0993 \u0996\u0987",
-    price: 360,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E8 \u0995\u09C7\u099C\u09BF | MOQ: \u09E8 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EE\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E8 \u0995\u09C7\u099C\u09BF = \u09F3\u09E9\u09EC\u09E6 (\u09F3\u09E7\u09EE\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E8 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-08",
-    name: "\u0986\u09AE\u09A8\u09C7\u09B0 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4 \u09B2\u09BE\u09B2 \u099A\u09BF\u09A1\u09BC\u09BE",
-    sku: "FB-08",
-    category: "\u09AE\u09C1\u09A1\u09BC\u09BF, \u099A\u09BF\u09A1\u09BC\u09BE \u0993 \u0996\u0987",
-    price: 120,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09E8\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E7\u09E8\u09E6 (\u09F3\u09E7\u09E8\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-09",
-    name: "\u09A6\u09C7\u09B6\u09BF \u0997\u09AE\u09C7\u09B0 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4 \u09B2\u09BE\u09B2 \u0986\u099F\u09BE",
-    sku: "FB-09",
-    category: "\u0986\u099F\u09BE \u0993 \u099B\u09BE\u09A4\u09C1",
-    price: 90,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09EF\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09EF\u09E6 (\u09F3\u09EF\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-10",
-    name: "\u099C\u09AC\u09C7\u09B0 \u099B\u09BE\u09A4\u09C1",
-    sku: "FB-10",
-    category: "\u0986\u099F\u09BE \u0993 \u099B\u09BE\u09A4\u09C1",
-    price: 300,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E9\u09E6\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E9\u09E6\u09E6 (\u09F3\u09E9\u09E6\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-11",
-    name: "\u09A6\u09C7\u09B6\u09BF \u09A7\u09BE\u09A8\u09C7\u09B0 \u0996\u0987",
-    sku: "FB-11",
-    category: "\u09AE\u09C1\u09A1\u09BC\u09BF, \u099A\u09BF\u09A1\u09BC\u09BE \u0993 \u0996\u0987",
-    price: 250,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E8\u09EB\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E8\u09EB\u09E6 (\u09F3\u09E8\u09EB\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  },
-  {
-    id: "fb-12",
-    name: "\u0996\u09BE\u0981\u099F\u09BF \u0997\u09BE\u0993\u09AF\u09BC\u09BE \u0998\u09BF",
-    sku: "FB-12",
-    category: "\u0998\u09BF \u0993 \u09A4\u09C7\u09B2",
-    price: 800,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE | MOQ: \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09EC\u09E6\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09F3\u09EE\u09E6\u09E6 (\u09F3\u09E7,\u09EC\u09E6\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09ED\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09E7 \u0995\u09C7\u099C\u09BF, \u09E7.\u09EB \u0995\u09C7\u099C\u09BF \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF; \u09E8\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE \u09A8\u09AF\u09BC\u0964"
-  },
-  {
-    id: "fb-13",
-    name: "\u0998\u09BE\u09A8\u09BF\u09A4\u09C7 \u09AD\u09BE\u0999\u09BE\u09A8\u09CB \u0996\u09BE\u0981\u099F\u09BF \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2",
-    sku: "FB-13",
-    category: "\u0998\u09BF \u0993 \u09A4\u09C7\u09B2",
-    price: 300,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u09B2\u09BF\u099F\u09BE\u09B0 | MOQ: \u09E7 \u09B2\u09BF\u099F\u09BE\u09B0 | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E9\u09E6\u09E6/\u09B2\u09BF\u099F\u09BE\u09B0 | \u09B2\u09BF\u099F\u09BE\u09B0\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 (\u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u0993\u099C\u09A8\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AF\u09BC \u09A8\u09BE)",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u09B2\u09BF\u099F\u09BE\u09B0 = \u09F3\u09E9\u09E6\u09E6 (\u09F3\u09E9\u09E6\u09E6/\u09B2\u09BF\u099F\u09BE\u09B0)\u0964 \u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09BF\u09AF\u09BC\u09AE: \u09A4\u09C7\u09B2\u09C7\u09B0 \u09B2\u09BF\u099F\u09BE\u09B0 \u0995\u0996\u09A8\u09CB\u0987 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 Mixed Order \u0993\u099C\u09A8\u09C7 \u09AF\u09CB\u0997 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC \u09A8\u09BE\u0964"
-  },
-  {
-    id: "fb-14",
-    name: "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC \u099A\u09BF\u09A8\u09BF\u0995\u09B2\u09C7 \u0989\u09CE\u09AA\u09BE\u09A6\u09BF\u09A4 \u09AE\u09CB\u099F\u09BE \u09A6\u09BE\u09A8\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF",
-    sku: "FB-14",
-    category: "\u099A\u09BF\u09A8\u09BF \u0993 \u09AE\u09BF\u09B7\u09CD\u099F\u09BF",
-    price: 170,
-    stock: 100,
-    inStock: true,
-    variants: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C: \u09E7 \u0995\u09C7\u099C\u09BF | MOQ: \u09E7 \u0995\u09C7\u099C\u09BF | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3\u09E7\u09ED\u09E6/\u0995\u09C7\u099C\u09BF",
-    shortDescription: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: \u09E7 \u0995\u09C7\u099C\u09BF = \u09F3\u09E7\u09ED\u09E6 (\u09F3\u09E7\u09ED\u09E6/\u0995\u09C7\u099C\u09BF)\u0964 \u098F\u0995\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF; \u09E7\u09E6 \u0995\u09C7\u099C\u09BF+ Mixed Order-\u098F \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0993 \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964"
-  }
-];
-var FONY_BAZAR_KNOWLEDGE_PARAGRAPH = `Fony Bazar \u2013 \u09B8\u09CD\u09AC\u09BE\u09A6\u09C7 \u09A6\u09C7\u09B6\u09BF, \u0997\u09C1\u09A3\u09C7 \u0996\u09BE\u0981\u099F\u09BF\u0964
-\u0993\u09AF\u09BC\u09C7\u09AC\u09B8\u09BE\u0987\u099F: www.fonybazar.com | WhatsApp / Hotline: 01855663845
-
-\u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F MOQ \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u09B9\u09BF\u09B8\u09BE\u09AC\u09C7\u09B0 \u099A\u09C2\u09A1\u09BC\u09BE\u09A8\u09CD\u09A4 \u09A8\u09BF\u09AF\u09BC\u09AE:
-1. \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF = \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09AE\u09C2\u09B2\u09CD\u09AF \xF7 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0964 \u09AE\u09CB\u099F \u09AE\u09C2\u09B2\u09CD\u09AF = \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF \xD7 \u099A\u09BE\u09B9\u09BF\u09A6\u09BE\u0995\u09C3\u09A4 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u0964 \u0995\u09CB\u09A8\u09CB \u0985\u09A8\u09C1\u09AE\u09BE\u09A8 \u09AC\u09BE \u0985\u09A8\u09C1\u09AE\u09CB\u09A6\u09A8 \u099B\u09BE\u09A1\u09BC\u09BE \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE\u0964
-2. Single Product Order: MOQ-\u098F\u09B0 \u09B8\u09AE\u09BE\u09A8 \u09AC\u09BE \u09AC\u09C7\u09B6\u09BF \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF (MOQ \u0997\u09C1\u09A3\u09BF\u09A4\u0995 \u09A8\u09AF\u09BC)\u0964 \u09AF\u09C7\u09AE\u09A8 \u09EB \u0995\u09C7\u099C\u09BF MOQ \u09B9\u09B2\u09C7 \u09EB, \u09EC, \u09ED, \u09EE, \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09EA \u0995\u09C7\u099C\u09BF \u09A8\u09AF\u09BC\u0964 \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE MOQ \u09B9\u09B2\u09C7 \u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09ED\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE, \u09E7 \u0995\u09C7\u099C\u09BF, \u09E7.\u09EB \u0995\u09C7\u099C\u09BF \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09E8\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE \u09A8\u09AF\u09BC\u0964
-3. Multiple / Mixed Product Order:
-   - \u09B8\u09AC \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BF\u099C\u09B8\u09CD\u09AC MOQ \u09AA\u09C2\u09B0\u09A3 \u09B9\u09B2\u09C7 \u09AE\u09CB\u099F \u0993\u099C\u09A8 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 \u0995\u09AE \u09B9\u09B2\u09C7\u0993 \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF\u0964
-   - \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 MOQ \u09AA\u09C2\u09B0\u09A3 \u09A8\u09BE \u09B9\u09B2\u09C7 \u09B8\u09AC \u09AF\u09CB\u0997\u09CD\u09AF \u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09AE\u09CB\u099F \u0993\u099C\u09A8 \u0995\u09AE\u09AA\u0995\u09CD\u09B7\u09C7 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u09B9\u09A4\u09C7 \u09B9\u09AC\u09C7 (\u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09E6.\u09EB \u0995\u09C7\u099C\u09BF, \u09ED\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09E6.\u09ED\u09EB \u0995\u09C7\u099C\u09BF, \u09E7,\u09E6\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE = \u09E7 \u0995\u09C7\u099C\u09BF)\u0964
-   - \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u09AC\u09BE \u09A4\u09BE\u09B0 \u09AC\u09C7\u09B6\u09BF \u09B9\u09B2\u09C7 \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F MOQ-\u098F\u09B0 \u09A8\u09BF\u099A\u09C7 (\u09AF\u09C7\u09AE\u09A8 \u09E7 \u0995\u09C7\u099C\u09BF) \u09A8\u09C7\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AC\u09C7\u0964
-   - \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 \u0995\u09AE \u098F\u09AC\u0982 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F MOQ-\u098F\u09B0 \u09A8\u09BF\u099A\u09C7 \u09B9\u09B2\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0997\u09CD\u09B0\u09B9\u09A3 \u0995\u09B0\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE\u0964
-4. \u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09BF\u09AF\u09BC\u09AE (\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2): \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09B2\u09BF\u099F\u09BE\u09B0\u0995\u09C7 \u0995\u0996\u09A8\u09CB\u0987 \u0995\u09C7\u099C\u09BF\u09A4\u09C7 \u09B0\u09C2\u09AA\u09BE\u09A8\u09CD\u09A4\u09B0 \u0995\u09B0\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE \u098F\u09AC\u0982 \u09E7\u09E6 \u0995\u09C7\u099C\u09BF\u09B0 Mixed Order \u0993\u099C\u09A8\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE\u0964 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7 \u09A6\u09C7\u0996\u09BE\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964
-5. \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09BE\u09B0 \u0986\u0997\u09C7 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BE\u09AE\u09BE\u09B0\u09BF (\u09AA\u09A3\u09CD\u09AF, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF, \u09AE\u09CB\u099F \u09AE\u09C2\u09B2\u09CD\u09AF, \u0986\u09B2\u09BE\u09A6\u09BE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0993 \u09B8\u09B0\u09CD\u09AC\u09AE\u09CB\u099F \u09AC\u09BF\u09B2) \u09A6\u09C7\u0996\u09BE\u09A4\u09C7 \u09B9\u09AC\u09C7 \u098F\u09AC\u0982 \u09A8\u09BE\u09AE, \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0, \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u099C\u09C7\u09B2\u09BE \u0993 \u0989\u09AA\u099C\u09C7\u09B2\u09BE/\u09A5\u09BE\u09A8\u09BE \u09B8\u0982\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964`;
-var MSG_MOQ_REJECTED = "\u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09BF\u09A4 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09BF\u09A4 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09AF\u09BC\u09BE\u09A8\u09CD\u099F\u09BF\u099F\u09BF\u09B0 \u099A\u09C7\u09AF\u09BC\u09C7 \u0995\u09AE\u0964 \u0986\u09AA\u09A8\u09BF \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09AC\u09BE\u09A1\u09BC\u09BF\u09AF\u09BC\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u0964 \u0985\u09A5\u09AC\u09BE \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AE\u09CB\u099F \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u09AC\u09BE \u09A4\u09BE\u09B0 \u09AC\u09C7\u09B6\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09B2\u09C7 \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0995\u09CB\u09AF\u09BC\u09BE\u09A8\u09CD\u099F\u09BF\u099F\u09BF\u09B0 \u099A\u09C7\u09AF\u09BC\u09C7 \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7\u0993 \u09A8\u09BF\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964";
-var MSG_ORDER_ACCEPTED_CTA = "\u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE \u0985\u09A8\u09C1\u09AF\u09BE\u09DF\u09C0 \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF\u0964 \u098F\u0996\u09A8 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BE\u09AE, \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0993 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09DF\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09C1\u09A8\u0964";
-function buildMixed10kgAcceptedMessage(eligibleWeightKg) {
-  const wText = formatNumberBn(eligibleWeightKg);
-  return `\u0986\u09AA\u09A8\u09BE\u09B0 \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AE\u09CB\u099F \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${wText} \u0995\u09C7\u099C\u09BF \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964 \u09A4\u09BE\u0987 \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09AC\u09BF\u09B6\u09C7\u09B7 Mixed Order \u09A8\u09BF\u09AF\u09BC\u09AE \u0985\u09A8\u09C1\u09AF\u09BE\u09DF\u09C0 \u0986\u09AA\u09A8\u09BF \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0995\u09CB\u09AF\u09BC\u09BE\u09A8\u09CD\u099F\u09BF\u099F\u09BF\u09B0 \u099A\u09C7\u09AF\u09BC\u09C7 \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7\u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964`;
-}
-function bnToAsciiDigits(input) {
-  const map = {
-    "\u09E6": "0",
-    "\u09E7": "1",
-    "\u09E8": "2",
-    "\u09E9": "3",
-    "\u09EA": "4",
-    "\u09EB": "5",
-    "\u09EC": "6",
-    "\u09ED": "7",
-    "\u09EE": "8",
-    "\u09EF": "9"
-  };
-  return (input || "").replace(/[০-৯]/g, (d) => map[d] || d);
-}
-function formatNumberBn(n) {
-  const rounded = Math.round(n * 1e3) / 1e3;
-  return String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-function formatQtyDisplay(qty, unit) {
-  const rounded = Math.round(qty * 1e3) / 1e3;
-  if (unit === "kg") {
-    if (rounded < 1) {
-      return `${Math.round(rounded * 1e3)} \u0997\u09CD\u09B0\u09BE\u09AE`;
-    }
-    return `${rounded} \u0995\u09C7\u099C\u09BF`;
-  }
-  if (unit === "l") {
-    if (rounded < 1) {
-      return `${Math.round(rounded * 1e3)} \u09AE\u09BF\u09B2\u09BF`;
-    }
-    return `${rounded} \u09B2\u09BF\u099F\u09BE\u09B0`;
-  }
-  return `${rounded}\u099F\u09BF`;
-}
-function parseQtyUnitPhrase(text) {
-  const ascii = bnToAsciiDigits(text || "").toLowerCase();
-  const m = ascii.match(
-    /(\d+(?:\.\d+)?)\s*(কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml)/i
-  );
-  if (!m) return null;
-  const num = Number(m[1]);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  const u = m[2];
-  if (/^(কেজি|kg|k\.?g\.?)$/.test(u)) {
-    return { qtyBase: num, unit: "kg", label: formatQtyDisplay(num, "kg") };
-  }
-  if (/^(গ্রাম|gm|g|gram)$/.test(u)) {
-    const kg = Math.round(num / 1e3 * 1e4) / 1e4;
-    return { qtyBase: kg, unit: "kg", label: formatQtyDisplay(kg, "kg") };
-  }
-  if (/^(লিটার|liter|ltr|l)$/.test(u)) {
-    return { qtyBase: num, unit: "l", label: formatQtyDisplay(num, "l") };
-  }
-  if (/^(মিলি|ml)$/.test(u)) {
-    const ltr = Math.round(num / 1e3 * 1e4) / 1e4;
-    return { qtyBase: ltr, unit: "l", label: formatQtyDisplay(ltr, "l") };
-  }
-  return null;
-}
-function parseProductMoqSpec(p) {
-  const meta = `${p.variants || ""} ${p.shortDescription || ""} ${p.name || ""}`;
-  const asciiMeta = bnToAsciiDigits(meta);
-  const pkgMatch = asciiMeta.match(/প্যাকেজ\s*(?:\/\s*MOQ)?\s*[:\-]\s*([^|।\n]+)/i);
-  const moqMatch = asciiMeta.match(/MOQ\s*[:\-]\s*([^|।\n]+)/i);
-  const pkgParsed = pkgMatch ? parseQtyUnitPhrase(pkgMatch[1]) : null;
-  const moqParsed = moqMatch ? parseQtyUnitPhrase(moqMatch[1]) : null;
-  const fallbackParsed = !pkgParsed && !moqParsed ? parseQtyUnitPhrase(p.variants || p.name || "") : null;
-  const isManaged = Boolean(pkgParsed || moqParsed);
-  const resolvedPkg = pkgParsed || moqParsed || fallbackParsed;
-  if (!isManaged && !resolvedPkg) {
-    return {
-      productId: p.id,
-      isMoqManaged: false,
-      unit: "pcs",
-      eligibleForMixedWeight: false,
-      packageQty: 1,
-      packageLabel: "\u09E7 \u09AA\u09BF\u09B8",
-      packagePrice: Math.max(0, Number(p.price) || 0),
-      moqQty: 1,
-      moqLabel: "\u09E7 \u09AA\u09BF\u09B8",
-      unitPrice: Math.max(0, Number(p.price) || 0),
-      unitLabelBn: "\u09AA\u09BF\u09B8"
-    };
-  }
-  const unit = resolvedPkg?.unit || "kg";
-  const packageQty = resolvedPkg && resolvedPkg.qtyBase > 0 ? resolvedPkg.qtyBase : 1;
-  const packagePrice = Math.max(0, Number(p.price) || 0);
-  const moqQty = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : packageQty;
-  const explicitUnitMatch = asciiMeta.match(/একক\s*মূল্য\s*[:\-]\s*৳?\s*([\d,]+(?:\.\d+)?)\s*\/\s*(কেজি|kg|লিটার|l|liter)/i);
-  const computedUnitPrice = explicitUnitMatch && Number(explicitUnitMatch[1].replace(/,/g, "")) > 0 ? Number(explicitUnitMatch[1].replace(/,/g, "")) : Math.round(packagePrice / packageQty * 100) / 100;
-  return {
-    productId: p.id,
-    isMoqManaged: isManaged,
-    unit,
-    eligibleForMixedWeight: unit === "kg",
-    // STRICT: liters NEVER count toward 10kg mixed order weight!
-    packageQty,
-    packageLabel: formatQtyDisplay(packageQty, unit),
-    packagePrice,
-    moqQty,
-    moqLabel: formatQtyDisplay(moqQty, unit),
-    unitPrice: computedUnitPrice,
-    unitLabelBn: unit === "kg" ? "\u0995\u09C7\u099C\u09BF" : unit === "l" ? "\u09B2\u09BF\u099F\u09BE\u09B0" : "\u09AA\u09BF\u09B8"
-  };
-}
-function extractNormalizedQtyFromClause(clause, expectedUnit) {
-  const ascii = bnToAsciiDigits(clause || "").toLowerCase().replace(/ord[-\s]?\d+/gi, " ").replace(/(\+?88)?01[3-9]\d{8}/g, " ");
-  if (/(আড়াই|আড়াই|arai)/i.test(ascii)) {
-    return { quantity: 2.5, rawQtyText: formatQtyDisplay(2.5, expectedUnit === "pcs" ? "kg" : expectedUnit) };
-  }
-  if (/(দেড়|দেড়|der)/i.test(ascii)) {
-    return { quantity: 1.5, rawQtyText: formatQtyDisplay(1.5, expectedUnit === "pcs" ? "kg" : expectedUnit) };
-  }
-  if (/(আধা|অর্ধেক|হাফ\s*কেজি|half\s*kg|half\s*liter|half\s*ltr)/i.test(ascii)) {
-    const u = expectedUnit === "l" ? "l" : "kg";
-    return { quantity: 0.5, rawQtyText: formatQtyDisplay(0.5, u) };
-  }
-  if (/(পোয়া|পোয়া|poa)/i.test(ascii)) {
-    return { quantity: 0.25, rawQtyText: formatQtyDisplay(0.25, "kg") };
-  }
-  const m = ascii.match(
-    /(\d+(?:\.\d+)?)\s*(কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml|পিস|pcs|pc|টা|টি|ta|ti)/i
-  );
-  if (m) {
-    const num = Number(m[1]);
-    if (!Number.isFinite(num) || num <= 0) return null;
-    const u = m[2];
-    if (/^(কেজি|kg|k\.?g\.?)$/.test(u)) {
-      if (num > 500) return null;
-      return { quantity: num, rawQtyText: formatQtyDisplay(num, "kg") };
-    }
-    if (/^(গ্রাম|gm|g|gram)$/.test(u)) {
-      const kg = Math.round(num / 1e3 * 1e4) / 1e4;
-      if (kg <= 0 || kg > 500) return null;
-      return { quantity: kg, rawQtyText: formatQtyDisplay(kg, "kg") };
-    }
-    if (/^(লিটার|liter|ltr|l)$/.test(u)) {
-      if (num > 500) return null;
-      return { quantity: num, rawQtyText: formatQtyDisplay(num, "l") };
-    }
-    if (/^(মিলি|ml)$/.test(u)) {
-      const ltr = Math.round(num / 1e3 * 1e4) / 1e4;
-      if (ltr <= 0 || ltr > 500) return null;
-      return { quantity: ltr, rawQtyText: formatQtyDisplay(ltr, "l") };
-    }
-    if (num > 500) return null;
-    return { quantity: num, rawQtyText: formatQtyDisplay(num, expectedUnit) };
-  }
-  const wordNumMap = [
-    [/(?:^|[\s,])(এক|ek|one)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 1],
-    [/(?:^|[\s,])(দুই|dui|two)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 2],
-    [/(?:^|[\s,])(তিন|tin|three)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 3],
-    [/(?:^|[\s,])(চার|char|four)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 4],
-    [/(?:^|[\s,])(পাঁচ|পাচ|panch|pach|five)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 5],
-    [/(?:^|[\s,])(দশ|dosh|ten)\s*(কেজি|kg|লিটার|liter|ltr|l)/i, 10]
-  ];
-  for (const [re, val] of wordNumMap) {
-    if (re.test(ascii)) {
-      return { quantity: val, rawQtyText: formatQtyDisplay(val, expectedUnit) };
-    }
-  }
-  return null;
-}
-function normalizeBanglaOrthography(text) {
-  return bnToAsciiDigits(text || "").toLowerCase().replace(/মুড়ি/g, "\u09AE\u09C1\u09A1\u09BC\u09BF").replace(/চিড়া/g, "\u099A\u09BF\u09A1\u09BC\u09BE").replace(/গাঞ্জিয়া/g, "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE").replace(/দেশীয়/g, "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC").replace(/চিনি\s*কলে/g, "\u099A\u09BF\u09A8\u09BF\u0995\u09B2\u09C7").replace(/খাঁটি/g, "\u0996\u09BE\u099F\u09BF").replace(/গাওয়া/g, "\u0997\u09BE\u0993\u09AF\u09BC\u09BE").replace(/দেড়/g, "\u09A6\u09C7\u09A1\u09BC").replace(/আড়াই/g, "\u0986\u09A1\u09BC\u09BE\u0987").replace(/আন্দাজ/g, "");
-}
-var FONY_SPECIFIC_ALIASES = [
-  { keywords: ["\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09AB\u09C1\u09B2", "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u09AB\u09C1\u09B2", "ganjia full"], matchNameIncludes: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09AB\u09C1\u09B2" },
-  { keywords: ["\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B9\u09BE\u09AB", "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u09B9\u09BE\u09AB", "ganjia half"], matchNameIncludes: "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE \u099A\u09BF\u0995\u09A8 \u09B9\u09BE\u09AB" },
-  { keywords: ["\u0986\u09AE\u09A8 \u09AB\u09C1\u09B2", "amon full", "aman full"], matchNameIncludes: "\u0986\u09AE\u09A8 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0" },
-  { keywords: ["\u0986\u09AE\u09A8 \u09B9\u09BE\u09AB", "amon half", "aman half"], matchNameIncludes: "\u0986\u09AE\u09A8 \u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0" },
-  { keywords: ["\u0986\u09AE\u09A8 \u09B2\u09BE\u09B2 \u099A\u09BE\u09B2", "\u0986\u09AE\u09A8 \u099A\u09BE\u09B2", "amon lal chal", "amon chal"], matchNameIncludes: "\u0986\u09AE\u09A8 \u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0" },
-  { keywords: ["\u099F\u09C7\u09AA\u09BE \u09AC\u09CB\u09B0\u09CB", "\u099F\u09C7\u09AA\u09BE \u099A\u09BE\u09B2", "\u09AC\u09CB\u09B0\u09CB \u099A\u09BE\u09B2", "tepa", "boro chal"], matchNameIncludes: "\u099F\u09C7\u09AA\u09BE \u09AC\u09CB\u09B0\u09CB" },
-  { keywords: ["\u0995\u09BE\u0993\u09A8\u09C7\u09B0 \u099A\u09BE\u09B2", "\u0995\u09BE\u0993\u09A8 \u099A\u09BE\u09B2", "\u0995\u09BE\u0993\u09A8", "kaon", "kaoner"], matchNameIncludes: "\u0995\u09BE\u0993\u09A8\u09C7\u09B0 \u099A\u09BE\u09B2" },
-  { keywords: ["\u09B2\u09BE\u09B2 \u09AE\u09C1\u09A1\u09BC\u09BF", "\u09AE\u09C1\u09A1\u09BC\u09BF", "muri"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u09AE\u09C1\u09A1\u09BC\u09BF" },
-  { keywords: ["\u09B2\u09BE\u09B2 \u099A\u09BF\u09A1\u09BC\u09BE", "\u099A\u09BF\u09A1\u09BC\u09BE", "chira"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A1\u09BC\u09BE" },
-  { keywords: ["\u09B2\u09BE\u09B2 \u0986\u099F\u09BE", "\u0997\u09AE\u09C7\u09B0 \u0986\u099F\u09BE", "\u0986\u099F\u09BE", "ata", "atta"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u0986\u099F\u09BE" },
-  { keywords: ["\u099C\u09AC\u09C7\u09B0 \u099B\u09BE\u09A4\u09C1", "\u099B\u09BE\u09A4\u09C1", "chatu", "chhatu", "sattu", "satu"], matchNameIncludes: "\u099C\u09AC\u09C7\u09B0 \u099B\u09BE\u09A4\u09C1" },
-  { keywords: ["\u09A7\u09BE\u09A8\u09C7\u09B0 \u0996\u0987", "\u0996\u0987", "khoi"], matchNameIncludes: "\u09A7\u09BE\u09A8\u09C7\u09B0 \u0996\u0987" },
-  { keywords: ["\u0997\u09BE\u0993\u09AF\u09BC\u09BE \u0998\u09BF", "\u0998\u09BF", "ghi", "ghe", "ghee"], matchNameIncludes: "\u0997\u09BE\u0993\u09AF\u09BC\u09BE \u0998\u09BF" },
-  { keywords: ["\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2", "\u09B8\u09B0\u09BF\u09B7\u09BE \u09A4\u09C7\u09B2", "\u09A4\u09C7\u09B2", "sorisha", "shorisha", "mustard", "oil", "tel"], matchNameIncludes: "\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2" },
-  { keywords: ["\u09AE\u09CB\u099F\u09BE \u09A6\u09BE\u09A8\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF", "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF", "\u099A\u09BF\u09A8\u09BF", "chini", "sugar"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF" }
-];
-function matchProductInClause(clause, products) {
-  const normClause = normalizeBanglaOrthography(clause).trim();
-  if (!normClause || products.length === 0) return null;
-  const byFull = products.find((p) => {
-    const pn = normalizeBanglaOrthography(p.name).trim();
-    return pn.length >= 3 && normClause.includes(pn);
-  });
-  if (byFull) return byFull;
-  const orderedAliases = [...FONY_SPECIFIC_ALIASES].sort(
-    (a, b) => Math.max(...b.keywords.map((k) => k.length)) - Math.max(...a.keywords.map((k) => k.length))
-  );
-  for (const rule of orderedAliases) {
-    const matchedKw = rule.keywords.find((kw) => {
-      const k = normalizeBanglaOrthography(kw);
-      if (/^[a-z0-9\s]+$/.test(k)) {
-        return new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i").test(normClause);
-      }
-      return normClause.includes(k);
-    });
-    if (matchedKw) {
-      const target = products.find(
-        (p) => normalizeBanglaOrthography(p.name).includes(normalizeBanglaOrthography(rule.matchNameIncludes))
-      );
-      if (target) return target;
-    }
-  }
-  const stopWords = /* @__PURE__ */ new Set(["\u0996\u09BE\u099F\u09BF", "\u0996\u09BE\u0981\u099F\u09BF", "\u09A6\u09C7\u09B6\u09BF", "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC", "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4", "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0", "\u09B2\u09BE\u09B2", "\u099A\u09BE\u09B2", "\u0995\u09C7\u099C\u09BF", "\u0997\u09CD\u09B0\u09BE\u09AE", "\u09B2\u09BF\u099F\u09BE\u09B0", "\u09A6\u09BE\u09AE", "\u0995\u09A4", "\u09A6\u09BF\u09A8", "\u09A6\u09C7\u09A8", "\u09B2\u09BE\u0997\u09AC\u09C7", "\u099A\u09BE\u0987", "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0", "kg", "gm", "g", "l", "ltr", "liter"]);
-  let best = null;
-  for (const p of products) {
-    const tokens = normalizeBanglaOrthography(p.name).split(/[\s\-_|/,()]+/).filter((t) => t.length >= 2 && !stopWords.has(t));
-    let score = 0;
-    for (const t of tokens) {
-      if (normClause.includes(t)) score += t.length >= 3 ? 5 : 3;
-    }
-    if (score >= 5 && (!best || score > best.score)) {
-      best = { p, score };
-    }
-  }
-  return best ? best.p : null;
-}
-function extractOrderItemsFromText(text, products) {
-  if (!text || products.length === 0) return [];
-  const cleaned = text.replace(/ORD[-\s]?\d+/gi, " ").replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, " ");
-  const rawClauses = cleaned.split(/[\n,;+]+|\s+(?:এবং|ও|and)\s+/gi).map((c) => c.trim()).filter((c) => c.length >= 3);
-  const merged = /* @__PURE__ */ new Map();
-  for (const clause of rawClauses) {
-    const prod = matchProductInClause(clause, products);
-    if (!prod) continue;
-    const spec = parseProductMoqSpec(prod);
-    const qtyInfo = extractNormalizedQtyFromClause(clause, spec.unit);
-    if (!qtyInfo) continue;
-    const existing = merged.get(prod.id);
-    if (existing) {
-      const nextQty = Math.round((existing.quantity + qtyInfo.quantity) * 1e3) / 1e3;
-      merged.set(prod.id, {
-        ...existing,
-        quantity: nextQty,
-        rawQtyText: formatQtyDisplay(nextQty, spec.unit),
-        lineTotal: Math.round(nextQty * spec.unitPrice),
-        meetsOwnMoq: nextQty + 1e-9 >= spec.moqQty
-      });
-    } else {
-      merged.set(prod.id, {
-        product: prod,
-        spec,
-        quantity: qtyInfo.quantity,
-        rawQtyText: qtyInfo.rawQtyText,
-        unitPrice: spec.unitPrice,
-        lineTotal: Math.round(qtyInfo.quantity * spec.unitPrice),
-        meetsOwnMoq: qtyInfo.quantity + 1e-9 >= spec.moqQty
-      });
-    }
-  }
-  return Array.from(merged.values());
-}
-function validateMoqOrder(items, thresholdKg = FONY_BAZAR_BRAND.mixedWeightThresholdKg) {
-  if (items.length === 0) {
-    return {
-      accepted: false,
-      reason: "empty",
-      items: [],
-      productCount: 0,
-      allIndividualMoqsSatisfied: false,
-      belowMoqItems: [],
-      eligibleWeightKg: 0,
-      oilLiters: 0,
-      subtotal: 0,
-      mixed10kgThreshold: thresholdKg,
-      remainingKgForMixedRule: thresholdKg,
-      policyMessage: "\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u0993 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u0995\u09B0\u09C1\u09A8\u0964"
-    };
-  }
-  const belowMoqItems = items.filter((it) => !it.meetsOwnMoq);
-  const allIndividualMoqsSatisfied = belowMoqItems.length === 0;
-  const eligibleWeightKg = Math.round(
-    items.filter((it) => it.spec.eligibleForMixedWeight).reduce((sum, it) => sum + it.quantity, 0) * 1e3
-  ) / 1e3;
-  const oilLiters = Math.round(
-    items.filter((it) => it.spec.unit === "l").reduce((sum, it) => sum + it.quantity, 0) * 1e3
-  ) / 1e3;
-  const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
-  const remainingKgForMixedRule = Math.max(0, Math.round((thresholdKg - eligibleWeightKg) * 1e3) / 1e3);
-  if (items.length === 1) {
-    if (allIndividualMoqsSatisfied) {
-      return {
-        accepted: true,
-        reason: "single_moq_ok",
-        items,
-        productCount: 1,
-        allIndividualMoqsSatisfied: true,
-        belowMoqItems: [],
-        eligibleWeightKg,
-        oilLiters,
-        subtotal,
-        mixed10kgThreshold: thresholdKg,
-        remainingKgForMixedRule,
-        policyMessage: MSG_ORDER_ACCEPTED_CTA
-      };
-    }
-    return {
-      accepted: false,
-      reason: "single_below_moq",
-      items,
-      productCount: 1,
-      allIndividualMoqsSatisfied: false,
-      belowMoqItems,
-      eligibleWeightKg,
-      oilLiters,
-      subtotal,
-      mixed10kgThreshold: thresholdKg,
-      remainingKgForMixedRule,
-      policyMessage: MSG_MOQ_REJECTED
-    };
-  }
-  if (allIndividualMoqsSatisfied) {
-    return {
-      accepted: true,
-      reason: "mixed_all_moq_ok",
-      items,
-      productCount: items.length,
-      allIndividualMoqsSatisfied: true,
-      belowMoqItems: [],
-      eligibleWeightKg,
-      oilLiters,
-      subtotal,
-      mixed10kgThreshold: thresholdKg,
-      remainingKgForMixedRule,
-      policyMessage: MSG_ORDER_ACCEPTED_CTA
-    };
-  }
-  if (eligibleWeightKg + 1e-9 >= thresholdKg) {
-    return {
-      accepted: true,
-      reason: "mixed_10kg_rule_ok",
-      items,
-      productCount: items.length,
-      allIndividualMoqsSatisfied: false,
-      belowMoqItems,
-      eligibleWeightKg,
-      oilLiters,
-      subtotal,
-      mixed10kgThreshold: thresholdKg,
-      remainingKgForMixedRule: 0,
-      policyMessage: `${buildMixed10kgAcceptedMessage(eligibleWeightKg)}
-${MSG_ORDER_ACCEPTED_CTA}`
-    };
-  }
-  return {
-    accepted: false,
-    reason: "mixed_below_10kg_and_moq",
-    items,
-    productCount: items.length,
-    allIndividualMoqsSatisfied: false,
-    belowMoqItems,
-    eligibleWeightKg,
-    oilLiters,
-    subtotal,
-    mixed10kgThreshold: thresholdKg,
-    remainingKgForMixedRule,
-    policyMessage: MSG_MOQ_REJECTED
-  };
-}
-function formatMoqSummaryReply(validation, settings) {
-  const itemLines = validation.items.map((it, idx) => {
-    const statusNote = it.meetsOwnMoq ? "" : validation.accepted ? " (\u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE\u09AF\u09BC \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF)" : ` (MOQ: ${it.spec.moqLabel} \u2014 \u0995\u09AE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7)`;
-    return `${idx + 1}. ${it.product.name}${statusNote}
-   ${it.rawQtyText} \xD7 \u09F3${formatNumberBn(it.unitPrice)}/${it.spec.unitLabelBn} = \u09F3${formatNumberBn(it.lineTotal)}`;
-  });
-  const weightLine = validation.eligibleWeightKg > 0 ? `\u09AE\u09CB\u099F \u09AF\u09CB\u0997\u09CD\u09AF \u0993\u099C\u09A8 (Mixed Order \u09B9\u09BF\u09B8\u09BE\u09AC): ${formatNumberBn(validation.eligibleWeightKg)} \u0995\u09C7\u099C\u09BF` : "";
-  const oilLine = validation.oilLiters > 0 ? `\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2 (\u0986\u09B2\u09BE\u09A6\u09BE \u09B2\u09BF\u099F\u09BE\u09B0 \u09B9\u09BF\u09B8\u09BE\u09AC, \u09E7\u09E6 \u0995\u09C7\u099C\u09BF \u0993\u099C\u09A8\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4 \u09A8\u09AF\u09BC): ${formatNumberBn(validation.oilLiters)} \u09B2\u09BF\u099F\u09BE\u09B0` : "";
-  const deliveryLine = settings.deliveryInsideDhaka > 0 || settings.deliveryOutsideDhaka > 0 ? `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C (\u0986\u09B2\u09BE\u09A6\u09BE): \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 \u09F3${formatNumberBn(settings.deliveryInsideDhaka)}, \u09A2\u09BE\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7 \u09F3${formatNumberBn(settings.deliveryOutsideDhaka)}` : "";
-  const lines = [
-    validation.accepted ? "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BE\u09AE\u09BE\u09B0\u09BF:" : "MOQ \u09AF\u09BE\u099A\u09BE\u0987 \u09AB\u09B2\u09BE\u09AB\u09B2:",
-    "",
-    itemLines.join("\n\n"),
-    "",
-    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
-    weightLine,
-    oilLine,
-    `\u09AE\u09CB\u099F \u09AA\u09A3\u09CD\u09AF\u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${formatNumberBn(validation.subtotal)}`,
-    deliveryLine,
-    !validation.accepted && validation.productCount > 1 && validation.remainingKgForMixedRule > 0 ? `\u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed Order \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u0986\u09B0\u0993 ${formatNumberBn(validation.remainingKgForMixedRule)} \u0995\u09C7\u099C\u09BF \u09AF\u09CB\u0997\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964` : "",
-    "",
-    validation.policyMessage
-  ];
-  return lines.filter((l, i, arr) => l === "" ? i > 0 && arr[i - 1] !== "" : true).join("\n").trim();
-}
-function hasExplicitMoqManagedProducts(products) {
-  return products.some((p) => parseProductMoqSpec(p).isMoqManaged);
-}
-function getDynamicMoqConfigFromInstruction(knowledgeParagraph) {
-  const raw = bnToAsciiDigits(knowledgeParagraph || "").toLowerCase();
-  if (!raw.trim()) return { enabled: true, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
-  if (/(moq\s*(বন্ধ|অফ|off|disable|নিয়ম\s*নেই|লাগবে\s*না)|মিনিমাম\s*কোয়ান্টিটি\s*(বন্ধ|নেই|লাগবে\s*না))/i.test(raw)) {
-    return { enabled: false, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
-  }
-  const threshMatch = raw.match(
-    /(?:mixed(?:\s*order)?|মোট\s*(?:যোগ্য\s*)?ওজন|একাধিক\s*প্রোডাক্ট)[^.\n\d]{0,45}(\d+(?:\.\d+)?)\s*(?:কেজি|kg)/i
-  );
-  if (threshMatch) {
-    const num = Number(threshMatch[1]);
-    if (Number.isFinite(num) && num >= 1 && num <= 100) {
-      return { enabled: true, mixedThresholdKg: num };
-    }
-  }
-  return { enabled: true, mixedThresholdKg: FONY_BAZAR_BRAND.mixedWeightThresholdKg };
-}
-function isNewOrderWithItemsIntent(text) {
-  const lower = (text || "").toLowerCase();
-  return /(অর্ডার|order|দাও|দেন|দিন|নিব|নেব|চাই|লাগবে|পাঠাও|পাঠান|daw|den|din|nibo|nebo|lagbe|chai|hobe|হবে|দাম\s*কত|কত\s*টাকা|মোট\s*কত|বিল\s*কত|price|koto|total|bill|summary)/i.test(
-    lower
-  );
 }
 
 // server-integrations.ts
@@ -1661,10 +2678,9 @@ function cleanBaseUrl(url, fallback) {
   }
 }
 function safePhoneForCourier(phone) {
-  const digits = (phone || "").replace(/\D+/g, "");
-  if (digits.startsWith("880") && digits.length >= 13) return digits.slice(2);
-  if (digits.length === 10 && digits.startsWith("1")) return `0${digits}`;
-  return digits.slice(-11);
+  const normalized = normalizeBdPhoneLocal(phone);
+  if (/^01[3-9]\d{8}$/.test(normalized)) return normalized;
+  return normalized.slice(-11);
 }
 async function fetchJsonWithTimeout(url, init, timeoutMs = 15e3) {
   const ctrl = new AbortController();
@@ -2001,7 +3017,7 @@ function formatTelegramOrderMessage(shopName, order) {
     `\u{1F6D2} \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u2014 ${shopName}`,
     `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ${order.orderCode}`,
     `\u09A8\u09BE\u09AE: ${order.customerName}`,
-    order.phone ? `\u09AE\u09CB\u09AC\u09BE\u0987\u09B2: ${order.phone}` : "",
+    order.phone ? `\u09AE\u09CB\u09AC\u09BE\u0987\u09B2: ${normalizeBdPhoneLocal(order.phone) || order.phone}` : "",
     order.address ? `\u09A0\u09BF\u0995\u09BE\u09A8\u09BE: ${order.address}` : "",
     "",
     "\u09AA\u09A3\u09CD\u09AF\u09B8\u09AE\u09C2\u09B9:",
@@ -2013,16 +3029,95 @@ function formatTelegramOrderMessage(shopName, order) {
   ].filter((l, idx, arr) => l === "" ? idx > 0 && arr[idx - 1] !== "" : true).join("\n").trim();
 }
 
+// src/utils/advancedSettings.ts
+var ADVANCED_OPTS_START = "[\u0985\u09CD\u09AF\u09BE\u09A1\u09AD\u09BE\u09A8\u09CD\u09B8\u09A1 \u0985\u099F\u09CB\u09AE\u09C7\u09B6\u09A8 \u0985\u09AA\u09B6\u09A8]";
+var ADVANCED_OPTS_END = "[/\u0985\u09CD\u09AF\u09BE\u09A1\u09AD\u09BE\u09A8\u09CD\u09B8\u09A1 \u0985\u099F\u09CB\u09AE\u09C7\u09B6\u09A8 \u0985\u09AA\u09B6\u09A8]";
+var DEFAULT_DISCOUNT_REPLY = "\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB\u09B0 \u09AC\u09BF\u09B7\u09AF\u09BC\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964 \u098F\u09A1\u09AE\u09BF\u09A8 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09C7\u09A8\u0964";
+var DEFAULT_WHOLESALE_REPLY = "\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09AC\u09BE \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 \u09A6\u09BE\u09AE\u09C7\u09B0 \u09AC\u09BF\u09B7\u09AF\u09BC\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964 \u098F\u09A1\u09AE\u09BF\u09A8 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09C7\u09A8\u0964";
+var DEFAULT_ADVANCED_OPTIONS = {
+  discountEscalationEnabled: true,
+  discountReplyText: DEFAULT_DISCOUNT_REPLY,
+  wholesaleReplyText: DEFAULT_WHOLESALE_REPLY,
+  humanTakeoverPauseMinutes: 30,
+  autoUpdateCustomerNameFromChat: true
+};
+function sanitizePauseMinutes(val) {
+  const num = Number(val);
+  if (num === 0 || num === 15 || num === 30 || num === 60 || num === 120 || num === 1440) {
+    return num;
+  }
+  return 30;
+}
+function parseAdvancedAutomationOptions(knowledgeParagraph) {
+  if (!knowledgeParagraph) return { ...DEFAULT_ADVANCED_OPTIONS };
+  const startIdx = knowledgeParagraph.indexOf(ADVANCED_OPTS_START);
+  const endIdx = knowledgeParagraph.indexOf(ADVANCED_OPTS_END);
+  if (startIdx < 0 || endIdx <= startIdx) {
+    return { ...DEFAULT_ADVANCED_OPTIONS };
+  }
+  const block = knowledgeParagraph.slice(startIdx + ADVANCED_OPTS_START.length, endIdx).trim();
+  const out = { ...DEFAULT_ADVANCED_OPTIONS };
+  for (const rawLine of block.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    const val = line.slice(eq + 1).trim();
+    if (key === "discountEscalationEnabled") {
+      out.discountEscalationEnabled = val !== "false" && val !== "0";
+    } else if (key === "discountReplyText" && val) {
+      out.discountReplyText = val.slice(0, 400);
+    } else if (key === "wholesaleReplyText" && val) {
+      out.wholesaleReplyText = val.slice(0, 400);
+    } else if (key === "humanTakeoverPauseMinutes") {
+      out.humanTakeoverPauseMinutes = sanitizePauseMinutes(val);
+    } else if (key === "autoUpdateCustomerNameFromChat") {
+      out.autoUpdateCustomerNameFromChat = val !== "false" && val !== "0";
+    }
+  }
+  return out;
+}
+function upsertAdvancedAutomationOptions(knowledgeParagraph, opts) {
+  const current = parseAdvancedAutomationOptions(knowledgeParagraph);
+  const next = {
+    discountEscalationEnabled: opts.discountEscalationEnabled !== void 0 ? Boolean(opts.discountEscalationEnabled) : current.discountEscalationEnabled,
+    discountReplyText: typeof opts.discountReplyText === "string" && opts.discountReplyText.trim() ? opts.discountReplyText.trim().slice(0, 400) : DEFAULT_DISCOUNT_REPLY,
+    wholesaleReplyText: typeof opts.wholesaleReplyText === "string" && opts.wholesaleReplyText.trim() ? opts.wholesaleReplyText.trim().slice(0, 400) : DEFAULT_WHOLESALE_REPLY,
+    humanTakeoverPauseMinutes: opts.humanTakeoverPauseMinutes !== void 0 ? sanitizePauseMinutes(opts.humanTakeoverPauseMinutes) : current.humanTakeoverPauseMinutes,
+    autoUpdateCustomerNameFromChat: opts.autoUpdateCustomerNameFromChat !== void 0 ? Boolean(opts.autoUpdateCustomerNameFromChat) : current.autoUpdateCustomerNameFromChat
+  };
+  const blockRegex = /\[অ্যাডভান্সড অটোমেশন অপশন\][\s\S]*?\[\/অ্যাডভান্সড অটোমেশন অপশন\]/g;
+  const stripped = (knowledgeParagraph || "").replace(blockRegex, "").replace(/\n{3,}/g, "\n\n").trim();
+  const serialized = [
+    ADVANCED_OPTS_START,
+    `discountEscalationEnabled=${next.discountEscalationEnabled ? "true" : "false"}`,
+    `humanTakeoverPauseMinutes=${next.humanTakeoverPauseMinutes}`,
+    `autoUpdateCustomerNameFromChat=${next.autoUpdateCustomerNameFromChat ? "true" : "false"}`,
+    `discountReplyText=${next.discountReplyText.replace(/\r?\n/g, " ")}`,
+    `wholesaleReplyText=${next.wholesaleReplyText.replace(/\r?\n/g, " ")}`,
+    ADVANCED_OPTS_END
+  ].join("\n");
+  return stripped ? `${stripped}
+
+${serialized}` : serialized;
+}
+function getAdvancedOptionsFromSettings(settings) {
+  return parseAdvancedAutomationOptions(settings?.knowledgeParagraph);
+}
+
 // server.ts
 var PRIMARY_OWNER_EMAIL = (process.env.ADMIN_OWNER_EMAIL?.trim() || "techpointitbd@gmail.com").toLowerCase();
 var DEFAULT_WORKSPACE_ID = "main-shop";
 var PORT = Number(process.env.PORT) || 3e3;
 var DATA_DIR = path2.resolve(process.cwd(), "data");
 var STORE_FILE = path2.join(DATA_DIR, "store.json");
+var STORE_BACKUP_FILE = path2.join(DATA_DIR, "store.backup.json");
+var BACKUP_DIR = path2.join(DATA_DIR, "backups");
 var MAX_LOGS = 200;
-var MAX_ORDERS = 500;
+var MAX_ORDERS = 2500;
 var MAX_ESCALATIONS = 300;
-var MAX_CUSTOMERS = 400;
+var MAX_CUSTOMERS = 5e3;
 var MAX_CUSTOMER_MESSAGES = 40;
 var CONVERSATION_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
 var MAX_CONVERSATION_TURNS = 20;
@@ -2190,13 +3285,32 @@ function ensureStoreFile() {
       fs2.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (!fs2.existsSync(STORE_FILE)) {
-      const fresh = structuredClone(DEFAULT_STORE);
-      fresh.phoneBridge = createDefaultPhoneBridge();
-      fs2.writeFileSync(STORE_FILE, JSON.stringify(fresh, null, 2), "utf-8");
-      return fresh;
+      if (fs2.existsSync(STORE_BACKUP_FILE)) {
+        const backupRaw = fs2.readFileSync(STORE_BACKUP_FILE, "utf-8");
+        JSON.parse(backupRaw);
+        fs2.writeFileSync(STORE_FILE, backupRaw, "utf-8");
+      } else {
+        const fresh = structuredClone(DEFAULT_STORE);
+        fresh.phoneBridge = createDefaultPhoneBridge();
+        fs2.writeFileSync(STORE_FILE, JSON.stringify(fresh, null, 2), "utf-8");
+        fs2.writeFileSync(STORE_BACKUP_FILE, JSON.stringify(fresh, null, 2), "utf-8");
+        return fresh;
+      }
     }
-    const raw = fs2.readFileSync(STORE_FILE, "utf-8");
-    const parsed = JSON.parse(raw);
+    let raw = fs2.readFileSync(STORE_FILE, "utf-8");
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      if (fs2.existsSync(STORE_BACKUP_FILE)) {
+        console.error("Primary store.json corrupted; recovering automatically from store.backup.json");
+        raw = fs2.readFileSync(STORE_BACKUP_FILE, "utf-8");
+        parsed = JSON.parse(raw);
+        fs2.writeFileSync(STORE_FILE, raw, "utf-8");
+      } else {
+        throw new Error("store.json corrupted and no backup copy found");
+      }
+    }
     const bridge = parsed.phoneBridge ? {
       ...createDefaultPhoneBridge(),
       ...parsed.phoneBridge,
@@ -2271,23 +3385,62 @@ var senderLastReplyAt = /* @__PURE__ */ new Map();
 var conversationMemory = /* @__PURE__ */ new Map();
 var recentAutoOrderKeys = /* @__PURE__ */ new Map();
 var storeRevision = 1;
+var lastDailyBackupDate = "";
+function writeDailySnapshot(serialized, forceNewName = false) {
+  if (!fs2.existsSync(BACKUP_DIR)) {
+    fs2.mkdirSync(BACKUP_DIR, { recursive: true });
+  }
+  const now = /* @__PURE__ */ new Date();
+  const dateStr = now.toISOString().slice(0, 10);
+  const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const fileName = forceNewName ? `store-manual-${stamp}.json` : `store-${dateStr}.json`;
+  const target = path2.join(BACKUP_DIR, fileName);
+  fs2.writeFileSync(target, serialized, "utf-8");
+  lastDailyBackupDate = dateStr;
+  const files = fs2.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json") && f.startsWith("store-")).sort().reverse();
+  for (const old of files.slice(30)) {
+    try {
+      fs2.unlinkSync(path2.join(BACKUP_DIR, old));
+    } catch {
+    }
+  }
+  return fileName;
+}
 function saveStore() {
   storeRevision += 1;
   try {
     if (!fs2.existsSync(DATA_DIR)) {
       fs2.mkdirSync(DATA_DIR, { recursive: true });
     }
-    fs2.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), "utf-8");
+    const serialized = JSON.stringify(store, null, 2);
+    const tmpFile = `${STORE_FILE}.tmp`;
+    fs2.writeFileSync(tmpFile, serialized, "utf-8");
+    fs2.renameSync(tmpFile, STORE_FILE);
+    const tmpBackup = `${STORE_BACKUP_FILE}.tmp`;
+    fs2.writeFileSync(tmpBackup, serialized, "utf-8");
+    fs2.renameSync(tmpBackup, STORE_BACKUP_FILE);
+    const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    if (lastDailyBackupDate !== todayStr) {
+      writeDailySnapshot(serialized, false);
+    }
   } catch (err) {
     console.error("Failed to persist store.json:", err);
   }
 }
 var recentMetaMessageIds = /* @__PURE__ */ new Map();
+var recentBotEchoKeys = /* @__PURE__ */ new Map();
 function getEffectiveMetaVerifyToken() {
   return (process.env.META_VERIFY_TOKEN || store.metaCloud.verifyToken || "").trim();
 }
 function getEnabledCloudMetaPageNames() {
-  return store.metaCloud.pages.filter((p) => p.enabled && p.subscribed).map((p) => p.name.trim()).filter(Boolean);
+  const now = Date.now();
+  const maxAgeMs = 24 * 60 * 60 * 1e3;
+  return store.metaCloud.pages.filter((p) => {
+    if (!p.enabled || !p.subscribed || p.lastError) return false;
+    if (!p.lastEventAt) return false;
+    const lastTs = Date.parse(p.lastEventAt);
+    return Number.isFinite(lastTs) && now - lastTs <= maxAgeMs;
+  }).map((p) => p.name.trim()).filter(Boolean);
 }
 function getPublicMetaCloudStatus() {
   return {
@@ -2392,8 +3545,15 @@ function mergeEscalationCategories(a, b) {
   return validA || validB;
 }
 function extractPhoneFromText(text) {
-  const m = (text || "").match(/(?:\+?88)?01[3-9]\d{8}/);
-  return m ? m[0] : "";
+  return extractBdPhoneFromText(text || "");
+}
+function normalizePhoneField(raw) {
+  const clean = (raw || "").trim();
+  if (!clean) return "";
+  const extracted = extractBdPhoneFromText(clean);
+  if (extracted) return extracted;
+  const local = normalizeBdPhoneLocal(clean);
+  return local ? local.slice(0, 20) : clean.slice(0, 30);
 }
 function recordEscalation(params) {
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -2427,7 +3587,7 @@ ${params.customerMessage}`.slice(-600),
     platform: params.platform,
     source: params.source,
     senderName: params.senderName.trim().slice(0, 80) || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
-    phone: extractedPhone.slice(0, 30),
+    phone: normalizePhoneField(extractedPhone),
     category: params.category,
     customerMessage: params.customerMessage.slice(0, 600),
     replyMessage: params.replyMessage.slice(0, 450),
@@ -2463,16 +3623,19 @@ function normalizeProductList(products) {
   return products.map((p) => {
     const stockText = p.inStock && p.stock > 0 ? `\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7 (${p.stock} \u099F\u09BF)` : "\u09B8\u09CD\u099F\u0995 \u0986\u0989\u099F (\u09B8\u09BE\u09AE\u09AF\u09BC\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 \u09B6\u09C7\u09B7)";
     const spec = parseProductMoqSpec(p);
-    const unitInfo = spec.isMoqManaged ? `  \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C/MOQ: ${spec.packageLabel} (\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${spec.packagePrice}) | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${spec.unitPrice}/${spec.unitLabelBn} | \u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed \u0993\u099C\u09A8 \u09AF\u09CB\u0997\u09CD\u09AF: ${spec.eligibleForMixedWeight ? "\u09B9\u09CD\u09AF\u09BE\u0981" : "\u09A8\u09BE (\u09B2\u09BF\u099F\u09BE\u09B0 \u2014 \u0986\u09B2\u09BE\u09A6\u09BE \u09B9\u09BF\u09B8\u09BE\u09AC)"}` : "";
+    const priceLine = spec.pricingMode === "package" && spec.isMoqManaged ? `  \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09AE\u09C2\u09B2\u09CD\u09AF: ${spec.packageLabel} = \u09F3${spec.packagePrice} | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${spec.unitPrice}/${spec.unitLabelBn} | MOQ: ${spec.moqLabel} | \u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed \u0993\u099C\u09A8 \u09AF\u09CB\u0997\u09CD\u09AF: ${spec.eligibleForMixedWeight ? "\u09B9\u09CD\u09AF\u09BE\u0981" : "\u09A8\u09BE (\u09B2\u09BF\u099F\u09BE\u09B0 \u2014 \u0986\u09B2\u09BE\u09A6\u09BE \u09B9\u09BF\u09B8\u09BE\u09AC)"}` : `  \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${spec.unitPrice}/${spec.unitLabelBn}${spec.moqQty > 0 ? ` | MOQ: ${spec.moqLabel}` : " | MOQ: \u09A8\u09C7\u0987"}`;
+    const freeLine = spec.freeDelivery ? "  \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u098F\u0987 \u09AA\u09A3\u09CD\u09AF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09F30)" : "";
+    const varInfo = spec.variations.length > 0 ? `  \u0989\u09AA\u09B2\u09AC\u09CD\u09A7 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F (\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099C\u09BF\u099C\u09CD\u099E\u09C7\u09B8 \u0995\u09B0\u09B2\u09C7 \u098F\u0997\u09C1\u09B2\u09CB \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09AC\u09B2\u09C7 \u09A6\u09BF\u09A8 \u09AF\u09C7 \u098F\u0987 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u098F\u0987 \u098F\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u0986\u099B\u09C7): ${spec.variations.map((v) => v.price ? `${v.label} (\u09F3${v.price})` : v.label).join(", ")}` : "";
     return [
       `- ID: ${p.id}`,
       `  \u09A8\u09BE\u09AE: ${p.name}`,
       `  SKU: ${p.sku}`,
       `  \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u0997\u09B0\u09BF: ${p.category}`,
-      `  \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09AE\u09C2\u09B2\u09CD\u09AF: ${p.price} \u099F\u09BE\u0995\u09BE`,
-      unitInfo,
+      priceLine,
+      freeLine,
+      varInfo,
       `  \u0985\u09AC\u09B8\u09CD\u09A5\u09BE: ${stockText}`,
-      `  \u09AD\u09CD\u09AF\u09BE\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F: ${p.variants || "\u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u09A8\u09C7\u0987"}`,
+      `  \u09A4\u09A5\u09CD\u09AF: ${p.variants || "\u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u09A8\u09C7\u0987"}`,
       `  \u09AC\u09BF\u09AC\u09B0\u09A3: ${p.shortDescription}`
     ].filter(Boolean).join("\n");
   }).join("\n\n");
@@ -2517,11 +3680,26 @@ function appendConversationTurn(key, customerText, assistantText, meta) {
       mediaType: "text"
     }
   ].slice(-MAX_CUSTOMER_MESSAGES);
+  const incomingWaName = (meta?.displayName || "").trim().slice(0, 80);
+  const confirmedName = (meta?.confirmedName || "").trim().slice(0, 80);
+  const autoRenameEnabled = getAdvancedOptionsFromSettings(store.settings).autoUpdateCustomerNameFromChat;
+  const whatsappProfileName = (existing?.whatsappProfileName || incomingWaName || existing?.displayName || "").slice(0, 80);
+  let nextDisplayName = (existing?.displayName || incomingWaName || key).slice(0, 80);
+  let nextConfirmed = Boolean(existing?.nameConfirmedInChat);
+  if (autoRenameEnabled && confirmedName && confirmedName !== "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0") {
+    nextDisplayName = confirmedName;
+    nextConfirmed = true;
+  } else if (!existing?.nameConfirmedInChat && incomingWaName) {
+    nextDisplayName = incomingWaName;
+  }
   store.customers[norm] = {
+    ...existing,
     key: norm,
-    displayName: (meta?.displayName || existing?.displayName || key).slice(0, 80),
+    displayName: nextDisplayName,
+    whatsappProfileName,
+    nameConfirmedInChat: nextConfirmed,
     platform: meta?.platform || existing?.platform || "whatsapp",
-    phone: (meta?.phone || existing?.phone || "").slice(0, 30),
+    phone: normalizePhoneField(meta?.phone || existing?.phone || "") || (meta?.phone || existing?.phone || "").slice(0, 30),
     address: (meta?.address || existing?.address || "").slice(0, 260),
     firstSeenAt: existing?.firstSeenAt || nowIso,
     lastSeenAt: nowIso,
@@ -2543,6 +3721,120 @@ function appendConversationTurn(key, customerText, assistantText, meta) {
     turns: nextMsgs.slice(-MAX_CONVERSATION_TURNS).map((m) => ({ role: m.role, text: m.text }))
   });
   saveStore();
+}
+function isPauseValueActive(val) {
+  if (!val) return false;
+  if (val === "manual") return true;
+  const ts = Date.parse(val);
+  return Number.isFinite(ts) && ts > Date.now();
+}
+function isCustomerAiPaused(convKey, senderName, phone) {
+  const normKey = normalizeCustomerKey(convKey || "");
+  const exact = normKey ? store.customers[normKey] : void 0;
+  if (exact && isPauseValueActive(exact.aiPausedUntil)) {
+    return { paused: true, until: exact.aiPausedUntil || null, key: exact.key };
+  }
+  const normName = (senderName || "").trim().toLowerCase();
+  const normPhone = normalizeBdPhoneLocal(phone || "");
+  for (const c of Object.values(store.customers)) {
+    if (!isPauseValueActive(c.aiPausedUntil)) continue;
+    if (normPhone && normalizeBdPhoneLocal(c.phone || "") === normPhone) {
+      return { paused: true, until: c.aiPausedUntil || null, key: c.key };
+    }
+    if (normName && c.displayName.trim().toLowerCase() === normName) {
+      return { paused: true, until: c.aiPausedUntil || null, key: c.key };
+    }
+    if (normName && c.whatsappProfileName && c.whatsappProfileName.trim().toLowerCase() === normName) {
+      return { paused: true, until: c.aiPausedUntil || null, key: c.key };
+    }
+  }
+  return { paused: false, until: null, key: null };
+}
+function appendCustomerOnlyMessage(key, customerText, meta) {
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const norm = normalizeCustomerKey(key);
+  const existing = store.customers[norm];
+  const prevMsgs = existing?.messages ?? [];
+  const nextMsgs = [
+    ...prevMsgs,
+    {
+      role: "customer",
+      text: customerText.slice(0, 400),
+      timestamp: nowIso,
+      mediaType: meta?.mediaType || "text"
+    }
+  ].slice(-MAX_CUSTOMER_MESSAGES);
+  const incomingWaName = (meta?.displayName || "").trim().slice(0, 80);
+  const whatsappProfileName = (existing?.whatsappProfileName || incomingWaName || existing?.displayName || "").slice(0, 80);
+  const nextDisplayName = existing?.nameConfirmedInChat ? existing.displayName : (incomingWaName || existing?.displayName || key).slice(0, 80);
+  store.customers[norm] = {
+    ...existing,
+    key: norm,
+    displayName: nextDisplayName,
+    whatsappProfileName,
+    nameConfirmedInChat: Boolean(existing?.nameConfirmedInChat),
+    platform: meta?.platform || existing?.platform || "whatsapp",
+    phone: normalizePhoneField(meta?.phone || existing?.phone || "") || (meta?.phone || existing?.phone || "").slice(0, 30),
+    address: existing?.address || "",
+    firstSeenAt: existing?.firstSeenAt || nowIso,
+    lastSeenAt: nowIso,
+    totalMessages: (existing?.totalMessages || 0) + 1,
+    messages: nextMsgs
+  };
+  saveStore();
+}
+function pauseDurationMinutesToUntil(minutes) {
+  return new Date(Date.now() + minutes * 60 * 1e3).toISOString();
+}
+function setCustomerAiPause(params) {
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const cleanPhone = normalizeBdPhoneLocal(params.phone || "") || (params.phone || "").trim().slice(0, 30);
+  const cleanName = (params.senderName || "").trim().slice(0, 80);
+  const platform = params.platform || "whatsapp";
+  let rawKey = (params.key || "").trim();
+  if (!rawKey) {
+    if (cleanName) {
+      rawKey = normalizeCustomerKey(`${platform}|${cleanName}`);
+    } else if (cleanPhone) {
+      rawKey = `phone:${cleanPhone}`;
+    } else {
+      rawKey = `manual:${crypto2.randomUUID().slice(0, 8)}`;
+    }
+  }
+  const normKey = normalizeCustomerKey(rawKey);
+  const existing = store.customers[normKey];
+  let aiPausedUntil = "";
+  if (params.mode === "resume") {
+    aiPausedUntil = "";
+  } else if (params.mode === "manual") {
+    aiPausedUntil = "manual";
+  } else if (params.mode === "15m") {
+    aiPausedUntil = pauseDurationMinutesToUntil(15);
+  } else if (params.mode === "30m") {
+    aiPausedUntil = pauseDurationMinutesToUntil(30);
+  } else if (params.mode === "60m") {
+    aiPausedUntil = pauseDurationMinutesToUntil(60);
+  } else if (params.mode === "2h") {
+    aiPausedUntil = pauseDurationMinutesToUntil(120);
+  } else if (params.mode === "24h") {
+    aiPausedUntil = pauseDurationMinutesToUntil(1440);
+  }
+  const updated = {
+    ...existing,
+    key: normKey,
+    displayName: cleanName || existing?.displayName || normKey,
+    platform: existing?.platform || platform,
+    phone: cleanPhone || existing?.phone || "",
+    address: existing?.address || "",
+    firstSeenAt: existing?.firstSeenAt || nowIso,
+    lastSeenAt: existing?.lastSeenAt || nowIso,
+    totalMessages: existing?.totalMessages || 0,
+    messages: existing?.messages || [],
+    aiPausedUntil
+  };
+  store.customers[normKey] = updated;
+  saveStore();
+  return updated;
 }
 function getCustomerOrdersContext(senderName, convKey) {
   const normSender = (senderName || "").trim().toLowerCase();
@@ -2644,68 +3936,30 @@ function formatOrderInvoice(order) {
       unitPrice: Math.max(0, Number(order.unitPrice) || 0)
     }
   ];
-  let eligibleWeightKg = 0;
-  let oilLiters = 0;
-  const subtotal = Math.round(
-    items.reduce(
-      (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.05, Number(it.quantity) || 1),
-      0
-    )
-  );
-  const itemLines = items.map((it, idx) => {
+  const productSummary = items.map((it) => {
     const qty = Math.round(Math.max(0.05, Number(it.quantity) || 1) * 1e3) / 1e3;
-    const price = Math.max(0, Number(it.unitPrice) || 0);
-    const lineTotal = Math.round(price * qty);
     const prod = it.productId ? store.products.find((p) => p.id === it.productId) : null;
     const spec = prod ? parseProductMoqSpec(prod) : null;
-    if (spec?.isMoqManaged) {
-      if (spec.eligibleForMixedWeight) eligibleWeightKg += qty;
-      else if (spec.unit === "l") oilLiters += qty;
-      const qtyLabel = formatQtyDisplay(qty, spec.unit);
-      return `${idx + 1}. ${it.productName}
-   ${qtyLabel} \xD7 \u09F3${formatNumberBn(price)}/${spec.unitLabelBn} = \u09F3${formatNumberBn(lineTotal)}`;
-    }
-    const pricePart = price > 0 ? `   ${qty} \xD7 \u09F3${formatNumberBn(price)} = \u09F3${formatNumberBn(lineTotal)}` : `   \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3: ${qty}\u099F\u09BF`;
-    return `${idx + 1}. ${it.productName}
-${pricePart}`;
-  });
-  eligibleWeightKg = Math.round(eligibleWeightKg * 1e3) / 1e3;
-  oilLiters = Math.round(oilLiters * 1e3) / 1e3;
-  const areaLabel = order.deliveryArea === "inside_dhaka" ? "\u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7" : "\u09A2\u09BE\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7";
+    const qtyLabel = spec ? formatQtyDisplay(qty, spec.unit) : `${formatNumberBn(qty)}\u099F\u09BF`;
+    return `${it.productName} (${qtyLabel})`;
+  }).join(", ");
+  const deliveryChargeText = order.deliveryCharge > 0 ? `\u09F3${formatNumberBn(order.deliveryCharge)}` : "\u09AB\u09CD\u09B0\u09BF";
   const lines = [
-    `\u2705 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 ${store.settings.shopName}`,
-    "",
-    `\u{1F9FE} \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ${order.orderCode}`,
-    `\u{1F464} \u09A8\u09BE\u09AE: ${order.customerName}`,
-    order.phone ? `\u{1F4DE} \u09AE\u09CB\u09AC\u09BE\u0987\u09B2: ${order.phone}` : "",
-    order.address ? `\u{1F4CD} \u09A0\u09BF\u0995\u09BE\u09A8\u09BE: ${order.address}` : "",
-    "",
-    "\u{1F4E6} \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF:",
-    "",
-    itemLines.join("\n\n"),
-    "",
-    "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
-    eligibleWeightKg > 0 ? `\u09AE\u09CB\u099F \u09AF\u09CB\u0997\u09CD\u09AF \u0993\u099C\u09A8: ${formatNumberBn(eligibleWeightKg)} \u0995\u09C7\u099C\u09BF` : "",
-    oilLiters > 0 ? `\u09A4\u09C7\u09B2 (\u0986\u09B2\u09BE\u09A6\u09BE \u09B2\u09BF\u099F\u09BE\u09B0 \u09B9\u09BF\u09B8\u09BE\u09AC): ${formatNumberBn(oilLiters)} \u09B2\u09BF\u099F\u09BE\u09B0` : "",
-    subtotal > 0 ? `\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${formatNumberBn(subtotal)}` : "",
-    order.deliveryCharge > 0 ? `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C (${areaLabel}): \u09F3${formatNumberBn(order.deliveryCharge)}` : "",
-    order.totalAmount > 0 ? `\u09AE\u09CB\u099F \u09AC\u09BF\u09B2: \u09F3${formatNumberBn(order.totalAmount)}` : "",
-    `\u{1F69A} \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC: ${store.settings.deliveryTime}`,
-    `\u{1F4B3} \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F: ${store.settings.paymentMethods}`,
-    "",
-    "\u0995\u09CB\u09A8\u09CB \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u09AC\u09BE \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09A5\u09BE\u0995\u09B2\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u0995\u09B0\u09C1\u09A8\u0964 \u09A7\u09A8\u09CD\u09AF\u09AC\u09BE\u09A6!"
+    `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u0987\u09A1\u09BF: ${order.orderCode}`,
+    `\u09A8\u09BE\u09AE: ${order.customerName}`,
+    order.phone ? `\u09AB\u09CB\u09A8: ${order.phone}` : "",
+    order.address ? `\u09A0\u09BF\u0995\u09BE\u09A8\u09BE: ${order.address}` : "",
+    `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF: ${productSummary}`,
+    `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C: ${deliveryChargeText}`,
+    order.totalAmount > 0 ? `\u099F\u09CB\u099F\u09BE\u09B2 \u09AC\u09BF\u09B2: \u09F3${formatNumberBn(order.totalAmount)}` : "",
+    store.settings.deliveryTime ? `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC: ${store.settings.deliveryTime}` : ""
   ];
-  return lines.filter((line, idx, arr) => {
-    if (line === "") {
-      return idx > 0 && arr[idx - 1] !== "";
-    }
-    return true;
-  }).join("\n").trim();
+  return lines.filter(Boolean).join("\n").trim();
 }
 function createOrderRecord(params) {
   const qty = Math.round(Math.max(0.05, Math.min(500, Number(params.quantity) || 1)) * 1e3) / 1e3;
   const spec = params.product ? parseProductMoqSpec(params.product) : null;
-  const unitPrice = spec ? spec.unitPrice : params.product ? params.product.price : 0;
+  const unitPrice = spec ? resolveVariantPriceForCartItem(spec, qty, `${params.notes || ""} ${params.productName || ""}`).unitPrice : params.product ? params.product.price : 0;
   const items = Array.isArray(params.items) && params.items.length > 0 ? params.items.map((it) => ({
     productId: it.productId || null,
     productName: String(it.productName || "\u09AA\u09A3\u09CD\u09AF").trim().slice(0, 120),
@@ -2721,7 +3975,13 @@ function createOrderRecord(params) {
   ];
   const summary = summarizeOrderItems(items);
   const deliveryArea = inferDeliveryArea(params.address, params.deliveryArea);
-  const deliveryCharge = summary.subtotal > 0 ? deliveryArea === "inside_dhaka" ? store.settings.deliveryInsideDhaka : store.settings.deliveryOutsideDhaka : 0;
+  const deliveryCalc = computeDeliveryCharge({
+    items,
+    products: store.products,
+    deliveryArea,
+    settings: store.settings
+  });
+  const deliveryCharge = deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
   const codeNumber = store.orderCounter;
   store.orderCounter = codeNumber + 1;
@@ -2733,7 +3993,7 @@ function createOrderRecord(params) {
     source: params.source,
     senderName: params.senderName.slice(0, 80),
     customerName: (params.customerName || params.senderName).trim().slice(0, 80),
-    phone: params.phone.trim().slice(0, 30),
+    phone: normalizePhoneField(params.phone),
     address: params.address.trim().slice(0, 260),
     productId: summary.productId,
     productName: summary.productName,
@@ -2754,6 +4014,7 @@ function createOrderRecord(params) {
   if (store.orders.length > MAX_ORDERS) {
     store.orders = store.orders.slice(0, MAX_ORDERS);
   }
+  autoTagCustomerOnOrder(order);
   saveStore();
   if (store.integrations?.telegram?.enabled && store.integrations.telegram.notifyOnNewOrder && store.integrations.telegram.botToken && store.integrations.telegram.chatId) {
     const msg = formatTelegramOrderMessage(store.settings.shopName, order);
@@ -2761,17 +4022,103 @@ function createOrderRecord(params) {
   }
   return order;
 }
+function autoTagCustomerOnOrder(order) {
+  const cleanPhone = normalizeBdPhoneLocal(order.phone || "");
+  const normSender = (order.senderName || order.customerName || "").trim().toLowerCase();
+  let targetKey = null;
+  if (cleanPhone) {
+    for (const [k, c] of Object.entries(store.customers)) {
+      if (normalizeBdPhoneLocal(c.phone || "") === cleanPhone) {
+        targetKey = k;
+        break;
+      }
+    }
+  }
+  if (!targetKey && normSender) {
+    for (const [k, c] of Object.entries(store.customers)) {
+      if ((c.displayName || "").trim().toLowerCase() === normSender) {
+        targetKey = k;
+        break;
+      }
+    }
+  }
+  if (!targetKey) {
+    targetKey = cleanPhone ? `phone:${cleanPhone}` : normalizeCustomerKey(order.customerName || order.senderName || order.orderCode);
+  }
+  const existing = store.customers[targetKey];
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const matchedOrders = store.orders.filter((o) => {
+    if (o.status === "cancelled") return false;
+    const op = normalizeBdPhoneLocal(o.phone || "");
+    if (cleanPhone && op && op === cleanPhone) return true;
+    const on = (o.customerName || "").trim().toLowerCase();
+    const os = (o.senderName || "").trim().toLowerCase();
+    return Boolean(normSender && (on === normSender || os === normSender));
+  });
+  const activeCount = Math.max(1, matchedOrders.length);
+  const totalSpent = matchedOrders.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+  const nextTags = new Set(Array.isArray(existing?.tags) ? existing.tags : []);
+  nextTags.delete("\u09A8\u09A4\u09C1\u09A8");
+  if (activeCount >= 2) {
+    nextTags.delete("\u09A8\u09A4\u09C1\u09A8 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0");
+    nextTags.add("\u09B0\u09BF\u09AA\u09BF\u099F \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0");
+  } else {
+    nextTags.delete("\u09B0\u09BF\u09AA\u09BF\u099F \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0");
+    nextTags.add("\u09A8\u09A4\u09C1\u09A8 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0");
+  }
+  if (activeCount >= 4 || totalSpent >= 5e3) {
+    nextTags.add("VIP");
+  }
+  const prevLogs = Array.isArray(existing?.interactionLog) ? existing.interactionLog : [];
+  const logEntry = {
+    id: `ordlog-${crypto2.randomUUID().slice(0, 8)}`,
+    text: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${order.orderCode} (${order.productName}) \u2014 \u09F3${order.totalAmount}`,
+    createdAt: nowIso,
+    channel: "order"
+  };
+  const autoRename = getAdvancedOptionsFromSettings(store.settings).autoUpdateCustomerNameFromChat;
+  const orderRealName = (order.customerName || "").trim().slice(0, 80);
+  const orderWaName = (order.senderName || "").trim().slice(0, 80);
+  const hasRealNameFromOrder = Boolean(
+    autoRename && orderRealName && orderRealName !== "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" && orderRealName.toLowerCase() !== orderWaName.toLowerCase()
+  );
+  const whatsappProfileName = (existing?.whatsappProfileName || orderWaName || existing?.displayName || "").slice(0, 80);
+  store.customers[targetKey] = {
+    ...existing,
+    key: targetKey,
+    displayName: hasRealNameFromOrder ? orderRealName : existing?.displayName || orderRealName || orderWaName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+    whatsappProfileName,
+    nameConfirmedInChat: hasRealNameFromOrder ? true : Boolean(existing?.nameConfirmedInChat),
+    platform: existing?.platform || order.platform || "whatsapp",
+    phone: cleanPhone || existing?.phone || order.phone || "",
+    address: order.address || existing?.address || "",
+    firstSeenAt: existing?.firstSeenAt || nowIso,
+    lastSeenAt: nowIso,
+    totalMessages: existing?.totalMessages || 0,
+    messages: existing?.messages || [],
+    notes: existing?.notes || "",
+    tags: Array.from(nextTags).slice(0, 10),
+    followUpDate: existing?.followUpDate || "",
+    followUpNote: existing?.followUpNote || "",
+    lastContactedAt: nowIso,
+    interactionLog: [logEntry, ...prevLogs].slice(0, 100)
+  };
+}
 function getCustomerOrdersList(senderName, convKey) {
   const normSender = (senderName || "").trim().toLowerCase();
   const profile = convKey ? store.customers[normalizeCustomerKey(convKey)] : void 0;
   const knownPhone = (profile?.phone || "").replace(/\D+/g, "");
+  const knownWa = (profile?.whatsappProfileName || "").trim().toLowerCase();
+  const knownDisplay = (profile?.displayName || "").trim().toLowerCase();
   return store.orders.filter((o) => {
     const orderSender = (o.senderName || "").trim().toLowerCase();
     const orderName = (o.customerName || "").trim().toLowerCase();
     const orderPhone = (o.phone || "").replace(/\D+/g, "");
     if (knownPhone && orderPhone && orderPhone === knownPhone) return true;
-    if (normSender && normSender.length >= 2) {
-      if (orderSender === normSender || orderName === normSender) return true;
+    for (const alias of [normSender, knownWa, knownDisplay]) {
+      if (alias && alias.length >= 2 && (orderSender === alias || orderName === alias)) {
+        return true;
+      }
     }
     return false;
   });
@@ -2781,7 +4128,7 @@ function getCustomerSavedContact(senderName, convKey, customerOrders) {
   const orderWithContact = (customerOrders || []).find((o) => (o.phone || "").trim().length >= 8 || (o.address || "").trim().length >= 6);
   const phone = (profile?.phone || orderWithContact?.phone || "").trim();
   const address = (profile?.address || orderWithContact?.address || "").trim();
-  const customerName = (orderWithContact?.customerName || profile?.displayName || senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0").trim();
+  const customerName = ((profile?.nameConfirmedInChat ? profile.displayName : "") || orderWithContact?.customerName || profile?.displayName || senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0").trim();
   const deliveryArea = address ? inferDeliveryArea(address, orderWithContact?.deliveryArea) : "unknown";
   return { customerName, phone, address, deliveryArea };
 }
@@ -2816,7 +4163,13 @@ function addOrderItemRecord(order, product, productName, quantity, customerMessa
   }
   const summary = summarizeOrderItems(prevItems);
   const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
-  const deliveryCharge = summary.subtotal > 0 ? deliveryArea === "inside_dhaka" ? store.settings.deliveryInsideDhaka : store.settings.deliveryOutsideDhaka : 0;
+  const deliveryCalc = computeDeliveryCharge({
+    items: prevItems,
+    products: store.products,
+    deliveryArea,
+    settings: store.settings
+  });
+  const deliveryCharge = deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
   const noteText = `\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4: ${resolvedName} \xD7 ${qty} (${customerMessage.slice(0, 80)})`;
   const updated = {
@@ -2865,7 +4218,13 @@ function updateOrderQuantityRecord(order, newQty, customerMessage, targetProduct
   });
   const summary = summarizeOrderItems(nextItems);
   const deliveryArea = inferDeliveryArea(order.address, order.deliveryArea);
-  const deliveryCharge = summary.subtotal > 0 ? deliveryArea === "inside_dhaka" ? store.settings.deliveryInsideDhaka : store.settings.deliveryOutsideDhaka : 0;
+  const deliveryCalc = computeDeliveryCharge({
+    items: nextItems,
+    products: store.products,
+    deliveryArea,
+    settings: store.settings
+  });
+  const deliveryCharge = deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
   const noteText = `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0985\u09A8\u09C1\u09B0\u09CB\u09A7\u09C7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0986\u09AA\u09A1\u09C7\u099F (${prevItems[targetIdx].productName}): \u0986\u0997\u09C7 ${oldQty} \u2192 \u098F\u0996\u09A8 ${qty} (${customerMessage.slice(0, 70)})`;
   const updated = {
@@ -2961,6 +4320,61 @@ async function generateProductReply(customerMessage, platform, senderName, optio
       createdEscalation: esc
     };
   }
+  const advOpts = getAdvancedOptionsFromSettings(settings);
+  if (!hasMediaData && advOpts.discountEscalationEnabled) {
+    const quickEscCat = detectEscalationCategory(customerMessage);
+    if (quickEscCat === "discount" || quickEscCat === "wholesale" || quickEscCat === "both") {
+      const reply = quickEscCat === "wholesale" ? advOpts.wholesaleReplyText : advOpts.discountReplyText;
+      const esc = options?.recordMemory !== false ? recordEscalation({
+        platform,
+        source: escSource,
+        senderName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+        phone: profilePhone || extractPhoneFromText(customerMessage),
+        category: quickEscCat,
+        customerMessage,
+        replyMessage: reply,
+        matchedProductName: null
+      }) : null;
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, reply, {
+          displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+          platform
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = "local-discount-escalation";
+      saveStore();
+      return {
+        reply,
+        matchedProductId: null,
+        matchedProductName: null,
+        intent: quickEscCat === "wholesale" ? "\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u0985\u09A8\u09C1\u09B0\u09CB\u09A7 (\u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7)" : "\u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB\u09B0 \u0985\u09A8\u09C1\u09B0\u09CB\u09A7 (\u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7)",
+        escalationCategory: quickEscCat,
+        createdEscalation: esc
+      };
+    }
+  }
+  const explicitChatName = !hasMediaData && advOpts.autoUpdateCustomerNameFromChat ? extractCustomerNameFromText(customerMessage) : "";
+  if (explicitChatName && convKey && options?.recordMemory !== false) {
+    const norm = normalizeCustomerKey(convKey);
+    const prev = store.customers[norm];
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    store.customers[norm] = {
+      ...prev,
+      key: norm,
+      displayName: explicitChatName.slice(0, 80),
+      whatsappProfileName: (prev?.whatsappProfileName || senderName || prev?.displayName || "").slice(0, 80),
+      nameConfirmedInChat: true,
+      platform: prev?.platform || platform,
+      phone: prev?.phone || "",
+      address: prev?.address || "",
+      firstSeenAt: prev?.firstSeenAt || nowIso,
+      lastSeenAt: nowIso,
+      totalMessages: prev?.totalMessages || 0,
+      messages: prev?.messages || []
+    };
+    saveStore();
+  }
   const savedContact = getCustomerSavedContact(senderName, convKey, customerOrders);
   const explicitAddToOrder = !hasMediaData && isExplicitAddToExistingOrder(customerMessage);
   const wrongProductComplaint = !hasMediaData && isWrongProductComplaint(customerMessage);
@@ -2987,6 +4401,43 @@ ${wantedText}`;
       matchedProductId: wantedProd?.id ?? null,
       matchedProductName: wantedProd?.name ?? null,
       intent: "\u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF \u09B8\u0982\u09B6\u09CB\u09A7\u09A8 (\u09B8\u09C1\u09B0\u0995\u09CD\u09B7\u09BF\u09A4)"
+    };
+  }
+  const moqAnalysis = !hasMediaData ? analyzeMoqInquiry(customerMessage, products, settings) : null;
+  if (moqAnalysis?.verdictCode === "faq" && moqAnalysis.policyFaqReply) {
+    const reply = moqAnalysis.policyFaqReply;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+        platform
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = "local-moq-faq";
+    saveStore();
+    return {
+      reply,
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: "MOQ \u09A8\u09C0\u09A4\u09BF\u09AE\u09BE\u09B2\u09BE (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
+    };
+  }
+  if (moqAnalysis?.verdictCode === "ambiguity" && moqAnalysis.suggestedReply && !explicitAddToOrder) {
+    const reply = moqAnalysis.suggestedReply;
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+        platform
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = "local-ambiguity-guard";
+    saveStore();
+    return {
+      reply,
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: "\u09AA\u09A3\u09CD\u09AF \u09AD\u09CD\u09AF\u09BE\u09B0\u09BF\u09AF\u09BC\u09C7\u09B6\u09A8 \u09AF\u09BE\u099A\u09BE\u0987"
     };
   }
   if (explicitAddToOrder && latestOpenOrder && localProductMatch && options?.autoCreateOrder !== false) {
@@ -3018,8 +4469,41 @@ ${formatOrderInvoice(updatedOrder2)}`;
       updatedOrder: updatedOrder2
     };
   }
-  if (!explicitAddToOrder && reuseSavedAddr && isNewOrderActionPhrase(customerMessage) && localProductMatch && (savedContact.phone.length >= 8 || savedContact.address.length >= 6) && options?.autoCreateOrder !== false) {
+  if (!explicitAddToOrder && reuseSavedAddr && isNewOrderActionPhrase(customerMessage) && localProductMatch && (savedContact.phone.length >= 8 || savedContact.address.length >= 6) && options?.autoCreateOrder !== false && !(moqAnalysis?.enabled && moqAnalysis.items.length > 0)) {
     const orderQty = localMsgQty || 1;
+    const targetSpec = parseProductMoqSpec(localProductMatch.product);
+    if (moqAnalysis?.enabled && targetSpec.isMoqManaged && orderQty + 1e-9 < targetSpec.moqQty) {
+      const rejectedValidation = validateMoqOrder(
+        [
+          {
+            product: localProductMatch.product,
+            spec: targetSpec,
+            quantity: orderQty,
+            rawQtyText: formatQtyDisplay(orderQty, targetSpec.unit),
+            unitPrice: targetSpec.unitPrice,
+            lineTotal: Math.round(orderQty * targetSpec.unitPrice),
+            meetsOwnMoq: false
+          }
+        ],
+        moqAnalysis.thresholdKg
+      );
+      const reply = formatMoqSummaryReply(rejectedValidation, settings);
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, reply, {
+          displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+          platform
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = "local-moq-guard";
+      saveStore();
+      return {
+        reply,
+        matchedProductId: localProductMatch.product.id,
+        matchedProductName: localProductMatch.product.name,
+        intent: "MOQ \u09AF\u09BE\u099A\u09BE\u0987 (\u09B0\u09BF\u099C\u09C7\u0995\u09CD\u099F\u09C7\u09A1)"
+      };
+    }
     const orderKey = `${senderName || "cust"}|${savedContact.phone || savedContact.address}|${localProductMatch.product.id}|${orderQty}`;
     const lastOrderAt = recentAutoOrderKeys.get(orderKey);
     if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1e3) {
@@ -3067,6 +4551,54 @@ ${formatOrderInvoice(newOrder)}`;
     latestOpenOrder && localProductMatch && !orderContainsProduct(latestOpenOrder, localProductMatch.product)
   );
   if (requestedQty !== null && latestOpenOrder && !mentionsDifferentProduct && !explicitAddToOrder && !wrongProductComplaint && options?.autoCreateOrder !== false) {
+    if (moqAnalysis?.enabled) {
+      const baseItems = Array.isArray(latestOpenOrder.items) && latestOpenOrder.items.length > 0 ? latestOpenOrder.items : [
+        {
+          productId: latestOpenOrder.productId,
+          productName: latestOpenOrder.productName,
+          quantity: latestOpenOrder.quantity,
+          unitPrice: latestOpenOrder.unitPrice
+        }
+      ];
+      const targetProdId = localProductMatch?.product.id || latestOpenOrder.productId;
+      const simulatedCart = baseItems.map((it) => {
+        const prod = products.find((p) => p.id === it.productId || p.name === it.productName);
+        if (!prod) return null;
+        const spec = parseProductMoqSpec(prod);
+        if (!spec.isMoqManaged) return null;
+        const nextQty = prod.id === targetProdId ? requestedQty : it.quantity;
+        return {
+          product: prod,
+          spec,
+          quantity: nextQty,
+          rawQtyText: formatQtyDisplay(nextQty, spec.unit),
+          unitPrice: spec.unitPrice,
+          lineTotal: Math.round(nextQty * spec.unitPrice),
+          meetsOwnMoq: nextQty + 1e-9 >= spec.moqQty
+        };
+      }).filter((x) => Boolean(x));
+      if (simulatedCart.length > 0) {
+        const modCheck = validateMoqOrder(simulatedCart, moqAnalysis.thresholdKg);
+        if (!modCheck.accepted) {
+          const reply2 = formatMoqSummaryReply(modCheck, settings);
+          if (convKey && options?.recordMemory !== false) {
+            appendConversationTurn(convKey, customerMessage, reply2, {
+              displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+              platform
+            });
+          }
+          store.replyStats.localRepliesCount += 1;
+          store.replyStats.lastProvider = "local-moq-guard";
+          saveStore();
+          return {
+            reply: reply2,
+            matchedProductId: targetProdId || null,
+            matchedProductName: localProductMatch?.product.name || latestOpenOrder.productName,
+            intent: "MOQ \u09AF\u09BE\u099A\u09BE\u0987 (\u09B0\u09BF\u099C\u09C7\u0995\u09CD\u099F\u09C7\u09A1)"
+          };
+        }
+      }
+    }
     const updatedOrder2 = updateOrderQuantityRecord(
       latestOpenOrder,
       requestedQty,
@@ -3093,99 +4625,98 @@ ${formatOrderInvoice(updatedOrder2)}`;
       updatedOrder: updatedOrder2
     };
   }
-  const moqPolicyCfg = getDynamicMoqConfigFromInstruction(settings.knowledgeParagraph);
-  if (!hasMediaData && moqPolicyCfg.enabled && hasExplicitMoqManagedProducts(products) && !explicitAddToOrder && !wrongProductComplaint) {
-    const parsedItems = extractOrderItemsFromText(customerMessage, products);
+  const isInfoOnlyQuestion = /(মেয়াদ|এক্সপায়ার|কোয়ালিটি|উপকারিতা|কিভাবে|কীভাবে|কোথায়\s*থেকে|তৈরি|উপাদান|expiry|quality|benefit|how\s*to|ingredients?)/i.test(
+    customerMessage
+  ) && extractPhoneFromText(customerMessage).length < 10 && !reuseSavedAddr && !/(অর্ডার|order|দাও|দেন|দিন|নিব|নেব|চাই|দাম\s*কত|কত\s*টাকা|মোট\s*কত|বিল\s*কত|price|koto|total|bill)/i.test(
+    customerMessage
+  );
+  if (moqAnalysis?.enabled && moqAnalysis.validation && moqAnalysis.items.length > 0 && !explicitAddToOrder && !wrongProductComplaint && !isInfoOnlyQuestion) {
+    const parsedItems = moqAnalysis.items;
+    const validation = moqAnalysis.validation;
     const hasPhoneInMsg = extractPhoneFromText(customerMessage).length >= 10;
-    if (parsedItems.length > 0 && (isNewOrderWithItemsIntent(customerMessage) || hasPhoneInMsg || reuseSavedAddr || parsedItems.length >= 2)) {
-      const validation = validateMoqOrder(parsedItems, moqPolicyCfg.mixedThresholdKg);
-      const canConfirmNow = options?.autoCreateOrder !== false && (hasPhoneInMsg || reuseSavedAddr && (savedContact.phone.length >= 8 || savedContact.address.length >= 6));
-      if (!validation.accepted) {
-        const reply2 = formatMoqSummaryReply(validation, settings);
-        if (convKey && options?.recordMemory !== false) {
-          appendConversationTurn(convKey, customerMessage, reply2, {
-            displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
-            platform
-          });
-        }
-        store.replyStats.localRepliesCount += 1;
-        store.replyStats.lastProvider = "local-moq-guard";
-        saveStore();
-        return {
-          reply: reply2,
-          matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
-          matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
-          intent: "MOQ \u09AF\u09BE\u099A\u09BE\u0987 (\u09B0\u09BF\u099C\u09C7\u0995\u09CD\u099F\u09C7\u09A1)"
-        };
-      }
-      if (canConfirmNow) {
-        const phoneToUse = extractPhoneFromText(customerMessage) || savedContact.phone;
-        const addrToUse = reuseSavedAddr && savedContact.address || customerMessage.replace(/(\+?88)?[\s-]?01[3-9][\d\s-]{8,10}/g, " ").trim().slice(0, 220);
-        const orderKey = `${senderName || "cust"}|${phoneToUse}|${parsedItems.map((i) => `${i.product.id}:${i.quantity}`).join(",")}`;
-        const lastOrderAt = recentAutoOrderKeys.get(orderKey);
-        if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1e3) {
-          recentAutoOrderKeys.set(orderKey, Date.now());
-          const orderItems = parsedItems.map((it) => ({
-            productId: it.product.id,
-            productName: it.product.name,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice
-          }));
-          const newOrder = createOrderRecord({
-            platform,
-            source: options?.source || "phone_notification",
-            senderName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
-            customerName: savedContact.customerName || senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
-            phone: phoneToUse,
-            address: addrToUse || savedContact.address || "",
-            product: parsedItems[0].product,
-            productName: parsedItems[0].product.name,
-            quantity: parsedItems[0].quantity,
-            items: orderItems,
-            deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
-            notes: `\u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F MOQ \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (${validation.reason}): ${customerMessage.slice(0, 120)}`
-          });
-          const mixedNote = validation.reason === "mixed_10kg_rule_ok" ? `${buildMixed10kgAcceptedMessage(validation.eligibleWeightKg)}
-
-` : "";
-          const reply2 = `${mixedNote}${formatOrderInvoice(newOrder)}`;
-          if (convKey && options?.recordMemory !== false) {
-            appendConversationTurn(convKey, customerMessage, reply2, {
-              displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
-              platform,
-              phone: phoneToUse || void 0,
-              address: addrToUse || void 0
-            });
-          }
-          store.replyStats.localRepliesCount += 1;
-          store.replyStats.lastProvider = "local-moq-order";
-          saveStore();
-          return {
-            reply: reply2,
-            matchedProductId: newOrder.productId,
-            matchedProductName: newOrder.productName,
-            intent: "\u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F MOQ \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE",
-            createdOrder: newOrder
-          };
-        }
-      }
-      const reply = formatMoqSummaryReply(validation, settings);
+    const canConfirmNow = options?.autoCreateOrder !== false && (hasPhoneInMsg || reuseSavedAddr && (savedContact.phone.length >= 8 || savedContact.address.length >= 6));
+    if (!validation.accepted) {
+      const reply2 = moqAnalysis.suggestedReply || formatMoqSummaryReply(validation, settings);
       if (convKey && options?.recordMemory !== false) {
-        appendConversationTurn(convKey, customerMessage, reply, {
+        appendConversationTurn(convKey, customerMessage, reply2, {
           displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
           platform
         });
       }
       store.replyStats.localRepliesCount += 1;
-      store.replyStats.lastProvider = "local-moq-summary";
+      store.replyStats.lastProvider = "local-moq-guard";
       saveStore();
       return {
-        reply,
+        reply: reply2,
         matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
         matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
-        intent: validation.reason === "mixed_10kg_rule_ok" ? "\u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed Order \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF" : "MOQ \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u09B8\u09BE\u09AE\u09BE\u09B0\u09BF"
+        intent: "MOQ \u09AF\u09BE\u099A\u09BE\u0987 (\u09B0\u09BF\u099C\u09C7\u0995\u09CD\u099F\u09C7\u09A1)"
       };
     }
+    if (canConfirmNow) {
+      const phoneToUse = extractPhoneFromText(customerMessage) || normalizePhoneField(savedContact.phone);
+      const addrToUse = reuseSavedAddr && savedContact.address || stripBdPhonesFromText(customerMessage).slice(0, 220);
+      const orderKey = `${senderName || "cust"}|${phoneToUse}|${parsedItems.map((i) => `${i.product.id}:${i.quantity}`).join(",")}`;
+      const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+      if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1e3) {
+        recentAutoOrderKeys.set(orderKey, Date.now());
+        const orderItems = parsedItems.map((it) => ({
+          productId: it.product.id,
+          productName: it.product.name,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice
+        }));
+        const newOrder = createOrderRecord({
+          platform,
+          source: options?.source || "phone_notification",
+          senderName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+          customerName: explicitChatName || savedContact.customerName || senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+          phone: phoneToUse,
+          address: addrToUse || savedContact.address || "",
+          product: parsedItems[0].product,
+          productName: parsedItems[0].product.name,
+          quantity: parsedItems[0].quantity,
+          items: orderItems,
+          deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
+          notes: `\u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F MOQ \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (${validation.reason}): ${customerMessage.slice(0, 120)}`
+        });
+        const reply2 = formatOrderInvoice(newOrder);
+        if (convKey && options?.recordMemory !== false) {
+          appendConversationTurn(convKey, customerMessage, reply2, {
+            displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+            platform,
+            phone: phoneToUse || void 0,
+            address: addrToUse || void 0
+          });
+        }
+        store.replyStats.localRepliesCount += 1;
+        store.replyStats.lastProvider = "local-moq-order";
+        saveStore();
+        return {
+          reply: reply2,
+          matchedProductId: newOrder.productId,
+          matchedProductName: newOrder.productName,
+          intent: "\u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F MOQ \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE",
+          createdOrder: newOrder
+        };
+      }
+    }
+    const reply = moqAnalysis.suggestedReply || formatMoqSummaryReply(validation, settings);
+    if (convKey && options?.recordMemory !== false) {
+      appendConversationTurn(convKey, customerMessage, reply, {
+        displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+        platform
+      });
+    }
+    store.replyStats.localRepliesCount += 1;
+    store.replyStats.lastProvider = "local-moq-summary";
+    saveStore();
+    return {
+      reply,
+      matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
+      matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+      intent: validation.reason === "mixed_10kg_rule_ok" ? "\u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed Order \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF" : "MOQ \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u09B8\u09BE\u09AE\u09BE\u09B0\u09BF"
+    };
   }
   if (store.integrations?.couriers?.autoTrackSync && customerOrders.length > 0 && /(ORD-\d+|আমার\s*অর্ডার|অর্ডারের?\s*(অবস্থা|স্ট্যাটাস|আপডেট)|কোথায়\s*আছে|কুরিয়ার|ট্র্যাকিং|tracking|cn\b|kobe\s*pabo|amar\s*order)/i.test(
     customerMessage
@@ -3247,39 +4778,37 @@ ${settings.knowledgeParagraph.trim().slice(0, 5e3)}` : "";
   const platformLabel = platform === "whatsapp" ? "WhatsApp" : platform === "messenger" ? "Facebook Messenger" : "\u09AB\u09CB\u09A8 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 (WhatsApp/Messenger)";
   const greetingRule = history.length > 0 || alreadyGreeted ? '\u09E7. \u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE: \u0986\u0997\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C\u09C7 \u09B8\u09BE\u09B2\u09BE\u09AE \u09AC\u09BE \u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u09C7 \u0997\u09C7\u099B\u09C7\u0964 \u09A4\u09BE\u0987 \u098F\u09AC\u09BE\u09B0 \u0995\u0996\u09A8\u09CB\u0987 "\u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE\u09C1 \u0986\u09B2\u09BE\u0987\u0995\u09C1\u09AE", "\u0993\u09AF\u09BC\u09BE\u09B2\u09BE\u0987\u0995\u09C1\u09AE \u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE", "\u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE" \u09AC\u09BE \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u09AE\u09C2\u09B2 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964' : '\u09E7. \u098F\u099F\u09BF \u09AA\u09CD\u09B0\u09A5\u09AE \u09AE\u09C7\u09B8\u09C7\u099C\u0964 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09B8\u09BE\u09B2\u09BE\u09AE \u09A6\u09BF\u09B2\u09C7 \u09B6\u09C1\u09A7\u09C1 \u099B\u09CB\u099F\u09CD\u099F \u0995\u09B0\u09C7 "\u0993\u09AF\u09BC\u09BE\u09B2\u09BE\u0987\u0995\u09C1\u09AE \u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE!" \u09AC\u09B2\u09C7\u0987 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8; \u09AC\u09A1\u09BC \u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09AC\u09BE\u0995\u09CD\u09AF \u09AC\u09BE \u0985\u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u09C0\u09AF\u09BC \u09AD\u09C2\u09AE\u09BF\u0995\u09BE \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964';
   const mediaHint = options?.mediaType === "image" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u099B\u09AC\u09BF\u099F\u09BF\u09B0 \u09AA\u09C2\u09B0\u09CD\u09A3 \u09AB\u09BE\u0987\u09B2 \u09A6\u09C7\u0996\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u099B\u09AC\u09BF\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A6\u09C7\u0996\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE/\u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A6\u09BE\u09AE \u0993 \u09A4\u09A5\u09CD\u09AF \u099C\u09BE\u09A8\u09BE\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : options?.mediaType === "voice" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09B6\u09CB\u09A8\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u09AD\u09AF\u09BC\u09C7\u09B8\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09B6\u09C1\u09A8\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09B2\u09BF\u0996\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A4\u09A5\u09CD\u09AF \u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : options?.mediaBase64 && options?.mediaMimeType?.startsWith("image/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u099B\u09AC\u09BF\u099F\u09BF \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u0996\u09C1\u09A8 \u2014 \u09AF\u09A6\u09BF \u098F\u099F\u09BF \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF \u09B9\u09AF\u09BC \u09A4\u09AC\u09C7 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BE\u09AE/\u09B8\u09CD\u099F\u0995 \u09AC\u09B2\u09C1\u09A8; \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8\u09B6\u099F \u09B9\u09B2\u09C7 \u099F\u09CD\u09B0\u09BE\u09A8\u099C\u09C7\u0995\u09B6\u09A8/\u099F\u09BE\u0995\u09BE\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09C7\u0996\u09C7 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B6\u09A8 \u09A6\u09BF\u09A8\u0964" : options?.mediaBase64 && options?.mediaMimeType?.startsWith("audio/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09B6\u09C1\u09A8\u09C7 \u09A4\u09BE\u09B0 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u0993 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u09AC\u09BE\u0982\u09B2\u09BE \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964" : "";
-  const systemInstruction = `\u0986\u09AA\u09A8\u09BF "${settings.shopName}" \u098F\u09B0 \u09B8\u09CD\u09AE\u09BE\u09B0\u09CD\u099F \u09B8\u09C7\u09B2\u09B8 \u09AA\u09CD\u09B0\u09A4\u09BF\u09A8\u09BF\u09A7\u09BF\u0964 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE: ${platformLabel}${senderName ? ` (\u09AA\u09CD\u09B0\u09C7\u09B0\u0995: ${senderName})` : ""}\u0964
+  const systemInstruction = `\u0986\u09AA\u09A8\u09BF "${settings.shopName}" \u098F\u09B0 \u098F\u0995\u099C\u09A8 \u0986\u09A8\u09CD\u09A4\u09B0\u09BF\u0995, \u09AC\u09BE\u09B8\u09CD\u09A4\u09AC \u09AE\u09BE\u09A8\u09C1\u09B7 \u09B8\u09C7\u09B2\u09B8 \u098F\u0995\u09CD\u09B8\u09BF\u0995\u09BF\u0989\u099F\u09BF\u09AD (WhatsApp/Messenger \u099A\u09CD\u09AF\u09BE\u099F)\u0964 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE: ${platformLabel}${senderName ? ` (\u09AA\u09CD\u09B0\u09C7\u09B0\u0995: ${senderName})` : ""}\u0964
 
-\u09B8\u09B0\u09CD\u09AC\u09CB\u099A\u09CD\u099A \u0993 \u09AC\u09BE\u09A7\u09CD\u09AF\u09A4\u09BE\u09AE\u09C2\u09B2\u0995 \u09A8\u09BF\u09AF\u09BC\u09AE (Strict Latest-Only Override):
-\u0986\u0997\u09C7\u09B0 \u0995\u09CB\u09A8\u09CB \u099A\u09CD\u09AF\u09BE\u099F, \u09AA\u09C1\u09B0\u09A8\u09CB \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE, \u09AA\u09C1\u09B0\u09A8\u09CB \u09A6\u09BE\u09AE \u09AC\u09BE \u09AA\u09C1\u09B0\u09A8\u09CB \u0985\u09AB\u09BF\u09B8/\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09C0\u09A4\u09BF \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09AD\u09C1\u09B2\u09C7 \u09AF\u09BE\u09A8\u0964 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09A8\u09BF\u099A\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09B8\u09C7\u09AD \u0995\u09B0\u09BE \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A8\u09C0\u09A4\u09BF\u09AE\u09BE\u09B2\u09BE, \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE (\u0986\u09AA\u09A1\u09C7\u099F: ${settings.updatedAt || "\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7"}) \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 \u09B9\u09C1\u09AC\u09B9\u09C1 \u0985\u09A8\u09C1\u09B8\u09B0\u09A3 \u0995\u09B0\u09C1\u09A8\u0964
+\u09B8\u09B0\u09CD\u09AC\u09CB\u099A\u09CD\u099A \u09A8\u09BF\u09AF\u09BC\u09AE:
+\u0986\u0997\u09C7\u09B0 \u0995\u09CB\u09A8\u09CB \u099A\u09CD\u09AF\u09BE\u099F, \u09AA\u09C1\u09B0\u09A8\u09CB \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE \u09AC\u09BE \u09AA\u09C1\u09B0\u09A8\u09CB \u09A6\u09BE\u09AE \u09AD\u09C1\u09B2\u09C7 \u09AF\u09BE\u09A8\u0964 \u09A8\u09BF\u099A\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09A4\u09A5\u09CD\u09AF \u0993 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 (\u0986\u09AA\u09A1\u09C7\u099F: ${settings.updatedAt || "\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7"}) \u09AE\u09C7\u09A8\u09C7 \u099A\u09B2\u09C1\u09A8\u0964
 
-\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09A8\u09C0\u09A4\u09BF\u09AE\u09BE\u09B2\u09BE \u0993 \u09A4\u09A5\u09CD\u09AF:
-- \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: \u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 ${settings.deliveryInsideDhaka} \u099F\u09BE\u0995\u09BE, \u09AC\u09BE\u0987\u09B0\u09C7 ${settings.deliveryOutsideDhaka} \u099F\u09BE\u0995\u09BE (${settings.deliveryTime})
+\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF (\u09B6\u09C1\u09A7\u09C1 \u099C\u09BE\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u2014 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0995\u09BE\u099B\u09C7 \u09B9\u09C1\u09AC\u09B9\u09C1 \u0995\u09AA\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE):
+- \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: ${formatDeliveryPolicySummaryBn(settings)} (\u09B8\u09AE\u09AF\u09BC: ${settings.deliveryTime})
 - \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F: ${settings.paymentMethods}
 - \u09AB\u09CB\u09A8: ${settings.orderPhone}
 - \u09A7\u09B0\u09A3: ${TONE_MAP[settings.replyTone]}
 - \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE: ${settings.fallbackInstruction}${knowledgeBlock}
 
-\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997:
-${normalizeProductList(products)}${customerOrdersText}${historyText}${mediaHint}
+\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 (\u09B6\u09C1\u09A7\u09C1 \u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09BE\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF):
+${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ""}${customerOrdersText}${historyText}${mediaHint}
 
-\u0989\u09A4\u09CD\u09A4\u09B0\u09C7\u09B0 \u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE:
+\u0995\u09A5\u09BE \u09AC\u09B2\u09BE\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE (\u0996\u09C1\u09AC\u0987 \u0997\u09C1\u09B0\u09C1\u09A4\u09CD\u09AC\u09AA\u09C2\u09B0\u09CD\u09A3):
 ${greetingRule}
-\u09E8. \u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u099B\u09CB\u099F \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u0989\u09A4\u09CD\u09A4\u09B0 \u09E7\u2013\u09E8 \u09B2\u09BE\u0987\u09A8\u09C7 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0993 \u09AA\u09CD\u09B0\u09BE\u0995\u09C3\u09A4\u09BF\u0995 \u09B0\u09BE\u0996\u09C1\u09A8\u0964 \u098F\u0995\u0987 \u09A4\u09A5\u09CD\u09AF \u09AC\u09BE \u098F\u0995\u0987 \u09AC\u09BE\u0995\u09CD\u09AF \u09AC\u09BE\u09B0\u09AC\u09BE\u09B0 \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
-\u09E9. \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B2\u09BF\u09B8\u09CD\u099F, \u09A6\u09BE\u09AE \u09AC\u09BE \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09A4\u09A5\u09CD\u09AF \u0995\u0996\u09A8\u09CB\u0987 \u098F\u0995 \u09B2\u09BE\u0987\u09A8\u09C7 \u0997\u09BE\u09A6\u09BE\u0997\u09BE\u09A6\u09BF (\u0998\u09BF-\u09AE\u09BF\u099A\u09BF) \u0995\u09B0\u09C7 \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u09A8\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0\u09A1 \u09B2\u09BF\u09B8\u09CD\u099F (\u09E7., \u09E8., \u09E9.) \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u0986\u0987\u099F\u09C7\u09AE\u09C7\u09B0 \u09AE\u09BE\u099D\u0996\u09BE\u09A8\u09C7 \u098F\u0995\u099F\u09BF \u09AB\u09BE\u0981\u0995\u09BE \u09B2\u09BE\u0987\u09A8 (blank line) \u09A6\u09BF\u09A8\u0964 \u0989\u09A6\u09BE\u09B9\u09B0\u09A3:
-\u09E7. \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09A8\u09BE\u09AE (\u09AD\u09CD\u09AF\u09BE\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A5\u09BE\u0995\u09B2\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8)
-   \u09A6\u09BE\u09AE: \u09F3<\u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE> | \u09B8\u09CD\u099F\u0995: \u0986\u099B\u09C7
-
-\u09E8. \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09A8\u09BE\u09AE
-   \u09A6\u09BE\u09AE: \u09F3<\u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE> | \u09B8\u09CD\u099F\u0995: \u0986\u099B\u09C7
-\u09EA. \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09B2\u09C7 \u09AC\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u09A8\u09BE\u09AE, \u09AE\u09CB\u09AC\u09BE\u0987\u09B2, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A4\u09BE\u09B2\u09BF\u0995\u09BE, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0993 \u09AE\u09CB\u099F \u09AC\u09BF\u09B2 \u2014 \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE \u0986\u09B2\u09BE\u09A6\u09BE \u09B2\u09BE\u0987\u09A8\u09C7 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u09B8\u09CD\u09AA\u09C7\u09B8 \u09A6\u09BF\u09AF\u09BC\u09C7 \u0987\u09A8\u09AD\u09AF\u09BC\u09C7\u09B8 \u0986\u0995\u09BE\u09B0\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8\u0964
-\u09EB. \u09AE\u09C2\u09B2\u09CD\u09AF\u09C7\u09B0 \u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE: \u09A6\u09BE\u09AE\u09C7\u09B0 \u098F\u0995\u09AE\u09BE\u09A4\u09CD\u09B0 \u09B8\u09A0\u09BF\u0995 \u0989\u09CE\u09B8 \u09B9\u09B2\u09CB \u0989\u09AA\u09B0\u09C7\u09B0 "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997"\u0964 \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09AC\u09BE \u0986\u0997\u09C7\u09B0 \u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8\u09C7 \u09AD\u09BF\u09A8\u09CD\u09A8 \u09A6\u09BE\u09AE \u09A5\u09BE\u0995\u09B2\u09C7\u0993 \u0995\u0996\u09A8\u09CB\u0987 \u09AA\u09C1\u09B0\u09A8\u09CB \u09A6\u09BE\u09AE, \u0985\u09A8\u09C1\u09AE\u09BE\u09A8\u09C7\u09B0 \u09A6\u09BE\u09AE \u09AC\u09BE \u0985\u09A8\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A6\u09BE\u09AE \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u2014\u09B8\u09AC\u09B8\u09AE\u09AF\u09BC \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B9\u09C1\u09AC\u09B9\u09C1 \u09B8\u09A0\u09BF\u0995 "\u09AE\u09C2\u09B2\u09CD\u09AF" \u09AC\u09B2\u09AC\u09C7\u09A8\u0964 \u098F\u0995\u0987 \u09A7\u09B0\u09A8\u09C7\u09B0 \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09B8\u09BE\u0987\u099C/\u0993\u099C\u09A8 \u09A5\u09BE\u0995\u09B2\u09C7 \u09B8\u09AC\u0997\u09C1\u09B2\u09CB\u09B0 \u0986\u09B2\u09BE\u09A6\u09BE \u0986\u09B2\u09BE\u09A6\u09BE \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE \u09A6\u09C7\u0996\u09BE\u09A8\u0964 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A6\u09BE\u09AE \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u09A8\u09BE \u09A5\u09BE\u0995\u09B2\u09C7 \u09A8\u09BF\u099C\u09C7 \u09A6\u09BE\u09AE \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995\u09C7 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u0989\u09AA\u09B0\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0987\u09A4\u09BF\u09B9\u09BE\u09B8 \u09A5\u09C7\u0995\u09C7 \u09B8\u09A0\u09BF\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1, \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BE\u09AE, \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u0995\u09CB\u09A1 \u0993 \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 \u0986\u09B2\u09BE\u09A6\u09BE \u09B2\u09BE\u0987\u09A8\u09C7 \u09B8\u09C1\u09A8\u09CD\u09A6\u09B0 \u0995\u09B0\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8\u0964 \u09AE\u09BE\u09B0\u09CD\u0995\u09A1\u09BE\u0989\u09A8 \u099A\u09BF\u09B9\u09CD\u09A8 (**) \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
-\u09EC. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC \u09B2\u09BF\u0996\u09B2\u09C7 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, Banglish-\u098F \u09B2\u09BF\u0996\u09B2\u09C7 \u09B8\u09B9\u099C \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u09B2\u09BF\u0996\u09B2\u09C7 \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964
-\u09ED. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09A8\u09BF\u099C\u09C7\u09B0 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09AC\u09BE \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09C7\u09AF\u09BC, \u09A4\u0996\u09A8\u0987 orderDraft.shouldCreateOrder = true \u09A6\u09BF\u09A8 \u098F\u09AC\u0982 \u09A4\u09A5\u09CD\u09AF\u0997\u09C1\u09B2\u09CB \u0986\u09B2\u09BE\u09A6\u09BE \u0995\u09B0\u09C7 \u09A8\u09BF\u09A8\u0964 \u09B6\u09C1\u09A7\u09C1 \u09A6\u09BE\u09AE \u09AC\u09BE \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 shouldCreateOrder = false \u09A6\u09BF\u09A8\u0964
-\u09EE. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF \u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB / \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F / \u09A6\u09B0\u09A6\u09BE\u09AE \u099A\u09BE\u09AF\u09BC \u09A4\u09AC\u09C7 escalationCategory = "discount" \u09A6\u09BF\u09A8; \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 / \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF / \u09AC\u09C7\u09B6\u09BF \u09AA\u09BF\u09B8 \u09A8\u09BF\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 escalationCategory = "wholesale" \u09A6\u09BF\u09A8; \u09A6\u09C1\u099F\u09CB\u0987 \u09B9\u09B2\u09C7 "both" \u09A6\u09BF\u09A8; \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 escalationCategory = "cancel_request" \u098F\u09AC\u0982 orderDraft.action = "cancel_request" \u09A6\u09BF\u09A8 (\u0995\u0996\u09A8\u09CB\u0987 \u09A8\u09BF\u099C\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u2014\u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09B0\u09C7\u0996\u09C7 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8/\u09AE\u09A1\u09BE\u09B0\u09C7\u099F\u09B0\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7)\u0964
-\u09EF. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF \u09A4\u09BE\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 **\u098F\u0995\u0987 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0** \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3/\u0995\u09C7\u099C\u09BF \u09AC\u09A6\u09B2\u09BE\u09A4\u09C7 \u09AC\u09B2\u09C7 (\u09AF\u09C7\u09AE\u09A8 "\u09EB \u0995\u09C7\u099C\u09BF \u09A8\u09BE \u09E9 \u0995\u09C7\u099C\u09BF \u09A8\u09BF\u09AC"), \u09A4\u09AC\u09C7 orderDraft.action = "modify", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1, quantity = \u09A8\u09A4\u09C1\u09A8 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09BF\u09A8\u0964
-\u09E7\u09E6. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF **\u09B8\u09CD\u09AA\u09B7\u09CD\u099F\u09AD\u09BE\u09AC\u09C7 \u09AC\u09B2\u09C7** "\u0986\u09AE\u09BE\u09B0 \u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 [\u0985\u09A8\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF]\u0993 \u09A6\u09C7\u09A8 / \u0985\u09CD\u09AF\u09BE\u09A1 \u0995\u09B0\u09C7\u09A8", \u09A4\u0996\u09A8\u0987 orderDraft.action = "add_item", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1 \u09A6\u09BF\u09A8\u0964
-\u09E7\u09E7. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF **\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7 \u0985\u09A8\u09CD\u09AF \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09B2\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099A\u09BE\u09AF\u09BC** (\u09AF\u09C7\u09AE\u09A8 "\u0998\u09BF \u09A6\u09BE\u0993 \u09E7 \u0995\u09C7\u099C\u09BF \u0986\u09AE\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE\u09AF\u09BC" / "ghi daw 1 kg amar thikanay") \u098F\u09AC\u0982 "\u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7" \u09A8\u09BE \u09AC\u09B2\u09C7, \u09A4\u09AC\u09C7 \u0995\u0996\u09A8\u09CB\u0987 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 modify \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u2014\u09AC\u09B0\u0982 orderDraft.action = "create" \u098F\u09AC\u0982 shouldCreateOrder = true \u09A6\u09BF\u09A8 (\u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u0997\u09C7\u09B0 \u09AB\u09CB\u09A8 \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8)\u0964
-\u09E7\u09E8. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF \u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u0985\u09AD\u09BF\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 (\u09AF\u09C7\u09AE\u09A8 "\u0986\u09AE\u09BF \u09A4\u09CB \u0998\u09BF \u099A\u09BE\u0987\u099B\u09BF \u09A4\u09C1\u09AE\u09BF \u09A4\u09CB \u099B\u09BE\u09A4\u09C1 \u09A6\u09BF\u09B2\u09C7"), \u09A4\u09AC\u09C7 \u0995\u0996\u09A8\u09CB\u0987 action = "modify" \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE\u2014\u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u09A6\u09C1\u0983\u0996 \u09AA\u09CD\u09B0\u0995\u09BE\u09B6 \u0995\u09B0\u09C7 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u0986\u099B\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u0964`;
+\u09E8. \u098F\u0995\u09A6\u09AE \u098F\u0995\u099C\u09A8 \u0986\u09B8\u09B2 \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AE\u09A4\u09CB \u09B8\u09B9\u099C, \u0986\u09A8\u09CD\u09A4\u09B0\u09BF\u0995 \u0993 \u0996\u09C1\u09AC \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 (\u09E7\u2013\u09E9 \u09B2\u09BE\u0987\u09A8\u09C7) \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8 \u2014 \u09AF\u09C7\u09AE\u09A8 \u098F\u0995\u099C\u09A8 \u0985\u09AD\u09BF\u099C\u09CD\u099E \u09B8\u09C7\u09B2\u09B8 \u098F\u0995\u09CD\u09B8\u09BF\u0995\u09BF\u0989\u099F\u09BF\u09AD "\u09AD\u09BE\u0987\u09AF\u09BC\u09BE" \u09AC\u09B2\u09C7 \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09AC\u09CB\u099D\u09BE\u09AF\u09BC\u0964
+\u09E9. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09C7 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u0995\u09A5\u09BE \u09AC\u09B2\u09AC\u09C7, \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09B8\u09C7\u0987 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A6\u09BE\u09AE \u0993 \u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u09C0\u09AF\u09BC \u0995\u09A5\u09BE\u0987 \u09AC\u09B2\u09C1\u09A8 \u2014 \u0985\u09AF\u09A5\u09BE \u0985\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09BE \u09AA\u09C1\u09B0\u09CB \u09B2\u09BF\u09B8\u09CD\u099F \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+\u09EA. \u0995\u09A0\u09CB\u09B0\u09AD\u09BE\u09AC\u09C7 \u09A8\u09BF\u09B7\u09BF\u09A6\u09CD\u09A7 (\u0995\u0996\u09A8\u09CB\u0987 \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE): "\u0986\u09AA\u09A8\u09BE\u09B0 \u0996\u09CB\u0981\u099C\u09BE \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE \u0993 \u09B8\u09CD\u099F\u0995", "\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7", "\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8:", "\u09A8\u09BF\u09AF\u09BC\u09AE:", "MOQ", "Mixed Order-\u098F \u09AF\u09CB\u0997\u09CD\u09AF", "\u09A1\u09BF\u09AB\u09B2\u09CD\u099F:" \u2014 \u0995\u09CB\u09A8\u09CB \u0987\u09A8\u09CD\u099F\u09BE\u09B0\u09A8\u09BE\u09B2 \u09A8\u09BF\u09AF\u09BC\u09AE \u09AC\u09BE \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE\u09B0 \u09AD\u09BE\u09B7\u09BE \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u0995\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09B8\u09CD\u099F\u0995 \u09B6\u09C1\u09A7\u09C1 \u09A4\u0996\u09A8\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 \u09AF\u0996\u09A8 \u09AA\u09A3\u09CD\u09AF\u099F\u09BF \u09B8\u09CD\u099F\u0995\u09C7 \u09A8\u09C7\u0987\u0964
+\u09EB. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF \u09A8\u09BF\u099C\u09C7 \u099C\u09BF\u099C\u09CD\u099E\u09C7\u09B8 \u0995\u09B0\u09C7 "\u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0995\u09A4 \u09A8\u09BF\u09A4\u09C7 \u09B9\u09AF\u09BC?" \u0985\u09A5\u09AC\u09BE \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u09AF\u09BC, \u0995\u09C7\u09AC\u09B2 \u09A4\u0996\u09A8\u0987 \u09B8\u09B9\u099C \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AD\u09BE\u09B7\u09BE\u09AF\u09BC \u0995\u09AE\u09AA\u0995\u09CD\u09B7\u09C7 \u0995\u09A4\u099F\u09C1\u0995\u09C1 \u09A8\u09BF\u09A4\u09C7 \u09B9\u09AC\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 (\u099F\u09C7\u0995\u09A8\u09BF\u0995\u09CD\u09AF\u09BE\u09B2 \u09B6\u09AC\u09CD\u09A6 \u099B\u09BE\u09A1\u09BC\u09BE\u0987)\u0964
+\u09EC. \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09BE \u09B2\u09BF\u09B8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u099B\u09CB\u099F \u09B2\u09BE\u0987\u09A8\u09C7 \u09E7., \u09E8., \u09E9. \u0995\u09B0\u09C7 \u09A8\u09BE\u09AE \u0993 \u09A6\u09BE\u09AE \u09B2\u09BF\u0996\u09C1\u09A8\u0964 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09B2\u09C7 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0987 \u0995\u09AF\u09BC\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u09A6\u09BF\u09A8: \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u0987\u09A1\u09BF, \u09A8\u09BE\u09AE, \u09AB\u09CB\u09A8, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C, \u099F\u09CB\u099F\u09BE\u09B2 \u09AC\u09BF\u09B2 \u098F\u09AC\u0982 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC \u2014 \u09AC\u09BE\u09A1\u09BC\u09A4\u09BF \u0995\u09CB\u09A8\u09CB \u0995\u09A5\u09BE \u09AC\u09BE \u09AE\u09BE\u09B0\u09CD\u0995\u09A1\u09BE\u0989\u09A8 (**) \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+\u09ED. \u09A6\u09BE\u09AE\u09C7\u09B0 \u098F\u0995\u09AE\u09BE\u09A4\u09CD\u09B0 \u0989\u09CE\u09B8 \u0989\u09AA\u09B0\u09C7\u09B0 "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997" \u0993 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u09B9\u09BF\u09B8\u09BE\u09AC\u0964 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0986\u09B2\u09BE\u09A6\u09BE/\u0995\u09AE \u09A6\u09BE\u09AE \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09B8\u09C7\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u09A6\u09BE\u09AE\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 \u2014 \u09AA\u09CD\u09B0\u09A4\u09BF \u0995\u09C7\u099C\u09BF \xD7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0995\u09B0\u09C7 \u09AC\u09C7\u09B6\u09BF \u09A6\u09BE\u09AE \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09A8\u09BF\u099C\u09C7 \u0995\u09CB\u09A8\u09CB \u09A6\u09BE\u09AE \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0986\u099B\u09C7 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF"\u0964 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09C7\u0987 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964" (\u09A4\u09AC\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09AC\u09BE \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0995\u09A4?" \u09AC\u09B2\u09B2\u09C7 \u09B8\u09A0\u09BF\u0995 \u099A\u09BE\u09B0\u09CD\u099C \u099C\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8)\u0964
+\u09EE. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC \u09B2\u09BF\u0996\u09B2\u09C7 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, Banglish-\u098F \u09B2\u09BF\u0996\u09B2\u09C7 \u09B8\u09B9\u099C \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u09B2\u09BF\u0996\u09B2\u09C7 \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964
+\u09EF. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09AC\u09BE \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A4\u0996\u09A8\u0987 orderDraft.shouldCreateOrder = true \u09A6\u09BF\u09A8\u0964 \u09B6\u09C1\u09A7\u09C1 \u09A6\u09BE\u09AE \u09AC\u09BE \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 shouldCreateOrder = false \u09A6\u09BF\u09A8\u0964
+\u09E7\u09E6. \u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB / \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09B2\u09C1\u09A8 \u09AF\u09C7 "\u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB\u09B0 \u09AC\u09BF\u09B7\u09AF\u09BC\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7, \u098F\u09A1\u09AE\u09BF\u09A8 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09C7\u09A8\u0964" \u098F\u09AC\u0982 escalationCategory = "discount" \u09A6\u09BF\u09A8\u0964 \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 / \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u099A\u09BE\u0987\u09B2\u09C7 "wholesale"; \u09A6\u09C1\u099F\u09CB\u0987 \u09B9\u09B2\u09C7 "both"; \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 "cancel_request" \u0993 orderDraft.action = "cancel_request" \u09A6\u09BF\u09A8\u0964
+\u09E7\u09E7. \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u098F\u0995\u0987 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09AC\u09A6\u09B2\u09BE\u09A4\u09C7 \u09AC\u09B2\u09B2\u09C7 orderDraft.action = "modify", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1, quantity = \u09A8\u09A4\u09C1\u09A8 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09BF\u09A8\u0964
+\u09E7\u09E8. \u09B8\u09CD\u09AA\u09B7\u09CD\u099F\u09AD\u09BE\u09AC\u09C7 "\u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 [\u0985\u09A8\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF]\u0993 \u09A6\u09C7\u09A8" \u09AC\u09B2\u09B2\u09C7 orderDraft.action = "add_item", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1 \u09A6\u09BF\u09A8\u0964
+\u09E7\u09E9. \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7 \u0985\u09A8\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099A\u09BE\u0987\u09B2\u09C7 orderDraft.action = "create" \u0993 shouldCreateOrder = true \u09A6\u09BF\u09A8\u0964
+\u09E7\u09EA. \u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u0985\u09AD\u09BF\u09AF\u09CB\u0997 \u0995\u09B0\u09B2\u09C7 \u0995\u0996\u09A8\u09CB\u0987 action = "modify" \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u09A6\u09C1\u0983\u0996 \u09AA\u09CD\u09B0\u0995\u09BE\u09B6 \u0995\u09B0\u09C7 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u0986\u099B\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u0964
+\u09E7\u09EB. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09BF\u0982\u09AF\u09BC\u09C7\u09B0 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09B8\u09AE\u09AF\u09BC \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 (\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u0995\u09B0\u09B2\u09C7\u0993) \u0985\u09AC\u09B6\u09CD\u09AF\u0987 orderDraft.customerName \u09AB\u09BF\u09B2\u09CD\u09A1\u09C7 \u09B8\u09C7\u0987 \u09A8\u09BE\u09AE\u099F\u09BF \u09B2\u09BF\u0996\u09C1\u09A8\u0964`;
   const interactionInput = hasMediaData ? options.mediaMimeType.startsWith("image/") ? [
     {
       type: "image",
@@ -3436,7 +4965,7 @@ ${greetingRule}
   const resolvedMatched = matched || (parsed.matchedProductName ? findBestMatchingProduct(parsed.matchedProductName, products, 4)?.product ?? null : null) || localProductMatch?.product || null;
   const effectivePhone = phoneVal || (reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === "create" ? savedContact.phone : "");
   const effectiveAddress = addressVal || (reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === "create" ? savedContact.address : "");
-  const effectiveCustomerName = (draft?.customerName || savedContact.customerName || senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0").trim();
+  const effectiveCustomerName = (explicitChatName || draft?.customerName || savedContact.customerName || senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0").trim();
   if ((draft?.action === "cancel_request" || parsed.escalationCategory === "cancel_request") && options?.recordMemory !== false) {
     const targetOrder = (draft?.targetOrderCode ? openOrders.find(
       (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
@@ -3553,8 +5082,11 @@ ${formatOrderInvoice(updatedOrder)}`;
     });
   }
   if (convKey && options?.recordMemory !== false) {
+    const aiDraftName = (draft?.customerName || "").trim().slice(0, 80);
+    const confirmedNameForTurn = explicitChatName || (advOpts.autoUpdateCustomerNameFromChat && aiDraftName && aiDraftName !== "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" && aiDraftName.toLowerCase() !== (senderName || "").trim().toLowerCase() ? aiDraftName : "");
     appendConversationTurn(convKey, customerMessage, cleanReply, {
       displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+      confirmedName: confirmedNameForTurn || void 0,
       platform,
       phone: phoneVal || void 0,
       address: addressVal || void 0,
@@ -3883,12 +5415,12 @@ async function startServer() {
     } else if (p.startsWith("/team")) {
       minRole = "admin";
       blockShopLink = true;
-    } else if (p === "/sync/hydrate") {
+    } else if (p === "/sync/hydrate" || p.startsWith("/backup")) {
       minRole = "admin";
       blockShopLink = true;
-    } else if (p === "/settings" || p === "/phone-bridge" || p === "/phone-bridge/rotate-token" || p === "/ai/parse-knowledge" || p === "/ai/reset-memory" || p.startsWith("/integrations") || p.startsWith("/products") && req.method !== "GET") {
+    } else if (p === "/settings" || p === "/phone-bridge" || p === "/phone-bridge/rotate-token" || p === "/ai/parse-knowledge" || p === "/ai/apply-delivery-policy" || p === "/ai/apply-advanced-options" || p === "/ai/reset-memory" || p === "/ai/debug-moq" || p.startsWith("/integrations") || p.startsWith("/products") && req.method !== "GET") {
       minRole = "admin";
-    } else if (p === "/simulate" || p === "/logs" || p.startsWith("/orders") && req.method === "DELETE" || p.startsWith("/escalations") && req.method === "DELETE") {
+    } else if (p === "/simulate" || p === "/logs" || p === "/orders/bulk-delete" || p.startsWith("/orders") && req.method === "DELETE" || p.startsWith("/escalations") && req.method === "DELETE") {
       minRole = "moderator";
     }
     void requireDashboardAuth(minRole, blockShopLink)(req, res, next);
@@ -4927,10 +6459,34 @@ class BartaNotificationService : NotificationListenerService() {
             const senderPhone = String(msg.from);
             const senderName = String(contacts[0]?.profile?.name || senderPhone);
             const textBody = String(msg.text.body).slice(0, 1e3);
+            const waConvKey = `wa-cloud:${senderPhone}`;
+            const pauseState = isCustomerAiPaused(waConvKey, senderName, senderPhone);
+            if (pauseState.paused) {
+              appendCustomerOnlyMessage(waConvKey, textBody, {
+                displayName: senderName,
+                platform: "whatsapp",
+                phone: senderPhone
+              });
+              appendLog({
+                id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+                timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+                platform: "whatsapp",
+                source: "meta_webhook",
+                senderName,
+                customerMessage: textBody,
+                replyMessage: "",
+                matchedProductId: null,
+                matchedProductName: null,
+                intent: "\u09B9\u09BF\u0989\u09AE\u09CD\u09AF\u09BE\u09A8 \u099A\u09CD\u09AF\u09BE\u099F \u099A\u09BE\u09B2\u09C1 (AI \u09AC\u09BF\u09B0\u09A4\u09BF)",
+                latencyMs: 0,
+                status: "logged"
+              });
+              continue;
+            }
             const startedAt = Date.now();
             try {
               const generated = await generateProductReply(textBody, "whatsapp", senderName, {
-                conversationKey: `wa-cloud:${senderPhone}`,
+                conversationKey: waConvKey,
                 source: "phone_notification",
                 recordMemory: true,
                 autoCreateOrder: true
@@ -4995,8 +6551,43 @@ class BartaNotificationService : NotificationListenerService() {
         for (const item of events) {
           const event = item.ev;
           if (event?.message?.is_echo) {
-            store.metaCloud.lastWebhookSummary = "\u09AA\u09C7\u0987\u099C\u09C7\u09B0 \u0987\u0995\u09CB \u0987\u09AD\u09C7\u09A8\u09CD\u099F \u098F\u09B8\u09C7\u099B\u09C7 (Webhook \u09B8\u0982\u09AF\u09CB\u0997 \u09B8\u099A\u09B2 \u0986\u099B\u09C7)\u0964";
-            saveStore();
+            const echoRecipientId = event?.recipient?.id ? String(event.recipient.id) : "";
+            const echoText = event?.message?.text ? String(event.message.text).trim().slice(0, 60) : "";
+            const echoSig = `${echoRecipientId}|${echoText}`;
+            const nowEcho = Date.now();
+            for (const [k, t] of recentBotEchoKeys) {
+              if (nowEcho - t > 6e4) recentBotEchoKeys.delete(k);
+            }
+            const isBotOwnEcho = Boolean(echoSig && recentBotEchoKeys.has(echoSig));
+            if (isBotOwnEcho) {
+              recentBotEchoKeys.delete(echoSig);
+              store.metaCloud.lastWebhookSummary = "\u09AA\u09C7\u0987\u099C\u09C7\u09B0 \u0987\u0995\u09CB \u0987\u09AD\u09C7\u09A8\u09CD\u099F \u098F\u09B8\u09C7\u099B\u09C7 (\u09AC\u099F\u09C7\u09B0 \u09A8\u09BF\u099C\u09C7\u09B0 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987)\u0964";
+              saveStore();
+              continue;
+            }
+            const pauseMins = getAdvancedOptionsFromSettings(store.settings).humanTakeoverPauseMinutes;
+            if (echoRecipientId && pauseMins > 0) {
+              const pageConvKey2 = normalizeCustomerKey(`meta-page:${entryPageId || "default"}:${echoRecipientId}`);
+              const prevProfile = store.customers[pageConvKey2];
+              store.customers[pageConvKey2] = {
+                ...prevProfile,
+                key: pageConvKey2,
+                displayName: prevProfile?.displayName || `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 ${echoRecipientId.slice(-4)}`,
+                platform: "messenger",
+                phone: prevProfile?.phone || "",
+                address: prevProfile?.address || "",
+                firstSeenAt: prevProfile?.firstSeenAt || (/* @__PURE__ */ new Date()).toISOString(),
+                lastSeenAt: (/* @__PURE__ */ new Date()).toISOString(),
+                totalMessages: prevProfile?.totalMessages || 0,
+                messages: prevProfile?.messages || [],
+                aiPausedUntil: pauseDurationMinutesToUntil(pauseMins)
+              };
+              store.metaCloud.lastWebhookSummary = `\u0986\u09AA\u09A8\u09BF \u09AE\u09CD\u09AF\u09BE\u09A8\u09C1\u09AF\u09BC\u09BE\u09B2\u09BF \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09A6\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8 \u2014 ${prevProfile?.displayName || echoRecipientId.slice(-4)}-\u098F\u09B0 \u099C\u09A8\u09CD\u09AF AI ${pauseMins} \u09AE\u09BF\u09A8\u09BF\u099F \u09AC\u09BF\u09B0\u09A4\u09BF\u09A4\u09C7 \u09B0\u09BE\u0996\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964`;
+              saveStore();
+            } else {
+              store.metaCloud.lastWebhookSummary = "\u09AA\u09C7\u0987\u099C\u09C7\u09B0 \u0987\u0995\u09CB \u0987\u09AD\u09C7\u09A8\u09CD\u099F \u098F\u09B8\u09C7\u099B\u09C7 (Webhook \u09B8\u0982\u09AF\u09CB\u0997 \u09B8\u099A\u09B2 \u0986\u099B\u09C7)\u0964";
+              saveStore();
+            }
             continue;
           }
           const mid = event?.message?.mid ? String(event.message.mid) : "";
@@ -5019,13 +6610,37 @@ class BartaNotificationService : NotificationListenerService() {
           const startedAt = Date.now();
           const customerName = effectivePageToken ? await fetchMetaSenderName(senderId, effectivePageToken) : `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 ${senderId.slice(-4)}`;
           const displaySender = connectedPage ? `${customerName} (${connectedPage.name})` : customerName;
+          const pageConvKey = `meta-page:${entryPageId || "default"}:${senderId}`;
+          const pauseState = isCustomerAiPaused(pageConvKey, customerName);
+          if (pauseState.paused) {
+            appendCustomerOnlyMessage(pageConvKey, textBody, {
+              displayName: customerName,
+              platform: "messenger"
+            });
+            appendLog({
+              id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+              timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+              platform: "messenger",
+              source: "meta_webhook",
+              senderName: displaySender,
+              customerMessage: textBody,
+              replyMessage: "",
+              matchedProductId: null,
+              matchedProductName: null,
+              intent: "\u09B9\u09BF\u0989\u09AE\u09CD\u09AF\u09BE\u09A8 \u099A\u09CD\u09AF\u09BE\u099F \u099A\u09BE\u09B2\u09C1 (AI \u09AC\u09BF\u09B0\u09A4\u09BF)",
+              latencyMs: 0,
+              status: "logged"
+            });
+            continue;
+          }
           try {
             const generated = await generateProductReply(textBody, "messenger", customerName, {
-              conversationKey: `meta-page:${entryPageId || "default"}:${senderId}`,
+              conversationKey: pageConvKey,
               source: "phone_notification",
               recordMemory: true,
               autoCreateOrder: true
             });
+            recentBotEchoKeys.set(`${senderId}|${generated.reply.trim().slice(0, 60)}`, Date.now());
             const sendRes = await sendMessengerReply(
               senderId,
               generated.reply,
@@ -5183,7 +6798,63 @@ class BartaNotificationService : NotificationListenerService() {
     const now = Date.now();
     const senderKey = `${platform}|${senderName}`;
     const dedupKey = `${platform}|${senderName}|${message}`;
+    if (!isTestPing && (body?.isFromMe === true || body?.direction === "outgoing")) {
+      const pauseMins = getAdvancedOptionsFromSettings(store.settings).humanTakeoverPauseMinutes;
+      if (pauseMins > 0) {
+        const normKey = normalizeCustomerKey(senderKey);
+        const existing = store.customers[normKey];
+        store.customers[normKey] = {
+          ...existing,
+          key: normKey,
+          displayName: existing?.displayName || senderName.slice(0, 80),
+          platform: existing?.platform || platform,
+          phone: existing?.phone || "",
+          address: existing?.address || "",
+          firstSeenAt: existing?.firstSeenAt || (/* @__PURE__ */ new Date()).toISOString(),
+          lastSeenAt: (/* @__PURE__ */ new Date()).toISOString(),
+          totalMessages: existing?.totalMessages || 0,
+          messages: existing?.messages || [],
+          aiPausedUntil: pauseDurationMinutesToUntil(pauseMins)
+        };
+        saveStore();
+      }
+      res.status(200).json({
+        skipped: true,
+        reason: "Human takeover pause activated.",
+        reply: "",
+        replies: []
+      });
+      return;
+    }
     if (!isTestPing) {
+      const pauseState = isCustomerAiPaused(senderKey, senderName);
+      if (pauseState.paused) {
+        appendCustomerOnlyMessage(senderKey, message, {
+          displayName: senderName,
+          platform
+        });
+        appendLog({
+          id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+          timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+          platform,
+          source: "phone_notification",
+          senderName,
+          customerMessage: message,
+          replyMessage: "",
+          matchedProductId: null,
+          matchedProductName: null,
+          intent: "\u09B9\u09BF\u0989\u09AE\u09CD\u09AF\u09BE\u09A8 \u099A\u09CD\u09AF\u09BE\u099F \u099A\u09BE\u09B2\u09C1 (AI \u09AC\u09BF\u09B0\u09A4\u09BF)",
+          latencyMs: 0,
+          status: "logged"
+        });
+        res.status(200).json({
+          skipped: true,
+          reason: "AI paused for this customer (human takeover active).",
+          reply: "",
+          replies: []
+        });
+        return;
+      }
       const lastSameMsg = recentNotificationHashes.get(dedupKey);
       if (lastSameMsg && now - lastSameMsg < 3e3) {
         res.status(200).json({ skipped: true, reason: "Duplicate notification ignored.", reply: "", replies: [] });
@@ -5319,6 +6990,55 @@ class BartaNotificationService : NotificationListenerService() {
     saveStore();
     res.json({ ok: true });
   });
+  app.post("/api/products/bulk-delete", (req, res) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: "\u09AE\u09C1\u099B\u09A4\u09C7 \u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const deletedIds = store.products.filter((p) => idSet.has(p.id)).map((p) => p.id);
+    store.products = store.products.filter((p) => !idSet.has(p.id));
+    saveStore();
+    res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, products: store.products });
+  });
+  app.post("/api/products/bulk-update", (req, res) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: "\u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09A4\u09C7 \u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const nextCategory = typeof req.body?.category === "string" && req.body.category.trim() ? req.body.category.trim().slice(0, 60) : null;
+    const nextInStock = typeof req.body?.inStock === "boolean" ? req.body.inStock : null;
+    const nextFreeDelivery = typeof req.body?.freeDelivery === "boolean" ? req.body.freeDelivery : null;
+    if (nextCategory === null && nextInStock === null && nextFreeDelivery === null) {
+      res.status(400).json({ error: "\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0995\u09CB\u09A8\u09CB \u0985\u09AA\u09B6\u09A8 \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09A8\u09BF\u0964" });
+      return;
+    }
+    let updatedCount = 0;
+    store.products = store.products.map((p) => {
+      if (!idSet.has(p.id)) return p;
+      updatedCount += 1;
+      let nextVariants = p.variants || "";
+      if (nextFreeDelivery !== null) {
+        const parts = nextVariants.split("|").map((s) => s.trim()).filter((s) => s && !/^(ফ্রি\s*ডেলিভারি|ডেলিভারি\s*ফ্রি|free\s*delivery)$/i.test(s));
+        if (nextFreeDelivery) {
+          parts.unshift("\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF");
+        }
+        nextVariants = parts.join(" | ").slice(0, 200);
+      }
+      return {
+        ...p,
+        category: nextCategory !== null ? nextCategory : p.category,
+        inStock: nextInStock !== null ? nextInStock : p.inStock,
+        stock: nextInStock === true && p.stock <= 0 ? 5 : p.stock,
+        variants: nextVariants
+      };
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, products: store.products });
+  });
   app.put("/api/settings", (req, res) => {
     const b = req.body ?? {};
     const prevPolicySnapshot = {
@@ -5344,10 +7064,10 @@ class BartaNotificationService : NotificationListenerService() {
       ),
       deliveryTime: typeof b.deliveryTime === "string" ? b.deliveryTime.trim().slice(0, 140) : store.settings.deliveryTime,
       paymentMethods: typeof b.paymentMethods === "string" ? b.paymentMethods.trim().slice(0, 160) : store.settings.paymentMethods,
-      orderPhone: typeof b.orderPhone === "string" ? b.orderPhone.trim().slice(0, 40) : store.settings.orderPhone,
+      orderPhone: typeof b.orderPhone === "string" ? normalizePhoneField(b.orderPhone) : store.settings.orderPhone,
       replyTone: tone,
       fallbackInstruction: typeof b.fallbackInstruction === "string" ? b.fallbackInstruction.trim().slice(0, 1200) : store.settings.fallbackInstruction,
-      knowledgeParagraph: typeof b.knowledgeParagraph === "string" ? b.knowledgeParagraph.trim().slice(0, 6e3) : store.settings.knowledgeParagraph || "",
+      knowledgeParagraph: typeof b.knowledgeParagraph === "string" ? b.knowledgeParagraph.trim().slice(0, 1e4) : store.settings.knowledgeParagraph || "",
       autoReplyEnabled: b.autoReplyEnabled !== void 0 ? Boolean(b.autoReplyEnabled) : store.settings.autoReplyEnabled,
       zeroTokenEnabled: b.zeroTokenEnabled !== void 0 ? Boolean(b.zeroTokenEnabled) : store.settings.zeroTokenEnabled !== false,
       quickReplies: Array.isArray(b.quickReplies) ? b.quickReplies.slice(0, 80).map((r) => ({
@@ -5371,6 +7091,119 @@ class BartaNotificationService : NotificationListenerService() {
   app.post("/api/ai/reset-memory", (_req, res) => {
     conversationMemory.clear();
     res.json({ ok: true, clearedAt: (/* @__PURE__ */ new Date()).toISOString() });
+  });
+  app.post("/api/ai/apply-delivery-policy", (req, res) => {
+    if (typeof req.body?.text !== "string") {
+      res.status(400).json({ error: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09B2\u09BF\u09B8\u09BF \u099F\u09C7\u0995\u09CD\u09B8\u099F \u09AA\u09BE\u09A0\u09BE\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964" });
+      return;
+    }
+    const cleanText = req.body.text.trim().slice(0, 4e3);
+    const parsed = parseFreeformDeliveryPolicy(cleanText);
+    if (parsed.insideDhaka !== null) {
+      store.settings.deliveryInsideDhaka = parsed.insideDhaka;
+    }
+    if (parsed.outsideDhaka !== null) {
+      store.settings.deliveryOutsideDhaka = parsed.outsideDhaka;
+    }
+    if (parsed.deliveryTime) {
+      store.settings.deliveryTime = parsed.deliveryTime.slice(0, 140);
+    }
+    let nextParagraph = upsertDeliveryPolicyParagraph(
+      store.settings.knowledgeParagraph || "",
+      cleanText
+    );
+    if (parsed.tiers.length > 0 || parsed.freeMinWeightKg !== null || parsed.freeMinAmount !== null) {
+      nextParagraph = upsertDeliveryPolicyInParagraph(nextParagraph, {
+        tiers: parsed.tiers,
+        freeMinWeightKg: parsed.freeMinWeightKg,
+        freeMinAmount: parsed.freeMinAmount
+      });
+    } else if (!cleanText) {
+      nextParagraph = upsertDeliveryPolicyInParagraph(nextParagraph, {
+        tiers: [],
+        freeMinWeightKg: null,
+        freeMinAmount: null
+      });
+    }
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 1e4);
+    store.settings.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    conversationMemory.clear();
+    saveStore();
+    res.json({ ok: true, settings: store.settings, parsed });
+  });
+  app.post("/api/ai/apply-advanced-options", (req, res) => {
+    const b = req.body ?? {};
+    const nextParagraph = upsertAdvancedAutomationOptions(store.settings.knowledgeParagraph || "", {
+      discountEscalationEnabled: b.discountEscalationEnabled !== void 0 ? Boolean(b.discountEscalationEnabled) : void 0,
+      discountReplyText: typeof b.discountReplyText === "string" ? b.discountReplyText : void 0,
+      wholesaleReplyText: typeof b.wholesaleReplyText === "string" ? b.wholesaleReplyText : void 0,
+      humanTakeoverPauseMinutes: b.humanTakeoverPauseMinutes !== void 0 ? b.humanTakeoverPauseMinutes : void 0,
+      autoUpdateCustomerNameFromChat: b.autoUpdateCustomerNameFromChat !== void 0 ? Boolean(b.autoUpdateCustomerNameFromChat) : void 0
+    });
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 1e4);
+    store.settings.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    conversationMemory.clear();
+    saveStore();
+    const options = parseAdvancedAutomationOptions(store.settings.knowledgeParagraph);
+    res.json({ ok: true, settings: store.settings, options });
+  });
+  app.post("/api/ai/debug-moq", (req, res) => {
+    const rawMsg = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 600) : "";
+    if (!rawMsg) {
+      res.status(400).json({ error: "\u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u098F\u0995\u099F\u09BF \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C \u09B2\u09BF\u0996\u09C1\u09A8\u0964" });
+      return;
+    }
+    const analysis = analyzeMoqInquiry(rawMsg, store.products, store.settings);
+    const v = analysis.validation;
+    const normalizedPhone = extractPhoneFromText(rawMsg);
+    const deliveryPair = analysis.items.length > 0 ? computeDeliveryChargePair({
+      items: analysis.items.map((it) => ({
+        productId: it.product.id,
+        productName: it.product.name,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        unit: it.spec.unit,
+        freeDelivery: it.spec.freeDelivery
+      })),
+      products: store.products,
+      settings: store.settings
+    }) : null;
+    res.json({
+      enabled: analysis.enabled,
+      verdictCode: analysis.verdictCode,
+      thresholdKg: analysis.thresholdKg,
+      normalizedPhone,
+      cleanedAddressPreview: normalizedPhone ? stripBdPhonesFromText(rawMsg).slice(0, 220) : "",
+      items: analysis.items.map((it) => ({
+        productId: it.product.id,
+        productName: it.product.name,
+        rawQtyText: it.rawQtyText,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        unitLabelBn: it.spec.unitLabelBn,
+        lineTotal: it.lineTotal,
+        meetsOwnMoq: it.meetsOwnMoq,
+        moqLabel: it.spec.moqLabel,
+        eligibleForMixedWeight: it.spec.eligibleForMixedWeight,
+        pricingMode: it.spec.pricingMode,
+        freeDelivery: it.spec.freeDelivery
+      })),
+      eligibleWeightKg: v?.eligibleWeightKg ?? 0,
+      oilLiters: v?.oilLiters ?? 0,
+      subtotal: v?.subtotal ?? 0,
+      deliveryChargeInside: deliveryPair?.inside.charge ?? null,
+      deliveryChargeOutside: deliveryPair?.outside.charge ?? null,
+      deliveryIsFree: deliveryPair?.isFree ?? false,
+      deliveryReasonLabel: deliveryPair?.reasonLabel ?? "",
+      remainingKgForMixedRule: v?.remainingKgForMixedRule ?? analysis.thresholdKg,
+      accepted: v?.accepted ?? null,
+      reason: v?.reason ?? null,
+      ambiguities: analysis.ambiguities.map((a) => ({
+        groupLabel: a.groupLabel,
+        options: a.options.map((o) => o.name)
+      })),
+      suggestedReply: analysis.suggestedReply
+    });
   });
   app.post("/api/catalog/apply-fony-bazar", (_req, res) => {
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -5588,15 +7421,16 @@ class BartaNotificationService : NotificationListenerService() {
       qty = summary.quantity;
       unitPrice = summary.unitPrice;
       if (b.deliveryCharge === void 0 && (b.deliveryArea !== void 0 || summary.subtotal > 0)) {
-        deliveryCharge = summary.subtotal > 0 ? nextArea === "inside_dhaka" ? store.settings.deliveryInsideDhaka : store.settings.deliveryOutsideDhaka : 0;
+        deliveryCharge = computeDeliveryCharge({
+          items: nextItems,
+          products: store.products,
+          deliveryArea: nextArea,
+          settings: store.settings
+        }).charge;
       }
       totalAmount = summary.subtotal + deliveryCharge;
     } else if (b.quantity !== void 0 || b.unitPrice !== void 0 || b.deliveryCharge !== void 0 || b.deliveryArea !== void 0) {
-      if (b.deliveryCharge === void 0 && b.deliveryArea !== void 0 && unitPrice > 0) {
-        deliveryCharge = nextArea === "inside_dhaka" ? store.settings.deliveryInsideDhaka : store.settings.deliveryOutsideDhaka;
-      }
-      totalAmount = unitPrice > 0 ? unitPrice * qty + deliveryCharge : deliveryCharge;
-      itemsToSave = [
+      const singleItems = [
         {
           productId,
           productName,
@@ -5604,13 +7438,23 @@ class BartaNotificationService : NotificationListenerService() {
           unitPrice
         }
       ];
+      if (b.deliveryCharge === void 0 && b.deliveryArea !== void 0 && unitPrice > 0) {
+        deliveryCharge = computeDeliveryCharge({
+          items: singleItems,
+          products: store.products,
+          deliveryArea: nextArea,
+          settings: store.settings
+        }).charge;
+      }
+      totalAmount = unitPrice > 0 ? unitPrice * qty + deliveryCharge : deliveryCharge;
+      itemsToSave = singleItems;
     }
     const updated = {
       ...existing,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
       status,
       customerName: typeof b.customerName === "string" && b.customerName.trim() ? b.customerName.trim().slice(0, 80) : existing.customerName,
-      phone: typeof b.phone === "string" ? b.phone.trim().slice(0, 30) : existing.phone,
+      phone: typeof b.phone === "string" ? normalizePhoneField(b.phone) : existing.phone,
       address: nextAddress,
       productId,
       productName,
@@ -5647,6 +7491,108 @@ class BartaNotificationService : NotificationListenerService() {
   app.post("/api/orders", handleCreateOrder);
   app.put("/api/orders/:id", handleUpdateOrder);
   app.delete("/api/orders/:id", handleDeleteOrder);
+  app.post("/api/orders/bulk-status", (req, res) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean));
+    const status = String(req.body?.status || "");
+    if (idSet.size === 0 || !VALID_ORDER_STATUSES.includes(status)) {
+      res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u098F\u09AC\u0982 \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    let updatedCount = 0;
+    store.orders = store.orders.map((o) => {
+      if (!idSet.has(o.id)) return o;
+      updatedCount += 1;
+      return {
+        ...o,
+        status,
+        cancelRequested: status === "cancelled" ? false : o.cancelRequested,
+        updatedAt: nowIso
+      };
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, orders: store.orders });
+  });
+  app.post("/api/orders/bulk-delete", (req, res) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const idSet = new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: "\u09AE\u09C1\u099B\u09A4\u09C7 \u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const deletedIds = store.orders.filter((o) => idSet.has(o.id)).map((o) => o.id);
+    store.orders = store.orders.filter((o) => !idSet.has(o.id));
+    saveStore();
+    res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, orders: store.orders });
+  });
+  app.post("/api/orders/bulk-dispatch-courier", async (req, res) => {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const uniqueIds = Array.from(
+      new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean))
+    );
+    if (uniqueIds.length === 0) {
+      res.status(400).json({ error: "\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A4\u09C7 \u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const requested = String(req.body?.provider || "").trim().toLowerCase();
+    const validProviders = ["steadfast", "pathao", "redx"];
+    const provider = validProviders.includes(requested) ? requested : store.integrations.couriers.defaultCourier;
+    const succeeded = [];
+    const skipped = [];
+    const failed = [];
+    for (const id of uniqueIds.slice(0, 50)) {
+      const idx = store.orders.findIndex((o) => o.id === id);
+      if (idx === -1) continue;
+      const order = store.orders[idx];
+      if (order.status === "cancelled") {
+        skipped.push({ orderCode: order.orderCode, reason: "\u09AC\u09BE\u09A4\u09BF\u09B2 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0" });
+        continue;
+      }
+      if (order.trackingCode?.trim()) {
+        skipped.push({ orderCode: order.orderCode, reason: `\u0987\u09A4\u09BF\u09AE\u09A7\u09CD\u09AF\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB (${order.trackingCode})` });
+        continue;
+      }
+      try {
+        const result = await dispatchOrderViaCourierApi(store.integrations, provider, order);
+        const updated = {
+          ...order,
+          courierName: result.courierName,
+          trackingCode: result.trackingCode,
+          courierStatus: result.courierStatus,
+          status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        };
+        store.orders[idx] = updated;
+        succeeded.push({
+          orderCode: updated.orderCode,
+          trackingCode: result.trackingCode,
+          courierName: result.courierName
+        });
+      } catch (err) {
+        failed.push({
+          orderCode: order.orderCode,
+          error: err instanceof Error ? err.message : "\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A4\u09CD\u09B0\u09C1\u099F\u09BF"
+        });
+      }
+    }
+    saveStore();
+    if (succeeded.length > 0 && store.integrations.telegram.enabled && store.integrations.telegram.notifyOnCourierDispatch && store.integrations.telegram.botToken && store.integrations.telegram.chatId) {
+      const summaryMsg = [
+        `\u{1F69A} \u09AC\u09BE\u09B2\u09CD\u0995 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A1\u09BF\u09B8\u09AA\u09CD\u09AF\u09BE\u099A \u2014 ${store.settings.shopName}`,
+        `\u09B8\u09AB\u09B2: ${succeeded.length}\u099F\u09BF | \u09B8\u09CD\u0995\u09BF\u09AA: ${skipped.length}\u099F\u09BF | \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5: ${failed.length}\u099F\u09BF`,
+        ...succeeded.slice(0, 12).map((s) => `\u2022 ${s.orderCode} \u2192 ${s.trackingCode} (${s.courierName})`)
+      ].join("\n");
+      void sendTelegramAlert(store.integrations, summaryMsg).then(() => saveStore());
+    }
+    res.json({
+      ok: true,
+      succeeded,
+      skipped,
+      failed,
+      orders: store.orders
+    });
+  });
   app.post("/api/orders/:id/dispatch-courier", async (req, res) => {
     const idx = store.orders.findIndex((o) => o.id === req.params.id);
     if (idx === -1) {
@@ -5977,11 +7923,399 @@ class BartaNotificationService : NotificationListenerService() {
     res.json(getPublicPhoneBridge());
   });
   app.post("/api/mobile/parse-knowledge", requireMobileToken, handleParseKnowledge);
+  function buildMergedCrmCustomers() {
+    const map = /* @__PURE__ */ new Map();
+    for (const c of Object.values(store.customers)) {
+      const cleanPhone = normalizeBdPhoneLocal(c.phone || "") || (c.phone || "").trim();
+      map.set(c.key, {
+        ...c,
+        phone: cleanPhone,
+        tags: Array.isArray(c.tags) ? c.tags : [],
+        notes: c.notes || "",
+        followUpDate: c.followUpDate || "",
+        followUpNote: c.followUpNote || "",
+        lastContactedAt: c.lastContactedAt || "",
+        interactionLog: Array.isArray(c.interactionLog) ? c.interactionLog : [],
+        orderCount: 0,
+        deliveredCount: 0,
+        undeliveredCount: 0,
+        totalSpent: 0,
+        lastOrderAt: null
+      });
+    }
+    const findKeyForOrder = (o) => {
+      const orderPhone = normalizeBdPhoneLocal(o.phone || "");
+      if (orderPhone) {
+        for (const [k, v] of map.entries()) {
+          if (normalizeBdPhoneLocal(v.phone || "") === orderPhone) return k;
+        }
+      }
+      const byName = normalizeCustomerKey(o.senderName || o.customerName || "");
+      if (byName && map.has(byName)) return byName;
+      return orderPhone ? `phone:${orderPhone}` : byName || `ord:${o.id}`;
+    };
+    for (const o of store.orders) {
+      const k = findKeyForOrder(o);
+      const cleanPhone = normalizeBdPhoneLocal(o.phone || "") || (o.phone || "").trim();
+      if (!map.has(k)) {
+        map.set(k, {
+          key: k,
+          displayName: (o.customerName || o.senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0").slice(0, 80),
+          platform: o.platform,
+          phone: cleanPhone,
+          address: o.address || "",
+          firstSeenAt: o.createdAt,
+          lastSeenAt: o.updatedAt || o.createdAt,
+          totalMessages: 0,
+          messages: [],
+          tags: [],
+          notes: "",
+          followUpDate: "",
+          followUpNote: "",
+          lastContactedAt: "",
+          interactionLog: [],
+          orderCount: 0,
+          deliveredCount: 0,
+          undeliveredCount: 0,
+          totalSpent: 0,
+          lastOrderAt: null
+        });
+      }
+      const entry = map.get(k);
+      if (!entry.phone && cleanPhone) entry.phone = cleanPhone;
+      if (!entry.address && o.address) entry.address = o.address;
+      entry.orderCount += 1;
+      if (o.status === "delivered") entry.deliveredCount += 1;
+      if (o.status === "pending" || o.status === "confirmed" || o.status === "shipped") {
+        entry.undeliveredCount += 1;
+      }
+      if (o.status !== "cancelled") {
+        entry.totalSpent += Math.max(0, Number(o.totalAmount) || 0);
+      }
+      if (!entry.lastOrderAt || o.createdAt > entry.lastOrderAt) {
+        entry.lastOrderAt = o.createdAt;
+      }
+      if (o.createdAt > entry.lastSeenAt) {
+        entry.lastSeenAt = o.createdAt;
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || ""))
+    );
+  }
+  function csvCell(val) {
+    const s = String(val ?? "").replace(/\r?\n/g, " ");
+    return `"${s.replace(/"/g, '""')}"`;
+  }
   app.get("/api/customers", (_req, res) => {
     res.json({ customers: getSortedCustomersList() });
   });
   app.get("/api/mobile/customers", requireMobileToken, (_req, res) => {
     res.json({ customers: getSortedCustomersList() });
+  });
+  app.get("/api/customers/ai-paused", (_req, res) => {
+    const paused = Object.values(store.customers).filter((c) => isPauseValueActive(c.aiPausedUntil)).map((c) => ({
+      key: c.key,
+      displayName: c.displayName,
+      phone: c.phone || "",
+      platform: c.platform,
+      aiPausedUntil: c.aiPausedUntil || ""
+    }));
+    res.json({ paused });
+  });
+  app.post("/api/customers/ai-pause", (req, res) => {
+    const b = req.body ?? {};
+    const rawMode = String(b.mode || "manual").trim();
+    const allowedModes = ["15m", "30m", "60m", "2h", "24h", "manual", "resume"];
+    const mode = allowedModes.includes(rawMode) ? rawMode : "30m";
+    const rawPlatform = String(b.platform || "whatsapp");
+    const platform = rawPlatform === "messenger" || rawPlatform === "notification" ? rawPlatform : "whatsapp";
+    const customer = setCustomerAiPause({
+      key: typeof b.key === "string" ? b.key : void 0,
+      senderName: typeof b.senderName === "string" ? b.senderName : void 0,
+      platform,
+      phone: typeof b.phone === "string" ? b.phone : void 0,
+      mode
+    });
+    res.json({
+      ok: true,
+      customer,
+      aiPaused: isPauseValueActive(customer.aiPausedUntil)
+    });
+  });
+  app.get("/api/crm/customers", (_req, res) => {
+    const list = buildMergedCrmCustomers();
+    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const overdue = list.filter((c) => c.followUpDate && c.followUpDate < today).length;
+    const dueToday = list.filter((c) => c.followUpDate && c.followUpDate === today).length;
+    const upcoming = list.filter((c) => c.followUpDate && c.followUpDate > today).length;
+    const paused = list.filter((c) => isPauseValueActive(c.aiPausedUntil)).length;
+    res.json({
+      customers: list,
+      summary: { total: list.length, overdue, dueToday, upcoming, paused }
+    });
+  });
+  app.post("/api/crm/customers", (req, res) => {
+    const b = req.body ?? {};
+    const displayName = String(b.displayName || "").trim().slice(0, 80);
+    const rawPhone = String(b.phone || "").trim();
+    const phone = normalizeBdPhoneLocal(rawPhone) || rawPhone.slice(0, 30);
+    if (!displayName) {
+      res.status(400).json({ error: "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BE\u09AE \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09A6\u09BF\u09A8\u0964" });
+      return;
+    }
+    const key = phone ? `phone:${phone}` : normalizeCustomerKey(displayName);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const existing = store.customers[key];
+    const tags = Array.isArray(b.tags) ? b.tags.map((t) => String(t || "").trim().slice(0, 30)).filter(Boolean).slice(0, 10) : existing?.tags || [];
+    store.customers[key] = {
+      ...existing,
+      key,
+      displayName,
+      platform: existing?.platform || "whatsapp",
+      phone,
+      address: typeof b.address === "string" ? b.address.trim().slice(0, 260) : existing?.address || "",
+      firstSeenAt: existing?.firstSeenAt || nowIso,
+      lastSeenAt: nowIso,
+      totalMessages: existing?.totalMessages || 0,
+      messages: existing?.messages || [],
+      notes: typeof b.notes === "string" ? b.notes.trim().slice(0, 800) : existing?.notes || "",
+      tags,
+      followUpDate: typeof b.followUpDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.followUpDate.trim()) ? b.followUpDate.trim() : existing?.followUpDate || "",
+      followUpNote: typeof b.followUpNote === "string" ? b.followUpNote.trim().slice(0, 300) : existing?.followUpNote || "",
+      lastContactedAt: existing?.lastContactedAt || "",
+      interactionLog: existing?.interactionLog || [],
+      aiPausedUntil: existing?.aiPausedUntil || "",
+      whatsappProfileName: existing?.whatsappProfileName || "",
+      nameConfirmedInChat: existing?.nameConfirmedInChat ?? true
+    };
+    saveStore();
+    res.status(201).json({ ok: true, customer: store.customers[key] });
+  });
+  app.put("/api/crm/customers/:key", (req, res) => {
+    const rawKey = decodeURIComponent(req.params.key || "").trim();
+    if (!rawKey) {
+      res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0995\u09C0 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" });
+      return;
+    }
+    const b = req.body ?? {};
+    const existing = store.customers[rawKey];
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const rawPhone = typeof b.phone === "string" ? b.phone.trim() : existing?.phone || "";
+    const cleanPhone = normalizeBdPhoneLocal(rawPhone) || rawPhone.slice(0, 30);
+    const updated = {
+      key: rawKey,
+      displayName: typeof b.displayName === "string" && b.displayName.trim() ? b.displayName.trim().slice(0, 80) : existing?.displayName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+      platform: existing?.platform || "whatsapp",
+      phone: cleanPhone,
+      address: typeof b.address === "string" ? b.address.trim().slice(0, 260) : existing?.address || "",
+      firstSeenAt: existing?.firstSeenAt || nowIso,
+      lastSeenAt: existing?.lastSeenAt || nowIso,
+      totalMessages: existing?.totalMessages || 0,
+      messages: existing?.messages || [],
+      notes: typeof b.notes === "string" ? b.notes.trim().slice(0, 800) : existing?.notes || "",
+      tags: Array.isArray(b.tags) ? b.tags.map((t) => String(t || "").trim().slice(0, 30)).filter(Boolean).slice(0, 10) : existing?.tags || [],
+      followUpDate: b.followUpDate === "" ? "" : typeof b.followUpDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.followUpDate.trim()) ? b.followUpDate.trim() : existing?.followUpDate || "",
+      followUpNote: typeof b.followUpNote === "string" ? b.followUpNote.trim().slice(0, 300) : existing?.followUpNote || "",
+      lastContactedAt: typeof b.lastContactedAt === "string" ? b.lastContactedAt.trim().slice(0, 40) : existing?.lastContactedAt || "",
+      interactionLog: Array.isArray(existing?.interactionLog) ? existing.interactionLog : [],
+      aiPausedUntil: existing?.aiPausedUntil || "",
+      whatsappProfileName: existing?.whatsappProfileName || existing?.displayName || "",
+      nameConfirmedInChat: typeof b.displayName === "string" && b.displayName.trim() ? true : Boolean(existing?.nameConfirmedInChat)
+    };
+    store.customers[rawKey] = updated;
+    saveStore();
+    res.json({ ok: true, customer: updated });
+  });
+  app.post("/api/crm/customers/:key/log", (req, res) => {
+    const rawKey = decodeURIComponent(req.params.key || "").trim();
+    const text = String(req.body?.text || "").trim().slice(0, 400);
+    const channelRaw = String(req.body?.channel || "note").toLowerCase();
+    const channel = channelRaw === "call" || channelRaw === "whatsapp" || channelRaw === "order" ? channelRaw : "note";
+    if (!rawKey || !text) {
+      res.status(400).json({ error: "\u0995\u09A5\u09BE \u09AC\u09B2\u09BE\u09B0 \u09AC\u09BF\u09AC\u09B0\u09A3 \u09AC\u09BE \u09A8\u09CB\u099F \u09B2\u09BF\u0996\u09C1\u09A8\u0964" });
+      return;
+    }
+    const existing = store.customers[rawKey];
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const entry = {
+      id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+      text,
+      createdAt: nowIso,
+      channel
+    };
+    const prevLogs = Array.isArray(existing?.interactionLog) ? existing.interactionLog : [];
+    store.customers[rawKey] = {
+      key: rawKey,
+      displayName: existing?.displayName || String(req.body?.displayName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0").slice(0, 80),
+      platform: existing?.platform || "whatsapp",
+      phone: existing?.phone || normalizeBdPhoneLocal(String(req.body?.phone || "")) || "",
+      address: existing?.address || String(req.body?.address || "").slice(0, 260),
+      firstSeenAt: existing?.firstSeenAt || nowIso,
+      lastSeenAt: nowIso,
+      totalMessages: existing?.totalMessages || 0,
+      messages: existing?.messages || [],
+      notes: existing?.notes || "",
+      tags: existing?.tags || [],
+      followUpDate: typeof req.body?.followUpDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.body.followUpDate.trim()) ? req.body.followUpDate.trim() : existing?.followUpDate || "",
+      followUpNote: existing?.followUpNote || "",
+      lastContactedAt: nowIso,
+      interactionLog: [entry, ...prevLogs].slice(0, 100),
+      aiPausedUntil: existing?.aiPausedUntil || "",
+      whatsappProfileName: existing?.whatsappProfileName || "",
+      nameConfirmedInChat: Boolean(existing?.nameConfirmedInChat)
+    };
+    saveStore();
+    res.status(201).json({ ok: true, customer: store.customers[rawKey], entry });
+  });
+  app.get("/api/crm/export", (_req, res) => {
+    const list = buildMergedCrmCustomers();
+    const header = [
+      "\u09A8\u09BE\u09AE",
+      "\u09AB\u09CB\u09A8",
+      "\u09A0\u09BF\u0995\u09BE\u09A8\u09BE",
+      "\u09AE\u09CB\u099F \u0985\u09B0\u09CD\u09A1\u09BE\u09B0",
+      "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09CD\u09A1",
+      "\u099A\u09B2\u09AE\u09BE\u09A8/\u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982",
+      "\u09AE\u09CB\u099F \u0996\u09B0\u099A (\u09F3)",
+      "\u099F\u09CD\u09AF\u09BE\u0997",
+      "\u09AB\u09B2\u09CB\u0986\u09AA \u09A4\u09BE\u09B0\u09BF\u0996",
+      "\u09AB\u09B2\u09CB\u0986\u09AA \u09A8\u09CB\u099F",
+      "\u09B6\u09C7\u09B7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997",
+      "\u09A8\u09CB\u099F"
+    ].map(csvCell).join(",");
+    const rows = list.map(
+      (c) => [
+        c.displayName,
+        c.phone,
+        c.address,
+        c.orderCount,
+        c.deliveredCount,
+        c.undeliveredCount,
+        c.totalSpent,
+        (c.tags || []).join(" | "),
+        c.followUpDate || "",
+        c.followUpNote || "",
+        c.lastContactedAt || c.lastSeenAt || "",
+        c.notes || ""
+      ].map(csvCell).join(",")
+    );
+    const csv = "\uFEFF" + [header, ...rows].join("\n");
+    const dateStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="crm-customers-${dateStr}.csv"`);
+    res.send(csv);
+  });
+  function getBackupStatus() {
+    const primaryStat = fs2.existsSync(STORE_FILE) ? fs2.statSync(STORE_FILE) : null;
+    const backupStat = fs2.existsSync(STORE_BACKUP_FILE) ? fs2.statSync(STORE_BACKUP_FILE) : null;
+    let snapshots = [];
+    if (fs2.existsSync(BACKUP_DIR)) {
+      snapshots = fs2.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json") && f.startsWith("store-")).map((filename) => {
+        const st = fs2.statSync(path2.join(BACKUP_DIR, filename));
+        return {
+          filename,
+          createdAt: st.mtime.toISOString(),
+          sizeBytes: st.size
+        };
+      }).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 30);
+    }
+    return {
+      primaryExists: Boolean(primaryStat),
+      primarySizeBytes: primaryStat?.size || 0,
+      primaryUpdatedAt: primaryStat?.mtime.toISOString() || null,
+      backupCopyExists: Boolean(backupStat),
+      backupCopySizeBytes: backupStat?.size || 0,
+      backupCopyUpdatedAt: backupStat?.mtime.toISOString() || null,
+      counts: {
+        products: store.products.length,
+        orders: store.orders.length,
+        customers: buildMergedCrmCustomers().length,
+        escalations: store.escalations.length
+      },
+      snapshots
+    };
+  }
+  app.get("/api/backup/status", (_req, res) => {
+    res.json(getBackupStatus());
+  });
+  app.post("/api/backup/create-snapshot", (_req, res) => {
+    try {
+      const serialized = JSON.stringify(store, null, 2);
+      fs2.writeFileSync(STORE_BACKUP_FILE, serialized, "utf-8");
+      const fileName = writeDailySnapshot(serialized, true);
+      res.json({ ok: true, filename: fileName, status: getBackupStatus() });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "\u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" });
+    }
+  });
+  app.get("/api/backup/download", (_req, res) => {
+    const safeBackup = {
+      exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      app: "\u09AC\u09BE\u09B0\u09CD\u09A4\u09BE \u0985\u099F\u09CB",
+      products: store.products,
+      settings: store.settings,
+      orders: store.orders,
+      escalations: store.escalations,
+      customers: store.customers,
+      orderCounter: store.orderCounter
+    };
+    const dateStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="barta-auto-backup-${dateStr}.json"`);
+    res.send(JSON.stringify(safeBackup, null, 2));
+  });
+  app.post("/api/backup/restore", (req, res) => {
+    try {
+      let incoming = null;
+      if (typeof req.body?.snapshotFile === "string" && req.body.snapshotFile.trim()) {
+        const cleanName = path2.basename(req.body.snapshotFile.trim());
+        if (!/^store-[a-zA-Z0-9._-]+\.json$/.test(cleanName)) {
+          res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA \u09AB\u09BE\u0987\u09B2\u09C7\u09B0 \u09A8\u09BE\u09AE \u09A8\u09AF\u09BC\u0964" });
+          return;
+        }
+        const targetPath = path2.join(BACKUP_DIR, cleanName);
+        if (!fs2.existsSync(targetPath)) {
+          res.status(404).json({ error: "\u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA \u09AB\u09BE\u0987\u09B2\u099F\u09BF \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" });
+          return;
+        }
+        incoming = JSON.parse(fs2.readFileSync(targetPath, "utf-8"));
+      } else if (req.body?.data && typeof req.body.data === "object") {
+        incoming = req.body.data;
+      } else {
+        res.status(400).json({ error: "\u09B0\u09BF\u09B8\u09CD\u099F\u09CB\u09B0 \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA \u09AB\u09BE\u0987\u09B2 \u09AC\u09BE JSON \u09A6\u09BF\u09A8\u0964" });
+        return;
+      }
+      if (!incoming || !Array.isArray(incoming.products) && !Array.isArray(incoming.orders) && typeof incoming.customers !== "object") {
+        res.status(400).json({ error: "\u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA \u09AB\u09BE\u0987\u09B2\u09C7\u09B0 \u0997\u09A0\u09A8 \u09B8\u09A0\u09BF\u0995 \u09A8\u09AF\u09BC\u0964" });
+        return;
+      }
+      writeDailySnapshot(JSON.stringify(store, null, 2), true);
+      if (Array.isArray(incoming.products)) store.products = incoming.products;
+      if (incoming.settings && typeof incoming.settings === "object") {
+        store.settings = { ...store.settings, ...incoming.settings };
+      }
+      if (Array.isArray(incoming.orders)) store.orders = incoming.orders;
+      if (Array.isArray(incoming.escalations)) store.escalations = incoming.escalations;
+      if (incoming.customers && typeof incoming.customers === "object" && !Array.isArray(incoming.customers)) {
+        store.customers = incoming.customers;
+      }
+      if (typeof incoming.orderCounter === "number" && incoming.orderCounter >= 1001) {
+        store.orderCounter = incoming.orderCounter;
+      }
+      saveStore();
+      res.json({
+        ok: true,
+        status: getBackupStatus(),
+        products: store.products,
+        settings: store.settings,
+        orders: store.orders,
+        escalations: store.escalations,
+        customers: getSortedCustomersList()
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "\u09B0\u09BF\u09B8\u09CD\u099F\u09CB\u09B0 \u0995\u09B0\u09A4\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964" });
+    }
   });
   const VALID_ESCALATION_STATUSES = ["open", "contacted", "resolved"];
   function handleListEscalations(_req, res) {
@@ -6003,7 +8337,7 @@ class BartaNotificationService : NotificationListenerService() {
       ...existing,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
       status,
-      phone: typeof b.phone === "string" ? b.phone.trim().slice(0, 30) : existing.phone,
+      phone: typeof b.phone === "string" ? normalizePhoneField(b.phone) : existing.phone,
       teamNote: typeof b.teamNote === "string" ? b.teamNote.trim().slice(0, 400) : existing.teamNote
     };
     store.escalations[idx] = updated;

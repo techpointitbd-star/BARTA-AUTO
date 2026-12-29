@@ -249,6 +249,8 @@ export interface CustomerProfile {
   lastContactedAt?: string;
   interactionLog?: CustomerInteractionLog[];
   aiPausedUntil?: string; // ISO timestamp or 'manual'
+  whatsappProfileName?: string;
+  nameConfirmedInChat?: boolean;
 }
 
 export interface BackupSnapshotInfo {
