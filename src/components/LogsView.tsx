@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pause, Play, Search, Trash2 } from 'lucide-react';
 import type { Platform, ReplyLog } from '../types';
+import { apiFetch } from '../utils/api';
 
 interface LogsViewProps {
   logs: ReplyLog[];
@@ -37,6 +38,54 @@ export function LogsView({ logs, onClearLogs }: LogsViewProps) {
   const [search, setSearch] = useState('');
   const [platformFilter, setPlatformFilter] = useState<'all' | Platform>('all');
   const [clearing, setClearing] = useState(false);
+  const [pausedNames, setPausedNames] = useState<Map<string, { key: string; until: string }>>(
+    () => new Map()
+  );
+  const [busySender, setBusySender] = useState<string | null>(null);
+
+  const loadPaused = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/customers/ai-paused');
+      if (!res.ok) return;
+      const data = await res.json();
+      const map = new Map<string, { key: string; until: string }>();
+      for (const item of Array.isArray(data?.paused) ? data.paused : []) {
+        const nameKey = String(item.displayName || '').trim().toLowerCase();
+        if (nameKey) map.set(nameKey, { key: String(item.key || ''), until: String(item.aiPausedUntil || '') });
+      }
+      setPausedNames(map);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPaused();
+  }, [loadPaused]);
+
+  async function handleTogglePause(log: ReplyLog, isPaused: boolean) {
+    const cleanName = log.senderName.replace(/\s*\([^)]+\)\s*$/, '').trim() || log.senderName;
+    const lookupKey = cleanName.toLowerCase();
+    const existing = pausedNames.get(lookupKey) || pausedNames.get(log.senderName.toLowerCase());
+    setBusySender(log.id);
+    try {
+      const res = await apiFetch('/api/customers/ai-pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: existing?.key || undefined,
+          senderName: cleanName,
+          platform: log.platform,
+          mode: isPaused ? 'resume' : '2h',
+        }),
+      });
+      if (res.ok) {
+        await loadPaused();
+      }
+    } finally {
+      setBusySender(null);
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -136,7 +185,28 @@ export function LogsView({ logs, onClearLogs }: LogsViewProps) {
                         </>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(() => {
+                        const cleanName = log.senderName.replace(/\s*\([^)]+\)\s*$/, '').trim().toLowerCase();
+                        const paused =
+                          pausedNames.has(cleanName) ||
+                          pausedNames.has(log.senderName.toLowerCase());
+                        return (
+                          <button
+                            type="button"
+                            disabled={busySender === log.id}
+                            onClick={() => void handleTogglePause(log, paused)}
+                            className={`h-6 px-2 rounded text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                              paused
+                                ? 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {paused ? <Play className="h-2.5 w-2.5" /> : <Pause className="h-2.5 w-2.5" />}
+                            {paused ? 'AI চালু' : 'AI বিরতি'}
+                          </button>
+                        );
+                      })()}
                       <span className={`font-medium ${st.className}`}>{st.text}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">

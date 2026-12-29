@@ -25,6 +25,11 @@ import {
   upsertDeliveryPolicyInParagraph,
   upsertDeliveryPolicyParagraph,
 } from '../utils/delivery';
+import {
+  type AutoPauseMinutes,
+  parseAdvancedAutomationOptions,
+  upsertAdvancedAutomationOptions,
+} from '../utils/advancedSettings';
 
 interface AiPolicyViewProps {
   products: Product[];
@@ -202,6 +207,18 @@ export function AiPolicyView({
     [deliveryParagraph]
   );
 
+  const initialAdvOpts = parseAdvancedAutomationOptions(settings.knowledgeParagraph);
+  const [advDiscountEnabled, setAdvDiscountEnabled] = useState(
+    initialAdvOpts.discountEscalationEnabled
+  );
+  const [advDiscountReply, setAdvDiscountReply] = useState(initialAdvOpts.discountReplyText);
+  const [advWholesaleReply, setAdvWholesaleReply] = useState(initialAdvOpts.wholesaleReplyText);
+  const [advPauseMinutes, setAdvPauseMinutes] = useState<AutoPauseMinutes>(
+    initialAdvOpts.humanTakeoverPauseMinutes
+  );
+  const [advDirty, setAdvDirty] = useState(false);
+  const [savingAdv, setSavingAdv] = useState(false);
+
   const [policyForm, setPolicyForm] = useState({
     shopName: settings.shopName || '',
     deliveryInsideDhaka: String(settings.deliveryInsideDhaka ?? 70),
@@ -246,6 +263,16 @@ export function AiPolicyView({
   }, [settings.knowledgeParagraph, deliveryParaDirty]);
 
   useEffect(() => {
+    if (!advDirty) {
+      const parsed = parseAdvancedAutomationOptions(settings.knowledgeParagraph);
+      setAdvDiscountEnabled(parsed.discountEscalationEnabled);
+      setAdvDiscountReply(parsed.discountReplyText);
+      setAdvWholesaleReply(parsed.wholesaleReplyText);
+      setAdvPauseMinutes(parsed.humanTakeoverPauseMinutes);
+    }
+  }, [settings.knowledgeParagraph, advDirty]);
+
+  useEffect(() => {
     if (!isPolicyDirty) {
       setPolicyForm({
         shopName: settings.shopName || '',
@@ -268,11 +295,47 @@ export function AiPolicyView({
     const withDeliveryPara = deliveryParaDirty
       ? upsertDeliveryPolicyParagraph(paragraphText, deliveryParagraph)
       : paragraphText;
-    return upsertDeliveryPolicyInParagraph(withDeliveryPara, {
+    const withDeliveryRules = upsertDeliveryPolicyInParagraph(withDeliveryPara, {
       tiers: deliveryTiers,
       freeMinWeightKg: Number.isFinite(parsedMinW) && parsedMinW > 0 ? parsedMinW : null,
       freeMinAmount: Number.isFinite(parsedMinA) && parsedMinA > 0 ? parsedMinA : null,
     });
+    return upsertAdvancedAutomationOptions(withDeliveryRules, {
+      discountEscalationEnabled: advDiscountEnabled,
+      discountReplyText: advDiscountReply,
+      wholesaleReplyText: advWholesaleReply,
+      humanTakeoverPauseMinutes: advPauseMinutes,
+    });
+  }
+
+  async function handleSaveAdvancedOptions() {
+    setSavingAdv(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await apiFetch('/api/ai/apply-advanced-options', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          discountEscalationEnabled: advDiscountEnabled,
+          discountReplyText: advDiscountReply,
+          wholesaleReplyText: advWholesaleReply,
+          humanTakeoverPauseMinutes: advPauseMinutes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'অ্যাডভান্সড অপশন সেভ করা যায়নি।');
+      const nextSettings = data.settings as StoreSettings;
+      setAdvDirty(false);
+      setIsDirty(false);
+      setParagraphText(nextSettings.knowledgeParagraph || '');
+      onSettingsSaved(nextSettings);
+      setStatusMsg('দাম কমানোর অটো-রিপ্লাই ও হিউম্যান চ্যাট বিরতি সেটিংস সেভ ও চালু হয়েছে।');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setSavingAdv(false);
+    }
   }
 
   async function handleDeliveryFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -746,6 +809,104 @@ export function AiPolicyView({
               <Save className="h-3.5 w-3.5" />
               {savingDeliveryPara ? 'সেভ হচ্ছে...' : 'ডেলিভারি পলিসি সেভ ও চালু করুন'}
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 1.5 Advanced Automation: Discount Escalation & Human Takeover Pause */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              অ্যাডভান্সড অটোমেশন (দাম কমানো ও হিউম্যান চ্যাট বিরতি)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              কাস্টমার দাম কমাতে চাইলে সরাসরি এডমিনকে জানানোর রিপ্লাই এবং আপনি নিজে চ্যাট করলে AI কতক্ষণ চুপ থাকবে তা ঠিক করুন।
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={savingAdv}
+            onClick={() => void handleSaveAdvancedOptions()}
+            className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingAdv ? 'সেভ হচ্ছে...' : 'অ্যাডভান্সড অপশন সেভ করুন'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={advDiscountEnabled}
+                onChange={(e) => {
+                  setAdvDiscountEnabled(e.target.checked);
+                  setAdvDirty(true);
+                }}
+                className="h-4 w-4 accent-teal-700 rounded"
+              />
+              দাম কমানো বা পাইকারি প্রশ্নে সরাসরি এডমিন রিপ্লাই চালু রাখুন
+            </label>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              চালু থাকলে “দাম কমান”, “ডিসকাউন্ট”, “কম হবে?” ইত্যাদি মেসেজে AI নিজে দামাদামি করবে না — নিচের রিপ্লাই দিয়ে এডমিনকে নোটিফিকেশন পাঠাবে।
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              আপনি নিজে চ্যাট করলে ওই কাস্টমারের AI বিরতি সময়
+            </label>
+            <select
+              value={advPauseMinutes}
+              onChange={(e) => {
+                setAdvPauseMinutes(Number(e.target.value) as AutoPauseMinutes);
+                setAdvDirty(true);
+              }}
+              className="w-full h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-teal-600"
+            >
+              <option value={0}>বন্ধ (স্বয়ংক্রিয় বিরতি নয়)</option>
+              <option value={15}>১৫ মিনিট বিরতি</option>
+              <option value={30}>৩০ মিনিট বিরতি (প্রস্তাবিত)</option>
+              <option value={60}>১ ঘণ্টা বিরতি</option>
+              <option value={120}>২ ঘণ্টা বিরতি</option>
+              <option value={1440}>২৪ ঘণ্টা বিরতি</option>
+            </select>
+            <p className="text-[11px] text-slate-500">
+              Meta Business Suite-এ আপনি রিপ্লাই দিলে স্বয়ংক্রিয়ভাবে AI বিরতিতে চলে যাবে। যেকোনো সময় CRM বা লগ ট্যাব থেকেও ম্যানুয়ালি চালু/বন্ধ করতে পারবেন।
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              দাম কমানো / ডিসকাউন্ট প্রশ্নে অটো-রিপ্লাই
+            </label>
+            <textarea
+              rows={2}
+              value={advDiscountReply}
+              onChange={(e) => {
+                setAdvDiscountReply(e.target.value);
+                setAdvDirty(true);
+              }}
+              className="w-full p-2.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              পাইকারি / হোলসেল প্রশ্নে অটো-রিপ্লাই
+            </label>
+            <textarea
+              rows={2}
+              value={advWholesaleReply}
+              onChange={(e) => {
+                setAdvWholesaleReply(e.target.value);
+                setAdvDirty(true);
+              }}
+              className="w-full p-2.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
+            />
           </div>
         </div>
       </section>

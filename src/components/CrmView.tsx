@@ -17,6 +17,8 @@ import {
   X,
   Database,
   Send,
+  Pause,
+  Play,
 } from 'lucide-react';
 import type {
   BackupStatusPayload,
@@ -51,7 +53,7 @@ interface CrmViewProps {
   }) => void;
 }
 
-type CrmFilter = 'all' | 'overdue' | 'today' | 'upcoming' | 'ordered' | 'vip';
+type CrmFilter = 'all' | 'overdue' | 'today' | 'upcoming' | 'ordered' | 'vip' | 'paused';
 
 const TAG_PRESETS = ['নতুন কাস্টমার', 'রিপিট কাস্টমার', 'VIP', 'হোলসেল', 'ফলোআপ'];
 
@@ -103,7 +105,8 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
   const isAdmin = userRole === 'owner' || userRole === 'admin';
 
   const [rows, setRows] = useState<CrmCustomerRow[]>([]);
-  const [summary, setSummary] = useState({ total: 0, overdue: 0, dueToday: 0, upcoming: 0 });
+  const [summary, setSummary] = useState({ total: 0, overdue: 0, dueToday: 0, upcoming: 0, paused: 0 });
+  const [pauseBusyKey, setPauseBusyKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<CrmFilter>('all');
@@ -214,6 +217,12 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
       if (filter === 'today' && !(c.followUpDate && c.followUpDate === todayKey)) return false;
       if (filter === 'upcoming' && !(c.followUpDate && c.followUpDate > todayKey)) return false;
       if (filter === 'ordered' && !(c.orderCount > 0)) return false;
+      if (filter === 'paused') {
+        const pausedNow =
+          c.aiPausedUntil === 'manual' ||
+          Boolean(c.aiPausedUntil && Date.parse(c.aiPausedUntil) > Date.now());
+        if (!pausedNow) return false;
+      }
       if (
         filter === 'vip' &&
         !(
@@ -297,6 +306,61 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
       });
     } finally {
       setSavingKey(null);
+    }
+  }
+
+  function isRowAiPaused(cust: CrmCustomerRow): boolean {
+    if (!cust.aiPausedUntil) return false;
+    if (cust.aiPausedUntil === 'manual') return true;
+    return Date.parse(cust.aiPausedUntil) > Date.now();
+  }
+
+  function formatPauseLabel(until?: string): string {
+    if (!until) return '';
+    if (until === 'manual') return 'AI বিরতি (ম্যানুয়াল)';
+    const ms = Date.parse(until);
+    if (!Number.isFinite(ms) || ms <= Date.now()) return '';
+    const diffMin = Math.max(1, Math.ceil((ms - Date.now()) / 60000));
+    if (diffMin >= 60) {
+      return `AI বিরতি (~${Math.ceil(diffMin / 60)} ঘণ্টা)`;
+    }
+    return `AI বিরতি (~${diffMin} মি.)`;
+  }
+
+  async function handleToggleAiPause(
+    cust: CrmCustomerRow,
+    mode: '15m' | '30m' | '60m' | '2h' | '24h' | 'manual' | 'resume'
+  ) {
+    setPauseBusyKey(cust.key);
+    setNotice(null);
+    try {
+      const res = await apiFetch('/api/customers/ai-pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: cust.key,
+          senderName: cust.displayName,
+          platform: cust.platform,
+          phone: cust.phone,
+          mode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'AI স্ট্যাটাস আপডেট করা যায়নি।');
+      setNotice({
+        text:
+          mode === 'resume'
+            ? `"${cust.displayName}"-এর জন্য AI অটো-রিপ্লাই আবার চালু হয়েছে।`
+            : `"${cust.displayName}"-এর জন্য AI অটো-রিপ্লাই বিরতিতে রাখা হয়েছে।`,
+      });
+      await loadCrm();
+    } catch (err) {
+      setNotice({
+        text: err instanceof Error ? err.message : 'AI বিরতি সেট করা যায়নি।',
+        isError: true,
+      });
+    } finally {
+      setPauseBusyKey(null);
     }
   }
 
@@ -667,6 +731,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                 ['upcoming', 'আসন্ন'],
                 ['ordered', 'অর্ডারকৃত'],
                 ['vip', 'VIP/নিয়মিত'],
+                ['paused', `AI বিরতিতে (${summary.paused || 0})`],
               ] as Array<[CrmFilter, string]>
             ).map(([k, label]) => (
               <button
@@ -753,10 +818,33 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                           ? ` · শেষ কথা: ${formatTimeBn(cust.lastContactedAt)}`
                           : ''}
                         {cust.followUpNote ? ` · ফলোআপ: ${cust.followUpNote}` : ''}
+                        {isRowAiPaused(cust) ? ` · ${formatPauseLabel(cust.aiPausedUntil)}` : ''}
                       </p>
                     </button>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                      {isRowAiPaused(cust) ? (
+                        <button
+                          type="button"
+                          disabled={pauseBusyKey === cust.key}
+                          onClick={() => void handleToggleAiPause(cust, 'resume')}
+                          className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          <Play className="h-3 w-3" />
+                          AI চালু
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={pauseBusyKey === cust.key}
+                          onClick={() => void handleToggleAiPause(cust, '2h')}
+                          title="নিজে চ্যাট করার সময় ২ ঘণ্টার জন্য AI থামান"
+                          className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          <Pause className="h-3 w-3" />
+                          AI বিরতি
+                        </button>
+                      )}
                       {telUrl && (
                         <a
                           href={telUrl}
@@ -925,7 +1013,42 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                           placeholder="কাস্টমার সম্পর্কে স্থায়ী নোট..."
                           className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-xs"
                         />
-                        <div className="flex justify-end">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-slate-600">
+                              এই কাস্টমারের AI নিয়ন্ত্রণ:
+                            </span>
+                            {(
+                              [
+                                ['15m', '১৫ মি.'],
+                                ['30m', '৩০ মি.'],
+                                ['60m', '১ ঘণ্টা'],
+                                ['2h', '২ ঘণ্টা'],
+                                ['24h', '২৪ ঘণ্টা'],
+                                ['manual', 'ম্যানুয়াল বিরতি'],
+                              ] as const
+                            ).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                disabled={pauseBusyKey === cust.key}
+                                onClick={() => void handleToggleAiPause(cust, mode)}
+                                className="h-7 px-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] rounded cursor-pointer disabled:opacity-50"
+                              >
+                                {label}
+                              </button>
+                            ))}
+                            {isRowAiPaused(cust) && (
+                              <button
+                                type="button"
+                                disabled={pauseBusyKey === cust.key}
+                                onClick={() => void handleToggleAiPause(cust, 'resume')}
+                                className="h-7 px-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-medium rounded cursor-pointer disabled:opacity-50"
+                              >
+                                AI চালু করুন
+                              </button>
+                            )}
+                          </div>
                           <button
                             type="button"
                             disabled={savingKey === cust.key}

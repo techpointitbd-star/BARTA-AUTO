@@ -390,29 +390,43 @@ function formatCatalogItemBlock(p: Product, idx?: number): string {
   return `${prefix}${p.name} — ${priceText}${varPart}${freeTag}${outTag}`;
 }
 
-export function formatSpacedCatalogReply(products: Product[], settings: StoreSettings): string {
+function buildCatalogDeliveryHint(list: Product[]): string {
+  const flags = list.map((p) => parseProductMoqSpec(p).freeDelivery);
+  const hasFree = flags.some(Boolean);
+  const hasPaid = flags.some((f) => !f);
+  if (hasFree && !hasPaid) {
+    return 'ডেলিভারি চার্জ ফ্রি।';
+  }
+  if (hasFree && hasPaid) {
+    return 'ফ্রি ডেলিভারি পণ্যে ডেলিভারি চার্জ ফ্রি। বাকি পণ্যে দামের সাথে ডেলিভারি চার্জ যুক্ত হবে—আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।';
+  }
+  return 'দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।';
+}
+
+export function formatSpacedCatalogReply(products: Product[], _settings: StoreSettings): string {
   if (products.length === 0) {
     return 'এখন কোনো পণ্য যুক্ত নেই।';
   }
-  const items = products.slice(0, 30).map((p, idx) => formatCatalogItemBlock(p, idx));
+  const shown = products.slice(0, 30);
+  const items = shown.map((p, idx) => formatCatalogItemBlock(p, idx));
   return [
     'আমাদের পণ্য ও দাম:',
     '',
     items.join('\n'),
     '',
-    `ডেলিভারি ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka}। কোনটা লাগবে জানালেই অর্ডার করে দিচ্ছি।`,
+    `${buildCatalogDeliveryHint(shown)} কোনটা লাগবে জানালেই অর্ডার করে দিচ্ছি।`,
   ].join('\n');
 }
 
-function formatSingleProductReply(p: Product, settings: StoreSettings): string {
+function formatSingleProductReply(p: Product, _settings: StoreSettings): string {
   const spec = parseProductMoqSpec(p);
   if (!p.inStock || p.stock <= 0) {
     return `দুঃখিত ভাইয়া, ${p.name} এখন শেষ হয়ে গেছে। এলেই জানিয়ে দেবো।`;
   }
 
   const deliveryPart = spec.freeDelivery
-    ? 'সাথে ডেলিভারি একদম ফ্রি।'
-    : `ডেলিভারি ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka}।`;
+    ? 'ডেলিভারি চার্জ ফ্রি।'
+    : 'দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।';
 
   if (spec.variations.length > 0) {
     const varLines = spec.variations.map((v) =>
@@ -441,13 +455,14 @@ function formatSingleProductReply(p: Product, settings: StoreSettings): string {
 
 export function formatMultiProductReply(list: Product[], settings: StoreSettings): string {
   if (list.length === 1) return formatSingleProductReply(list[0], settings);
-  const items = list.slice(0, 6).map((p, idx) => formatCatalogItemBlock(p, idx));
+  const shown = list.slice(0, 6);
+  const items = shown.map((p, idx) => formatCatalogItemBlock(p, idx));
   return [
     'জি ভাইয়া, এই আইটেমগুলো আছে:',
     '',
     items.join('\n'),
     '',
-    `ডেলিভারি ঢাকার ভেতরে ৳${settings.deliveryInsideDhaka}, বাইরে ৳${settings.deliveryOutsideDhaka}। কোনটা নেবেন জানাবেন।`,
+    `${buildCatalogDeliveryHint(shown)} কোনটা নেবেন জানাবেন।`,
   ].join('\n');
 }
 

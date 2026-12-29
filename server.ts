@@ -62,6 +62,11 @@ import {
   upsertDeliveryPolicyInParagraph,
   upsertDeliveryPolicyParagraph,
 } from './src/utils/delivery';
+import {
+  getAdvancedOptionsFromSettings,
+  parseAdvancedAutomationOptions,
+  upsertAdvancedAutomationOptions,
+} from './src/utils/advancedSettings';
 import type {
   AiProviderId,
   CourierProviderId,
@@ -521,6 +526,7 @@ function saveStore(): void {
 }
 
 const recentMetaMessageIds = new Map<string, number>();
+const recentBotEchoKeys = new Map<string, number>();
 
 function getEffectiveMetaVerifyToken(): string {
   return (process.env.META_VERIFY_TOKEN || store.metaCloud.verifyToken || '').trim();
@@ -906,6 +912,144 @@ function appendConversationTurn(
     turns: nextMsgs.slice(-MAX_CONVERSATION_TURNS).map((m) => ({ role: m.role, text: m.text })),
   });
   saveStore();
+}
+
+function isPauseValueActive(val?: string | null): boolean {
+  if (!val) return false;
+  if (val === 'manual') return true;
+  const ts = Date.parse(val);
+  return Number.isFinite(ts) && ts > Date.now();
+}
+
+function isCustomerAiPaused(
+  convKey: string,
+  senderName?: string,
+  phone?: string
+): { paused: boolean; until: string | null; key: string | null } {
+  const normKey = normalizeCustomerKey(convKey || '');
+  const exact = normKey ? store.customers[normKey] : undefined;
+  if (exact && isPauseValueActive(exact.aiPausedUntil)) {
+    return { paused: true, until: exact.aiPausedUntil || null, key: exact.key };
+  }
+
+  const normName = (senderName || '').trim().toLowerCase();
+  const normPhone = normalizeBdPhoneLocal(phone || '');
+
+  for (const c of Object.values(store.customers)) {
+    if (!isPauseValueActive(c.aiPausedUntil)) continue;
+    if (normPhone && normalizeBdPhoneLocal(c.phone || '') === normPhone) {
+      return { paused: true, until: c.aiPausedUntil || null, key: c.key };
+    }
+    if (normName && c.displayName.trim().toLowerCase() === normName) {
+      return { paused: true, until: c.aiPausedUntil || null, key: c.key };
+    }
+  }
+  return { paused: false, until: null, key: null };
+}
+
+function appendCustomerOnlyMessage(
+  key: string,
+  customerText: string,
+  meta?: {
+    displayName?: string;
+    platform?: Platform;
+    phone?: string;
+    mediaType?: 'text' | 'image' | 'voice' | 'video';
+  }
+): void {
+  const nowIso = new Date().toISOString();
+  const norm = normalizeCustomerKey(key);
+  const existing = store.customers[norm];
+  const prevMsgs: CustomerHistoryMessage[] = existing?.messages ?? [];
+  const nextMsgs: CustomerHistoryMessage[] = [
+    ...prevMsgs,
+    {
+      role: 'customer' as const,
+      text: customerText.slice(0, 400),
+      timestamp: nowIso,
+      mediaType: meta?.mediaType || 'text',
+    },
+  ].slice(-MAX_CUSTOMER_MESSAGES);
+
+  store.customers[norm] = {
+    ...existing,
+    key: norm,
+    displayName: (meta?.displayName || existing?.displayName || key).slice(0, 80),
+    platform: meta?.platform || existing?.platform || 'whatsapp',
+    phone: normalizePhoneField(meta?.phone || existing?.phone || '') || (meta?.phone || existing?.phone || '').slice(0, 30),
+    address: existing?.address || '',
+    firstSeenAt: existing?.firstSeenAt || nowIso,
+    lastSeenAt: nowIso,
+    totalMessages: (existing?.totalMessages || 0) + 1,
+    messages: nextMsgs,
+  };
+  saveStore();
+}
+
+type AiPauseMode = '15m' | '30m' | '60m' | '2h' | '24h' | 'manual' | 'resume';
+
+function pauseDurationMinutesToUntil(minutes: number): string {
+  return new Date(Date.now() + minutes * 60 * 1000).toISOString();
+}
+
+function setCustomerAiPause(params: {
+  key?: string;
+  senderName?: string;
+  platform?: Platform;
+  phone?: string;
+  mode: AiPauseMode;
+}): CustomerProfile {
+  const nowIso = new Date().toISOString();
+  const cleanPhone = normalizeBdPhoneLocal(params.phone || '') || (params.phone || '').trim().slice(0, 30);
+  const cleanName = (params.senderName || '').trim().slice(0, 80);
+  const platform: Platform = params.platform || 'whatsapp';
+
+  let rawKey = (params.key || '').trim();
+  if (!rawKey) {
+    if (cleanName) {
+      rawKey = normalizeCustomerKey(`${platform}|${cleanName}`);
+    } else if (cleanPhone) {
+      rawKey = `phone:${cleanPhone}`;
+    } else {
+      rawKey = `manual:${crypto.randomUUID().slice(0, 8)}`;
+    }
+  }
+  const normKey = normalizeCustomerKey(rawKey);
+  const existing = store.customers[normKey];
+
+  let aiPausedUntil = '';
+  if (params.mode === 'resume') {
+    aiPausedUntil = '';
+  } else if (params.mode === 'manual') {
+    aiPausedUntil = 'manual';
+  } else if (params.mode === '15m') {
+    aiPausedUntil = pauseDurationMinutesToUntil(15);
+  } else if (params.mode === '30m') {
+    aiPausedUntil = pauseDurationMinutesToUntil(30);
+  } else if (params.mode === '60m') {
+    aiPausedUntil = pauseDurationMinutesToUntil(60);
+  } else if (params.mode === '2h') {
+    aiPausedUntil = pauseDurationMinutesToUntil(120);
+  } else if (params.mode === '24h') {
+    aiPausedUntil = pauseDurationMinutesToUntil(1440);
+  }
+
+  const updated: CustomerProfile = {
+    ...existing,
+    key: normKey,
+    displayName: cleanName || existing?.displayName || normKey,
+    platform: existing?.platform || platform,
+    phone: cleanPhone || existing?.phone || '',
+    address: existing?.address || '',
+    firstSeenAt: existing?.firstSeenAt || nowIso,
+    lastSeenAt: existing?.lastSeenAt || nowIso,
+    totalMessages: existing?.totalMessages || 0,
+    messages: existing?.messages || [],
+    aiPausedUntil,
+  };
+  store.customers[normKey] = updated;
+  saveStore();
+  return updated;
 }
 
 function getCustomerOrdersContext(senderName?: string, convKey?: string): string {
@@ -1544,6 +1688,48 @@ async function generateProductReply(
     };
   }
 
+  // Step A1: Deterministic Discount / Bargaining / Wholesale Escalation Auto-Reply
+  const advOpts = getAdvancedOptionsFromSettings(settings);
+  if (!hasMediaData && advOpts.discountEscalationEnabled) {
+    const quickEscCat = detectEscalationCategory(customerMessage);
+    if (quickEscCat === 'discount' || quickEscCat === 'wholesale' || quickEscCat === 'both') {
+      const reply = quickEscCat === 'wholesale' ? advOpts.wholesaleReplyText : advOpts.discountReplyText;
+      const esc =
+        options?.recordMemory !== false
+          ? recordEscalation({
+              platform,
+              source: escSource,
+              senderName: senderName || 'কাস্টমার',
+              phone: profilePhone || extractPhoneFromText(customerMessage),
+              category: quickEscCat,
+              customerMessage,
+              replyMessage: reply,
+              matchedProductName: null,
+            })
+          : null;
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, reply, {
+          displayName: senderName || 'কাস্টমার',
+          platform,
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = 'local-discount-escalation';
+      saveStore();
+      return {
+        reply,
+        matchedProductId: null,
+        matchedProductName: null,
+        intent:
+          quickEscCat === 'wholesale'
+            ? 'পাইকারি অনুরোধ (এডমিনকে জানানো হয়েছে)'
+            : 'দাম কমানোর অনুরোধ (এডমিনকে জানানো হয়েছে)',
+        escalationCategory: quickEscCat,
+        createdEscalation: esc,
+      };
+    }
+  }
+
   const savedContact = getCustomerSavedContact(senderName, convKey, customerOrders);
   const explicitAddToOrder = !hasMediaData && isExplicitAddToExistingOrder(customerMessage);
   const wrongProductComplaint = !hasMediaData && isWrongProductComplaint(customerMessage);
@@ -2081,10 +2267,10 @@ ${greetingRule}
 ৪. কঠোরভাবে নিষিদ্ধ (কখনোই লিখবেন না): "আপনার খোঁজা পণ্যের সঠিক দাম ও স্টক", "স্টকে আছে", "স্ট্যাটাস:", "নিয়ম:", "MOQ", "Mixed Order-এ যোগ্য", "ডিফল্ট:" — কোনো ইন্টারনাল নিয়ম বা নির্দেশনার ভাষা কাস্টমারকে বলবেন না। স্টক শুধু তখনই বলবেন যখন পণ্যটি স্টকে নেই।
 ৫. কাস্টমার যদি নিজে জিজ্ঞেস করে "মিনিমাম কত নিতে হয়?" অথবা কম পরিমাণে অর্ডার করতে চায়, কেবল তখনই সহজ মানুষের ভাষায় কমপক্ষে কতটুকু নিতে হবে বলবেন (টেকনিক্যাল শব্দ ছাড়াই)।
 ৬. শুধুমাত্র একাধিক প্রোডাক্ট জানতে চাইলে বা লিস্ট চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম লিখুন। অর্ডার কনফার্ম করলে শুধুমাত্র এই কয়টি তথ্য দিন: অর্ডার আইডি, নাম, ফোন, ঠিকানা, অর্ডারকৃত পণ্য, ডেলিভারি চার্জ, টোটাল বিল এবং ডেলিভারি সময় — বাড়তি কোনো কথা বা মার্কডাউন (**) লিখবেন না।
-৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ" ও সার্ভার যাচাইকৃত হিসাব। কোনো পণ্যে ভেরিয়েন্টের আলাদা/কম দাম থাকলে অবশ্যই সেই ভেরিয়েন্টের দামই বলবেন — প্রতি কেজি × পরিমাণ করে বেশি দাম বলবেন না। নিজে কোনো দাম বানাবেন না।
+৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ" ও সার্ভার যাচাইকৃত হিসাব। কোনো পণ্যে ভেরিয়েন্টের আলাদা/কম দাম থাকলে অবশ্যই সেই ভেরিয়েন্টের দামই বলবেন — প্রতি কেজি × পরিমাণ করে বেশি দাম বলবেন না। নিজে কোনো দাম বানাবেন না। যে পণ্যে ফ্রি ডেলিভারি আছে সেটিতে অবশ্যই বলবেন "ডেলিভারি চার্জ ফ্রি"। যে পণ্যে ফ্রি ডেলিভারি নেই সেটিতে বলবেন "দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।" (তবে কাস্টমার ঠিকানা দিলে বা সরাসরি "ডেলিভারি চার্জ কত?" বললে সঠিক চার্জ জানাবেন)।
 ৮. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
 ৯. কাস্টমার অর্ডার কনফার্ম করার জন্য মোবাইল নম্বর বা পূর্ণ ঠিকানা দিলে তখনই orderDraft.shouldCreateOrder = true দিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
-১০. দাম কমানো / ডিসকাউন্ট চাইলে escalationCategory = "discount"; হোলসেল / পাইকারি চাইলে "wholesale"; দুটোই হলে "both"; অর্ডার বাতিল করতে চাইলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
+১০. দাম কমানো / ডিসকাউন্ট চাইলে বলুন যে "দাম কমানোর বিষয়টি আমাদের এডমিনকে জানানো হয়েছে, এডমিন দ্রুত আপনার সাথে যোগাযোগ করে জানিয়ে দেবেন।" এবং escalationCategory = "discount" দিন। হোলসেল / পাইকারি চাইলে "wholesale"; দুটোই হলে "both"; অর্ডার বাতিল করতে চাইলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
 ১১. আগের অর্ডারের একই পণ্যের পরিমাণ বদলাতে বললে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
 ১২. স্পষ্টভাবে "এই অর্ডারের সাথে [অন্য পণ্য]ও দেন" বললে orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
 ১৩. আগের অর্ডারের বাইরে অন্য পণ্যের নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন।
@@ -2833,6 +3019,7 @@ async function startServer() {
       p === '/phone-bridge/rotate-token' ||
       p === '/ai/parse-knowledge' ||
       p === '/ai/apply-delivery-policy' ||
+      p === '/ai/apply-advanced-options' ||
       p === '/ai/reset-memory' ||
       p === '/ai/debug-moq' ||
       p.startsWith('/integrations') ||
@@ -4147,10 +4334,34 @@ class BartaNotificationService : NotificationListenerService() {
             const senderPhone = String(msg.from);
             const senderName = String(contacts[0]?.profile?.name || senderPhone);
             const textBody = String(msg.text.body).slice(0, 1000);
+            const waConvKey = `wa-cloud:${senderPhone}`;
+            const pauseState = isCustomerAiPaused(waConvKey, senderName, senderPhone);
+            if (pauseState.paused) {
+              appendCustomerOnlyMessage(waConvKey, textBody, {
+                displayName: senderName,
+                platform: 'whatsapp',
+                phone: senderPhone,
+              });
+              appendLog({
+                id: `log-${crypto.randomUUID().slice(0, 8)}`,
+                timestamp: new Date().toISOString(),
+                platform: 'whatsapp',
+                source: 'meta_webhook',
+                senderName,
+                customerMessage: textBody,
+                replyMessage: '',
+                matchedProductId: null,
+                matchedProductName: null,
+                intent: 'হিউম্যান চ্যাট চালু (AI বিরতি)',
+                latencyMs: 0,
+                status: 'logged',
+              });
+              continue;
+            }
             const startedAt = Date.now();
             try {
               const generated = await generateProductReply(textBody, 'whatsapp', senderName, {
-                conversationKey: `wa-cloud:${senderPhone}`,
+                conversationKey: waConvKey,
                 source: 'phone_notification',
                 recordMemory: true,
                 autoCreateOrder: true,
@@ -4226,10 +4437,46 @@ class BartaNotificationService : NotificationListenerService() {
           const event = item.ev as {
             message?: { is_echo?: boolean; mid?: string; text?: string };
             sender?: { id?: string };
+            recipient?: { id?: string };
           };
           if (event?.message?.is_echo) {
-            store.metaCloud.lastWebhookSummary = 'পেইজের ইকো ইভেন্ট এসেছে (Webhook সংযোগ সচল আছে)।';
-            saveStore();
+            const echoRecipientId = event?.recipient?.id ? String(event.recipient.id) : '';
+            const echoText = event?.message?.text ? String(event.message.text).trim().slice(0, 60) : '';
+            const echoSig = `${echoRecipientId}|${echoText}`;
+            const nowEcho = Date.now();
+            for (const [k, t] of recentBotEchoKeys) {
+              if (nowEcho - t > 60_000) recentBotEchoKeys.delete(k);
+            }
+            const isBotOwnEcho = Boolean(echoSig && recentBotEchoKeys.has(echoSig));
+            if (isBotOwnEcho) {
+              recentBotEchoKeys.delete(echoSig);
+              store.metaCloud.lastWebhookSummary = 'পেইজের ইকো ইভেন্ট এসেছে (বটের নিজের রিপ্লাই)।';
+              saveStore();
+              continue;
+            }
+            const pauseMins = getAdvancedOptionsFromSettings(store.settings).humanTakeoverPauseMinutes;
+            if (echoRecipientId && pauseMins > 0) {
+              const pageConvKey = normalizeCustomerKey(`meta-page:${entryPageId || 'default'}:${echoRecipientId}`);
+              const prevProfile = store.customers[pageConvKey];
+              store.customers[pageConvKey] = {
+                ...prevProfile,
+                key: pageConvKey,
+                displayName: prevProfile?.displayName || `কাস্টমার ${echoRecipientId.slice(-4)}`,
+                platform: 'messenger',
+                phone: prevProfile?.phone || '',
+                address: prevProfile?.address || '',
+                firstSeenAt: prevProfile?.firstSeenAt || new Date().toISOString(),
+                lastSeenAt: new Date().toISOString(),
+                totalMessages: prevProfile?.totalMessages || 0,
+                messages: prevProfile?.messages || [],
+                aiPausedUntil: pauseDurationMinutesToUntil(pauseMins),
+              };
+              store.metaCloud.lastWebhookSummary = `আপনি ম্যানুয়ালি রিপ্লাই দিয়েছেন — ${prevProfile?.displayName || echoRecipientId.slice(-4)}-এর জন্য AI ${pauseMins} মিনিট বিরতিতে রাখা হয়েছে।`;
+              saveStore();
+            } else {
+              store.metaCloud.lastWebhookSummary = 'পেইজের ইকো ইভেন্ট এসেছে (Webhook সংযোগ সচল আছে)।';
+              saveStore();
+            }
             continue;
           }
           const mid = event?.message?.mid ? String(event.message.mid) : '';
@@ -4257,14 +4504,39 @@ class BartaNotificationService : NotificationListenerService() {
             ? await fetchMetaSenderName(senderId, effectivePageToken)
             : `কাস্টমার ${senderId.slice(-4)}`;
           const displaySender = connectedPage ? `${customerName} (${connectedPage.name})` : customerName;
+          const pageConvKey = `meta-page:${entryPageId || 'default'}:${senderId}`;
+
+          const pauseState = isCustomerAiPaused(pageConvKey, customerName);
+          if (pauseState.paused) {
+            appendCustomerOnlyMessage(pageConvKey, textBody, {
+              displayName: customerName,
+              platform: 'messenger',
+            });
+            appendLog({
+              id: `log-${crypto.randomUUID().slice(0, 8)}`,
+              timestamp: new Date().toISOString(),
+              platform: 'messenger',
+              source: 'meta_webhook',
+              senderName: displaySender,
+              customerMessage: textBody,
+              replyMessage: '',
+              matchedProductId: null,
+              matchedProductName: null,
+              intent: 'হিউম্যান চ্যাট চালু (AI বিরতি)',
+              latencyMs: 0,
+              status: 'logged',
+            });
+            continue;
+          }
 
           try {
             const generated = await generateProductReply(textBody, 'messenger', customerName, {
-              conversationKey: `meta-page:${entryPageId || 'default'}:${senderId}`,
+              conversationKey: pageConvKey,
               source: 'phone_notification',
               recordMemory: true,
               autoCreateOrder: true,
             });
+            recentBotEchoKeys.set(`${senderId}|${generated.reply.trim().slice(0, 60)}`, Date.now());
             const sendRes = await sendMessengerReply(
               senderId,
               generated.reply,
@@ -4484,7 +4756,66 @@ class BartaNotificationService : NotificationListenerService() {
     const now = Date.now();
     const senderKey = `${platform}|${senderName}`;
     const dedupKey = `${platform}|${senderName}|${message}`;
+
+    if (!isTestPing && (body?.isFromMe === true || body?.direction === 'outgoing')) {
+      const pauseMins = getAdvancedOptionsFromSettings(store.settings).humanTakeoverPauseMinutes;
+      if (pauseMins > 0) {
+        const normKey = normalizeCustomerKey(senderKey);
+        const existing = store.customers[normKey];
+        store.customers[normKey] = {
+          ...existing,
+          key: normKey,
+          displayName: existing?.displayName || senderName.slice(0, 80),
+          platform: existing?.platform || platform,
+          phone: existing?.phone || '',
+          address: existing?.address || '',
+          firstSeenAt: existing?.firstSeenAt || new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          totalMessages: existing?.totalMessages || 0,
+          messages: existing?.messages || [],
+          aiPausedUntil: pauseDurationMinutesToUntil(pauseMins),
+        };
+        saveStore();
+      }
+      res.status(200).json({
+        skipped: true,
+        reason: 'Human takeover pause activated.',
+        reply: '',
+        replies: [],
+      });
+      return;
+    }
+
     if (!isTestPing) {
+      const pauseState = isCustomerAiPaused(senderKey, senderName);
+      if (pauseState.paused) {
+        appendCustomerOnlyMessage(senderKey, message, {
+          displayName: senderName,
+          platform,
+        });
+        appendLog({
+          id: `log-${crypto.randomUUID().slice(0, 8)}`,
+          timestamp: new Date().toISOString(),
+          platform,
+          source: 'phone_notification',
+          senderName,
+          customerMessage: message,
+          replyMessage: '',
+          matchedProductId: null,
+          matchedProductName: null,
+          intent: 'হিউম্যান চ্যাট চালু (AI বিরতি)',
+          latencyMs: 0,
+          status: 'logged',
+        });
+        res.status(200).json({
+          skipped: true,
+          reason: 'AI paused for this customer (human takeover active).',
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
+
       const lastSameMsg = recentNotificationHashes.get(dedupKey);
       if (lastSameMsg && now - lastSameMsg < 3_000) {
         res.status(200).json({ skipped: true, reason: 'Duplicate notification ignored.', reply: '', replies: [] });
@@ -4862,6 +5193,25 @@ class BartaNotificationService : NotificationListenerService() {
     saveStore();
 
     res.json({ ok: true, settings: store.settings, parsed });
+  });
+
+  // Save/apply advanced automation options (discount/wholesale escalation replies + human takeover pause duration)
+  app.post('/api/ai/apply-advanced-options', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const nextParagraph = upsertAdvancedAutomationOptions(store.settings.knowledgeParagraph || '', {
+      discountEscalationEnabled:
+        b.discountEscalationEnabled !== undefined ? Boolean(b.discountEscalationEnabled) : undefined,
+      discountReplyText: typeof b.discountReplyText === 'string' ? b.discountReplyText : undefined,
+      wholesaleReplyText: typeof b.wholesaleReplyText === 'string' ? b.wholesaleReplyText : undefined,
+      humanTakeoverPauseMinutes:
+        b.humanTakeoverPauseMinutes !== undefined ? b.humanTakeoverPauseMinutes : undefined,
+    });
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 10000);
+    store.settings.updatedAt = new Date().toISOString();
+    conversationMemory.clear();
+    saveStore();
+    const options = parseAdvancedAutomationOptions(store.settings.knowledgeParagraph);
+    res.json({ ok: true, settings: store.settings, options });
   });
 
   // Live Smart Product & MOQ Debugger (admin only — zero AI token usage)
@@ -5919,15 +6269,53 @@ class BartaNotificationService : NotificationListenerService() {
     res.json({ customers: getSortedCustomersList() });
   });
 
+  app.get('/api/customers/ai-paused', (_req: Request, res: Response) => {
+    const paused = Object.values(store.customers)
+      .filter((c) => isPauseValueActive(c.aiPausedUntil))
+      .map((c) => ({
+        key: c.key,
+        displayName: c.displayName,
+        phone: c.phone || '',
+        platform: c.platform,
+        aiPausedUntil: c.aiPausedUntil || '',
+      }));
+    res.json({ paused });
+  });
+
+  app.post('/api/customers/ai-pause', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const rawMode = String(b.mode || 'manual').trim();
+    const allowedModes: AiPauseMode[] = ['15m', '30m', '60m', '2h', '24h', 'manual', 'resume'];
+    const mode: AiPauseMode = allowedModes.includes(rawMode as AiPauseMode)
+      ? (rawMode as AiPauseMode)
+      : '30m';
+    const rawPlatform = String(b.platform || 'whatsapp');
+    const platform: Platform =
+      rawPlatform === 'messenger' || rawPlatform === 'notification' ? rawPlatform : 'whatsapp';
+    const customer = setCustomerAiPause({
+      key: typeof b.key === 'string' ? b.key : undefined,
+      senderName: typeof b.senderName === 'string' ? b.senderName : undefined,
+      platform,
+      phone: typeof b.phone === 'string' ? b.phone : undefined,
+      mode,
+    });
+    res.json({
+      ok: true,
+      customer,
+      aiPaused: isPauseValueActive(customer.aiPausedUntil),
+    });
+  });
+
   app.get('/api/crm/customers', (_req: Request, res: Response) => {
     const list = buildMergedCrmCustomers();
     const today = new Date().toISOString().slice(0, 10);
     const overdue = list.filter((c) => c.followUpDate && c.followUpDate < today).length;
     const dueToday = list.filter((c) => c.followUpDate && c.followUpDate === today).length;
     const upcoming = list.filter((c) => c.followUpDate && c.followUpDate > today).length;
+    const paused = list.filter((c) => isPauseValueActive(c.aiPausedUntil)).length;
     res.json({
       customers: list,
-      summary: { total: list.length, overdue, dueToday, upcoming },
+      summary: { total: list.length, overdue, dueToday, upcoming, paused },
     });
   });
 
@@ -5967,6 +6355,7 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.followUpNote === 'string' ? b.followUpNote.trim().slice(0, 300) : existing?.followUpNote || '',
       lastContactedAt: existing?.lastContactedAt || '',
       interactionLog: existing?.interactionLog || [],
+      aiPausedUntil: existing?.aiPausedUntil || '',
     };
     saveStore();
     res.status(201).json({ ok: true, customer: store.customers[key] });
@@ -6011,6 +6400,7 @@ class BartaNotificationService : NotificationListenerService() {
       lastContactedAt:
         typeof b.lastContactedAt === 'string' ? b.lastContactedAt.trim().slice(0, 40) : existing?.lastContactedAt || '',
       interactionLog: Array.isArray(existing?.interactionLog) ? existing!.interactionLog : [],
+      aiPausedUntil: existing?.aiPausedUntil || '',
     };
     store.customers[rawKey] = updated;
     saveStore();
@@ -6055,6 +6445,7 @@ class BartaNotificationService : NotificationListenerService() {
       followUpNote: existing?.followUpNote || '',
       lastContactedAt: nowIso,
       interactionLog: [entry, ...prevLogs].slice(0, 100),
+      aiPausedUntil: existing?.aiPausedUntil || '',
     };
     saveStore();
     res.status(201).json({ ok: true, customer: store.customers[rawKey], entry });

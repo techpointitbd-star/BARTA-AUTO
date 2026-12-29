@@ -248,6 +248,7 @@ export interface CustomerProfile {
   followUpNote?: string;
   lastContactedAt?: string;
   interactionLog?: CustomerInteractionLog[];
+  aiPausedUntil?: string; // ISO timestamp or 'manual'
 }
 
 export interface BackupSnapshotInfo {

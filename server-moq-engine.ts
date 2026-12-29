@@ -1002,8 +1002,8 @@ export function formatMoqSummaryReply(
   if (validation.items.length === 1) {
     const it = validation.items[0];
     const deliveryText = deliveryPair.isFree
-      ? 'ডেলিভারি ফ্রি।'
-      : `ডেলিভারি ঢাকার ভেতরে ৳${formatNumberBn(deliveryPair.inside.charge)}, বাইরে ৳${formatNumberBn(deliveryPair.outside.charge)}।`;
+      ? 'ডেলিভারি চার্জ ফ্রি।'
+      : 'দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।';
     return [
       `জি ভাইয়া, ${it.product.name} ${it.rawQtyText} মোট ৳${formatNumberBn(it.lineTotal)}। ${deliveryText}`,
       'অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নাম্বারটা দিন।',
@@ -1015,8 +1015,8 @@ export function formatMoqSummaryReply(
   });
 
   const deliveryText = deliveryPair.isFree
-    ? 'ডেলিভারি ফ্রি।'
-    : `ডেলিভারি ঢাকার ভেতরে ৳${formatNumberBn(deliveryPair.inside.charge)}, বাইরে ৳${formatNumberBn(deliveryPair.outside.charge)}।`;
+    ? 'ডেলিভারি চার্জ ফ্রি।'
+    : 'দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।';
 
   return [
     'জি ভাইয়া, আপনার হিসাব:',
