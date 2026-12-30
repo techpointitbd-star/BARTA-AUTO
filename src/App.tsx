@@ -652,12 +652,16 @@ export default function App() {
               prev.suppliers.length > 0 ||
               prev.purchases.length > 0 ||
               prev.movements.length > 0 ||
-              prev.returns.length > 0;
+              prev.returns.length > 0 ||
+              prev.itemStates.length > 0 ||
+              (prev.orderPurchases?.length || 0) > 0;
             const nextHasData =
               incomingInv.suppliers.length > 0 ||
               incomingInv.purchases.length > 0 ||
               incomingInv.movements.length > 0 ||
-              incomingInv.returns.length > 0;
+              incomingInv.returns.length > 0 ||
+              incomingInv.itemStates.length > 0 ||
+              (incomingInv.orderPurchases?.length || 0) > 0;
             if (isBackground && prevHasData && !nextHasData && !incomingInv.updatedAt) {
               return prev;
             }
@@ -1009,6 +1013,8 @@ export default function App() {
               normInv.purchases.length > 0 ||
               normInv.movements.length > 0 ||
               normInv.returns.length > 0 ||
+              normInv.itemStates.length > 0 ||
+              (normInv.orderPurchases?.length || 0) > 0 ||
               Boolean(normInv.updatedAt);
             if (!cloudInv && hasInvData) {
               void saveInventoryToFirestore(uid, normInv);
@@ -1092,7 +1098,9 @@ export default function App() {
             localInv.suppliers.length > 0 ||
             localInv.purchases.length > 0 ||
             localInv.movements.length > 0 ||
-            localInv.returns.length > 0;
+            localInv.returns.length > 0 ||
+            localInv.itemStates.length > 0 ||
+            (localInv.orderPurchases?.length || 0) > 0;
           if (!cloudInv && localHasInv) {
             void saveInventoryToFirestore(uid, localInv);
           } else if (cloudInv) {
@@ -1888,9 +1896,10 @@ export default function App() {
               userRole={userRole}
               onInventorySaved={async (next) => {
                 setInventoryConfig(next);
-                if (authUser) {
-                  await saveInventoryToFirestore(authUser.uid, next);
+                if (authUser && !isShopLinkSession && cloudMode === 'firebase') {
+                  return await saveInventoryToFirestore(authUser.uid, next);
                 }
+                return true;
               }}
             />
           ) : activeTab === 'simulator' && ROLE_RANK[userRole] >= ROLE_RANK.moderator ? (

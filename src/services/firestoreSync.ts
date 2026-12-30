@@ -1023,6 +1023,12 @@ export async function saveInventoryToFirestore(
       payments: clean.payments.map((p) => stripUndef({ ...p })),
       movements: clean.movements.map((m) => stripUndef({ ...m })),
       returns: clean.returns.map((r) => stripUndef({ ...r })),
+      orderPurchases: (clean.orderPurchases || []).map((op) =>
+        stripUndef({
+          ...op,
+          items: (op.items || []).map((item) => stripUndef({ ...item })),
+        })
+      ),
       deductedOrderIds: clean.deductedOrderIds,
       updatedAt: serverTimestamp(),
     });

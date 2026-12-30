@@ -516,7 +516,7 @@ service cloud.firestore {
           ]) &&
           incoming().keys().hasOnly([
             'ownerId', 'suppliers', 'itemStates', 'purchases',
-            'payments', 'movements', 'returns', 'deductedOrderIds', 'updatedAt'
+            'payments', 'movements', 'returns', 'orderPurchases', 'deductedOrderIds', 'updatedAt'
           ]) &&
           incoming().ownerId == ownerId &&
           incoming().suppliers is list && incoming().suppliers.size() <= 100 &&
@@ -525,6 +525,7 @@ service cloud.firestore {
           incoming().payments is list && incoming().payments.size() <= 300 &&
           incoming().movements is list && incoming().movements.size() <= 400 &&
           incoming().returns is list && incoming().returns.size() <= 200 &&
+          (!('orderPurchases' in incoming()) || (incoming().orderPurchases is list && incoming().orderPurchases.size() <= 300)) &&
           incoming().deductedOrderIds is list && incoming().deductedOrderIds.size() <= 500 &&
           incoming().updatedAt is timestamp &&
           incoming().updatedAt == request.time &&

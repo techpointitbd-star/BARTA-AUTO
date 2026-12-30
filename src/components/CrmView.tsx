@@ -37,6 +37,12 @@ import {
   normalizeBdPhone,
   normalizeBdPhoneLocal,
 } from '../utils/contact';
+import {
+  DEFAULT_DATE_FILTER,
+  isDateInFilter,
+  type DateFilterState,
+} from '../utils/dateFilter';
+import { DateFilterBar } from './DateFilterBar';
 
 interface CrmCustomerRow extends CustomerProfile {
   orderCount: number;
@@ -115,6 +121,8 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<CrmFilter>('all');
+  const [dateFilter, setDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
+  const [dateField, setDateField] = useState<'activity' | 'lastOrder' | 'followUp'>('activity');
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Add manual customer form
@@ -242,6 +250,19 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
       ) {
         return false;
       }
+      if (dateFilter.preset !== 'all') {
+        if (dateField === 'lastOrder') {
+          if (!c.lastOrderAt || !isDateInFilter(c.lastOrderAt, dateFilter)) return false;
+        } else if (dateField === 'followUp') {
+          if (!c.followUpDate || !isDateInFilter(c.followUpDate, dateFilter)) return false;
+        } else {
+          const hitActivity =
+            isDateInFilter(c.lastOrderAt, dateFilter) ||
+            isDateInFilter(c.lastSeenAt, dateFilter) ||
+            isDateInFilter(c.firstSeenAt, dateFilter);
+          if (!hitActivity) return false;
+        }
+      }
       if (!q) return true;
       return (
         c.displayName.toLowerCase().includes(q) ||
@@ -252,7 +273,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
         (c.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [rows, search, filter, todayKey]);
+  }, [rows, search, filter, todayKey, dateFilter, dateField]);
 
   async function handleAddCustomer(e: React.FormEvent) {
     e.preventDefault();
@@ -758,6 +779,41 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="space-y-2">
+          <DateFilterBar
+            value={dateFilter}
+            onChange={setDateFilter}
+            matchCount={filtered.length}
+            countSuffix="জন কাস্টমার"
+            compact
+          />
+          {dateFilter.preset !== 'all' && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-500">কী অনুযায়ী:</span>
+              {(
+                [
+                  ['activity', 'সব (অর্ডার/মেসেজ)'],
+                  ['lastOrder', 'যারা অর্ডার করেছে'],
+                  ['followUp', 'ফলোআপ তারিখ'],
+                ] as const
+              ).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setDateField(k)}
+                  className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                    dateField === k
+                      ? 'bg-slate-800 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Customer List */}

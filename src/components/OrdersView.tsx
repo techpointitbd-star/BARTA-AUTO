@@ -36,6 +36,12 @@ import {
   normalizeBdPhoneLocal,
 } from '../utils/contact';
 import { apiFetch } from '../utils/api';
+import {
+  DEFAULT_DATE_FILTER,
+  isDateInFilter,
+  type DateFilterState,
+} from '../utils/dateFilter';
+import { DateFilterBar } from './DateFilterBar';
 
 interface OrdersViewProps {
   orders: Order[];
@@ -97,6 +103,9 @@ export function OrdersView({
 
   const [subTab, setSubTab] = useState<'orders' | 'customers'>('orders');
   const [filter, setFilter] = useState<'all' | OrderStatus>('all');
+  const [dateFilter, setDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
+  const [productFilter, setProductFilter] = useState<string>('all');
+  const [customerDateFilter, setCustomerDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [refreshing, setRefreshing] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -605,12 +614,48 @@ export function OrdersView({
     }
   }
 
-  const filtered = filter === 'all' ? orders : orders.filter((o) => o.status === filter);
-  const pendingCount = orders.filter((o) => o.status === 'pending').length;
-  const shippedCount = orders.filter((o) => o.status === 'confirmed' || o.status === 'shipped').length;
-  const revenue = orders
+  const dateFilteredOrders = orders.filter((o) => {
+    if (!isDateInFilter(o.createdAt, dateFilter)) return false;
+    if (productFilter !== 'all') {
+      const items = getEffectiveOrderItems(o);
+      const hit = items.some(
+        (it) =>
+          it.productId === productFilter ||
+          (products.find((p) => p.id === productFilter)?.name &&
+            it.productName
+              .toLowerCase()
+              .includes(products.find((p) => p.id === productFilter)!.name.toLowerCase()))
+      );
+      if (!hit) return false;
+    }
+    return true;
+  });
+
+  const filtered =
+    filter === 'all'
+      ? dateFilteredOrders
+      : dateFilteredOrders.filter((o) => o.status === filter);
+  const pendingCount = dateFilteredOrders.filter((o) => o.status === 'pending').length;
+  const shippedCount = dateFilteredOrders.filter(
+    (o) => o.status === 'confirmed' || o.status === 'shipped'
+  ).length;
+  const revenue = dateFilteredOrders
     .filter((o) => o.status !== 'cancelled')
     .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+
+  const filteredCustomers = customers.filter((cust) => {
+    if (customerDateFilter.preset === 'all') return true;
+    const custOrders = orders.filter(
+      (o) =>
+        (cust.phone &&
+          o.phone &&
+          o.phone.replace(/\D+/g, '') === cust.phone.replace(/\D+/g, '')) ||
+        o.senderName.trim().toLowerCase() === cust.displayName.trim().toLowerCase() ||
+        o.customerName.trim().toLowerCase() === cust.displayName.trim().toLowerCase()
+    );
+    const hasOrderInRange = custOrders.some((o) => isDateInFilter(o.createdAt, customerDateFilter));
+    return hasOrderInRange || isDateInFilter(cust.lastSeenAt, customerDateFilter);
+  });
 
   return (
     <div className="space-y-6">
@@ -618,7 +663,7 @@ export function OrdersView({
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-500">মোট অর্ডার</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{orders.length}</p>
+          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{dateFilteredOrders.length}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-500">নতুন / পেন্ডিং</p>
@@ -678,7 +723,19 @@ export function OrdersView({
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={productFilter}
+                onChange={(e) => setProductFilter(e.target.value)}
+                className="h-9 px-2.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:border-teal-600"
+              >
+                <option value="all">সব প্রোডাক্ট</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={refreshOrders}
@@ -698,6 +755,14 @@ export function OrdersView({
               </button>
             </div>
           </div>
+
+          <DateFilterBar
+            value={dateFilter}
+            onChange={setDateFilter}
+            matchCount={filtered.length}
+            countSuffix="টি অর্ডার"
+            compact
+          />
 
           {showCreate && (
             <form
@@ -1610,13 +1675,22 @@ export function OrdersView({
               অটো-রিপ্লাই সিস্টেম প্রতিটি কাস্টমারের আগের সব কথা, অর্ডার ও কুরিয়ার স্ট্যাটাস মনে রেখেই উত্তর দেয়।
             </p>
           </div>
-          {customers.length === 0 ? (
+          <DateFilterBar
+            value={customerDateFilter}
+            onChange={setCustomerDateFilter}
+            matchCount={filteredCustomers.length}
+            countSuffix="জন কাস্টমার"
+            compact
+          />
+          {filteredCustomers.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500">
-              এখনো কোনো কাস্টমারের কথাবার্তা সংরক্ষিত হয়নি।
+              {customers.length === 0
+                ? 'এখনো কোনো কাস্টমারের কথাবার্তা সংরক্ষিত হয়নি।'
+                : 'নির্বাচিত তারিখে কোনো কাস্টমার পাওয়া যায়নি।'}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {customers.map((cust) => {
+              {filteredCustomers.map((cust) => {
                 const expanded = expandedCustomerKey === cust.key;
                 const custOrders = orders.filter(
                   (o) =>

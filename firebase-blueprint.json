@@ -316,6 +316,7 @@
         "payments": { "type": "array" },
         "movements": { "type": "array" },
         "returns": { "type": "array" },
+        "orderPurchases": { "type": "array" },
         "deductedOrderIds": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

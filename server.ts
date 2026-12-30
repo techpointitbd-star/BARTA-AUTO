@@ -74,6 +74,7 @@ import {
   MAX_INVENTORY_RETURNS,
   MAX_INVENTORY_SUPPLIERS,
   applyOrderDeduction,
+  deleteOrderPurchaseAtomic,
   getDhakaDateStr,
   getOrCreateItemState,
   normalizeInventoryConfig,
@@ -81,6 +82,10 @@ import {
   roundMoney,
   roundQty,
   sanitizeInventoryUnit,
+  sanitizeReturnDisposition,
+  sanitizeSourcingSource,
+  sanitizeStockMode,
+  upsertOrderPurchaseAtomic,
 } from './src/utils/inventory';
 import {
   computeDeliveryCharge,
@@ -3807,7 +3812,8 @@ async function startServer() {
         localInv.purchases.length > 0 ||
         localInv.itemStates.length > 0 ||
         localInv.movements.length > 0 ||
-        localInv.returns.length > 0;
+        localInv.returns.length > 0 ||
+        (localInv.orderPurchases?.length || 0) > 0;
       if (!hasLocalInv || cloudInvTime >= localInvTime || mode === 'restore') {
         store.inventoryConfig = incomingInv;
       }
@@ -6042,6 +6048,12 @@ class BartaNotificationService : NotificationListenerService() {
     if (b.avgCostPrice !== undefined) {
       state.avgCostPrice = roundMoney(b.avgCostPrice, 0);
     }
+    if (b.stockMode !== undefined) {
+      state.stockMode = sanitizeStockMode(b.stockMode);
+    }
+    if (b.markedOutOfStock !== undefined) {
+      state.markedOutOfStock = Boolean(b.markedOutOfStock);
+    }
     if (b.currentStock !== undefined) {
       const nextStock = Math.max(0, roundQty(b.currentStock, state.currentStock));
       const diff = roundQty(nextStock - state.currentStock, 0);
@@ -6067,6 +6079,126 @@ class BartaNotificationService : NotificationListenerService() {
     store.inventoryConfig = inv;
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.post('/api/inventory/bulk-stock-mode', (req: Request, res: Response) => {
+    const mode = sanitizeStockMode(req.body?.stockMode);
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const nowIso = new Date().toISOString();
+    for (const product of store.products) {
+      const state = getOrCreateItemState(inv, product);
+      state.stockMode = mode;
+      if (mode === 'supplier' && req.body?.resetOutOfStock === true) {
+        state.markedOutOfStock = false;
+      }
+      state.updatedAt = nowIso;
+    }
+    inv.updatedAt = nowIso;
+    store.inventoryConfig = inv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: inv });
+  });
+
+  app.put('/api/inventory/order-purchases/:orderId', (req: Request, res: Response) => {
+    const orderId = String(req.params.orderId || '').trim();
+    const order = store.orders.find((o) => o.id === orderId);
+    if (!order) {
+      res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
+      return;
+    }
+    const b = req.body ?? {};
+    const items = Array.isArray(b.items) ? b.items : [];
+    if (items.length === 0) {
+      res.status(400).json({ error: 'অন্তত একটি প্রোডাক্টের পরিমাণ দিন।' });
+      return;
+    }
+    const paymentStatus: 'paid' | 'due' | 'partial' =
+      b.paymentStatus === 'paid' || b.paymentStatus === 'partial' ? b.paymentStatus : 'due';
+    const paymentMethod: 'cash' | 'bkash' | 'nagad' | 'bank' =
+      b.paymentMethod === 'bkash' || b.paymentMethod === 'nagad' || b.paymentMethod === 'bank'
+        ? b.paymentMethod
+        : 'cash';
+
+    const nextInv = upsertOrderPurchaseAtomic(
+      store.inventoryConfig,
+      {
+        orderId,
+        source: sanitizeSourcingSource(b.source),
+        supplierId: typeof b.supplierId === 'string' ? b.supplierId : '',
+        supplierName: typeof b.supplierName === 'string' ? b.supplierName : '',
+        items: items.map((it: Record<string, unknown>) => ({
+          productId: typeof it?.productId === 'string' ? it.productId : null,
+          productName: String(it?.productName || 'পণ্য'),
+          quantity: Math.max(0, roundQty(it?.quantity, 0)),
+          unit: sanitizeInventoryUnit(it?.unit),
+          unitCost: roundMoney(it?.unitCost, 0),
+        })),
+        paymentStatus,
+        paidAmount: b.paidAmount !== undefined ? roundMoney(b.paidAmount, 0) : undefined,
+        paymentMethod,
+        returnDisposition: sanitizeReturnDisposition(b.returnDisposition),
+        note: typeof b.note === 'string' ? b.note : '',
+      },
+      order,
+      store.products
+    );
+    store.inventoryConfig = nextInv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: nextInv });
+  });
+
+  app.post('/api/inventory/order-purchases/:orderId/mark-paid', (req: Request, res: Response) => {
+    const orderId = String(req.params.orderId || '').trim();
+    const order = store.orders.find((o) => o.id === orderId);
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const existing = (inv.orderPurchases || []).find((op) => op.orderId === orderId);
+    if (!order || !existing) {
+      res.status(404).json({ error: 'অর্ডারের সাপ্লায়ার হিসাব পাওয়া যায়নি।' });
+      return;
+    }
+    const b = req.body ?? {};
+    const status: 'paid' | 'due' | 'partial' =
+      b.paymentStatus === 'due' || b.paymentStatus === 'partial' ? b.paymentStatus : 'paid';
+    const paymentMethod: 'cash' | 'bkash' | 'nagad' | 'bank' =
+      b.paymentMethod === 'bkash' || b.paymentMethod === 'nagad' || b.paymentMethod === 'bank'
+        ? b.paymentMethod
+        : existing.paymentMethod || 'cash';
+
+    const nextInv = upsertOrderPurchaseAtomic(
+      inv,
+      {
+        orderId,
+        source: existing.source,
+        supplierId: existing.supplierId,
+        supplierName: existing.supplierName,
+        items: existing.items.map((it) => ({
+          productId: it.productId || null,
+          productName: it.productName,
+          quantity: it.quantity,
+          unit: it.unit,
+          unitCost: it.unitCost,
+        })),
+        paymentStatus: status,
+        paidAmount:
+          status === 'partial' ? roundMoney(b.paidAmount, existing.paidAmount) : undefined,
+        paymentMethod,
+        returnDisposition: existing.returnDisposition,
+        note: typeof b.note === 'string' ? b.note : existing.note,
+      },
+      order,
+      store.products
+    );
+    store.inventoryConfig = nextInv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: nextInv });
+  });
+
+  app.delete('/api/inventory/order-purchases/:orderId', (req: Request, res: Response) => {
+    const orderId = String(req.params.orderId || '').trim();
+    const nextInv = deleteOrderPurchaseAtomic(store.inventoryConfig, orderId, store.products);
+    store.inventoryConfig = nextInv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: nextInv });
   });
 
   // Live Smart Product & MOQ Debugger (admin only — zero AI token usage)

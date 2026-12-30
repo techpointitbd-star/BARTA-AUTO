@@ -374,12 +374,16 @@ export interface InventorySupplier {
   createdAt: string;
 }
 
+export type InventoryStockMode = 'own' | 'supplier';
+
 export interface InventoryItemState {
   productId: string;
   currentStock: number;
   unit: InventoryUnit;
   lowStockThreshold: number;
   avgCostPrice: number;
+  stockMode?: InventoryStockMode;
+  markedOutOfStock?: boolean;
   updatedAt?: string;
 }
 
@@ -454,6 +458,46 @@ export interface InventoryReturnRecord {
   note: string;
 }
 
+export type OrderSourcingSource = 'supplier' | 'own_stock';
+
+export type OrderReturnDisposition =
+  | 'none'
+  | 'restock_good'
+  | 'damaged'
+  | 'returned_to_supplier';
+
+export interface InventoryOrderPurchaseItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unit: InventoryUnit;
+  unitCost: number;
+  lineCost: number;
+  restockedQty?: number;
+}
+
+export interface InventoryOrderPurchase {
+  id: string;
+  orderId: string;
+  orderCode: string;
+  orderDate: string;
+  customerName: string;
+  source: OrderSourcingSource;
+  supplierId: string;
+  supplierName: string;
+  items: InventoryOrderPurchaseItem[];
+  totalCost: number;
+  saleTotal: number;
+  paidAmount: number;
+  dueAmount: number;
+  paymentStatus: PurchasePaymentStatus;
+  paymentMethod: 'cash' | 'bkash' | 'nagad' | 'bank';
+  returnDisposition: OrderReturnDisposition;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface InventoryConfig {
   suppliers: InventorySupplier[];
   itemStates: InventoryItemState[];
@@ -461,8 +505,7 @@ export interface InventoryConfig {
   payments: SupplierPayment[];
   movements: InventoryMovement[];
   returns: InventoryReturnRecord[];
+  orderPurchases?: InventoryOrderPurchase[];
   deductedOrderIds: string[];
   updatedAt?: string;
 }
-
-

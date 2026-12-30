@@ -3,11 +3,16 @@ import type {
   InventoryItemState,
   InventoryMovement,
   InventoryMovementType,
+  InventoryOrderPurchase,
+  InventoryOrderPurchaseItem,
   InventoryPurchase,
   InventoryReturnRecord,
+  InventoryStockMode,
   InventorySupplier,
   InventoryUnit,
   Order,
+  OrderReturnDisposition,
+  OrderSourcingSource,
   Product,
   PurchasePaymentStatus,
   SupplierPayment,
@@ -22,6 +27,7 @@ export const DEFAULT_INVENTORY_CONFIG: InventoryConfig = {
   payments: [],
   movements: [],
   returns: [],
+  orderPurchases: [],
   deductedOrderIds: [],
 };
 
@@ -31,6 +37,7 @@ export const MAX_INVENTORY_PURCHASES = 300;
 export const MAX_INVENTORY_PAYMENTS = 300;
 export const MAX_INVENTORY_MOVEMENTS = 400;
 export const MAX_INVENTORY_RETURNS = 200;
+export const MAX_INVENTORY_ORDER_PURCHASES = 300;
 export const MAX_DEDUCTED_ORDER_IDS = 500;
 
 export function getDhakaDateStr(dateInput: Date | string = new Date()): string {
@@ -112,6 +119,21 @@ function sanitizeMethod(raw: unknown): 'cash' | 'bkash' | 'nagad' | 'bank' {
   return 'cash';
 }
 
+export function sanitizeStockMode(raw: unknown): InventoryStockMode {
+  return raw === 'supplier' ? 'supplier' : 'own';
+}
+
+export function sanitizeSourcingSource(raw: unknown): OrderSourcingSource {
+  return raw === 'own_stock' ? 'own_stock' : 'supplier';
+}
+
+export function sanitizeReturnDisposition(raw: unknown): OrderReturnDisposition {
+  if (raw === 'restock_good' || raw === 'damaged' || raw === 'returned_to_supplier') {
+    return raw;
+  }
+  return 'none';
+}
+
 function trimText(raw: unknown, max: number): string {
   return typeof raw === 'string' ? raw.trim().slice(0, max) : '';
 }
@@ -148,6 +170,8 @@ export function normalizeInventoryConfig(raw: unknown): InventoryConfig {
             unit: sanitizeInventoryUnit(it.unit),
             lowStockThreshold: Math.max(0, roundQty(it.lowStockThreshold, 0)),
             avgCostPrice: roundMoney(it.avgCostPrice, 0),
+            stockMode: sanitizeStockMode(it.stockMode),
+            markedOutOfStock: Boolean(it.markedOutOfStock),
             updatedAt: trimText(it.updatedAt, 60) || undefined,
           });
           return acc;
@@ -242,6 +266,83 @@ export function normalizeInventoryConfig(raw: unknown): InventoryConfig {
         }))
     : [];
 
+  const seenOrderPurchaseIds = new Set<string>();
+  const orderPurchases: InventoryOrderPurchase[] = Array.isArray(src.orderPurchases)
+    ? src.orderPurchases
+        .filter((op) => op && typeof op === 'object' && String(op.orderId || '').trim())
+        .slice(0, MAX_INVENTORY_ORDER_PURCHASES)
+        .reduce<InventoryOrderPurchase[]>((acc, op) => {
+          const orderId = trimText(op.orderId, 80);
+          if (!orderId || seenOrderPurchaseIds.has(orderId)) return acc;
+          seenOrderPurchaseIds.add(orderId);
+          const source = sanitizeSourcingSource(op.source);
+          const returnDisposition = sanitizeReturnDisposition(op.returnDisposition);
+          const items: InventoryOrderPurchaseItem[] = Array.isArray(op.items)
+            ? op.items
+                .filter((it) => it && typeof it === 'object')
+                .slice(0, 30)
+                .map((it) => {
+                  const qty = Math.max(0, roundQty(it.quantity, 0));
+                  const unitCost = source === 'own_stock' ? 0 : roundMoney(it.unitCost, 0);
+                  const lineCost = source === 'own_stock' ? 0 : roundMoney(qty * unitCost, 0);
+                  return {
+                    productId: trimText(it.productId, 128),
+                    productName: trimText(it.productName, 120) || 'পণ্য',
+                    quantity: qty,
+                    unit: sanitizeInventoryUnit(it.unit),
+                    unitCost,
+                    lineCost,
+                    restockedQty: Math.max(0, roundQty(it.restockedQty, 0)),
+                  };
+                })
+            : [];
+          const totalCost =
+            source === 'own_stock'
+              ? 0
+              : roundMoney(
+                  items.reduce((s, it) => s + it.lineCost, 0),
+                  0
+                );
+          const rawPaid = roundMoney(op.paidAmount, 0);
+          const paidAmount =
+            source === 'own_stock' ? 0 : Math.min(totalCost, rawPaid);
+          const dueAmount =
+            source === 'own_stock' || returnDisposition === 'returned_to_supplier'
+              ? 0
+              : Math.max(0, roundMoney(totalCost - paidAmount, 0));
+          const paymentStatus: PurchasePaymentStatus =
+            source === 'own_stock' || returnDisposition === 'returned_to_supplier'
+              ? 'paid'
+              : sanitizePaymentStatus(op.paymentStatus, paidAmount, totalCost);
+
+          acc.push({
+            id: trimText(op.id, 80) || `op-${orderId.slice(0, 12)}`,
+            orderId,
+            orderCode: trimText(op.orderCode, 40) || orderId,
+            orderDate: sanitizeDateStr(op.orderDate),
+            customerName: trimText(op.customerName, 120) || 'কাস্টমার',
+            source,
+            supplierId: source === 'supplier' ? trimText(op.supplierId, 80) : '',
+            supplierName:
+              source === 'supplier'
+                ? trimText(op.supplierName, 100) || 'সাপ্লায়ার'
+                : 'নিজের স্টক',
+            items,
+            totalCost,
+            saleTotal: roundMoney(op.saleTotal, 0),
+            paidAmount,
+            dueAmount,
+            paymentStatus,
+            paymentMethod: sanitizeMethod(op.paymentMethod),
+            returnDisposition,
+            note: trimText(op.note, 250),
+            createdAt: trimText(op.createdAt, 60) || new Date().toISOString(),
+            updatedAt: trimText(op.updatedAt, 60) || new Date().toISOString(),
+          });
+          return acc;
+        }, [])
+    : [];
+
   const deductedOrderIds = Array.isArray(src.deductedOrderIds)
     ? Array.from(
         new Set(src.deductedOrderIds.map((id) => trimText(id, 80)).filter(Boolean))
@@ -255,6 +356,7 @@ export function normalizeInventoryConfig(raw: unknown): InventoryConfig {
     payments,
     movements,
     returns,
+    orderPurchases,
     deductedOrderIds,
     updatedAt: trimText(src.updatedAt, 60) || undefined,
   };
@@ -272,6 +374,8 @@ export function getOrCreateItemState(
     unit: inferProductUnit(product),
     lowStockThreshold: 0,
     avgCostPrice: 0,
+    stockMode: 'own',
+    markedOutOfStock: false,
     updatedAt: new Date().toISOString(),
   };
   config.itemStates.push(created);
@@ -327,10 +431,19 @@ export function applyOrderDeduction(
     const pid = prod ? prod.id : item.productId || `unmatched:${item.productName.slice(0, 40)}`;
     const unit = prod ? getOrCreateItemState(config, prod).unit : 'kg';
 
+    let qtyDelta = -qty;
+    let isSupplierStock = false;
+
     if (prod) {
       const state = getOrCreateItemState(config, prod);
-      state.currentStock = Math.max(0, roundQty(state.currentStock - qty, 0));
-      state.updatedAt = nowIso;
+      if (state.stockMode === 'supplier') {
+        // Supplier-stocked items stay available without falsely driving own warehouse stock negative.
+        isSupplierStock = true;
+        qtyDelta = 0;
+      } else {
+        state.currentStock = Math.max(0, roundQty(state.currentStock - qty, 0));
+        state.updatedAt = nowIso;
+      }
     }
 
     config.movements.unshift({
@@ -340,14 +453,16 @@ export function applyOrderDeduction(
       type: 'order_sale',
       productId: pid,
       productName: prod ? prod.name : item.productName,
-      qtyDelta: -qty,
+      qtyDelta,
       qtyAbs: qty,
       unit,
       unitPrice: roundMoney(item.unitPrice, 0),
       totalValue: roundMoney(qty * (item.unitPrice || 0), 0),
       orderId: order.id,
       orderCode: order.orderCode,
-      note: `অর্ডার ${order.orderCode} (${order.customerName || 'কাস্টমার'})`,
+      note: isSupplierStock
+        ? `অর্ডার ${order.orderCode} (${order.customerName || 'কাস্টমার'}) • সাপ্লায়ার স্টক`
+        : `অর্ডার ${order.orderCode} (${order.customerName || 'কাস্টমার'})`,
     });
     matchedAny = true;
   }
@@ -381,9 +496,15 @@ export function restoreCancelledOrder(
     const pid = prod ? prod.id : item.productId || `unmatched:${item.productName.slice(0, 40)}`;
     const unit = prod ? getOrCreateItemState(config, prod).unit : 'kg';
 
-    if (prod) {
+    // Only restore own stock if the original order_sale movement actually deducted own stock.
+    const originalSale = config.movements.find(
+      (m) => m.type === 'order_sale' && m.orderId === order.id && m.productId === pid
+    );
+    const deductedQty = originalSale && originalSale.qtyDelta < 0 ? Math.abs(originalSale.qtyDelta) : 0;
+
+    if (prod && deductedQty > 0) {
       const state = getOrCreateItemState(config, prod);
-      state.currentStock = Math.max(0, roundQty(state.currentStock + qty, 0));
+      state.currentStock = Math.max(0, roundQty(state.currentStock + deductedQty, 0));
       state.updatedAt = nowIso;
     }
 
@@ -394,14 +515,17 @@ export function restoreCancelledOrder(
       type: 'order_cancel',
       productId: pid,
       productName: prod ? prod.name : item.productName,
-      qtyDelta: qty,
+      qtyDelta: deductedQty,
       qtyAbs: qty,
       unit,
       unitPrice: roundMoney(item.unitPrice, 0),
       totalValue: roundMoney(qty * (item.unitPrice || 0), 0),
       orderId: order.id,
       orderCode: order.orderCode,
-      note: `অর্ডার ক্যানসেল ফেরত (${order.orderCode})`,
+      note:
+        deductedQty > 0
+          ? `অর্ডার ক্যানসেল ফেরত (${order.orderCode})`
+          : `অর্ডার ক্যানসেল (${order.orderCode}) • সাপ্লায়ার স্টক`,
     });
   }
 
@@ -411,44 +535,355 @@ export function restoreCancelledOrder(
   return { config, changed: true };
 }
 
+export function suggestProductBuyCost(
+  config: InventoryConfig,
+  productId: string,
+  supplierId?: string
+): number {
+  const orderPurchases = config.orderPurchases || [];
+  // 1. Most recent cost from same supplier for this product
+  if (supplierId) {
+    for (const op of orderPurchases) {
+      if (op.source !== 'supplier' || op.supplierId !== supplierId) continue;
+      const hit = op.items.find((it) => it.productId === productId && it.unitCost > 0);
+      if (hit) return hit.unitCost;
+    }
+  }
+  // 2. Most recent cost from any supplier order sourcing for this product
+  for (const op of orderPurchases) {
+    if (op.source !== 'supplier') continue;
+    const hit = op.items.find((it) => it.productId === productId && it.unitCost > 0);
+    if (hit) return hit.unitCost;
+  }
+  // 3. Most recent bulk purchase cost
+  const bulkHit = config.purchases.find((p) => p.productId === productId && p.unitCost > 0);
+  if (bulkHit) return bulkHit.unitCost;
+  // 4. Average cost in itemState
+  const st = config.itemStates.find((it) => it.productId === productId);
+  return st && st.avgCostPrice > 0 ? st.avgCostPrice : 0;
+}
+
+export interface UpsertOrderPurchaseInput {
+  orderId: string;
+  source: OrderSourcingSource;
+  supplierId?: string;
+  supplierName?: string;
+  items: {
+    productId?: string | null;
+    productName: string;
+    quantity: number;
+    unit: InventoryUnit;
+    unitCost: number;
+  }[];
+  paymentStatus: PurchasePaymentStatus;
+  paidAmount?: number;
+  paymentMethod?: 'cash' | 'bkash' | 'nagad' | 'bank';
+  returnDisposition?: OrderReturnDisposition;
+  note?: string;
+}
+
+export function upsertOrderPurchaseAtomic(
+  rawConfig: InventoryConfig | undefined,
+  input: UpsertOrderPurchaseInput,
+  order: Order,
+  products: Product[]
+): InventoryConfig {
+  const config = normalizeInventoryConfig(rawConfig);
+  const nowIso = new Date().toISOString();
+  const list = [...(config.orderPurchases || [])];
+  const prevIdx = list.findIndex((op) => op.orderId === order.id);
+  const prev = prevIdx >= 0 ? list[prevIdx] : null;
+
+  // Step 1: Reverse any stock previously restocked by this order sourcing record (prevents double counting).
+  if (prev) {
+    for (const prevItem of prev.items) {
+      const prevRestocked = Math.max(0, roundQty(prevItem.restockedQty || 0, 0));
+      if (prevRestocked > 0 && prevItem.productId) {
+        const prod = products.find((p) => p.id === prevItem.productId);
+        if (prod) {
+          const st = getOrCreateItemState(config, prod);
+          st.currentStock = Math.max(0, roundQty(st.currentStock - prevRestocked, 0));
+          st.updatedAt = nowIso;
+        }
+      }
+    }
+  }
+
+  const source = sanitizeSourcingSource(input.source);
+  const returnDisposition = sanitizeReturnDisposition(input.returnDisposition);
+  const supplierId = source === 'supplier' ? trimText(input.supplierId, 80) : '';
+  const supplier = supplierId ? config.suppliers.find((s) => s.id === supplierId) : undefined;
+  const supplierName =
+    source === 'supplier'
+      ? supplier?.name || trimText(input.supplierName, 100) || 'সাপ্লায়ার (নাম নেই)'
+      : 'নিজের স্টক';
+
+  const items: InventoryOrderPurchaseItem[] = (input.items || [])
+    .slice(0, 30)
+    .map((it) => {
+      const qty = Math.max(0, roundQty(it.quantity, 0));
+      const matched = matchProductForOrderItem(products, it.productId, it.productName);
+      const pid = matched ? matched.id : trimText(it.productId, 128);
+      const pname = matched ? matched.name : trimText(it.productName, 120) || 'পণ্য';
+      const unit = sanitizeInventoryUnit(it.unit);
+      const unitCost = source === 'own_stock' ? 0 : roundMoney(it.unitCost, 0);
+      const lineCost = source === 'own_stock' ? 0 : roundMoney(qty * unitCost, 0);
+      let restockedQty = 0;
+
+      // Step 2: Apply exact restock only when marked "ঠিক আছে — স্টকে যোগ হবে"
+      if (returnDisposition === 'restock_good' && qty > 0 && matched) {
+        const st = getOrCreateItemState(config, matched);
+        st.currentStock = Math.max(0, roundQty(st.currentStock + qty, 0));
+        st.updatedAt = nowIso;
+        restockedQty = qty;
+      }
+
+      return {
+        productId: pid,
+        productName: pname,
+        quantity: qty,
+        unit,
+        unitCost,
+        lineCost,
+        restockedQty,
+      };
+    })
+    .filter((it) => it.quantity > 0);
+
+  const totalCost =
+    source === 'own_stock'
+      ? 0
+      : roundMoney(
+          items.reduce((s, it) => s + it.lineCost, 0),
+          0
+        );
+
+  let paidAmount = 0;
+  if (source === 'supplier') {
+    if (input.paymentStatus === 'paid') {
+      paidAmount = totalCost;
+    } else if (input.paymentStatus === 'partial') {
+      paidAmount = Math.min(totalCost, roundMoney(input.paidAmount, 0));
+    } else {
+      paidAmount = 0;
+    }
+  }
+  const dueAmount =
+    source === 'own_stock' || returnDisposition === 'returned_to_supplier'
+      ? 0
+      : Math.max(0, roundMoney(totalCost - paidAmount, 0));
+  const paymentStatus: PurchasePaymentStatus =
+    source === 'own_stock' || returnDisposition === 'returned_to_supplier'
+      ? 'paid'
+      : totalCost <= 0 || paidAmount >= totalCost
+        ? 'paid'
+        : paidAmount <= 0
+          ? 'due'
+          : 'partial';
+
+  const effectiveItemSum = getEffectiveOrderItems(order).reduce(
+    (s, it) => s + (it.quantity || 0) * (it.unitPrice || 0),
+    0
+  );
+  const saleTotal = roundMoney(
+    effectiveItemSum > 0
+      ? effectiveItemSum
+      : Math.max(0, (order.totalAmount || 0) - (order.deliveryCharge || 0)),
+    0
+  );
+
+  const record: InventoryOrderPurchase = {
+    id: prev?.id || `op-${order.id.slice(0, 14)}`,
+    orderId: order.id,
+    orderCode: order.orderCode || order.id,
+    orderDate: getDhakaDateStr(order.createdAt || nowIso),
+    customerName: trimText(order.customerName || order.senderName || 'কাস্টমার', 120),
+    source,
+    supplierId,
+    supplierName,
+    items,
+    totalCost,
+    saleTotal,
+    paidAmount,
+    dueAmount,
+    paymentStatus,
+    paymentMethod: sanitizeMethod(input.paymentMethod),
+    returnDisposition,
+    note: trimText(input.note, 250),
+    createdAt: prev?.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  if (prevIdx >= 0) {
+    list[prevIdx] = record;
+  } else {
+    list.unshift(record);
+  }
+  config.orderPurchases = list.slice(0, MAX_INVENTORY_ORDER_PURCHASES);
+
+  // Record audit movement when return disposition changes to good/damaged
+  const prevDisp = prev?.returnDisposition || 'none';
+  if (returnDisposition !== prevDisp && (returnDisposition === 'restock_good' || returnDisposition === 'damaged')) {
+    const moveDate = getDhakaDateStr(nowIso);
+    for (const it of items) {
+      config.movements.unshift({
+        id: makeMoveId(returnDisposition === 'restock_good' ? 'oretg' : 'oretd'),
+        createdAt: nowIso,
+        date: moveDate,
+        type: returnDisposition === 'restock_good' ? 'return_good' : 'return_damaged',
+        productId: it.productId || `unmatched:${it.productName.slice(0, 40)}`,
+        productName: it.productName,
+        qtyDelta: returnDisposition === 'restock_good' ? it.quantity : 0,
+        qtyAbs: it.quantity,
+        unit: it.unit,
+        orderId: order.id,
+        orderCode: order.orderCode,
+        note:
+          returnDisposition === 'restock_good'
+            ? `সাপ্লায়ার অর্ডার ফেরত: ঠিক আছে (স্টকে যুক্ত) — ${order.orderCode}`
+            : `সাপ্লায়ার অর্ডার ফেরত: নষ্ট (স্টকে যায়নি) — ${order.orderCode}`,
+      });
+    }
+    config.movements = config.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
+  }
+
+  config.updatedAt = nowIso;
+  return config;
+}
+
+export function deleteOrderPurchaseAtomic(
+  rawConfig: InventoryConfig | undefined,
+  orderId: string,
+  products: Product[]
+): InventoryConfig {
+  const config = normalizeInventoryConfig(rawConfig);
+  const list = [...(config.orderPurchases || [])];
+  const prev = list.find((op) => op.orderId === orderId);
+  if (!prev) return config;
+
+  const nowIso = new Date().toISOString();
+  for (const prevItem of prev.items) {
+    const prevRestocked = Math.max(0, roundQty(prevItem.restockedQty || 0, 0));
+    if (prevRestocked > 0 && prevItem.productId) {
+      const prod = products.find((p) => p.id === prevItem.productId);
+      if (prod) {
+        const st = getOrCreateItemState(config, prod);
+        st.currentStock = Math.max(0, roundQty(st.currentStock - prevRestocked, 0));
+        st.updatedAt = nowIso;
+      }
+    }
+  }
+  config.orderPurchases = list.filter((op) => op.orderId !== orderId);
+  config.updatedAt = nowIso;
+  return config;
+}
+
 export interface SupplierLedgerRow {
   supplier: InventorySupplier;
+  bulkPurchased: number;
+  orderSourcingTotal: number;
   totalPurchased: number;
   purchasePaid: number;
+  orderSourcingPaid: number;
   extraPayments: number;
   totalPaid: number;
   totalDue: number;
   purchaseCount: number;
+  orderCount: number;
 }
 
 export function computeSupplierLedgers(config: InventoryConfig): SupplierLedgerRow[] {
+  const orderPurchases = config.orderPurchases || [];
   return config.suppliers.map((supplier) => {
     const sPurchases = config.purchases.filter((p) => p.supplierId === supplier.id);
+    const sOrderPurchases = orderPurchases.filter(
+      (op) => op.source === 'supplier' && op.supplierId === supplier.id
+    );
+    const sActiveOrderPurchases = sOrderPurchases.filter(
+      (op) => op.returnDisposition !== 'returned_to_supplier'
+    );
     const sPayments = config.payments.filter((p) => p.supplierId === supplier.id);
-    const totalPurchased = roundMoney(
+
+    const bulkPurchased = roundMoney(
       sPurchases.reduce((sum, p) => sum + p.totalCost, 0),
       0
     );
+    const orderSourcingTotal = roundMoney(
+      sActiveOrderPurchases.reduce((sum, op) => sum + op.totalCost, 0),
+      0
+    );
+    const totalPurchased = roundMoney(bulkPurchased + orderSourcingTotal, 0);
+
     const purchasePaid = roundMoney(
       sPurchases.reduce((sum, p) => sum + p.paidAmount, 0),
+      0
+    );
+    const orderSourcingPaid = roundMoney(
+      sOrderPurchases.reduce((sum, op) => sum + op.paidAmount, 0),
       0
     );
     const extraPayments = roundMoney(
       sPayments.reduce((sum, p) => sum + p.amount, 0),
       0
     );
-    const totalPaid = roundMoney(purchasePaid + extraPayments, 0);
+    const totalPaid = roundMoney(purchasePaid + orderSourcingPaid + extraPayments, 0);
     const totalDue = Math.max(0, roundMoney(totalPurchased - totalPaid, 0));
+
     return {
       supplier,
+      bulkPurchased,
+      orderSourcingTotal,
       totalPurchased,
       purchasePaid,
+      orderSourcingPaid,
       extraPayments,
       totalPaid,
       totalDue,
       purchaseCount: sPurchases.length,
+      orderCount: sOrderPurchases.length,
     };
   });
+}
+
+export function computeOrderSourcingTotals(config: InventoryConfig): {
+  totalBill: number;
+  totalPaid: number;
+  totalDue: number;
+  recordedCount: number;
+  dueOrderCount: number;
+  restockedCount: number;
+  damagedCount: number;
+} {
+  const list = config.orderPurchases || [];
+  let totalBill = 0;
+  let totalPaid = 0;
+  let totalDue = 0;
+  let dueOrderCount = 0;
+  let restockedCount = 0;
+  let damagedCount = 0;
+
+  for (const op of list) {
+    if (op.returnDisposition === 'restock_good') restockedCount += 1;
+    if (op.returnDisposition === 'damaged') damagedCount += 1;
+    if (op.source !== 'supplier') continue;
+    if (op.returnDisposition !== 'returned_to_supplier') {
+      totalBill += op.totalCost;
+    }
+    totalPaid += op.paidAmount;
+    if (op.dueAmount > 0 && op.returnDisposition !== 'returned_to_supplier') {
+      totalDue += op.dueAmount;
+      dueOrderCount += 1;
+    }
+  }
+  return {
+    totalBill: roundMoney(totalBill, 0),
+    totalPaid: roundMoney(totalPaid, 0),
+    totalDue: roundMoney(totalDue, 0),
+    recordedCount: list.length,
+    dueOrderCount,
+    restockedCount,
+    damagedCount,
+  };
 }
 
 export type InventoryDateRange = 'today' | 'yesterday' | '7d' | '30d' | 'all';
@@ -517,6 +952,8 @@ export function computeInventorySummary(
       unit: inferProductUnit(product),
       lowStockThreshold: 0,
       avgCostPrice: 0,
+      stockMode: 'own',
+      markedOutOfStock: false,
     };
 
     let purchasedQty = 0;
@@ -551,9 +988,15 @@ export function computeInventorySummary(
     const estCostOfSold = avgCost > 0 ? roundMoney(netSoldQty * avgCost, 0) : 0;
     const estimatedProfit = avgCost > 0 && soldRevenue > 0 ? roundMoney(soldRevenue - estCostOfSold, 0) : 0;
 
-    const isOutOfStock = state.currentStock <= 0;
+    const isSupplierMode = state.stockMode === 'supplier';
+    const isOutOfStock = isSupplierMode
+      ? Boolean(state.markedOutOfStock)
+      : Boolean(state.markedOutOfStock) || state.currentStock <= 0;
     const isLowStock =
-      !isOutOfStock && state.lowStockThreshold > 0 && state.currentStock <= state.lowStockThreshold;
+      !isSupplierMode &&
+      !isOutOfStock &&
+      state.lowStockThreshold > 0 &&
+      state.currentStock <= state.lowStockThreshold;
 
     if (isOutOfStock) outOfStockCount += 1;
     else if (isLowStock) lowStockCount += 1;

@@ -14,6 +14,12 @@ import type {
 } from '../types';
 import { buildTelUrl, buildWhatsAppEscalationUrl } from '../utils/contact';
 import { apiFetch } from '../utils/api';
+import {
+  DEFAULT_DATE_FILTER,
+  isDateInFilter,
+  type DateFilterState,
+} from '../utils/dateFilter';
+import { DateFilterBar } from './DateFilterBar';
 
 interface EscalationsViewProps {
   escalations: Escalation[];
@@ -54,6 +60,7 @@ export function EscalationsView({
   onDeleteEscalation,
 }: EscalationsViewProps) {
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [dateFilter, setDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [refreshing, setRefreshing] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, { phone: string; note: string }>>({});
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -90,12 +97,13 @@ export function EscalationsView({
     onDeleteEscalation?.(id);
   }
 
-  const openCount = escalations.filter((e) => e.status === 'open').length;
-  const cancelCount = escalations.filter((e) => e.category === 'cancel_request').length;
-  const discountCount = escalations.filter((e) => e.category === 'discount' || e.category === 'both').length;
-  const wholesaleCount = escalations.filter((e) => e.category === 'wholesale' || e.category === 'both').length;
+  const dateScoped = escalations.filter((e) => isDateInFilter(e.createdAt, dateFilter));
+  const openCount = dateScoped.filter((e) => e.status === 'open').length;
+  const cancelCount = dateScoped.filter((e) => e.category === 'cancel_request').length;
+  const discountCount = dateScoped.filter((e) => e.category === 'discount' || e.category === 'both').length;
+  const wholesaleCount = dateScoped.filter((e) => e.category === 'wholesale' || e.category === 'both').length;
 
-  const filtered = escalations.filter((e) => {
+  const filtered = dateScoped.filter((e) => {
     if (filter === 'all') return true;
     if (filter === 'open' || filter === 'contacted' || filter === 'resolved') return e.status === filter;
     if (filter === 'cancel_request') return e.category === 'cancel_request';
@@ -109,7 +117,7 @@ export function EscalationsView({
       <section className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-500">মোট রিকোয়েস্ট</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{escalations.length}</p>
+          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{dateScoped.length}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-xs text-slate-500">যোগাযোগের অপেক্ষায়</p>
@@ -168,6 +176,14 @@ export function EscalationsView({
             রিফ্রেশ
           </button>
         </div>
+
+        <DateFilterBar
+          value={dateFilter}
+          onChange={setDateFilter}
+          matchCount={filtered.length}
+          countSuffix="টি রিকোয়েস্ট"
+          compact
+        />
 
         <p className="text-xs text-slate-500 leading-relaxed">
           কাস্টমার অর্ডার ক্যানসেল করতে চাইলে, দাম কমানোর কথা বললে বা হোলসেল / পাইকারি নিতে চাইলে চ্যাটগুলো স্বয়ংক্রিয়ভাবে এখানে আলাদা করে জমা হয়, যাতে অ্যাডমিন বা মডারেটর সরাসরি কল বা WhatsApp-এ যোগাযোগ করতে পারেন।

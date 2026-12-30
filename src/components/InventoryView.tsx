@@ -30,22 +30,30 @@ import { apiFetch } from '../utils/api';
 import { formatNumberBn } from '../utils/productPricing';
 import {
   computeInventorySummary,
+  computeOrderSourcingTotals,
   computeSupplierLedgers,
   getDhakaDateStr,
   inferProductUnit,
   inventoryUnitLabelBn,
   type InventoryDateRange,
 } from '../utils/inventory';
+import { SupplierOrdersPanel } from './SupplierOrdersPanel';
+import {
+  DEFAULT_DATE_FILTER,
+  isDateInFilter,
+  type DateFilterState,
+} from '../utils/dateFilter';
+import { DateFilterBar } from './DateFilterBar';
 
 interface InventoryViewProps {
   products: Product[];
   orders: Order[];
   inventoryConfig: InventoryConfig;
   userRole: UserRole;
-  onInventorySaved: (next: InventoryConfig) => void | Promise<void>;
+  onInventorySaved: (next: InventoryConfig) => Promise<boolean | void> | void;
 }
 
-type SubTabKey = 'stock' | 'purchase' | 'suppliers' | 'returns';
+type SubTabKey = 'stock' | 'orders' | 'purchase' | 'suppliers' | 'returns';
 
 const RANGE_OPTIONS: { key: InventoryDateRange; label: string }[] = [
   { key: 'today', label: 'আজকে' },
@@ -77,6 +85,9 @@ export function InventoryView({
 
   const [subTab, setSubTab] = useState<SubTabKey>('stock');
   const [range, setRange] = useState<InventoryDateRange>('today');
+  const [purchaseDateFilter, setPurchaseDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
+  const [paymentDateFilter, setPaymentDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
+  const [returnDateFilter, setReturnDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -173,11 +184,83 @@ export function InventoryView({
     [orders]
   );
 
+  const orderTotals = useMemo(
+    () => computeOrderSourcingTotals(inventoryConfig),
+    [inventoryConfig]
+  );
+
+  const pendingOrderCount = useMemo(() => {
+    const seen = new Set((inventoryConfig.orderPurchases || []).map((op) => op.orderId));
+    return orders.filter((o) => o.status !== 'cancelled' && !seen.has(o.id)).length;
+  }, [orders, inventoryConfig.orderPurchases]);
+
   function showMsg(text: string, isError = false) {
     setNotice({ text, isError });
     window.setTimeout(() => {
       setNotice((prev) => (prev?.text === text ? null : prev));
-    }, 4000);
+    }, 4500);
+  }
+
+  async function commitInventory(next: InventoryConfig, successText: string) {
+    const cloudOk = await onInventorySaved(next);
+    if (cloudOk === false) {
+      showMsg(
+        'হিসাব সার্ভারে সেভ হয়েছে, তবে ক্লাউডে ব্যাকআপ নিশ্চিত হয়নি — ইন্টারনেট দেখে আবার সেভ করুন।',
+        true
+      );
+      return;
+    }
+    showMsg(successText);
+  }
+
+  async function toggleItemQuickField(
+    productId: string,
+    patch: { stockMode?: 'own' | 'supplier'; markedOutOfStock?: boolean },
+    successText: string
+  ) {
+    if (!canEdit) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/inventory/items/${encodeURIComponent(productId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'আপডেট করা যায়নি।');
+      await commitInventory(data.inventoryConfig, successText);
+    } catch (err) {
+      showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBulkStockMode(mode: 'own' | 'supplier') {
+    if (!canEdit) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/inventory/bulk-stock-mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stockMode: mode,
+          resetOutOfStock: mode === 'supplier',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'মোড পরিবর্তন করা যায়নি।');
+      await commitInventory(
+        data.inventoryConfig,
+        mode === 'supplier'
+          ? 'সব পণ্য “সাপ্লায়ার স্টক (সবসময় চালু)” মোডে সেট হয়েছে — শেষ মার্ক না করা পর্যন্ত চালু থাকবে!'
+          : 'সব পণ্য “নিজের স্টক” মোডে ফিরে গেছে।'
+      );
+    } catch (err) {
+      showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   function startEditItem(row: (typeof summary.rows)[number]) {
@@ -208,9 +291,8 @@ export function InventoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'সেভ করা যায়নি।');
-      await onInventorySaved(data.inventoryConfig);
+      await commitInventory(data.inventoryConfig, 'স্টক ও লো-স্টক রিমাইন্ডার সেভ হয়েছে।');
       setEditingItemId(null);
-      showMsg('স্টক ও লো-স্টক রিমাইন্ডার সেভ হয়েছে।');
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
     } finally {
@@ -245,12 +327,11 @@ export function InventoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'ক্রয় এন্ট্রি যোগ করা যায়নি।');
-      await onInventorySaved(data.inventoryConfig);
+      await commitInventory(data.inventoryConfig, 'মাল কেনা ও স্টক আপডেট হয়ে গেছে!');
       setPurQty('');
       setPurCost('');
       setPurPaid('');
       setPurNote('');
-      showMsg('মাল কেনা ও স্টক আপডেট হয়ে গেছে!');
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
     } finally {
@@ -267,9 +348,8 @@ export function InventoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'মুছা যায়নি।');
-      await onInventorySaved(data.inventoryConfig);
+      await commitInventory(data.inventoryConfig, 'ক্রয় এন্ট্রি বাতিল ও স্টক সমন্বয় করা হয়েছে।');
       setConfirmDeletePurId(null);
-      showMsg('ক্রয় এন্ট্রি বাতিল ও স্টক সমন্বয় করা হয়েছে।');
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
     } finally {
@@ -298,12 +378,11 @@ export function InventoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'সাপ্লায়ার যোগ করা যায়নি।');
-      await onInventorySaved(data.inventoryConfig);
+      await commitInventory(data.inventoryConfig, 'নতুন সাপ্লায়ার যোগ হয়েছে!');
       setSupName('');
       setSupPhone('');
       setSupAddress('');
       setSupNote('');
-      showMsg('নতুন সাপ্লায়ার যোগ হয়েছে!');
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
     } finally {
@@ -320,9 +399,8 @@ export function InventoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'মুছা যায়নি।');
-      await onInventorySaved(data.inventoryConfig);
+      await commitInventory(data.inventoryConfig, 'সাপ্লায়ার মুছে ফেলা হয়েছে।');
       setConfirmDeleteSupId(null);
-      showMsg('সাপ্লায়ার মুছে ফেলা হয়েছে।');
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
     } finally {
@@ -352,11 +430,10 @@ export function InventoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'পেমেন্ট সেভ হয়নি।');
-      await onInventorySaved(data.inventoryConfig);
+      await commitInventory(data.inventoryConfig, 'সাপ্লায়ারকে পেমেন্ট রেকর্ড হয়েছে!');
       setPayingSupplierId(null);
       setPayAmount('');
       setPayNote('');
-      showMsg('সাপ্লায়ারকে পেমেন্ট রেকর্ড হয়েছে!');
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
     } finally {
@@ -388,15 +465,15 @@ export function InventoryView({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'রিটার্ন এন্ট্রি হয়নি।');
-      await onInventorySaved(data.inventoryConfig);
-      setRetOrderId('');
-      setRetQty('1');
-      setRetNote('');
-      showMsg(
+      await commitInventory(
+        data.inventoryConfig,
         retCondition === 'good'
           ? 'পার্সেল ঠিক আছে — স্টকে যোগ করে দেওয়া হয়েছে!'
           : 'নষ্ট পার্সেল হিসেবে রেকর্ড হয়েছে (স্টকে যোগ করা হয়নি)।'
       );
+      setRetOrderId('');
+      setRetQty('1');
+      setRetNote('');
     } catch (err) {
       showMsg(err instanceof Error ? err.message : 'সমস্যা হয়েছে।', true);
     } finally {
@@ -430,7 +507,7 @@ export function InventoryView({
             <div>
               <h2 className="text-lg font-bold">সহজ ইনভেন্টরি ও সাপ্লায়ার</h2>
               <p className="text-xs text-emerald-100">
-                মাল কিনলে স্টক বাড়বে • অর্ডার হলে অটো মাইনাস • ক্যানসেল হলে অটো ফেরত • রিটার্ন যাচাই করে স্টকে তুলুন
+                নিজের স্টক ও সাপ্লায়ার থেকে সরাসরি ডেলিভারি—দুটোই এক সাথে চলবে • প্রতিটি হিসাব ক্লাউডে নিরাপদে সেভ থাকে
               </p>
             </div>
           </div>
@@ -441,11 +518,19 @@ export function InventoryView({
           )}
         </div>
 
-        {/* 4 Simple Sub-tabs */}
+        {/* 5 Simple Sub-tabs */}
         <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           {(
             [
               { key: 'stock', label: 'স্টক ও রিপোর্ট', icon: TrendingUp },
+              {
+                key: 'orders',
+                label:
+                  pendingOrderCount > 0
+                    ? `অর্ডার ও সাপ্লায়ার (${formatNumberBn(pendingOrderCount)})`
+                    : 'অর্ডার ও সাপ্লায়ার',
+                icon: Wallet,
+              },
               { key: 'purchase', label: 'মাল কেনা (+ স্টক)', icon: ArrowDownLeft },
               { key: 'suppliers', label: 'সাপ্লায়ার ও বাকি', icon: Users },
               { key: 'returns', label: 'রিটার্ন যাচাই', icon: RotateCcw },
@@ -525,6 +610,8 @@ export function InventoryView({
           </p>
           <p className="text-[11px] text-amber-700">
             পেইড: {fmtMoney(summary.totals.totalSupplierPaid)}
+            {orderTotals.dueOrderCount > 0 &&
+              ` • অর্ডার বাকি: ${fmtMoney(orderTotals.totalDue)}`}
           </p>
         </div>
         <div
@@ -579,6 +666,33 @@ export function InventoryView({
       {/* SUB-TAB 1: STOCK & REPORT */}
       {subTab === 'stock' && (
         <div className="space-y-4">
+          {/* Quick Supplier / Own Stock Mode Control Bar */}
+          {canEdit && (
+            <div className="flex flex-col gap-2 rounded-xl border border-teal-200 bg-teal-50/70 p-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-teal-950">
+                <span className="font-bold">সাপ্লায়ার স্টক মোড:</span> চালু থাকলে “শেষ মার্ক” না করা পর্যন্ত স্টক কখনো বন্ধ হবে না (নিজের স্টক ০ হলেও সমস্যা নেই)।
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleBulkStockMode('supplier')}
+                  className="rounded-lg bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#115e59] disabled:opacity-60"
+                >
+                  সব সাপ্লায়ার স্টক (চালু)
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleBulkStockMode('own')}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  সব নিজের স্টক
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap gap-1.5">
               {RANGE_OPTIONS.map((opt) => (
@@ -678,6 +792,23 @@ export function InventoryView({
                                   <option value="pcs">পিস</option>
                                 </select>
                               </div>
+                            ) : row.state.stockMode === 'supplier' ? (
+                              <div className="inline-flex flex-col items-end">
+                                <span
+                                  className={`rounded px-2 py-0.5 text-xs font-bold ${
+                                    row.state.markedOutOfStock
+                                      ? 'bg-red-100 text-red-700'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {row.state.markedOutOfStock ? 'শেষ মার্ক করা' : 'সাপ্লায়ার • চালু'}
+                                </span>
+                                {row.state.currentStock > 0 && (
+                                  <span className="mt-0.5 text-[10px] text-slate-500">
+                                    নিজের স্টক: {formatNumberBn(row.state.currentStock)} {uBn}
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               <span
                                 className={`font-bold ${
@@ -749,13 +880,54 @@ export function InventoryView({
                                   </button>
                                 </div>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => startEditItem(row)}
-                                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                                >
-                                  ঠিক করুন
-                                </button>
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void toggleItemQuickField(
+                                        row.product.id,
+                                        {
+                                          stockMode:
+                                            row.state.stockMode === 'supplier' ? 'own' : 'supplier',
+                                        },
+                                        row.state.stockMode === 'supplier'
+                                          ? `${row.product.name} এখন “নিজের স্টক” মোডে।`
+                                          : `${row.product.name} এখন “সাপ্লায়ার স্টক (চালু)” মোডে।`
+                                      )
+                                    }
+                                    className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-900 hover:bg-teal-100"
+                                  >
+                                    {row.state.stockMode === 'supplier' ? 'নিজের স্টক' : 'সাপ্লায়ার'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void toggleItemQuickField(
+                                        row.product.id,
+                                        { markedOutOfStock: !row.state.markedOutOfStock },
+                                        row.state.markedOutOfStock
+                                          ? `${row.product.name} আবার চালু করা হয়েছে।`
+                                          : `${row.product.name} “শেষ” মার্ক করা হয়েছে।`
+                                      )
+                                    }
+                                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                      row.state.markedOutOfStock
+                                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                        : 'border border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                                    }`}
+                                  >
+                                    {row.state.markedOutOfStock ? 'চালু করুন' : 'শেষ মার্ক'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditItem(row)}
+                                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                  >
+                                    ঠিক করুন
+                                  </button>
+                                </div>
                               )}
                             </td>
                           )}
@@ -791,17 +963,29 @@ export function InventoryView({
                         গড় ক্রয়: {row.state.avgCostPrice > 0 ? fmtMoney(row.state.avgCostPrice) : '—'}/{uBn}
                       </p>
                     </div>
-                    <span
-                      className={`text-sm font-bold ${
-                        row.isOutOfStock
-                          ? 'text-red-700'
-                          : row.isLowStock
-                            ? 'text-amber-700'
-                            : 'text-[#064e3b]'
-                      }`}
-                    >
-                      {formatNumberBn(row.state.currentStock)} {uBn}
-                    </span>
+                    {row.state.stockMode === 'supplier' ? (
+                      <span
+                        className={`rounded px-2 py-0.5 text-xs font-bold ${
+                          row.state.markedOutOfStock
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {row.state.markedOutOfStock ? 'শেষ মার্ক' : 'সাপ্লায়ার • চালু'}
+                      </span>
+                    ) : (
+                      <span
+                        className={`text-sm font-bold ${
+                          row.isOutOfStock
+                            ? 'text-red-700'
+                            : row.isLowStock
+                              ? 'text-amber-700'
+                              : 'text-[#064e3b]'
+                        }`}
+                      >
+                        {formatNumberBn(row.state.currentStock)} {uBn}
+                      </span>
+                    )}
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2 text-center text-xs">
                     <div>
@@ -874,19 +1058,54 @@ export function InventoryView({
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-slate-500">
-                            রিমাইন্ডার:{' '}
-                            {row.state.lowStockThreshold > 0
-                              ? `${formatNumberBn(row.state.lowStockThreshold)} ${uBn}`
-                              : 'সেট নেই'}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void toggleItemQuickField(
+                                  row.product.id,
+                                  {
+                                    stockMode:
+                                      row.state.stockMode === 'supplier' ? 'own' : 'supplier',
+                                  },
+                                  row.state.stockMode === 'supplier'
+                                    ? `${row.product.name} এখন “নিজের স্টক” মোডে।`
+                                    : `${row.product.name} এখন “সাপ্লায়ার স্টক (চালু)” মোডে।`
+                                )
+                              }
+                              className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-900"
+                            >
+                              {row.state.stockMode === 'supplier' ? 'নিজের স্টক' : 'সাপ্লায়ার'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void toggleItemQuickField(
+                                  row.product.id,
+                                  { markedOutOfStock: !row.state.markedOutOfStock },
+                                  row.state.markedOutOfStock
+                                    ? `${row.product.name} আবার চালু করা হয়েছে।`
+                                    : `${row.product.name} “শেষ” মার্ক করা হয়েছে।`
+                                )
+                              }
+                              className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                row.state.markedOutOfStock
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'border border-red-200 bg-red-50 text-red-700'
+                              }`}
+                            >
+                              {row.state.markedOutOfStock ? 'চালু করুন' : 'শেষ মার্ক'}
+                            </button>
+                          </div>
                           <button
                             type="button"
                             onClick={() => startEditItem(row)}
                             className="font-semibold text-[#0f766e]"
                           >
-                            স্টক ও রিমাইন্ডার ঠিক করুন
+                            ঠিক করুন
                           </button>
                         </div>
                       )}
@@ -899,7 +1118,22 @@ export function InventoryView({
         </div>
       )}
 
-      {/* SUB-TAB 2: PURCHASE (+ STOCK) */}
+      {/* SUB-TAB 2: ORDER-WISE SUPPLIER SOURCING (DROPSHIP LEDGER) */}
+      {subTab === 'orders' && (
+        <SupplierOrdersPanel
+          products={products}
+          orders={orders}
+          inventoryConfig={inventoryConfig}
+          canEdit={canEdit}
+          busy={busy}
+          setBusy={setBusy}
+          onSaveInventory={commitInventory}
+          onError={(text) => showMsg(text, true)}
+          onGoToSuppliers={() => setSubTab('suppliers')}
+        />
+      )}
+
+      {/* SUB-TAB 3: PURCHASE (+ STOCK) */}
       {subTab === 'purchase' && (
         <div className="space-y-4">
           {canEdit && (
@@ -1053,15 +1287,33 @@ export function InventoryView({
           )}
 
           {/* Recent Purchases List */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
             <h3 className="text-sm font-bold text-slate-900">সাম্প্রতিক কেনা তালিকা</h3>
-            {inventoryConfig.purchases.length === 0 ? (
-              <p className="py-6 text-center text-sm text-slate-500">
-                এখনো কোনো মাল কেনার এন্ট্রি নেই। উপরে ফর্ম পূরণ করে প্রথম স্টক যোগ করুন।
-              </p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {inventoryConfig.purchases.slice(0, 40).map((p) => (
+            {inventoryConfig.purchases.length > 0 && (
+              <DateFilterBar
+                value={purchaseDateFilter}
+                onChange={setPurchaseDateFilter}
+                matchCount={inventoryConfig.purchases.filter((p) => isDateInFilter(p.date, purchaseDateFilter)).length}
+                countSuffix="টি এন্ট্রি"
+                compact
+              />
+            )}
+            {(() => {
+              const filteredPurchases = inventoryConfig.purchases.filter((p) =>
+                isDateInFilter(p.date, purchaseDateFilter)
+              );
+              if (filteredPurchases.length === 0) {
+                return (
+                  <p className="py-6 text-center text-sm text-slate-500">
+                    {inventoryConfig.purchases.length === 0
+                      ? 'এখনো কোনো মাল কেনার এন্ট্রি নেই। উপরে ফর্ম পূরণ করে প্রথম স্টক যোগ করুন।'
+                      : 'নির্বাচিত তারিখে কোনো মাল কেনার এন্ট্রি নেই।'}
+                  </p>
+                );
+              }
+              return (
+              <div className="mt-1 space-y-2">
+                {filteredPurchases.slice(0, 60).map((p) => (
                   <div
                     key={p.id}
                     className="flex flex-col gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-3 sm:flex-row sm:items-center sm:justify-between"
@@ -1121,7 +1373,8 @@ export function InventoryView({
                   </div>
                 ))}
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1226,7 +1479,7 @@ export function InventoryView({
 
                     <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-center text-xs">
                       <div>
-                        <span className="block text-[10px] text-slate-500">মোট কেনা</span>
+                        <span className="block text-[10px] text-slate-500">মোট বিল</span>
                         <span className="font-bold text-slate-900">{fmtMoney(row.totalPurchased)}</span>
                       </div>
                       <div>
@@ -1243,6 +1496,10 @@ export function InventoryView({
                           {fmtMoney(row.totalDue)}
                         </span>
                       </div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>বাল্ক কেনা ({formatNumberBn(row.purchaseCount)}): {fmtMoney(row.bulkPurchased)}</span>
+                      <span>অর্ডার সোর্সিং ({formatNumberBn(row.orderCount)}): {fmtMoney(row.orderSourcingTotal)}</span>
                     </div>
 
                     {canEdit && (
@@ -1319,10 +1576,20 @@ export function InventoryView({
 
           {/* Recent Payments History */}
           {inventoryConfig.payments.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
               <h3 className="text-sm font-bold text-slate-900">সাম্প্রতিক পেমেন্ট ইতিহাস</h3>
-              <div className="mt-2.5 space-y-1.5">
-                {inventoryConfig.payments.slice(0, 25).map((pay) => (
+              <DateFilterBar
+                value={paymentDateFilter}
+                onChange={setPaymentDateFilter}
+                matchCount={inventoryConfig.payments.filter((pay) => isDateInFilter(pay.date, paymentDateFilter)).length}
+                countSuffix="টি পেমেন্ট"
+                compact
+              />
+              <div className="space-y-1.5">
+                {inventoryConfig.payments
+                  .filter((pay) => isDateInFilter(pay.date, paymentDateFilter))
+                  .slice(0, 50)
+                  .map((pay) => (
                   <div
                     key={pay.id}
                     className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs"
@@ -1453,15 +1720,33 @@ export function InventoryView({
           )}
 
           {/* Returns History */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
             <h3 className="text-sm font-bold text-slate-900">রিটার্ন যাচাইয়ের ইতিহাস</h3>
-            {inventoryConfig.returns.length === 0 ? (
-              <p className="py-6 text-center text-sm text-slate-500">
-                এখনো কোনো রিটার্ন পার্সেল যাচাই করা হয়নি।
-              </p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {inventoryConfig.returns.slice(0, 40).map((r) => (
+            {inventoryConfig.returns.length > 0 && (
+              <DateFilterBar
+                value={returnDateFilter}
+                onChange={setReturnDateFilter}
+                matchCount={inventoryConfig.returns.filter((r) => isDateInFilter(r.date, returnDateFilter)).length}
+                countSuffix="টি রিটার্ন"
+                compact
+              />
+            )}
+            {(() => {
+              const filteredReturns = inventoryConfig.returns.filter((r) =>
+                isDateInFilter(r.date, returnDateFilter)
+              );
+              if (filteredReturns.length === 0) {
+                return (
+                  <p className="py-6 text-center text-sm text-slate-500">
+                    {inventoryConfig.returns.length === 0
+                      ? 'এখনো কোনো রিটার্ন পার্সেল যাচাই করা হয়নি।'
+                      : 'নির্বাচিত তারিখে কোনো রিটার্ন রেকর্ড নেই।'}
+                  </p>
+                );
+              }
+              return (
+              <div className="mt-1 space-y-2">
+                {filteredReturns.slice(0, 60).map((r) => (
                   <div
                     key={r.id}
                     className={`flex flex-col gap-1 rounded-lg border p-3 text-xs sm:flex-row sm:items-center sm:justify-between ${
@@ -1495,7 +1780,8 @@ export function InventoryView({
                   </div>
                 ))}
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

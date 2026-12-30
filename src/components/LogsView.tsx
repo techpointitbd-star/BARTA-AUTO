@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pause, Play, Search, Trash2 } from 'lucide-react';
 import type { Platform, ReplyLog } from '../types';
 import { apiFetch } from '../utils/api';
+import {
+  DEFAULT_DATE_FILTER,
+  isDateInFilter,
+  type DateFilterState,
+} from '../utils/dateFilter';
+import { DateFilterBar } from './DateFilterBar';
 
 interface LogsViewProps {
   logs: ReplyLog[];
@@ -37,6 +43,7 @@ const PLATFORM_LABEL: Record<Platform, string> = {
 export function LogsView({ logs, onClearLogs }: LogsViewProps) {
   const [search, setSearch] = useState('');
   const [platformFilter, setPlatformFilter] = useState<'all' | Platform>('all');
+  const [dateFilter, setDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [clearing, setClearing] = useState(false);
   const [pausedNames, setPausedNames] = useState<Map<string, { key: string; until: string }>>(
     () => new Map()
@@ -91,6 +98,7 @@ export function LogsView({ logs, onClearLogs }: LogsViewProps) {
     const q = search.trim().toLowerCase();
     return logs.filter((log) => {
       if (platformFilter !== 'all' && log.platform !== platformFilter) return false;
+      if (!isDateInFilter(log.timestamp, dateFilter)) return false;
       if (!q) return true;
       return (
         log.senderName.toLowerCase().includes(q) ||
@@ -99,7 +107,7 @@ export function LogsView({ logs, onClearLogs }: LogsViewProps) {
         (log.matchedProductName || '').toLowerCase().includes(q)
       );
     });
-  }, [logs, search, platformFilter]);
+  }, [logs, search, platformFilter, dateFilter]);
 
   async function handleClear() {
     setClearing(true);
@@ -155,6 +163,14 @@ export function LogsView({ logs, onClearLogs }: LogsViewProps) {
           </button>
         )}
       </div>
+
+      <DateFilterBar
+        value={dateFilter}
+        onChange={setDateFilter}
+        matchCount={filtered.length}
+        countSuffix="টি লগ"
+        compact
+      />
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {filtered.length === 0 ? (
