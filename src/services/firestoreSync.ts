@@ -1034,3 +1034,66 @@ export async function saveInventoryToFirestore(
   }
 }
 
+export interface IntegrationsVaultPayload {
+  couriers: Record<string, unknown>;
+  telegram: Record<string, unknown>;
+  updatedAt?: string;
+}
+
+export async function loadIntegrationsFromFirestore(
+  ownerId: string
+): Promise<IntegrationsVaultPayload | null> {
+  try {
+    const ref = doc(db, 'shops', ownerId, 'private', 'integrations');
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const couriers = data.couriers && typeof data.couriers === 'object' ? (data.couriers as Record<string, unknown>) : {};
+    const telegram = data.telegram && typeof data.telegram === 'object' ? (data.telegram as Record<string, unknown>) : {};
+    const updatedAt =
+      data.updatedAt && typeof data.updatedAt.toDate === 'function'
+        ? data.updatedAt.toDate().toISOString()
+        : typeof data.updatedAt === 'string'
+          ? data.updatedAt
+          : undefined;
+    return { couriers, telegram, updatedAt };
+  } catch (err) {
+    console.warn('Private integrations cloud load skipped:', err);
+    return null;
+  }
+}
+
+function deepStripUndefined(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(deepStripUndefined);
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = deepStripUndefined(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+export async function saveIntegrationsToFirestore(
+  ownerId: string,
+  payload: IntegrationsVaultPayload
+): Promise<boolean> {
+  try {
+    const ref = doc(db, 'shops', ownerId, 'private', 'integrations');
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      ownerId,
+      couriers: deepStripUndefined(payload.couriers || {}) as Record<string, unknown>,
+      telegram: deepStripUndefined(payload.telegram || {}) as Record<string, unknown>,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return true;
+  } catch (err) {
+    console.error('Firestore private integrations save failed:', err);
+    return false;
+  }
+}
+
+

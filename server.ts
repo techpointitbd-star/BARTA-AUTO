@@ -45,6 +45,7 @@ import {
   fetchCourierTrackingStatus,
   formatTelegramOrderMessage,
   getPublicIntegrationsStatus,
+  hasConfiguredExternalIntegrations,
   normalizeExternalIntegrations,
   sendTelegramAlert,
   testCourierConnection,
@@ -3354,7 +3355,11 @@ async function startServer() {
     } else if (p.startsWith('/team')) {
       minRole = 'admin';
       blockShopLink = true;
-    } else if (p === '/sync/hydrate' || p.startsWith('/backup')) {
+    } else if (
+      p === '/sync/hydrate' ||
+      p === '/integrations/export-for-cloud' ||
+      p.startsWith('/backup')
+    ) {
       minRole = 'admin';
       blockShopLink = true;
     } else if (
@@ -3805,6 +3810,25 @@ async function startServer() {
         localInv.returns.length > 0;
       if (!hasLocalInv || cloudInvTime >= localInvTime || mode === 'restore') {
         store.inventoryConfig = incomingInv;
+      }
+    }
+
+    if (b.integrations && typeof b.integrations === 'object') {
+      const incomingInt = normalizeExternalIntegrations(b.integrations);
+      const localHasInt = hasConfiguredExternalIntegrations(store.integrations);
+      const cloudHasInt = hasConfiguredExternalIntegrations(incomingInt);
+      const localIntTime = store.integrations?.updatedAt
+        ? Date.parse(store.integrations.updatedAt) || 0
+        : 0;
+      const cloudIntTime = incomingInt.updatedAt ? Date.parse(incomingInt.updatedAt) || 0 : 0;
+      if (cloudHasInt && (!localHasInt || cloudIntTime >= localIntTime || mode === 'restore')) {
+        store.integrations = incomingInt;
+      } else if (
+        !localHasInt &&
+        !cloudHasInt &&
+        (cloudIntTime > localIntTime || mode === 'restore')
+      ) {
+        store.integrations = incomingInt;
       }
     }
 
@@ -6745,6 +6769,17 @@ class BartaNotificationService : NotificationListenerService() {
     res.json(getPublicIntegrationsStatus(store.integrations));
   });
 
+  // Owner/admin-only full export strictly used to mirror credentials into the owner's private Firestore vault.
+  app.get('/api/integrations/export-for-cloud', (_req: Request, res: Response) => {
+    const ext = normalizeExternalIntegrations(store.integrations);
+    res.json({
+      couriers: ext.couriers,
+      telegram: ext.telegram,
+      updatedAt: ext.updatedAt || new Date().toISOString(),
+      hasConfigured: hasConfiguredExternalIntegrations(ext),
+    });
+  });
+
   app.put('/api/integrations/couriers', (req: Request, res: Response) => {
     const b = req.body ?? {};
     const validProviders: CourierProviderId[] = ['steadfast', 'pathao', 'redx'];
@@ -6806,6 +6841,7 @@ class BartaNotificationService : NotificationListenerService() {
       }
     }
 
+    store.integrations.updatedAt = new Date().toISOString();
     saveStore();
     res.json(getPublicIntegrationsStatus(store.integrations));
   });
@@ -6831,7 +6867,10 @@ class BartaNotificationService : NotificationListenerService() {
 
   app.post('/api/integrations/couriers/sync-all', async (_req: Request, res: Response) => {
     const targets = store.orders.filter(
-      (o) => Boolean(o.trackingCode) && o.status !== 'cancelled' && o.status !== 'delivered'
+      (o) =>
+        Boolean(o.trackingCode || o.consignmentId) &&
+        o.status !== 'cancelled' &&
+        o.status !== 'delivered'
     );
     let updatedCount = 0;
     const errors: string[] = [];
@@ -6843,6 +6882,8 @@ class BartaNotificationService : NotificationListenerService() {
           store.orders[idx] = {
             ...store.orders[idx],
             courierStatus: live.statusText,
+            consignmentId: live.consignmentId || store.orders[idx].consignmentId || '',
+            trackingCode: live.trackingCode || store.orders[idx].trackingCode || '',
             updatedAt: new Date().toISOString(),
           };
           updatedCount += 1;
@@ -6876,6 +6917,7 @@ class BartaNotificationService : NotificationListenerService() {
       tg.notifyOnCourierDispatch = Boolean(b.notifyOnCourierDispatch);
     }
     if (b.notifyOnEscalation !== undefined) tg.notifyOnEscalation = Boolean(b.notifyOnEscalation);
+    store.integrations.updatedAt = new Date().toISOString();
     saveStore();
     res.json(getPublicIntegrationsStatus(store.integrations));
   });

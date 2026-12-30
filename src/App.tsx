@@ -47,9 +47,11 @@ import {
   loadShopFromFirestore,
   loadWholesaleFromFirestore,
   loadInventoryFromFirestore,
+  loadIntegrationsFromFirestore,
   pushSnapshotDiffToFirestore,
   saveWholesaleToFirestore,
   saveInventoryToFirestore,
+  saveIntegrationsToFirestore,
   safeDocId,
   type ShopSnapshot,
   type SyncHashes,
@@ -365,6 +367,7 @@ export default function App() {
   useEffect(() => {
     latestInventoryRef.current = inventoryConfig;
   }, [inventoryConfig]);
+  const [integrationsReloadKey, setIntegrationsReloadKey] = useState(0);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
     messengerConfigured: false,
@@ -798,6 +801,31 @@ export default function App() {
     }
   }, [cloudMode, serverRevision, lastSyncedLabel]);
 
+  const backupIntegrationsToCloud = useCallback(
+    async (uid: string, onlyIfConfigured = false): Promise<boolean> => {
+      try {
+        const res = await apiFetch('/api/integrations/export-for-cloud');
+        if (!res.ok) return false;
+        const data = (await res.json()) as {
+          couriers?: Record<string, unknown>;
+          telegram?: Record<string, unknown>;
+          updatedAt?: string;
+          hasConfigured?: boolean;
+        };
+        if (!data?.couriers || !data?.telegram) return false;
+        if (onlyIfConfigured && !data.hasConfigured) return false;
+        return await saveIntegrationsToFirestore(uid, {
+          couriers: data.couriers,
+          telegram: data.telegram,
+          updatedAt: data.updatedAt,
+        });
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+
   const hydrateFromCloud = useCallback(
     async (uid: string, mode: 'merge' | 'restore', showSuccessNotice = false) => {
       hydratingRef.current = true;
@@ -892,10 +920,11 @@ export default function App() {
         }
         const activeTombstones = pendingDeletesRef.current;
 
-        const [res, cloudWs, cloudInv] = await Promise.all([
+        const [res, cloudWs, cloudInv, cloudInt] = await Promise.all([
           loadShopFromFirestore(uid),
           loadWholesaleFromFirestore(uid),
           loadInventoryFromFirestore(uid),
+          loadIntegrationsFromFirestore(uid),
         ]);
         const cloudHasData = res.exists && hasRealShopData(res.snapshot);
 
@@ -940,10 +969,15 @@ export default function App() {
               deletedOrderIds: Array.from(activeTombstones.orders),
               ...(cloudWs ? { wholesaleConfig: cloudWs } : {}),
               ...(cloudInv ? { inventoryConfig: cloudInv } : {}),
+              ...(cloudInt ? { integrations: cloudInt } : {}),
             }),
           });
           if (!hydrateRes.ok) {
             throw new Error('ক্লাউড ডাটা সার্ভারে রিস্টোর করা যায়নি।');
+          }
+          setIntegrationsReloadKey((k) => k + 1);
+          if (!cloudInt) {
+            void backupIntegrationsToCloud(uid, true);
           }
           const hydrated = (await hydrateRes.json()) as BootstrapPayload;
           if (isCustomizedSettings(hydrated.settings)) {
@@ -1064,6 +1098,16 @@ export default function App() {
           } else if (cloudInv) {
             setInventoryConfig(cloudInv);
           }
+          if (cloudInt) {
+            await apiFetch('/api/sync/hydrate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mode, integrations: cloudInt }),
+            }).catch(() => {});
+            setIntegrationsReloadKey((k) => k + 1);
+          } else if (syncHashesRef.current.shopExists) {
+            void backupIntegrationsToCloud(uid, true);
+          }
           if (showSuccessNotice) {
             setCloudNotice('ক্লাউডে এখনো কোনো পুরোনো ব্যাকআপ পাওয়া যায়নি — নতুন ডাটা যোগ করলেই অটো-সেভ হবে।');
           }
@@ -1089,7 +1133,7 @@ export default function App() {
         setCloudSyncing(false);
       }
     },
-    [cloudMode, runCloudPush]
+    [cloudMode, runCloudPush, backupIntegrationsToCloud]
   );
 
   // Initial safe cloud restore/merge on every Google Sign-In — wait for userRoleLoaded FIRST!
@@ -1907,7 +1951,14 @@ export default function App() {
               onNavigateCatalog={() => handleSelectTab('catalog')}
             />
           ) : activeTab === 'integrations' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
-            <IntegrationsView />
+            <IntegrationsView
+              reloadKey={integrationsReloadKey}
+              onIntegrationsSaved={
+                authUser && !isShopLinkSession && cloudMode === 'firebase'
+                  ? () => backupIntegrationsToCloud(authUser.uid, false)
+                  : undefined
+              }
+            />
           ) : activeTab === 'team' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <TeamSaasView
               settings={settings}

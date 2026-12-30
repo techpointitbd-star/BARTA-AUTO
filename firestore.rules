@@ -533,6 +533,26 @@ service cloud.firestore {
         allow delete: if isValidId(ownerId) && isValidId(inventoryId) &&
           isAuthorized(ownerId) && parentShopExists(ownerId);
       }
+
+      match /private/{privateId} {
+        allow get: if isValidId(ownerId) && isValidId(privateId) && isAuthorized(ownerId);
+        allow list: if false;
+
+        allow create, update: if isValidId(ownerId) && isValidId(privateId) &&
+          privateId == 'integrations' &&
+          isAuthorized(ownerId) &&
+          incoming().keys().hasAll(['ownerId', 'couriers', 'telegram', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'couriers', 'telegram', 'updatedAt']) &&
+          incoming().ownerId == ownerId &&
+          incoming().couriers is map &&
+          incoming().telegram is map &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(privateId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
     }
   }
 }

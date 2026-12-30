@@ -56,6 +56,7 @@ export interface TelegramStoreConfig {
 export interface ExternalIntegrationsStore {
   couriers: CourierStoreConfig;
   telegram: TelegramStoreConfig;
+  updatedAt?: string;
 }
 
 export function createDefaultExternalIntegrations(): ExternalIntegrationsStore {
@@ -122,7 +123,22 @@ export function normalizeExternalIntegrations(raw: unknown): ExternalIntegration
       redx: { ...def.couriers.redx, ...(c.redx || {}) },
     },
     telegram: { ...def.telegram, ...t },
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : undefined,
   };
+}
+
+export function hasConfiguredExternalIntegrations(ext?: ExternalIntegrationsStore | null): boolean {
+  if (!ext) return false;
+  const sf = ext.couriers?.steadfast;
+  const pt = ext.couriers?.pathao;
+  const rx = ext.couriers?.redx;
+  const tg = ext.telegram;
+  return Boolean(
+    (sf?.apiKey?.trim() && sf?.secretKey?.trim()) ||
+    (pt?.clientId?.trim() && pt?.clientSecret?.trim()) ||
+    rx?.apiToken?.trim() ||
+    (tg?.botToken?.trim() && tg?.chatId?.trim())
+  );
 }
 
 function last4(val: string | undefined): string {

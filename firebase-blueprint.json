@@ -320,6 +320,18 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "suppliers", "itemStates", "purchases", "payments", "movements", "returns", "deductedOrderIds", "updatedAt"]
+    },
+    "IntegrationsVault": {
+      "title": "IntegrationsVault",
+      "description": "Strictly owner/admin-only private vault for courier API keys (Steadfast, Pathao, RedX) and Telegram bot credentials so they survive app publishes.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "couriers": { "type": "object" },
+        "telegram": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "couriers", "telegram", "updatedAt"]
     }
   },
   "firestore": {
@@ -354,6 +366,10 @@
     "/shops/{ownerId}/inventory/{inventoryId}": {
       "schema": { "$ref": "#/entities/InventoryConfig" },
       "description": "Suppliers, purchases, supplier payments, low-stock thresholds, returns, and stock movement logs."
+    },
+    "/shops/{ownerId}/private/{privateId}": {
+      "schema": { "$ref": "#/entities/IntegrationsVault" },
+      "description": "Private owner/admin-only vault for courier API keys and Telegram bot settings."
     }
   }
 }

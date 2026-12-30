@@ -34,7 +34,12 @@ const COURIER_META: Record<
   },
 };
 
-export function IntegrationsView() {
+interface IntegrationsViewProps {
+  reloadKey?: number;
+  onIntegrationsSaved?: () => Promise<boolean> | void;
+}
+
+export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: IntegrationsViewProps) {
   const [status, setStatus] = useState<IntegrationsStatusPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -140,7 +145,7 @@ export function IntegrationsView() {
   useEffect(() => {
     void loadIntegrations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reloadKey]);
 
   async function handleSaveCouriers() {
     setSavingCouriers(true);
@@ -165,7 +170,12 @@ export function IntegrationsView() {
       setSteadfast((p) => ({ ...p, apiKey: '', secretKey: '' }));
       setPathao((p) => ({ ...p, clientId: '', clientSecret: '', username: '', password: '' }));
       setRedx((p) => ({ ...p, apiToken: '' }));
-      setNotice('কুরিয়ার API সেটিংস নিরাপদে সার্ভারে সংরক্ষিত হয়েছে!');
+      const cloudSaved = await onIntegrationsSaved?.();
+      setNotice(
+        cloudSaved === false
+          ? 'কুরিয়ার API সেটিংস সার্ভারে সেভ হয়েছে, তবে ক্লাউড ভল্ট ব্যাকআপ নিশ্চিত হয়নি — পুনরায় চেষ্টা করুন।'
+          : 'কুরিয়ার API সেটিংস সার্ভারে ও আপনার প্রাইভেট ক্লাউড ভল্টে স্থায়ীভাবে সংরক্ষিত হয়েছে — পাবলিশ করলেও আর রিসেট হবে না!'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');
     } finally {
@@ -230,7 +240,12 @@ export function IntegrationsView() {
       if (!res.ok) throw new Error(data?.error || 'টেলিগ্রাম সেটিংস সেভ করা যায়নি।');
       applyPayload(data as IntegrationsStatusPayload);
       setTelegram((p) => ({ ...p, botToken: '' }));
-      setNotice('টেলিগ্রাম বট নোটিফিকেশন সেটিংস নিরাপদে সংরক্ষিত হয়েছে!');
+      const cloudSaved = await onIntegrationsSaved?.();
+      setNotice(
+        cloudSaved === false
+          ? 'টেলিগ্রাম সেটিংস সার্ভারে সেভ হয়েছে, তবে ক্লাউড ভল্ট ব্যাকআপ নিশ্চিত হয়নি — পুনরায় চেষ্টা করুন।'
+          : 'টেলিগ্রাম বট সেটিংস সার্ভারে ও আপনার প্রাইভেট ক্লাউড ভল্টে স্থায়ীভাবে সংরক্ষিত হয়েছে — পাবলিশ করলেও আর রিসেট হবে না!'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'টেলিগ্রাম সেভ ব্যর্থ হয়েছে।');
     } finally {
@@ -272,7 +287,11 @@ export function IntegrationsView() {
             কুরিয়ার API ও টেলিগ্রাম অ্যালার্ট প্যানেল
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Steadfast, Pathao ও RedX সংযুক্ত থাকলে অর্ডার এক ক্লিকে কুরিয়ারে পাঠিয়ে CN নম্বর পাওয়া যাবে এবং AI অটোমেটিক কাস্টমারকে লাইভ ট্র্যাকিং জানাবে।
+            Steadfast, Pathao ও RedX সংযুক্ত থাকলে অর্ডার এক ক্লিকে কুরিয়ারে পাঠিয়ে পার্সেল ID পাওয়া যাবে এবং AI অটোমেটিক কাস্টমারকে লাইভ ট্র্যাকিং জানাবে।
+          </p>
+          <p className="text-[11px] text-emerald-700 mt-1.5 inline-flex items-center gap-1.5 font-medium">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            সব API কী আপনার প্রাইভেট ক্লাউড ভল্টে অটো-সেভ হয় — অ্যাপ আপডেট বা রিপাবলিশ করলেও আর মুছে যাবে না।
           </p>
         </div>
         <button
@@ -537,7 +556,7 @@ export function IntegrationsView() {
       <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
         <p className="text-xs text-slate-600 inline-flex items-center gap-1.5">
           <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
-          সব API কী নিরাপদে শুধুমাত্র সার্ভারে সংরক্ষিত থাকে এবং ব্রাউজারে পুরো কী কখনো দেখানো হয় না।
+          সব API কী এনক্রিপ্টেড প্রাইভেট ক্লাউড ভল্টে ও সার্ভারে সংরক্ষিত থাকে এবং ব্রাউজারে পুরো কী কখনো দেখানো হয় না।
         </p>
         <button
           type="button"
