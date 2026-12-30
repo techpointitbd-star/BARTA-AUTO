@@ -1,4 +1,4 @@
-import type { Escalation, Order, OrderItem, OrderStatus } from '../types';
+import type { Escalation, Order, OrderItem, OrderStatus, Product } from '../types';
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   pending: 'নতুন / পেন্ডিং',
@@ -431,3 +431,109 @@ export function buildWhatsAppEscalationUrl(esc: Escalation, shopName?: string): 
 
   return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
 }
+
+function inferCourierUnitLabel(
+  productName: string,
+  productId: string | null | undefined,
+  products: Product[] = []
+): string {
+  const matched =
+    (productId ? products.find((p) => p.id === productId) : undefined) ||
+    products.find(
+      (p) =>
+        p.name.trim().toLowerCase() === productName.trim().toLowerCase() ||
+        productName.toLowerCase().includes(p.name.trim().toLowerCase())
+    );
+  const haystack = `${matched?.variants || ''} ${matched?.shortDescription || ''} ${productName}`.toLowerCase();
+  if (/(লিটার|liter|litre|ltr|\bl\b|মিলি|\bml\b)/i.test(haystack)) return 'লিটার';
+  if (/(পিস|বোতল|প্যাকেট|pcs|piece|bottle|packet)/i.test(haystack)) return 'পিস';
+  if (/(কেজি|kg|গ্রাম|gm|g\b)/i.test(haystack)) return 'kg';
+  return 'kg';
+}
+
+function formatQtyPlain(q: number): string {
+  const rounded = Math.round(q * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+/**
+ * Formats ONLY product names and their quantities/weights (e.g. "কাউনের চাল 2 kg").
+ * Never includes customer name, phone, address, order source, or internal notes.
+ */
+export function formatCourierProductLines(order: Order, products: Product[] = []): string[] {
+  const items = getEffectiveOrderItems(order);
+  const lines: string[] = [];
+  for (const it of items) {
+    const cleanName = String(it.productName || '').trim();
+    if (!cleanName) continue;
+    const qty = Math.max(0.05, Number(it.quantity) || 1);
+    // Avoid duplicating unit if product name already ends with an explicit qty+unit phrase like "(2 kg)"
+    const alreadyHasUnit = /\d\s*(kg|কেজি|gm|গ্রাম|লিটার|liter|litre|ltr|ml|পিস|pcs)\b/i.test(cleanName);
+    if (alreadyHasUnit && qty === 1) {
+      lines.push(cleanName);
+    } else {
+      const unit = inferCourierUnitLabel(cleanName, it.productId, products);
+      lines.push(`${cleanName} ${formatQtyPlain(qty)} ${unit}`);
+    }
+  }
+  return lines;
+}
+
+/** Single-line product-only note sent to Steadfast / Pathao / RedX delivery note field. */
+export function buildCourierProductOnlyNote(order: Order, products: Product[] = []): string {
+  return formatCourierProductLines(order, products).join(', ').slice(0, 250);
+}
+
+function getDhakaTodayFormatted(): string {
+  const dhakaMs = Date.now() + 6 * 60 * 60 * 1000;
+  const dt = new Date(dhakaMs);
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = dt.getUTCFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+/**
+ * Returns true if the stored ID looks like a Steadfast customer tracking code
+ * (e.g. "SFR261230ST99DC9AABD") rather than a numeric Parcel/Consignment ID ("339924709").
+ */
+export function isSteadfastTrackingCode(value?: string | null): boolean {
+  const s = String(value || '').replace(/^#/, '').trim();
+  return /^SFR[A-Z0-9]{8,}$/i.test(s);
+}
+
+/** Returns the merchant-facing Parcel / Consignment ID (never returns an SFR tracking code). */
+export function getDisplayParcelId(order: Order): string {
+  const cid = String(order.consignmentId || '').replace(/^#/, '').trim();
+  if (cid && !isSteadfastTrackingCode(cid)) return cid;
+  const trk = String(order.trackingCode || '').replace(/^#/, '').trim();
+  if (trk && !isSteadfastTrackingCode(trk) && /^\d{5,15}$/.test(trk)) return trk;
+  return '';
+}
+
+/**
+ * Builds the WhatsApp courier dispatch list for 1 or more selected orders:
+ * Today's date, then blank-line separated blocks with Parcel/Consignment ID + products/kg under it.
+ */
+export function buildCourierWhatsAppDispatchText(
+  selectedOrders: Order[],
+  products: Product[] = []
+): string {
+  const dateStr = getDhakaTodayFormatted();
+  const blocks = selectedOrders.map((order) => {
+    const parcelId = getDisplayParcelId(order);
+    const header = parcelId ? `#${parcelId}` : `অর্ডার: ${order.orderCode}`;
+    const prodLines = formatCourierProductLines(order, products);
+    return [header, ...prodLines].join('\n');
+  });
+  return [`তারিখ: ${dateStr}`, ...blocks].join('\n\n');
+}
+
+export function buildCourierWhatsAppDispatchUrl(
+  selectedOrders: Order[],
+  products: Product[] = []
+): string {
+  const text = buildCourierWhatsAppDispatchText(selectedOrders, products);
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+

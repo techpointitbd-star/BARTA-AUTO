@@ -653,6 +653,40 @@ function getEffectiveOrderItems(order) {
     }
   ];
 }
+function inferCourierUnitLabel(productName, productId, products = []) {
+  const matched = (productId ? products.find((p) => p.id === productId) : void 0) || products.find(
+    (p) => p.name.trim().toLowerCase() === productName.trim().toLowerCase() || productName.toLowerCase().includes(p.name.trim().toLowerCase())
+  );
+  const haystack = `${matched?.variants || ""} ${matched?.shortDescription || ""} ${productName}`.toLowerCase();
+  if (/(লিটার|liter|litre|ltr|\bl\b|মিলি|\bml\b)/i.test(haystack)) return "\u09B2\u09BF\u099F\u09BE\u09B0";
+  if (/(পিস|বোতল|প্যাকেট|pcs|piece|bottle|packet)/i.test(haystack)) return "\u09AA\u09BF\u09B8";
+  if (/(কেজি|kg|গ্রাম|gm|g\b)/i.test(haystack)) return "kg";
+  return "kg";
+}
+function formatQtyPlain(q) {
+  const rounded = Math.round(q * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+function formatCourierProductLines(order, products = []) {
+  const items = getEffectiveOrderItems(order);
+  const lines = [];
+  for (const it of items) {
+    const cleanName = String(it.productName || "").trim();
+    if (!cleanName) continue;
+    const qty = Math.max(0.05, Number(it.quantity) || 1);
+    const alreadyHasUnit = /\d\s*(kg|কেজি|gm|গ্রাম|লিটার|liter|litre|ltr|ml|পিস|pcs)\b/i.test(cleanName);
+    if (alreadyHasUnit && qty === 1) {
+      lines.push(cleanName);
+    } else {
+      const unit = inferCourierUnitLabel(cleanName, it.productId, products);
+      lines.push(`${cleanName} ${formatQtyPlain(qty)} ${unit}`);
+    }
+  }
+  return lines;
+}
+function buildCourierProductOnlyNote(order, products = []) {
+  return formatCourierProductLines(order, products).join(", ").slice(0, 250);
+}
 
 // src/utils/delivery.ts
 var DELIVERY_BLOCK_START = "[\u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09BF\u09AF\u09BC\u09AE]";
@@ -3085,7 +3119,7 @@ async function getPathaoAccessToken(cfg) {
   cfg.tokenExpiresAt = Date.now() + Math.max(300, expiresInSec - 120) * 1e3;
   return token;
 }
-async function dispatchOrderViaCourierApi(ext, provider, order) {
+async function dispatchOrderViaCourierApi(ext, provider, order, products = []) {
   const recipientPhone = safePhoneForCourier(order.phone);
   if (recipientPhone.length < 10) {
     throw new Error("\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A4\u09C7 \u09B8\u09A0\u09BF\u0995 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u0964");
@@ -3093,7 +3127,7 @@ async function dispatchOrderViaCourierApi(ext, provider, order) {
   if (!order.address || order.address.trim().length < 4) {
     throw new Error("\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A4\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u0964");
   }
-  const itemSummary = Array.isArray(order.items) && order.items.length > 0 ? order.items.map((it) => `${it.productName} x${it.quantity}`).join(", ") : `${order.productName} x${order.quantity}`;
+  const productOnlyNote = buildCourierProductOnlyNote(order, products) || `${order.productName} ${order.quantity} kg`;
   const codAmount = Math.max(0, Math.round(order.totalAmount || 0));
   if (provider === "steadfast") {
     const sf = ext.couriers.steadfast;
@@ -3114,7 +3148,7 @@ async function dispatchOrderViaCourierApi(ext, provider, order) {
         recipient_phone: recipientPhone,
         recipient_address: order.address.trim(),
         cod_amount: codAmount,
-        note: (itemSummary + (order.notes ? ` | ${order.notes}` : "")).slice(0, 250)
+        note: productOnlyNote.slice(0, 250)
       })
     });
     const consignment = res2.data.consignment || {};
@@ -3159,10 +3193,10 @@ async function dispatchOrderViaCourierApi(ext, provider, order) {
         recipient_address: order.address.trim(),
         delivery_type: 48,
         item_type: 2,
-        special_instruction: (order.notes || itemSummary).slice(0, 250),
+        special_instruction: productOnlyNote.slice(0, 250),
         item_quantity: Math.max(1, Math.round(order.quantity || 1)),
         item_weight: 1,
-        item_description: itemSummary.slice(0, 250),
+        item_description: productOnlyNote.slice(0, 250),
         amount_to_collect: codAmount
       })
     });
@@ -3202,7 +3236,7 @@ async function dispatchOrderViaCourierApi(ext, provider, order) {
       merchant_invoice_id: order.orderCode,
       cash_collection_amount: codAmount,
       parcel_weight: 1e3,
-      instruction: itemSummary.slice(0, 250),
+      instruction: productOnlyNote.slice(0, 250),
       value: codAmount,
       pickup_store_id: rx.storeId ? Number(rx.storeId) || void 0 : void 0
     })
@@ -8869,6 +8903,7 @@ class BartaNotificationService : NotificationListenerService() {
       totalAmount,
       courierName: typeof b.courierName === "string" ? b.courierName.trim().slice(0, 80) : existing.courierName || "",
       trackingCode: typeof b.trackingCode === "string" ? b.trackingCode.trim().slice(0, 80) : existing.trackingCode || "",
+      consignmentId: typeof b.consignmentId === "string" ? b.consignmentId.trim().slice(0, 80) : existing.consignmentId || "",
       courierStatus: typeof b.courierStatus === "string" ? b.courierStatus.trim().slice(0, 140) : existing.courierStatus || "",
       customerProblem: typeof b.customerProblem === "string" ? b.customerProblem.trim().slice(0, 500) : existing.customerProblem || "",
       cancelRequested: b.cancelRequested !== void 0 ? Boolean(b.cancelRequested) : status === "cancelled" ? false : Boolean(existing.cancelRequested),
@@ -8979,11 +9014,12 @@ class BartaNotificationService : NotificationListenerService() {
         continue;
       }
       try {
-        const result = await dispatchOrderViaCourierApi(store.integrations, provider, order);
+        const result = await dispatchOrderViaCourierApi(store.integrations, provider, order, store.products);
         const updated = {
           ...order,
           courierName: result.courierName,
           trackingCode: result.trackingCode,
+          consignmentId: result.consignmentId || result.trackingCode,
           courierStatus: result.courierStatus,
           status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
           updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -8992,6 +9028,7 @@ class BartaNotificationService : NotificationListenerService() {
         succeeded.push({
           orderCode: updated.orderCode,
           trackingCode: result.trackingCode,
+          consignmentId: result.consignmentId || result.trackingCode,
           courierName: result.courierName
         });
       } catch (err) {
@@ -9006,7 +9043,7 @@ class BartaNotificationService : NotificationListenerService() {
       const summaryMsg = [
         `\u{1F69A} \u09AC\u09BE\u09B2\u09CD\u0995 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A1\u09BF\u09B8\u09AA\u09CD\u09AF\u09BE\u099A \u2014 ${store.settings.shopName}`,
         `\u09B8\u09AB\u09B2: ${succeeded.length}\u099F\u09BF | \u09B8\u09CD\u0995\u09BF\u09AA: ${skipped.length}\u099F\u09BF | \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5: ${failed.length}\u099F\u09BF`,
-        ...succeeded.slice(0, 12).map((s) => `\u2022 ${s.orderCode} \u2192 ${s.trackingCode} (${s.courierName})`)
+        ...succeeded.slice(0, 12).map((s) => `\u2022 ${s.orderCode} \u2192 CN: #${s.consignmentId} | \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982: ${s.trackingCode} (${s.courierName})`)
       ].join("\n");
       void sendTelegramAlert(store.integrations, summaryMsg).then(() => saveStore());
     }
@@ -9029,11 +9066,12 @@ class BartaNotificationService : NotificationListenerService() {
     const validProviders = ["steadfast", "pathao", "redx"];
     const provider = validProviders.includes(requested) ? requested : store.integrations.couriers.defaultCourier;
     try {
-      const result = await dispatchOrderViaCourierApi(store.integrations, provider, order);
+      const result = await dispatchOrderViaCourierApi(store.integrations, provider, order, store.products);
       const updated = {
         ...order,
         courierName: result.courierName,
         trackingCode: result.trackingCode,
+        consignmentId: result.consignmentId || result.trackingCode,
         courierStatus: result.courierStatus,
         status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -9046,7 +9084,8 @@ class BartaNotificationService : NotificationListenerService() {
           `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ${updated.orderCode}`,
           `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0: ${updated.customerName} (${updated.phone})`,
           `\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0: ${result.courierName}`,
-          `CN / \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u0995\u09CB\u09A1: ${result.trackingCode}`,
+          `\u0995\u09A8\u09B8\u09BE\u0987\u09A8\u09AE\u09C7\u09A8\u09CD\u099F ID: #${updated.consignmentId}`,
+          `\u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u0995\u09CB\u09A1: ${result.trackingCode}`,
           `\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8: ${result.courierStatus}`,
           `COD \u09AC\u09BF\u09B2: \u09F3${updated.totalAmount}`
         ].join("\n");

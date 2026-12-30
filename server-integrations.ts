@@ -3,9 +3,10 @@ import type {
   CourierProviderPublic,
   IntegrationsStatusPayload,
   Order,
+  Product,
   TelegramConfigPublic,
 } from './src/types';
-import { normalizeBdPhoneLocal } from './src/utils/contact';
+import { buildCourierProductOnlyNote, normalizeBdPhoneLocal } from './src/utils/contact';
 
 export interface CourierStoreConfig {
   steadfast: {
@@ -286,7 +287,8 @@ export interface CourierDispatchResult {
 export async function dispatchOrderViaCourierApi(
   ext: ExternalIntegrationsStore,
   provider: CourierProviderId,
-  order: Order
+  order: Order,
+  products: Product[] = []
 ): Promise<CourierDispatchResult> {
   const recipientPhone = safePhoneForCourier(order.phone);
   if (recipientPhone.length < 10) {
@@ -296,10 +298,8 @@ export async function dispatchOrderViaCourierApi(
     throw new Error('কুরিয়ারে পাঠাতে কাস্টমারের সম্পূর্ণ ঠিকানা প্রয়োজন।');
   }
 
-  const itemSummary =
-    Array.isArray(order.items) && order.items.length > 0
-      ? order.items.map((it) => `${it.productName} x${it.quantity}`).join(', ')
-      : `${order.productName} x${order.quantity}`;
+  // Strictly ONLY product name + quantity/weight (NO customer name, phone, address, or internal order notes)
+  const productOnlyNote = buildCourierProductOnlyNote(order, products) || `${order.productName} ${order.quantity} kg`;
   const codAmount = Math.max(0, Math.round(order.totalAmount || 0));
 
   if (provider === 'steadfast') {
@@ -321,15 +321,17 @@ export async function dispatchOrderViaCourierApi(
         recipient_phone: recipientPhone,
         recipient_address: order.address.trim(),
         cod_amount: codAmount,
-        note: (itemSummary + (order.notes ? ` | ${order.notes}` : '')).slice(0, 250),
+        note: productOnlyNote.slice(0, 250),
       }),
     });
     const consignment = (res.data.consignment || {}) as Record<string, unknown>;
+    const rawConsignmentId =
+      consignment.consignment_id ?? res.data.consignment_id ?? consignment.parcel_id ?? consignment.id ?? '';
+    const consignmentId = String(rawConsignmentId || '').trim();
     const trackingCode = String(
-      consignment.tracking_code || consignment.consignment_id || ''
+      consignment.tracking_code || res.data.tracking_code || ''
     ).trim();
-    const consignmentId = String(consignment.consignment_id || trackingCode).trim();
-    if (!res.ok || !trackingCode) {
+    if (!res.ok || (!consignmentId && !trackingCode)) {
       const errMsg = String(res.data.message || res.data.errors || `HTTP ${res.status}`);
       sf.lastError = errMsg.slice(0, 200);
       throw new Error(`Steadfast এরর: ${errMsg}`);
@@ -367,10 +369,10 @@ export async function dispatchOrderViaCourierApi(
         recipient_address: order.address.trim(),
         delivery_type: 48,
         item_type: 2,
-        special_instruction: (order.notes || itemSummary).slice(0, 250),
+        special_instruction: productOnlyNote.slice(0, 250),
         item_quantity: Math.max(1, Math.round(order.quantity || 1)),
         item_weight: 1,
-        item_description: itemSummary.slice(0, 250),
+        item_description: productOnlyNote.slice(0, 250),
         amount_to_collect: codAmount,
       }),
     });
@@ -412,7 +414,7 @@ export async function dispatchOrderViaCourierApi(
       merchant_invoice_id: order.orderCode,
       cash_collection_amount: codAmount,
       parcel_weight: 1000,
-      instruction: itemSummary.slice(0, 250),
+      instruction: productOnlyNote.slice(0, 250),
       value: codAmount,
       pickup_store_id: rx.storeId ? Number(rx.storeId) || undefined : undefined,
     }),
@@ -444,11 +446,8 @@ function inferCourierProvider(order: Order, fallback: CourierProviderId): Courie
 export async function fetchCourierTrackingStatus(
   ext: ExternalIntegrationsStore,
   order: Order
-): Promise<{ statusText: string; provider: CourierProviderId }> {
-  const code = (order.trackingCode || '').trim();
-  if (!code) {
-    throw new Error('এই অর্ডারে কোনো CN / Tracking কোড নেই।');
-  }
+): Promise<{ statusText: string; provider: CourierProviderId; consignmentId?: string; trackingCode?: string }> {
+  const code = (order.trackingCode || order.consignmentId || '').trim();
   const provider = inferCourierProvider(order, ext.couriers.defaultCourier);
 
   if (provider === 'steadfast') {
@@ -457,22 +456,83 @@ export async function fetchCourierTrackingStatus(
       throw new Error('Steadfast API কী সেট করা নেই।');
     }
     const base = cleanBaseUrl(sf.baseUrl, 'https://portal.packzy.com/api/v1');
-    const res = await fetchJsonWithTimeout(`${base}/status_by_trackingcode/${encodeURIComponent(code)}`, {
-      method: 'GET',
-      headers: {
-        'Api-Key': sf.apiKey.trim(),
-        'Secret-Key': sf.secretKey.trim(),
-      },
-    });
-    const status = String(res.data.delivery_status || res.data.status || '').trim();
-    if (!res.ok || !status) {
-      const msg = String(res.data.message || `HTTP ${res.status}`);
-      sf.lastError = msg.slice(0, 200);
-      throw new Error(`Steadfast ট্র্যাকিং এরর: ${msg}`);
+    const headers = {
+      'Api-Key': sf.apiKey.trim(),
+      'Secret-Key': sf.secretKey.trim(),
+    };
+    let status = '';
+    let foundCid = '';
+    let foundTrk = '';
+
+    // 1. Try invoice lookup first when we have orderCode (Steadfast often includes consignment_id here)
+    if (order.orderCode?.trim()) {
+      try {
+        const invRes = await fetchJsonWithTimeout(
+          `${base}/status_by_invoice/${encodeURIComponent(order.orderCode.trim())}`,
+          { method: 'GET', headers }
+        );
+        if (invRes.ok) {
+          const cons = (invRes.data.consignment || invRes.data) as Record<string, unknown>;
+          status = String(invRes.data.delivery_status || cons.delivery_status || cons.status || '').trim();
+          foundCid = String(invRes.data.consignment_id ?? cons.consignment_id ?? '').trim();
+          foundTrk = String(invRes.data.tracking_code ?? cons.tracking_code ?? '').trim();
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    // 2. Try numeric consignment ID lookup if present
+    if ((!status || !foundCid) && order.consignmentId?.trim()) {
+      try {
+        const cidRes = await fetchJsonWithTimeout(
+          `${base}/status_by_cid/${encodeURIComponent(order.consignmentId.trim())}`,
+          { method: 'GET', headers }
+        );
+        if (cidRes.ok) {
+          const cons = (cidRes.data.consignment || cidRes.data) as Record<string, unknown>;
+          status = status || String(cidRes.data.delivery_status || cons.delivery_status || cons.status || '').trim();
+          foundCid = foundCid || String(cidRes.data.consignment_id ?? cons.consignment_id ?? order.consignmentId).trim();
+          foundTrk = foundTrk || String(cidRes.data.tracking_code ?? cons.tracking_code ?? '').trim();
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    // 3. Fallback to tracking code lookup
+    if ((!status || !foundCid) && code) {
+      const res = await fetchJsonWithTimeout(`${base}/status_by_trackingcode/${encodeURIComponent(code)}`, {
+        method: 'GET',
+        headers,
+      });
+      const cons = (res.data.consignment || res.data) as Record<string, unknown>;
+      if (res.ok) {
+        status = status || String(res.data.delivery_status || cons.delivery_status || res.data.status || '').trim();
+        foundCid = foundCid || String(res.data.consignment_id ?? cons.consignment_id ?? '').trim();
+        foundTrk = foundTrk || String(res.data.tracking_code ?? cons.tracking_code ?? '').trim();
+      } else if (!status) {
+        const msg = String(res.data.message || `HTTP ${res.status}`);
+        sf.lastError = msg.slice(0, 200);
+        throw new Error(`Steadfast ট্র্যাকিং এরর: ${msg}`);
+      }
+    }
+
+    if (!status && !foundCid) {
+      throw new Error('এই অর্ডারের Steadfast স্ট্যাটাস বা পার্সেল ID পাওয়া যায়নি।');
     }
     sf.lastError = null;
     sf.lastSyncAt = new Date().toISOString();
-    return { statusText: status, provider };
+    return {
+      statusText: status || order.courierStatus || 'in_review',
+      provider,
+      consignmentId: foundCid || undefined,
+      trackingCode: foundTrk || undefined,
+    };
+  }
+
+  if (!code) {
+    throw new Error('এই অর্ডারে কোনো পার্সেল / Tracking কোড নেই।');
   }
 
   if (provider === 'pathao') {

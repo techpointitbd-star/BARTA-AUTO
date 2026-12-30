@@ -191,6 +191,7 @@ export interface Order {
   status: OrderStatus;
   courierName?: string;
   trackingCode?: string;
+  consignmentId?: string;
   courierStatus?: string;
   customerProblem?: string;
   cancelRequested?: boolean;

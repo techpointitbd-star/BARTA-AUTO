@@ -6464,6 +6464,8 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.courierName === 'string' ? b.courierName.trim().slice(0, 80) : existing.courierName || '',
       trackingCode:
         typeof b.trackingCode === 'string' ? b.trackingCode.trim().slice(0, 80) : existing.trackingCode || '',
+      consignmentId:
+        typeof b.consignmentId === 'string' ? b.consignmentId.trim().slice(0, 80) : existing.consignmentId || '',
       courierStatus:
         typeof b.courierStatus === 'string' ? b.courierStatus.trim().slice(0, 140) : existing.courierStatus || '',
       customerProblem:
@@ -6586,7 +6588,7 @@ class BartaNotificationService : NotificationListenerService() {
       ? (requested as CourierProviderId)
       : store.integrations.couriers.defaultCourier;
 
-    const succeeded: Array<{ orderCode: string; trackingCode: string; courierName: string }> = [];
+    const succeeded: Array<{ orderCode: string; trackingCode: string; consignmentId: string; courierName: string }> = [];
     const skipped: Array<{ orderCode: string; reason: string }> = [];
     const failed: Array<{ orderCode: string; error: string }> = [];
 
@@ -6603,11 +6605,12 @@ class BartaNotificationService : NotificationListenerService() {
         continue;
       }
       try {
-        const result = await dispatchOrderViaCourierApi(store.integrations, provider, order);
+        const result = await dispatchOrderViaCourierApi(store.integrations, provider, order, store.products);
         const updated: Order = {
           ...order,
           courierName: result.courierName,
           trackingCode: result.trackingCode,
+          consignmentId: result.consignmentId || '',
           courierStatus: result.courierStatus,
           status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
           updatedAt: new Date().toISOString(),
@@ -6616,6 +6619,7 @@ class BartaNotificationService : NotificationListenerService() {
         succeeded.push({
           orderCode: updated.orderCode,
           trackingCode: result.trackingCode,
+          consignmentId: result.consignmentId || '',
           courierName: result.courierName,
         });
       } catch (err) {
@@ -6637,7 +6641,11 @@ class BartaNotificationService : NotificationListenerService() {
       const summaryMsg = [
         `🚚 বাল্ক কুরিয়ার ডিসপ্যাচ — ${store.settings.shopName}`,
         `সফল: ${succeeded.length}টি | স্কিপ: ${skipped.length}টি | ব্যর্থ: ${failed.length}টি`,
-        ...succeeded.slice(0, 12).map((s) => `• ${s.orderCode} → ${s.trackingCode} (${s.courierName})`),
+        ...succeeded.slice(0, 12).map((s) =>
+          s.consignmentId
+            ? `• ${s.orderCode} → পার্সেল ID: #${s.consignmentId} (${s.courierName})`
+            : `• ${s.orderCode} (${s.courierName})`
+        ),
       ].join('\n');
       void sendTelegramAlert(store.integrations, summaryMsg).then(() => saveStore());
     }
@@ -6666,11 +6674,12 @@ class BartaNotificationService : NotificationListenerService() {
       : store.integrations.couriers.defaultCourier;
 
     try {
-      const result = await dispatchOrderViaCourierApi(store.integrations, provider, order);
+      const result = await dispatchOrderViaCourierApi(store.integrations, provider, order, store.products);
       const updated: Order = {
         ...order,
         courierName: result.courierName,
         trackingCode: result.trackingCode,
+        consignmentId: result.consignmentId || '',
         courierStatus: result.courierStatus,
         status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
         updatedAt: new Date().toISOString(),
@@ -6688,10 +6697,12 @@ class BartaNotificationService : NotificationListenerService() {
           `অর্ডার নং: ${updated.orderCode}`,
           `কাস্টমার: ${updated.customerName} (${updated.phone})`,
           `কুরিয়ার: ${result.courierName}`,
-          `CN / ট্র্যাকিং কোড: ${result.trackingCode}`,
+          updated.consignmentId ? `পার্সেল / কনসাইনমেন্ট ID: #${updated.consignmentId}` : '',
           `স্ট্যাটাস: ${result.courierStatus}`,
           `COD বিল: ৳${updated.totalAmount}`,
-        ].join('\n');
+        ]
+          .filter(Boolean)
+          .join('\n');
         void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
       }
       res.json({ ok: true, order: updated, dispatch: result });
@@ -6715,6 +6726,8 @@ class BartaNotificationService : NotificationListenerService() {
       const updated: Order = {
         ...order,
         courierStatus: live.statusText,
+        consignmentId: live.consignmentId || order.consignmentId || '',
+        trackingCode: live.trackingCode || order.trackingCode || '',
         updatedAt: new Date().toISOString(),
       };
       store.orders[idx] = updated;

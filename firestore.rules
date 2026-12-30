@@ -194,7 +194,7 @@ service cloud.firestore {
           'senderName', 'customerName', 'phone', 'address', 'productId',
           'productName', 'quantity', 'unitPrice', 'items', 'deliveryArea',
           'deliveryCharge', 'totalAmount', 'status', 'courierName',
-          'trackingCode', 'courierStatus', 'customerProblem',
+          'trackingCode', 'consignmentId', 'courierStatus', 'customerProblem',
           'cancelRequested', 'cancelReason', 'modificationNote', 'notes', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
@@ -220,6 +220,7 @@ service cloud.firestore {
         data.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
         isBoundedString(data.courierName, 0, 80) &&
         isBoundedString(data.trackingCode, 0, 80) &&
+        isOptionalString(data, 'consignmentId', 80) &&
         isBoundedString(data.courierStatus, 0, 120) &&
         isBoundedString(data.customerProblem, 0, 500) &&
         (!('cancelRequested' in data) || data.cancelRequested is bool) &&
@@ -392,7 +393,7 @@ service cloud.firestore {
             'orderCode', 'platform', 'source', 'senderName', 'customerName',
             'phone', 'address', 'productId', 'productName', 'quantity',
             'unitPrice', 'items', 'deliveryArea', 'deliveryCharge',
-            'totalAmount', 'status', 'courierName', 'trackingCode',
+            'totalAmount', 'status', 'courierName', 'trackingCode', 'consignmentId',
             'courierStatus', 'customerProblem', 'cancelRequested',
             'cancelReason', 'modificationNote', 'notes', 'updatedAt'
           ]) &&

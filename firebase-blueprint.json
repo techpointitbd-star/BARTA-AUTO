@@ -178,6 +178,7 @@
         "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
         "courierName": { "type": "string", "maxLength": 80 },
         "trackingCode": { "type": "string", "maxLength": 80 },
+        "consignmentId": { "type": "string", "maxLength": 80 },
         "courierStatus": { "type": "string", "maxLength": 120 },
         "customerProblem": { "type": "string", "maxLength": 500 },
         "cancelRequested": { "type": "boolean" },

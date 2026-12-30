@@ -15,6 +15,7 @@ import {
   MessageCircle,
   RotateCcw,
   AlertTriangle,
+  Copy,
 } from 'lucide-react';
 import type {
   CustomerProfile,
@@ -25,8 +26,11 @@ import type {
   StoreSettings,
 } from '../types';
 import {
+  buildCourierWhatsAppDispatchText,
+  buildCourierWhatsAppDispatchUrl,
   buildTelUrl,
   buildWhatsAppOrderUrl,
+  getDisplayParcelId,
   getEffectiveOrderItems,
   normalizeBdPhone,
   normalizeBdPhoneLocal,
@@ -100,8 +104,10 @@ export function OrdersView({
   const [courierDraft, setCourierDraft] = useState({
     courierName: '',
     trackingCode: '',
+    consignmentId: '',
     courierStatus: '',
   });
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<OrderEditDraft | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -120,7 +126,7 @@ export function OrdersView({
   const [bulkSummary, setBulkSummary] = useState<{
     title: string;
     isError?: boolean;
-    succeeded?: Array<{ orderCode: string; trackingCode: string; courierName: string }>;
+    succeeded?: Array<{ orderCode: string; trackingCode: string; consignmentId?: string; courierName: string }>;
     skipped?: Array<{ orderCode: string; reason: string }>;
     failed?: Array<{ orderCode: string; error: string }>;
   } | null>(null);
@@ -183,8 +189,30 @@ export function OrdersView({
     setCourierDraft({
       courierName: order.courierName || '',
       trackingCode: order.trackingCode || '',
+      consignmentId: order.consignmentId || '',
       courierStatus: order.courierStatus || '',
     });
+  }
+
+  async function handleCopyText(text: string, key: string) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
   }
 
   function openFullOrderEditor(order: Order) {
@@ -296,6 +324,7 @@ export function OrdersView({
         status: nextStatus,
         courierName: courierDraft.courierName.trim(),
         trackingCode: courierDraft.trackingCode.trim(),
+        consignmentId: courierDraft.consignmentId.trim(),
         courierStatus: courierDraft.courierStatus.trim(),
       }),
     });
@@ -326,11 +355,14 @@ export function OrdersView({
         setCourierDraft({
           courierName: updated.courierName || '',
           trackingCode: updated.trackingCode || '',
+          consignmentId: updated.consignmentId || '',
           courierStatus: updated.courierStatus || '',
         });
         setCourierActionMsg({
           id: order.id,
-          text: `সফলভাবে ${updated.courierName}-এ পাঠানো হয়েছে! CN / ট্র্যাকিং কোড: ${updated.trackingCode}`,
+          text: updated.consignmentId
+            ? `সফলভাবে ${updated.courierName}-এ পাঠানো হয়েছে! পার্সেল ID: #${updated.consignmentId}`
+            : `সফলভাবে ${updated.courierName}-এ পাঠানো হয়েছে!`,
         });
       }
     } catch (err) {
@@ -361,14 +393,26 @@ export function OrdersView({
         setCourierDraft({
           courierName: updated.courierName || '',
           trackingCode: updated.trackingCode || '',
+          consignmentId: updated.consignmentId || '',
           courierStatus: updated.courierStatus || '',
         });
-        setCourierActionMsg({
-          id: order.id,
-          text: `লাইভ ট্র্যাকিং আপডেট হয়েছে: ${updated.courierStatus}`,
-        });
+        const foundPid = getDisplayParcelId(updated);
+        if (!foundPid) {
+          setEditingCourierId(updated.id);
+          setCourierActionMsg({
+            id: order.id,
+            text: `স্ট্যাটাস: ${updated.courierStatus}। Steadfast API থেকে পুরোনো পার্সেল ID পাওয়া যায়নি — নিচের বক্সে সরাসরি বসিয়ে সেভ করুন।`,
+            isError: true,
+          });
+        } else {
+          setCourierActionMsg({
+            id: order.id,
+            text: `আপডেট হয়েছে! পার্সেল ID: #${foundPid} · স্ট্যাটাস: ${updated.courierStatus}`,
+          });
+        }
       }
     } catch (err) {
+      setEditingCourierId(order.id);
       setCourierActionMsg({
         id: order.id,
         text: err instanceof Error ? err.message : 'ট্র্যাকিং আপডেট ব্যর্থ হয়েছে।',
@@ -757,7 +801,8 @@ export function OrdersView({
                 <div className="text-[11px] space-y-0.5 text-emerald-900">
                   {bulkSummary.succeeded.slice(0, 8).map((s, i) => (
                     <p key={i}>
-                      ✓ {s.orderCode} → {s.courierName} (CN: {s.trackingCode})
+                      ✓ {s.orderCode} → {s.courierName}{' '}
+                      {s.consignmentId ? `(পার্সেল ID: #${s.consignmentId})` : ''}
                     </p>
                   ))}
                   {bulkSummary.succeeded.length > 8 && (
@@ -842,6 +887,35 @@ export function OrdersView({
                   {bulkBusy ? 'প্রসেস হচ্ছে...' : `বাল্ক কুরিয়ারে পাঠান (${selectedIds.size})`}
                 </button>
               </div>
+
+              {(() => {
+                const selectedOrdersList = orders.filter((o) => selectedIds.has(o.id));
+                const waDispatchUrl = buildCourierWhatsAppDispatchUrl(selectedOrdersList, products);
+                const waDispatchText = buildCourierWhatsAppDispatchText(selectedOrdersList, products);
+                return (
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={waDispatchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="সিলেক্ট করা অর্ডারগুলোর তারিখ, কনসাইনমেন্ট আইডি ও প্রোডাক্ট লিস্ট WhatsApp-এ পাঠান"
+                      className="h-8 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      WhatsApp ({selectedIds.size})
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(waDispatchText, 'bulk-wa')}
+                      title="কনসাইনমেন্ট লিস্ট কপি করুন"
+                      className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedKey === 'bulk-wa' ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedKey === 'bulk-wa' ? 'কপি হয়েছে' : 'কপি'}
+                    </button>
+                  </div>
+                );
+              })()}
 
               <div className="flex items-center gap-1.5">
                 <select
@@ -1123,20 +1197,45 @@ export function OrdersView({
                             সমস্যা / নোট: {order.customerProblem}
                           </p>
                         )}
-                        {(order.courierName || order.trackingCode || order.courierStatus) && (
-                          <p className="text-xs text-blue-700 font-medium flex flex-wrap items-center gap-1.5">
-                            <Truck className="h-3.5 w-3.5" />
-                            <span>
-                              {[
-                                order.courierName,
-                                order.trackingCode ? `ট্র্যাকিং: ${order.trackingCode}` : '',
-                                order.courierStatus,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </span>
-                          </p>
-                        )}
+                        {(order.courierName || order.trackingCode || order.consignmentId || order.courierStatus) && (() => {
+                          const parcelId = getDisplayParcelId(order);
+                          return (
+                            <div className="text-xs text-blue-700 font-medium flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1">
+                                <Truck className="h-3.5 w-3.5" />
+                                {order.courierName || 'কুরিয়ার'}
+                              </span>
+                              {parcelId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(parcelId, `cn-${order.id}`)}
+                                  title="পার্সেল / কনসাইনমেন্ট ID কপি করুন"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-bold tabular-nums cursor-pointer"
+                                >
+                                  পার্সেল ID: #{parcelId}
+                                  {copiedKey === `cn-${order.id}` ? (
+                                    <Check className="h-3 w-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="h-3 w-3 text-blue-600" />
+                                  )}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={syncingOrderId === order.id}
+                                  onClick={() => void handleSyncOrderTracking(order)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                                >
+                                  <RefreshCw className={`h-3 w-3 ${syncingOrderId === order.id ? 'animate-spin' : ''}`} />
+                                  {syncingOrderId === order.id ? 'আনা হচ্ছে...' : 'পার্সেল ID আনুন'}
+                                </button>
+                              )}
+                              {order.courierStatus && (
+                                <span className="text-slate-500">· {order.courierStatus}</span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {order.notes && <p className="text-[11px] text-slate-400">{order.notes}</p>}
                       </div>
 
@@ -1448,7 +1547,7 @@ export function OrdersView({
                             {courierActionMsg.text}
                           </div>
                         )}
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
                           <input
                             type="text"
                             placeholder="কুরিয়ারের নাম (Steadfast / Pathao / RedX)"
@@ -1460,7 +1559,16 @@ export function OrdersView({
                           />
                           <input
                             type="text"
-                            placeholder="CN / ট্র্যাকিং কোড"
+                            placeholder="পার্সেল / কনসাইনমেন্ট ID (যেমন: 339924709)"
+                            value={courierDraft.consignmentId}
+                            onChange={(e) =>
+                              setCourierDraft({ ...courierDraft, consignmentId: e.target.value })
+                            }
+                            className="h-9 px-3 bg-white border border-blue-300 rounded-lg text-xs font-semibold"
+                          />
+                          <input
+                            type="text"
+                            placeholder="কাস্টমার ট্র্যাকিং কোড (ঐচ্ছিক)"
                             value={courierDraft.trackingCode}
                             onChange={(e) =>
                               setCourierDraft({ ...courierDraft, trackingCode: e.target.value })
