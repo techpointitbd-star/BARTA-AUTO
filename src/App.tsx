@@ -1894,6 +1894,8 @@ export default function App() {
               orders={orders}
               inventoryConfig={inventoryConfig}
               userRole={userRole}
+              shopName={settings.shopName}
+              shopPhone={settings.orderPhone}
               onInventorySaved={async (next) => {
                 setInventoryConfig(next);
                 if (authUser && !isShopLinkSession && cloudMode === 'firebase') {

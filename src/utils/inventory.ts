@@ -18,7 +18,12 @@ import type {
   SupplierPayment,
 } from '../types';
 import { getEffectiveOrderItems } from './contact';
-import { parseProductMoqSpec } from './productPricing';
+import {
+  isDateInFilter,
+  resolveDateFilterRange,
+  type DateFilterState,
+} from './dateFilter';
+import { formatNumberBn, parseProductMoqSpec } from './productPricing';
 
 export const DEFAULT_INVENTORY_CONFIG: InventoryConfig = {
   suppliers: [],
@@ -1040,4 +1045,334 @@ export function computeInventorySummary(
       totalSupplierPaid,
     },
   };
+}
+
+export interface SupplierInvoiceProductRow {
+  key: string;
+  productId: string;
+  productName: string;
+  unit: InventoryUnit;
+  bulkQty: number;
+  orderQty: number;
+  totalQty: number;
+  avgRate: number;
+  totalAmount: number;
+  entryCount: number;
+}
+
+export type SupplierInvoiceLineKind = 'bulk_purchase' | 'order_sourcing' | 'payment';
+
+export interface SupplierInvoiceLine {
+  id: string;
+  date: string;
+  createdAt: string;
+  kind: SupplierInvoiceLineKind;
+  refLabel: string;
+  description: string;
+  billAmount: number;
+  paidAmount: number;
+  paymentMethod?: 'cash' | 'bkash' | 'nagad' | 'bank';
+  returnDisposition?: OrderReturnDisposition;
+  excludedFromBill?: boolean;
+  note?: string;
+}
+
+export interface SupplierInvoiceData {
+  supplier: InventorySupplier;
+  periodLabel: string;
+  fromDate: string;
+  toDate: string;
+  generatedDate: string;
+  productRows: SupplierInvoiceProductRow[];
+  lines: SupplierInvoiceLine[];
+  bulkPurchaseCount: number;
+  orderSourcingCount: number;
+  paymentCount: number;
+  bulkTotal: number;
+  orderSourcingTotal: number;
+  totalBill: number;
+  purchasePaid: number;
+  orderSourcingPaid: number;
+  extraPaid: number;
+  totalPaid: number;
+  periodDue: number;
+  allTimeTotalBill: number;
+  allTimeTotalPaid: number;
+  allTimeDue: number;
+  returnedToSupplierCount: number;
+  returnedToSupplierAmount: number;
+}
+
+const INVOICE_PAYMENT_METHOD_BN: Record<string, string> = {
+  cash: 'নগদ',
+  bkash: 'বিকাশ',
+  nagad: 'নগদ (অ্যাপ)',
+  bank: 'ব্যাংক',
+};
+
+export function buildSupplierInvoice(
+  config: InventoryConfig,
+  supplier: InventorySupplier,
+  filter: DateFilterState
+): SupplierInvoiceData {
+  const { from, to, label } = resolveDateFilterRange(filter);
+
+  const sPurchases = config.purchases.filter(
+    (p) => p.supplierId === supplier.id && isDateInFilter(p.date, filter)
+  );
+  const sOrderPurchases = (config.orderPurchases || []).filter(
+    (op) =>
+      op.source === 'supplier' &&
+      op.supplierId === supplier.id &&
+      isDateInFilter(op.orderDate, filter)
+  );
+  const sPayments = config.payments.filter(
+    (pay) => pay.supplierId === supplier.id && isDateInFilter(pay.date, filter)
+  );
+
+  // Aggregate product-wise quantities and costs across bulk purchases and active order sourcing
+  const productMap = new Map<string, SupplierInvoiceProductRow>();
+
+  const addProductEntry = (entry: {
+    productId: string;
+    productName: string;
+    unit: InventoryUnit;
+    qty: number;
+    amount: number;
+    isOrder: boolean;
+  }) => {
+    if (entry.qty <= 0 && entry.amount <= 0) return;
+    const baseKey = (entry.productId || entry.productName || 'item').trim().toLowerCase();
+    const key = `${baseKey}::${entry.unit}`;
+    const existing = productMap.get(key);
+    if (existing) {
+      if (entry.isOrder) existing.orderQty = roundQty(existing.orderQty + entry.qty, 0);
+      else existing.bulkQty = roundQty(existing.bulkQty + entry.qty, 0);
+      existing.totalQty = roundQty(existing.totalQty + entry.qty, 0);
+      existing.totalAmount = roundMoney(existing.totalAmount + entry.amount, 0);
+      existing.avgRate =
+        existing.totalQty > 0 ? roundMoney(existing.totalAmount / existing.totalQty, 0) : 0;
+      existing.entryCount += 1;
+    } else {
+      const totalQty = roundQty(entry.qty, 0);
+      const totalAmount = roundMoney(entry.amount, 0);
+      productMap.set(key, {
+        key,
+        productId: entry.productId,
+        productName: entry.productName || 'পণ্য',
+        unit: entry.unit,
+        bulkQty: entry.isOrder ? 0 : totalQty,
+        orderQty: entry.isOrder ? totalQty : 0,
+        totalQty,
+        avgRate: totalQty > 0 ? roundMoney(totalAmount / totalQty, 0) : 0,
+        totalAmount,
+        entryCount: 1,
+      });
+    }
+  };
+
+  let bulkTotal = 0;
+  let purchasePaid = 0;
+  let orderSourcingTotal = 0;
+  let orderSourcingPaid = 0;
+  let extraPaid = 0;
+  let returnedToSupplierCount = 0;
+  let returnedToSupplierAmount = 0;
+
+  const lines: SupplierInvoiceLine[] = [];
+
+  for (const p of sPurchases) {
+    bulkTotal += p.totalCost;
+    purchasePaid += p.paidAmount;
+    addProductEntry({
+      productId: p.productId,
+      productName: p.productName,
+      unit: p.unit,
+      qty: p.quantity,
+      amount: p.totalCost,
+      isOrder: false,
+    });
+    lines.push({
+      id: `bulk-${p.id}`,
+      date: p.date,
+      createdAt: p.createdAt || p.date,
+      kind: 'bulk_purchase',
+      refLabel: 'বাল্ক কেনা',
+      description: `${p.productName} — ${formatNumberBn(p.quantity)} ${inventoryUnitLabelBn(p.unit)} @ ৳${formatNumberBn(Math.round(p.unitCost))}`,
+      billAmount: roundMoney(p.totalCost, 0),
+      paidAmount: roundMoney(p.paidAmount, 0),
+      note: p.note || undefined,
+    });
+  }
+
+  for (const op of sOrderPurchases) {
+    const isReturned = op.returnDisposition === 'returned_to_supplier';
+    orderSourcingPaid += op.paidAmount;
+    if (isReturned) {
+      returnedToSupplierCount += 1;
+      returnedToSupplierAmount += op.totalCost;
+    } else {
+      orderSourcingTotal += op.totalCost;
+      for (const it of op.items) {
+        addProductEntry({
+          productId: it.productId,
+          productName: it.productName,
+          unit: it.unit,
+          qty: it.quantity,
+          amount: it.lineCost,
+          isOrder: true,
+        });
+      }
+    }
+
+    const itemSummary = op.items
+      .map(
+        (it) =>
+          `${it.productName} ${formatNumberBn(it.quantity)} ${inventoryUnitLabelBn(it.unit)}`
+      )
+      .join(', ');
+
+    lines.push({
+      id: `op-${op.id}`,
+      date: op.orderDate,
+      createdAt: op.createdAt || op.orderDate,
+      kind: 'order_sourcing',
+      refLabel: op.orderCode ? `অর্ডার #${op.orderCode}` : 'অর্ডার সোর্সিং',
+      description: itemSummary || op.customerName || 'অর্ডার পণ্য',
+      billAmount: isReturned ? 0 : roundMoney(op.totalCost, 0),
+      paidAmount: roundMoney(op.paidAmount, 0),
+      paymentMethod: op.paymentMethod,
+      returnDisposition: op.returnDisposition,
+      excludedFromBill: isReturned,
+      note: isReturned
+        ? `সাপ্লায়ারকে ফেরত (বিল থেকে বাদ: ৳${formatNumberBn(Math.round(op.totalCost))})${op.note ? ` • ${op.note}` : ''}`
+        : op.note || undefined,
+    });
+  }
+
+  for (const pay of sPayments) {
+    extraPaid += pay.amount;
+    lines.push({
+      id: `pay-${pay.id}`,
+      date: pay.date,
+      createdAt: pay.createdAt || pay.date,
+      kind: 'payment',
+      refLabel: 'বাকি পরিশোধ',
+      description: `${INVOICE_PAYMENT_METHOD_BN[pay.method] || pay.method}${pay.note ? ` — ${pay.note}` : ''}`,
+      billAmount: 0,
+      paidAmount: roundMoney(pay.amount, 0),
+      paymentMethod: pay.method,
+      note: pay.note || undefined,
+    });
+  }
+
+  lines.sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  const productRows = Array.from(productMap.values()).sort(
+    (a, b) => b.totalAmount - a.totalAmount || a.productName.localeCompare(b.productName)
+  );
+
+  bulkTotal = roundMoney(bulkTotal, 0);
+  orderSourcingTotal = roundMoney(orderSourcingTotal, 0);
+  const totalBill = roundMoney(bulkTotal + orderSourcingTotal, 0);
+  purchasePaid = roundMoney(purchasePaid, 0);
+  orderSourcingPaid = roundMoney(orderSourcingPaid, 0);
+  extraPaid = roundMoney(extraPaid, 0);
+  const totalPaid = roundMoney(purchasePaid + orderSourcingPaid + extraPaid, 0);
+  const periodDue = Math.max(0, roundMoney(totalBill - totalPaid, 0));
+
+  const allLedger = computeSupplierLedgers(config).find((r) => r.supplier.id === supplier.id);
+
+  return {
+    supplier,
+    periodLabel: label,
+    fromDate: from,
+    toDate: to,
+    generatedDate: getDhakaDateStr(),
+    productRows,
+    lines,
+    bulkPurchaseCount: sPurchases.length,
+    orderSourcingCount: sOrderPurchases.length,
+    paymentCount: sPayments.length,
+    bulkTotal,
+    orderSourcingTotal,
+    totalBill,
+    purchasePaid,
+    orderSourcingPaid,
+    extraPaid,
+    totalPaid,
+    periodDue,
+    allTimeTotalBill: allLedger ? allLedger.totalPurchased : totalBill,
+    allTimeTotalPaid: allLedger ? allLedger.totalPaid : totalPaid,
+    allTimeDue: allLedger ? allLedger.totalDue : periodDue,
+    returnedToSupplierCount,
+    returnedToSupplierAmount: roundMoney(returnedToSupplierAmount, 0),
+  };
+}
+
+export function formatSupplierInvoiceText(
+  invoice: SupplierInvoiceData,
+  shopName?: string,
+  shopPhone?: string
+): string {
+  const money = (n: number) => `৳${formatNumberBn(Math.round(n))}`;
+  const out: string[] = [];
+
+  out.push(`*${shopName?.trim() || 'আমাদের দোকান'} — সাপ্লায়ার হিসাব বিবরণী*`);
+  if (shopPhone?.trim()) out.push(`যোগাযোগ: ${shopPhone.trim()}`);
+  out.push(`সাপ্লায়ার: *${invoice.supplier.name}*`);
+  if (invoice.supplier.phone) out.push(`ফোন: ${invoice.supplier.phone}`);
+  if (invoice.supplier.address) out.push(`ঠিকানা: ${invoice.supplier.address}`);
+  out.push(`সময়কাল: ${invoice.periodLabel}`);
+  out.push(`তারিখ: ${invoice.generatedDate}`);
+  out.push('────────────────');
+
+  if (invoice.productRows.length > 0) {
+    out.push('*পণ্যভিত্তিক হিসাব:*');
+    for (const row of invoice.productRows) {
+      out.push(
+        `• ${row.productName}: ${formatNumberBn(row.totalQty)} ${inventoryUnitLabelBn(row.unit)} (গড় ${money(row.avgRate)}) = ${money(row.totalAmount)}`
+      );
+    }
+    out.push('────────────────');
+  } else {
+    out.push('এই সময়ে কোনো পণ্য কেনার এন্ট্রি নেই।');
+    out.push('────────────────');
+  }
+
+  out.push(`মোট বিল: ${money(invoice.totalBill)}`);
+  out.push(`মোট পেইড: ${money(invoice.totalPaid)}`);
+  out.push(`*বাকি পাবে (এই সময়কাল): ${money(invoice.periodDue)}*`);
+
+  if (invoice.allTimeDue !== invoice.periodDue) {
+    out.push(`সর্বমোট বকেয়া (সব মিলিয়ে): ${money(invoice.allTimeDue)}`);
+  }
+  if (invoice.returnedToSupplierCount > 0) {
+    out.push(
+      `(ফেরত দেওয়া ${formatNumberBn(invoice.returnedToSupplierCount)} টি অর্ডার / ${money(invoice.returnedToSupplierAmount)} বিল থেকে বাদ দেওয়া হয়েছে)`
+    );
+  }
+
+  if (invoice.lines.length > 0) {
+    out.push('────────────────');
+    out.push('*বিস্তারিত লেনদেন:*');
+    const maxLines = 25;
+    for (const line of invoice.lines.slice(0, maxLines)) {
+      const parts: string[] = [`${line.date} • ${line.refLabel}`];
+      if (line.description) parts.push(line.description);
+      const amtParts: string[] = [];
+      if (line.billAmount > 0) amtParts.push(`বিল ${money(line.billAmount)}`);
+      if (line.paidAmount > 0) amtParts.push(`পেইড ${money(line.paidAmount)}`);
+      if (line.excludedFromBill) amtParts.push('ফেরত (বাদ)');
+      out.push(`- ${parts.join(' | ')}${amtParts.length ? ` → ${amtParts.join(', ')}` : ''}`);
+    }
+    if (invoice.lines.length > maxLines) {
+      out.push(`...আরো ${formatNumberBn(invoice.lines.length - maxLines)} টি এন্ট্রি`);
+    }
+  }
+
+  return out.join('\n');
 }

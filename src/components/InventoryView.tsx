@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   BellRing,
   CheckCircle2,
+  FileText,
   PackageCheck,
   PackageX,
   Plus,
@@ -38,6 +39,7 @@ import {
   type InventoryDateRange,
 } from '../utils/inventory';
 import { SupplierOrdersPanel } from './SupplierOrdersPanel';
+import { SupplierInvoiceModal } from './SupplierInvoiceModal';
 import {
   DEFAULT_DATE_FILTER,
   isDateInFilter,
@@ -50,6 +52,8 @@ interface InventoryViewProps {
   orders: Order[];
   inventoryConfig: InventoryConfig;
   userRole: UserRole;
+  shopName?: string;
+  shopPhone?: string;
   onInventorySaved: (next: InventoryConfig) => Promise<boolean | void> | void;
 }
 
@@ -79,6 +83,8 @@ export function InventoryView({
   orders,
   inventoryConfig,
   userRole,
+  shopName,
+  shopPhone,
   onInventorySaved,
 }: InventoryViewProps) {
   const canEdit = userRole === 'owner' || userRole === 'admin';
@@ -130,6 +136,9 @@ export function InventoryView({
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState<'cash' | 'bkash' | 'nagad' | 'bank'>('cash');
   const [payNote, setPayNote] = useState('');
+
+  // Supplier invoice modal state
+  const [invoiceSupplierId, setInvoiceSupplierId] = useState<string | null>(null);
 
   // Return inspection state
   const [retOrderId, setRetOrderId] = useState('');
@@ -1438,16 +1447,27 @@ export function InventoryView({
                 return (
                   <div
                     key={row.supplier.id}
-                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-teal-300 hover:shadow-sm"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-base font-bold text-slate-900">{row.supplier.name}</p>
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceSupplierId(row.supplier.id)}
+                        className="group min-w-0 flex-1 text-left cursor-pointer"
+                        title="ইনভয়েস ও হিসাব বিবরণী দেখতে ক্লিক করুন"
+                      >
+                        <p className="text-base font-bold text-slate-900 group-hover:text-[#0f766e] transition">
+                          {row.supplier.name}
+                        </p>
                         <p className="text-xs text-slate-500">
                           {[row.supplier.phone, row.supplier.address].filter(Boolean).join(' • ') ||
                             'ফোন/ঠিকানা নেই'}
                         </p>
-                      </div>
+                        <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#0f766e]">
+                          <FileText className="h-3 w-3" />
+                          ইনভয়েস ও হিসাব দেখতে ক্লিক করুন
+                        </p>
+                      </button>
                       {canEdit &&
                         (confirmDeleteSupId === row.supplier.id ? (
                           <div className="flex items-center gap-1">
@@ -1477,7 +1497,10 @@ export function InventoryView({
                         ))}
                     </div>
 
-                    <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-center text-xs">
+                    <div
+                      onClick={() => setInvoiceSupplierId(row.supplier.id)}
+                      className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-center text-xs cursor-pointer hover:bg-teal-50/50 transition"
+                    >
                       <div>
                         <span className="block text-[10px] text-slate-500">মোট বিল</span>
                         <span className="font-bold text-slate-900">{fmtMoney(row.totalPurchased)}</span>
@@ -1502,72 +1525,82 @@ export function InventoryView({
                       <span>অর্ডার সোর্সিং ({formatNumberBn(row.orderCount)}): {fmtMoney(row.orderSourcingTotal)}</span>
                     </div>
 
-                    {canEdit && (
-                      <div className="mt-3">
-                        {isPaying ? (
-                          <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2.5">
-                            <div className="grid grid-cols-2 gap-2">
-                              <input
-                                type="number"
-                                min="1"
-                                value={payAmount}
-                                onChange={(e) => setPayAmount(e.target.value)}
-                                placeholder="কত টাকা (৳)"
-                                className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-                              />
-                              <select
-                                value={payMethod}
-                                onChange={(e) =>
-                                  setPayMethod(e.target.value as 'cash' | 'bkash' | 'nagad' | 'bank')
-                                }
-                                className="rounded border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                              >
-                                <option value="cash">নগদ</option>
-                                <option value="bkash">বিকাশ</option>
-                                <option value="nagad">নগদ (অ্যাপ)</option>
-                                <option value="bank">ব্যাংক</option>
-                              </select>
-                            </div>
+                    <div className="mt-3 space-y-2">
+                      {canEdit && isPaying ? (
+                        <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2.5">
+                          <div className="grid grid-cols-2 gap-2">
                             <input
-                              type="text"
-                              value={payNote}
-                              onChange={(e) => setPayNote(e.target.value)}
-                              placeholder="নোট (ঐচ্ছিক)"
-                              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              type="number"
+                              min="1"
+                              value={payAmount}
+                              onChange={(e) => setPayAmount(e.target.value)}
+                              placeholder="কত টাকা (৳)"
+                              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                             />
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleRecordPayment(row.supplier.id)}
-                                className="flex-1 rounded-lg bg-[#0f766e] py-1.5 text-xs font-semibold text-white"
-                              >
-                                পেমেন্ট সেভ করুন
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setPayingSupplierId(null)}
-                                className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs text-slate-700"
-                              >
-                                বাতিল
-                              </button>
-                            </div>
+                            <select
+                              value={payMethod}
+                              onChange={(e) =>
+                                setPayMethod(e.target.value as 'cash' | 'bkash' | 'nagad' | 'bank')
+                              }
+                              className="rounded border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                            >
+                              <option value="cash">নগদ</option>
+                              <option value="bkash">বিকাশ</option>
+                              <option value="nagad">নগদ (অ্যাপ)</option>
+                              <option value="bank">ব্যাংক</option>
+                            </select>
                           </div>
-                        ) : (
+                          <input
+                            type="text"
+                            value={payNote}
+                            onChange={(e) => setPayNote(e.target.value)}
+                            placeholder="নোট (ঐচ্ছিক)"
+                            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleRecordPayment(row.supplier.id)}
+                              className="flex-1 rounded-lg bg-[#0f766e] py-1.5 text-xs font-semibold text-white"
+                            >
+                              পেমেন্ট সেভ করুন
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPayingSupplierId(null)}
+                              className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs text-slate-700"
+                            >
+                              বাতিল
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className={`grid gap-2 ${canEdit ? 'grid-cols-2' : 'grid-cols-1'}`}>
                           <button
                             type="button"
-                            onClick={() => {
-                              setPayingSupplierId(row.supplier.id);
-                              setPayAmount(row.totalDue > 0 ? String(row.totalDue) : '');
-                            }}
-                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 py-2 text-xs font-semibold text-[#064e3b] hover:bg-teal-100"
+                            onClick={() => setInvoiceSupplierId(row.supplier.id)}
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-800 hover:border-teal-300 hover:bg-teal-50/60 cursor-pointer"
                           >
-                            <Wallet className="h-3.5 w-3.5" />
-                            টাকা দিন / পেমেন্ট এন্ট্রি
+                            <FileText className="h-3.5 w-3.5 text-[#0f766e]" />
+                            ইনভয়েস / হিসাব
                           </button>
-                        )}
-                      </div>
-                    )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPayingSupplierId(row.supplier.id);
+                                setPayAmount(row.totalDue > 0 ? String(row.totalDue) : '');
+                              }}
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 py-2 text-xs font-semibold text-[#064e3b] hover:bg-teal-100 cursor-pointer"
+                            >
+                              <Wallet className="h-3.5 w-3.5" />
+                              টাকা দিন / পেমেন্ট
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -1785,6 +1818,22 @@ export function InventoryView({
           </div>
         </div>
       )}
+
+      {/* Supplier Invoice Modal */}
+      {(() => {
+        if (!invoiceSupplierId) return null;
+        const activeSupplier = inventoryConfig.suppliers.find((s) => s.id === invoiceSupplierId);
+        if (!activeSupplier) return null;
+        return (
+          <SupplierInvoiceModal
+            supplier={activeSupplier}
+            inventoryConfig={inventoryConfig}
+            shopName={shopName}
+            shopPhone={shopPhone}
+            onClose={() => setInvoiceSupplierId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -17,3 +17,34 @@
     text-wrap: balance;
   }
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  .supplier-invoice-print-root,
+  .supplier-invoice-print-root * {
+    visibility: visible !important;
+  }
+  .supplier-invoice-print-root {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 16px !important;
+    margin: 0 !important;
+    z-index: 99999 !important;
+  }
+  .supplier-invoice-no-print {
+    display: none !important;
+  }
+}
