@@ -693,6 +693,10 @@ var DELIVERY_BLOCK_START = "[\u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u0
 var DELIVERY_BLOCK_END = "[/\u0993\u099C\u09A8\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09BF\u09AF\u09BC\u09AE]";
 var DELIVERY_PARA_START = "[\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09B2\u09BF\u09B8\u09BF \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB]";
 var DELIVERY_PARA_END = "[/\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09B2\u09BF\u09B8\u09BF \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB]";
+var DELIVERY_REPLY_START = "[\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987]";
+var DELIVERY_REPLY_END = "[/\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987]";
+var FREE_DELIVERY_REPLY_START = "[\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987]";
+var FREE_DELIVERY_REPLY_END = "[/\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987]";
 function extractDeliveryPolicyParagraph(knowledgeParagraph) {
   if (!knowledgeParagraph) return "";
   const startIdx = knowledgeParagraph.indexOf(DELIVERY_PARA_START);
@@ -714,6 +718,73 @@ ${DELIVERY_PARA_END}`;
   return stripped ? `${stripped}
 
 ${wrapped}` : wrapped;
+}
+function extractMarkerBlock(text, start, end) {
+  if (!text) return "";
+  const startIdx = text.indexOf(start);
+  const endIdx = text.indexOf(end);
+  if (startIdx >= 0 && endIdx > startIdx) {
+    return text.slice(startIdx + start.length, endIdx).trim();
+  }
+  return "";
+}
+function upsertMarkerBlock(text, start, end, value) {
+  const raw = (text || "").trim();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const blockRegex = new RegExp(`${esc(start)}[\\s\\S]*?${esc(end)}`, "g");
+  const stripped = raw.replace(blockRegex, "").replace(/\n{3,}/g, "\n\n").trim();
+  const clean = (value || "").trim();
+  if (!clean) return stripped;
+  const wrapped = `${start}
+${clean}
+${end}`;
+  return stripped ? `${stripped}
+
+${wrapped}` : wrapped;
+}
+function extractDeliveryReplyTemplates(knowledgeParagraph) {
+  return {
+    standardReply: extractMarkerBlock(knowledgeParagraph, DELIVERY_REPLY_START, DELIVERY_REPLY_END),
+    freeProductReply: extractMarkerBlock(
+      knowledgeParagraph,
+      FREE_DELIVERY_REPLY_START,
+      FREE_DELIVERY_REPLY_END
+    )
+  };
+}
+function upsertDeliveryReplyTemplates(knowledgeParagraph, templates) {
+  let next = knowledgeParagraph || "";
+  if (templates.standardReply !== void 0) {
+    next = upsertMarkerBlock(
+      next,
+      DELIVERY_REPLY_START,
+      DELIVERY_REPLY_END,
+      templates.standardReply.slice(0, 700)
+    );
+  }
+  if (templates.freeProductReply !== void 0) {
+    next = upsertMarkerBlock(
+      next,
+      FREE_DELIVERY_REPLY_START,
+      FREE_DELIVERY_REPLY_END,
+      templates.freeProductReply.slice(0, 700)
+    );
+  }
+  return next;
+}
+function renderDeliveryReplyTemplate(template, ctx) {
+  const pName = (ctx.productName || "").trim();
+  const insideStr = ctx.isFree ? "\u09AB\u09CD\u09B0\u09BF" : `\u09F3${Math.round(ctx.insideCharge)}`;
+  const outsideStr = ctx.isFree ? "\u09AB\u09CD\u09B0\u09BF" : `\u09F3${Math.round(ctx.outsideCharge)}`;
+  const timeStr = (ctx.deliveryTime || "").trim() || "\u09E8\u2013\u09E9 \u0995\u09BE\u09B0\u09CD\u09AF\u09A6\u09BF\u09AC\u09B8";
+  const statusStr = ctx.isFree ? "\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AA\u09CD\u09B0\u09AF\u09CB\u099C\u09CD\u09AF";
+  let out = (template || "").trim();
+  if (!pName) {
+    out = out.replace(/\{product\}\s*(?:-?এ|-?এর|এর|তে|সম্বন্ধে|:|-)?\s*/gi, "").replace(/\s{2,}/g, " ").trim();
+  } else {
+    out = out.replace(/\{product\}/gi, pName);
+  }
+  return out.replace(/\{inside\}/gi, insideStr).replace(/\{outside\}/gi, outsideStr).replace(/\{time\}/gi, timeStr).replace(/\{status\}/gi, statusStr).replace(/\s{2,}/g, " ").trim();
 }
 function parseMoneyValue(raw) {
   const clean = digitsToEnglish(raw || "").replace(/,/g, "").trim();
@@ -2485,6 +2556,21 @@ function tokenInText(textLower, token) {
     const pat = new RegExp(`(^|[^a-z0-9])${escapeRegExp(t)}([^a-z0-9]|$)`, "i");
     return pat.test(textLower);
   }
+  const charLen = Array.from(t).length;
+  if (charLen <= 3 && !t.includes(" ")) {
+    const exactOrSuffix = new RegExp(
+      `(^|[^\\u0980-\\u09FF])${escapeRegExp(t)}(?:\u09C7\u09B0|\u098F\u09B0|\u099F\u09BE|\u099F\u09BF|\u0997\u09C1\u09B2\u09CB|\u0997\u09C1\u09B2\u09BE|\u09B0)?($|[^\\u0980-\\u09FF])`,
+      "u"
+    );
+    if (charLen <= 2) {
+      const strict = new RegExp(
+        `(^|[^\\u0980-\\u09FF])${escapeRegExp(t)}(?:\u099F\u09BE|\u099F\u09BF|\u09AF\u09BC\u09C7\u09B0|\u09DF\u09C7\u09B0)?($|[^\\u0980-\\u09FF])`,
+        "u"
+      );
+      return strict.test(textLower);
+    }
+    return exactOrSuffix.test(textLower);
+  }
   return textLower.includes(t);
 }
 function getSynonymGroupsForText(textLower) {
@@ -2718,8 +2804,40 @@ var ORDER_STATUS_BN = {
   delivered: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09CD\u09A1",
   cancelled: "\u09AC\u09BE\u09A4\u09BF\u09B2"
 };
+function isDeliveryChargeQuestion(raw) {
+  const lower = (raw || "").toLowerCase().trim();
+  if (!lower) return false;
+  return /(ডেলিভারি|ডেলিভারী|ডিলেভারি|ডেলিবারি|শিপিং|কুরিয়ার\s*চার্জ|delivery|shipping)\s*(চার্জ|ফি|খরচ|কত|টাকা|হবে|লাগবে|লাগে|সময়|সময়|চার্জে|ফ্রি|charge|fee|cost|koto|taka|time|free)?/i.test(
+    lower
+  ) || /(কত\s*(টাকা\s*)?(ডেলিভারি|শিপিং)|ঢাকার\s*(ভেতরে|ভিতরে|বাইরে)|inside\s*dhaka|outside\s*dhaka|কবে\s*পাব)/i.test(
+    lower
+  );
+}
+function resolveContextProductFromHistory(currentMessage, history, products) {
+  if (products.length === 0) return null;
+  const directHit = findBestMatchingProduct(currentMessage, products, 5);
+  if (directHit) return directHit.product;
+  if (!Array.isArray(history) || history.length === 0) return null;
+  const recent = history.slice(-8).reverse();
+  for (const turn of recent) {
+    if (turn.role !== "customer") continue;
+    if (isDeliveryChargeQuestion(turn.text) && findBestMatchingProduct(turn.text, products, 7) === null) {
+      continue;
+    }
+    const hit = findBestMatchingProduct(turn.text, products, 5);
+    if (hit) return hit.product;
+  }
+  for (const turn of recent) {
+    if (turn.role !== "assistant") continue;
+    const hit = findAllMatchingProducts(turn.text, products, 10);
+    if (hit.length === 1 || hit.length >= 2 && hit[0].score >= hit[1].score + 4) {
+      return hit[0].product;
+    }
+  }
+  return null;
+}
 function tryLocalZeroTokenReply(params) {
-  const { message, products, settings, customerOrders, alreadyGreeted } = params;
+  const { message, products, settings, customerOrders, alreadyGreeted, history } = params;
   if (settings.zeroTokenEnabled === false) return null;
   const raw = (message || "").trim();
   if (!raw || raw.length > 260) return null;
@@ -2807,6 +2925,70 @@ function tryLocalZeroTokenReply(params) {
       intent: "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B2\u09BF\u09B8\u09CD\u099F (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
     };
   }
+  const isDeliveryAsk = isDeliveryChargeQuestion(raw);
+  const alsoAsksProductPrice = /(দাম|প্রাইস|price|dam)/i.test(lower);
+  if (isDeliveryAsk && !alsoAsksProductPrice) {
+    const contextProduct = resolveContextProductFromHistory(raw, history, products);
+    const contextSpec = contextProduct ? parseProductMoqSpec(contextProduct) : null;
+    const isSpecificAreaAsk = /(গাজীপুর|সাভার|কেরানীগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|সাব|অগ্রিম|advance|শুক্রবার|রিটার্ন|চেক)/i.test(
+      lower
+    );
+    const templates = extractDeliveryReplyTemplates(settings.knowledgeParagraph);
+    const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
+    if (isSpecificAreaAsk && freePara && !contextSpec?.freeDelivery) {
+      return null;
+    }
+    const chargePair = contextProduct && contextSpec ? computeDeliveryChargePair({
+      items: [
+        {
+          productId: contextProduct.id,
+          productName: contextProduct.name,
+          quantity: Math.max(1, contextSpec.packageQty || contextSpec.moqQty || 1),
+          unitPrice: contextSpec.unitPrice
+        }
+      ],
+      products,
+      settings
+    }) : null;
+    const isFreeForContext = Boolean(contextSpec?.freeDelivery || chargePair?.isFree);
+    const insideCharge = chargePair ? chargePair.inside.charge : settings.deliveryInsideDhaka;
+    const outsideCharge = chargePair ? chargePair.outside.charge : settings.deliveryOutsideDhaka;
+    const timeStr = (settings.deliveryTime || "").trim() || "\u09A2\u09BE\u0995\u09BE\u09B0 \u09AD\u09C7\u09A4\u09B0\u09C7 \u09E8\u09EA \u0998\u09A3\u09CD\u099F\u09BE \u098F\u09AC\u0982 \u09A2\u09BE\u0995\u09BE\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7 \u09E8\u2013\u09E9 \u0995\u09BE\u09B0\u09CD\u09AF\u09A6\u09BF\u09AC\u09B8";
+    let reply;
+    if (isFreeForContext && contextProduct) {
+      if (templates.freeProductReply) {
+        reply = renderDeliveryReplyTemplate(templates.freeProductReply, {
+          productName: contextProduct.name,
+          insideCharge: 0,
+          outsideCharge: 0,
+          deliveryTime: timeStr,
+          isFree: true
+        });
+      } else {
+        reply = `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${contextProduct.name}-\u098F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09AB\u09CD\u09B0\u09BF! \u09B8\u09AE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7 ${timeStr}\u0964`;
+      }
+    } else if (templates.standardReply) {
+      reply = renderDeliveryReplyTemplate(templates.standardReply, {
+        productName: contextProduct?.name || null,
+        insideCharge,
+        outsideCharge,
+        deliveryTime: timeStr,
+        isFree: false
+      });
+    } else if (freePara && freePara.length <= 260) {
+      reply = contextProduct ? `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${contextProduct.name} \u098F\u09B0 \u099C\u09A8\u09CD\u09AF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF:
+${freePara}` : freePara;
+    } else {
+      const summary = formatDeliveryPolicySummaryBn(settings);
+      reply = contextProduct ? `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${contextProduct.name}-\u098F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C: ${summary}\u0964 \u09B8\u09AE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7 ${timeStr}\u0964` : `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF ${summary}\u0964 \u09B8\u09AE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7 ${timeStr}\u0964`;
+    }
+    return {
+      reply,
+      matchedProductId: contextProduct ? contextProduct.id : null,
+      matchedProductName: contextProduct ? contextProduct.name : null,
+      intent: contextProduct ? `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF \u2014 ${contextProduct.name} (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)` : "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
+    };
+  }
   const isPriceOrStockQuery = /(দাম|প্রাইস|কত|price|dam|koto|স্টক|আছে|stock|ache|available|বিস্তারিত|ডিটেইল|details)/i.test(
     lower
   );
@@ -2824,27 +3006,6 @@ function tryLocalZeroTokenReply(params) {
         intent: "\u09A6\u09BE\u09AE \u0993 \u09B8\u09CD\u099F\u0995 (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
       };
     }
-  }
-  if (/(ডেলিভারি\s*(চার্জ|ফি|খরচ|কত|সময়)|delivery\s*(charge|fee|cost|time)|ঢাকার\s*(ভেতরে|বাইরে)|কবে\s*পাব)/i.test(lower)) {
-    const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
-    if (freePara && (freePara.length > 180 || /(কেজি|kg|অগ্রিম|advance|সাব|গাজীপুর|সাভার|কেরানীগঞ্জ|শুক্রবার|রিটার্ন|চেক)/i.test(lower))) {
-      return null;
-    }
-    if (freePara) {
-      return {
-        reply: freePara,
-        matchedProductId: null,
-        matchedProductName: null,
-        intent: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
-      };
-    }
-    const summary = formatDeliveryPolicySummaryBn(settings);
-    return {
-      reply: `\u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF ${summary}\u0964 \u09B8\u09AE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7 ${settings.deliveryTime}\u0964`,
-      matchedProductId: null,
-      matchedProductName: null,
-      intent: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
-    };
   }
   if (/(পেমেন্ট|বিকাশ|নগদ|ক্যাশ\s*অন|payment|bkash|nagad|cod|cash\s*on)/i.test(lower)) {
     return {
@@ -2991,8 +3152,19 @@ function normalizeExternalIntegrations(raw) {
       pathao: { ...def.couriers.pathao, ...c.pathao || {} },
       redx: { ...def.couriers.redx, ...c.redx || {} }
     },
-    telegram: { ...def.telegram, ...t }
+    telegram: { ...def.telegram, ...t },
+    updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : void 0
   };
+}
+function hasConfiguredExternalIntegrations(ext) {
+  if (!ext) return false;
+  const sf = ext.couriers?.steadfast;
+  const pt = ext.couriers?.pathao;
+  const rx = ext.couriers?.redx;
+  const tg = ext.telegram;
+  return Boolean(
+    sf?.apiKey?.trim() && sf?.secretKey?.trim() || pt?.clientId?.trim() && pt?.clientSecret?.trim() || rx?.apiToken?.trim() || tg?.botToken?.trim() && tg?.chatId?.trim()
+  );
 }
 function last4(val) {
   const s = (val || "").trim();
@@ -3152,11 +3324,12 @@ async function dispatchOrderViaCourierApi(ext, provider, order, products = []) {
       })
     });
     const consignment = res2.data.consignment || {};
+    const rawConsignmentId = consignment.consignment_id ?? res2.data.consignment_id ?? consignment.parcel_id ?? consignment.id ?? "";
+    const consignmentId = String(rawConsignmentId || "").trim();
     const trackingCode = String(
-      consignment.tracking_code || consignment.consignment_id || ""
+      consignment.tracking_code || res2.data.tracking_code || ""
     ).trim();
-    const consignmentId = String(consignment.consignment_id || trackingCode).trim();
-    if (!res2.ok || !trackingCode) {
+    if (!res2.ok || !consignmentId && !trackingCode) {
       const errMsg = String(res2.data.message || res2.data.errors || `HTTP ${res2.status}`);
       sf.lastError = errMsg.slice(0, 200);
       throw new Error(`Steadfast \u098F\u09B0\u09B0: ${errMsg}`);
@@ -3264,10 +3437,7 @@ function inferCourierProvider(order, fallback) {
   return fallback;
 }
 async function fetchCourierTrackingStatus(ext, order) {
-  const code = (order.trackingCode || "").trim();
-  if (!code) {
-    throw new Error("\u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u0995\u09CB\u09A8\u09CB CN / Tracking \u0995\u09CB\u09A1 \u09A8\u09C7\u0987\u0964");
-  }
+  const code = (order.trackingCode || order.consignmentId || "").trim();
   const provider = inferCourierProvider(order, ext.couriers.defaultCourier);
   if (provider === "steadfast") {
     const sf = ext.couriers.steadfast;
@@ -3275,22 +3445,87 @@ async function fetchCourierTrackingStatus(ext, order) {
       throw new Error("Steadfast API \u0995\u09C0 \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987\u0964");
     }
     const base2 = cleanBaseUrl(sf.baseUrl, "https://portal.packzy.com/api/v1");
-    const res2 = await fetchJsonWithTimeout(`${base2}/status_by_trackingcode/${encodeURIComponent(code)}`, {
-      method: "GET",
-      headers: {
-        "Api-Key": sf.apiKey.trim(),
-        "Secret-Key": sf.secretKey.trim()
+    const headers = {
+      "Api-Key": sf.apiKey.trim(),
+      "Secret-Key": sf.secretKey.trim()
+    };
+    let status2 = "";
+    let foundCid = "";
+    let foundTrk = "";
+    const pickCid = (root, cons) => {
+      const candidates = [
+        root.consignment_id,
+        cons.consignment_id,
+        root.parcel_id,
+        cons.parcel_id,
+        typeof cons.id === "number" ? cons.id : ""
+      ];
+      for (const c of candidates) {
+        const s = String(c ?? "").trim();
+        if (s && s !== "0") return s;
       }
-    });
-    const status2 = String(res2.data.delivery_status || res2.data.status || "").trim();
-    if (!res2.ok || !status2) {
-      const msg = String(res2.data.message || `HTTP ${res2.status}`);
-      sf.lastError = msg.slice(0, 200);
-      throw new Error(`Steadfast \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u098F\u09B0\u09B0: ${msg}`);
+      return "";
+    };
+    if (order.orderCode?.trim()) {
+      try {
+        const invRes = await fetchJsonWithTimeout(
+          `${base2}/status_by_invoice/${encodeURIComponent(order.orderCode.trim())}`,
+          { method: "GET", headers }
+        );
+        if (invRes.ok) {
+          const cons = invRes.data.consignment || invRes.data;
+          status2 = String(invRes.data.delivery_status || cons.delivery_status || cons.status || "").trim();
+          foundCid = pickCid(invRes.data, cons);
+          foundTrk = String(invRes.data.tracking_code ?? cons.tracking_code ?? "").trim();
+        }
+      } catch {
+      }
+    }
+    if ((!status2 || !foundCid) && order.consignmentId?.trim()) {
+      try {
+        const cidRes = await fetchJsonWithTimeout(
+          `${base2}/status_by_cid/${encodeURIComponent(order.consignmentId.trim())}`,
+          { method: "GET", headers }
+        );
+        if (cidRes.ok) {
+          const cons = cidRes.data.consignment || cidRes.data;
+          status2 = status2 || String(cidRes.data.delivery_status || cons.delivery_status || cons.status || "").trim();
+          foundCid = foundCid || pickCid(cidRes.data, cons) || String(order.consignmentId).trim();
+          foundTrk = foundTrk || String(cidRes.data.tracking_code ?? cons.tracking_code ?? "").trim();
+        }
+      } catch {
+      }
+    }
+    if ((!status2 || !foundCid) && code) {
+      const res2 = await fetchJsonWithTimeout(`${base2}/status_by_trackingcode/${encodeURIComponent(code)}`, {
+        method: "GET",
+        headers
+      });
+      const cons = res2.data.consignment || res2.data;
+      if (res2.ok) {
+        status2 = status2 || String(res2.data.delivery_status || cons.delivery_status || res2.data.status || "").trim();
+        foundCid = foundCid || pickCid(res2.data, cons);
+        foundTrk = foundTrk || String(res2.data.tracking_code ?? cons.tracking_code ?? "").trim();
+      } else if (!status2) {
+        const msg = String(res2.data.message || `HTTP ${res2.status}`);
+        sf.lastError = msg.slice(0, 200);
+        throw new Error(`Steadfast \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u098F\u09B0\u09B0: ${msg}`);
+      }
+    }
+    if (!status2 && !foundCid) {
+      throw new Error("\u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 Steadfast \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 \u09AC\u09BE \u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 ID \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964");
     }
     sf.lastError = null;
     sf.lastSyncAt = (/* @__PURE__ */ new Date()).toISOString();
-    return { statusText: status2, provider };
+    return {
+      statusText: status2 || order.courierStatus || "in_review",
+      provider,
+      consignmentId: foundCid || void 0,
+      trackingCode: foundTrk || void 0
+    };
+  }
+  if (!code) {
+    throw new Error("\u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u0995\u09CB\u09A8\u09CB \u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 / Tracking \u0995\u09CB\u09A1 \u09A8\u09C7\u0987\u0964");
   }
   if (provider === "pathao") {
     const pt = ext.couriers.pathao;
@@ -3702,6 +3937,7 @@ var DEFAULT_INVENTORY_CONFIG = {
   payments: [],
   movements: [],
   returns: [],
+  orderPurchases: [],
   deductedOrderIds: []
 };
 var MAX_INVENTORY_SUPPLIERS = 100;
@@ -3710,6 +3946,7 @@ var MAX_INVENTORY_PURCHASES = 300;
 var MAX_INVENTORY_PAYMENTS = 300;
 var MAX_INVENTORY_MOVEMENTS = 400;
 var MAX_INVENTORY_RETURNS = 200;
+var MAX_INVENTORY_ORDER_PURCHASES = 300;
 var MAX_DEDUCTED_ORDER_IDS = 500;
 function getDhakaDateStr(dateInput = /* @__PURE__ */ new Date()) {
   const dt = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
@@ -3762,6 +3999,18 @@ function sanitizeMethod(raw) {
   if (raw === "bkash" || raw === "nagad" || raw === "bank") return raw;
   return "cash";
 }
+function sanitizeStockMode(raw) {
+  return raw === "supplier" ? "supplier" : "own";
+}
+function sanitizeSourcingSource(raw) {
+  return raw === "own_stock" ? "own_stock" : "supplier";
+}
+function sanitizeReturnDisposition(raw) {
+  if (raw === "restock_good" || raw === "damaged" || raw === "returned_to_supplier") {
+    return raw;
+  }
+  return "none";
+}
 function trimText(raw, max) {
   return typeof raw === "string" ? raw.trim().slice(0, max) : "";
 }
@@ -3786,6 +4035,8 @@ function normalizeInventoryConfig(raw) {
       unit: sanitizeInventoryUnit(it.unit),
       lowStockThreshold: Math.max(0, roundQty(it.lowStockThreshold, 0)),
       avgCostPrice: roundMoney(it.avgCostPrice, 0),
+      stockMode: sanitizeStockMode(it.stockMode),
+      markedOutOfStock: Boolean(it.markedOutOfStock),
       updatedAt: trimText(it.updatedAt, 60) || void 0
     });
     return acc;
@@ -3854,6 +4105,58 @@ function normalizeInventoryConfig(raw) {
     restocked: r.condition !== "damaged" && r.restocked !== false,
     note: trimText(r.note, 250)
   })) : [];
+  const seenOrderPurchaseIds = /* @__PURE__ */ new Set();
+  const orderPurchases = Array.isArray(src.orderPurchases) ? src.orderPurchases.filter((op) => op && typeof op === "object" && String(op.orderId || "").trim()).slice(0, MAX_INVENTORY_ORDER_PURCHASES).reduce((acc, op) => {
+    const orderId = trimText(op.orderId, 80);
+    if (!orderId || seenOrderPurchaseIds.has(orderId)) return acc;
+    seenOrderPurchaseIds.add(orderId);
+    const source = sanitizeSourcingSource(op.source);
+    const returnDisposition = sanitizeReturnDisposition(op.returnDisposition);
+    const items = Array.isArray(op.items) ? op.items.filter((it) => it && typeof it === "object").slice(0, 30).map((it) => {
+      const qty = Math.max(0, roundQty(it.quantity, 0));
+      const unitCost = source === "own_stock" ? 0 : roundMoney(it.unitCost, 0);
+      const lineCost = source === "own_stock" ? 0 : roundMoney(qty * unitCost, 0);
+      return {
+        productId: trimText(it.productId, 128),
+        productName: trimText(it.productName, 120) || "\u09AA\u09A3\u09CD\u09AF",
+        quantity: qty,
+        unit: sanitizeInventoryUnit(it.unit),
+        unitCost,
+        lineCost,
+        restockedQty: Math.max(0, roundQty(it.restockedQty, 0))
+      };
+    }) : [];
+    const totalCost = source === "own_stock" ? 0 : roundMoney(
+      items.reduce((s, it) => s + it.lineCost, 0),
+      0
+    );
+    const rawPaid = roundMoney(op.paidAmount, 0);
+    const paidAmount = source === "own_stock" ? 0 : Math.min(totalCost, rawPaid);
+    const dueAmount = source === "own_stock" || returnDisposition === "returned_to_supplier" ? 0 : Math.max(0, roundMoney(totalCost - paidAmount, 0));
+    const paymentStatus = source === "own_stock" || returnDisposition === "returned_to_supplier" ? "paid" : sanitizePaymentStatus(op.paymentStatus, paidAmount, totalCost);
+    acc.push({
+      id: trimText(op.id, 80) || `op-${orderId.slice(0, 12)}`,
+      orderId,
+      orderCode: trimText(op.orderCode, 40) || orderId,
+      orderDate: sanitizeDateStr(op.orderDate),
+      customerName: trimText(op.customerName, 120) || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+      source,
+      supplierId: source === "supplier" ? trimText(op.supplierId, 80) : "",
+      supplierName: source === "supplier" ? trimText(op.supplierName, 100) || "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0" : "\u09A8\u09BF\u099C\u09C7\u09B0 \u09B8\u09CD\u099F\u0995",
+      items,
+      totalCost,
+      saleTotal: roundMoney(op.saleTotal, 0),
+      paidAmount,
+      dueAmount,
+      paymentStatus,
+      paymentMethod: sanitizeMethod(op.paymentMethod),
+      returnDisposition,
+      note: trimText(op.note, 250),
+      createdAt: trimText(op.createdAt, 60) || (/* @__PURE__ */ new Date()).toISOString(),
+      updatedAt: trimText(op.updatedAt, 60) || (/* @__PURE__ */ new Date()).toISOString()
+    });
+    return acc;
+  }, []) : [];
   const deductedOrderIds = Array.isArray(src.deductedOrderIds) ? Array.from(
     new Set(src.deductedOrderIds.map((id) => trimText(id, 80)).filter(Boolean))
   ).slice(-MAX_DEDUCTED_ORDER_IDS) : [];
@@ -3864,6 +4167,7 @@ function normalizeInventoryConfig(raw) {
     payments,
     movements,
     returns,
+    orderPurchases,
     deductedOrderIds,
     updatedAt: trimText(src.updatedAt, 60) || void 0
   };
@@ -3877,6 +4181,8 @@ function getOrCreateItemState(config, product) {
     unit: inferProductUnit(product),
     lowStockThreshold: 0,
     avgCostPrice: 0,
+    stockMode: "own",
+    markedOutOfStock: false,
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
   config.itemStates.push(created);
@@ -3913,10 +4219,17 @@ function applyOrderDeduction(rawConfig, order, products) {
     const prod = matchProductForOrderItem(products, item.productId, item.productName);
     const pid = prod ? prod.id : item.productId || `unmatched:${item.productName.slice(0, 40)}`;
     const unit = prod ? getOrCreateItemState(config, prod).unit : "kg";
+    let qtyDelta = -qty;
+    let isSupplierStock = false;
     if (prod) {
       const state = getOrCreateItemState(config, prod);
-      state.currentStock = Math.max(0, roundQty(state.currentStock - qty, 0));
-      state.updatedAt = nowIso;
+      if (state.stockMode === "supplier") {
+        isSupplierStock = true;
+        qtyDelta = 0;
+      } else {
+        state.currentStock = Math.max(0, roundQty(state.currentStock - qty, 0));
+        state.updatedAt = nowIso;
+      }
     }
     config.movements.unshift({
       id: makeMoveId("sale"),
@@ -3925,14 +4238,14 @@ function applyOrderDeduction(rawConfig, order, products) {
       type: "order_sale",
       productId: pid,
       productName: prod ? prod.name : item.productName,
-      qtyDelta: -qty,
+      qtyDelta,
       qtyAbs: qty,
       unit,
       unitPrice: roundMoney(item.unitPrice, 0),
       totalValue: roundMoney(qty * (item.unitPrice || 0), 0),
       orderId: order.id,
       orderCode: order.orderCode,
-      note: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${order.orderCode} (${order.customerName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0"})`
+      note: isSupplierStock ? `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${order.orderCode} (${order.customerName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0"}) \u2022 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B8\u09CD\u099F\u0995` : `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${order.orderCode} (${order.customerName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0"})`
     });
     matchedAny = true;
   }
@@ -3957,9 +4270,13 @@ function restoreCancelledOrder(rawConfig, order, products) {
     const prod = matchProductForOrderItem(products, item.productId, item.productName);
     const pid = prod ? prod.id : item.productId || `unmatched:${item.productName.slice(0, 40)}`;
     const unit = prod ? getOrCreateItemState(config, prod).unit : "kg";
-    if (prod) {
+    const originalSale = config.movements.find(
+      (m) => m.type === "order_sale" && m.orderId === order.id && m.productId === pid
+    );
+    const deductedQty = originalSale && originalSale.qtyDelta < 0 ? Math.abs(originalSale.qtyDelta) : 0;
+    if (prod && deductedQty > 0) {
       const state = getOrCreateItemState(config, prod);
-      state.currentStock = Math.max(0, roundQty(state.currentStock + qty, 0));
+      state.currentStock = Math.max(0, roundQty(state.currentStock + deductedQty, 0));
       state.updatedAt = nowIso;
     }
     config.movements.unshift({
@@ -3969,20 +4286,165 @@ function restoreCancelledOrder(rawConfig, order, products) {
       type: "order_cancel",
       productId: pid,
       productName: prod ? prod.name : item.productName,
-      qtyDelta: qty,
+      qtyDelta: deductedQty,
       qtyAbs: qty,
       unit,
       unitPrice: roundMoney(item.unitPrice, 0),
       totalValue: roundMoney(qty * (item.unitPrice || 0), 0),
       orderId: order.id,
       orderCode: order.orderCode,
-      note: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2 \u09AB\u09C7\u09B0\u09A4 (${order.orderCode})`
+      note: deductedQty > 0 ? `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2 \u09AB\u09C7\u09B0\u09A4 (${order.orderCode})` : `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2 (${order.orderCode}) \u2022 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B8\u09CD\u099F\u0995`
     });
   }
   config.deductedOrderIds = config.deductedOrderIds.filter((id) => id !== order.id);
   config.movements = config.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
   config.updatedAt = nowIso;
   return { config, changed: true };
+}
+function upsertOrderPurchaseAtomic(rawConfig, input, order, products) {
+  const config = normalizeInventoryConfig(rawConfig);
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const list = [...config.orderPurchases || []];
+  const prevIdx = list.findIndex((op) => op.orderId === order.id);
+  const prev = prevIdx >= 0 ? list[prevIdx] : null;
+  if (prev) {
+    for (const prevItem of prev.items) {
+      const prevRestocked = Math.max(0, roundQty(prevItem.restockedQty || 0, 0));
+      if (prevRestocked > 0 && prevItem.productId) {
+        const prod = products.find((p) => p.id === prevItem.productId);
+        if (prod) {
+          const st = getOrCreateItemState(config, prod);
+          st.currentStock = Math.max(0, roundQty(st.currentStock - prevRestocked, 0));
+          st.updatedAt = nowIso;
+        }
+      }
+    }
+  }
+  const source = sanitizeSourcingSource(input.source);
+  const returnDisposition = sanitizeReturnDisposition(input.returnDisposition);
+  const supplierId = source === "supplier" ? trimText(input.supplierId, 80) : "";
+  const supplier = supplierId ? config.suppliers.find((s) => s.id === supplierId) : void 0;
+  const supplierName = source === "supplier" ? supplier?.name || trimText(input.supplierName, 100) || "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 (\u09A8\u09BE\u09AE \u09A8\u09C7\u0987)" : "\u09A8\u09BF\u099C\u09C7\u09B0 \u09B8\u09CD\u099F\u0995";
+  const items = (input.items || []).slice(0, 30).map((it) => {
+    const qty = Math.max(0, roundQty(it.quantity, 0));
+    const matched = matchProductForOrderItem(products, it.productId, it.productName);
+    const pid = matched ? matched.id : trimText(it.productId, 128);
+    const pname = matched ? matched.name : trimText(it.productName, 120) || "\u09AA\u09A3\u09CD\u09AF";
+    const unit = sanitizeInventoryUnit(it.unit);
+    const unitCost = source === "own_stock" ? 0 : roundMoney(it.unitCost, 0);
+    const lineCost = source === "own_stock" ? 0 : roundMoney(qty * unitCost, 0);
+    let restockedQty = 0;
+    if (returnDisposition === "restock_good" && qty > 0 && matched) {
+      const st = getOrCreateItemState(config, matched);
+      st.currentStock = Math.max(0, roundQty(st.currentStock + qty, 0));
+      st.updatedAt = nowIso;
+      restockedQty = qty;
+    }
+    return {
+      productId: pid,
+      productName: pname,
+      quantity: qty,
+      unit,
+      unitCost,
+      lineCost,
+      restockedQty
+    };
+  }).filter((it) => it.quantity > 0);
+  const totalCost = source === "own_stock" ? 0 : roundMoney(
+    items.reduce((s, it) => s + it.lineCost, 0),
+    0
+  );
+  let paidAmount = 0;
+  if (source === "supplier") {
+    if (input.paymentStatus === "paid") {
+      paidAmount = totalCost;
+    } else if (input.paymentStatus === "partial") {
+      paidAmount = Math.min(totalCost, roundMoney(input.paidAmount, 0));
+    } else {
+      paidAmount = 0;
+    }
+  }
+  const dueAmount = source === "own_stock" || returnDisposition === "returned_to_supplier" ? 0 : Math.max(0, roundMoney(totalCost - paidAmount, 0));
+  const paymentStatus = source === "own_stock" || returnDisposition === "returned_to_supplier" ? "paid" : totalCost <= 0 || paidAmount >= totalCost ? "paid" : paidAmount <= 0 ? "due" : "partial";
+  const effectiveItemSum = getEffectiveOrderItems(order).reduce(
+    (s, it) => s + (it.quantity || 0) * (it.unitPrice || 0),
+    0
+  );
+  const saleTotal = roundMoney(
+    effectiveItemSum > 0 ? effectiveItemSum : Math.max(0, (order.totalAmount || 0) - (order.deliveryCharge || 0)),
+    0
+  );
+  const record = {
+    id: prev?.id || `op-${order.id.slice(0, 14)}`,
+    orderId: order.id,
+    orderCode: order.orderCode || order.id,
+    orderDate: getDhakaDateStr(order.createdAt || nowIso),
+    customerName: trimText(order.customerName || order.senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0", 120),
+    source,
+    supplierId,
+    supplierName,
+    items,
+    totalCost,
+    saleTotal,
+    paidAmount,
+    dueAmount,
+    paymentStatus,
+    paymentMethod: sanitizeMethod(input.paymentMethod),
+    returnDisposition,
+    note: trimText(input.note, 250),
+    createdAt: prev?.createdAt || nowIso,
+    updatedAt: nowIso
+  };
+  if (prevIdx >= 0) {
+    list[prevIdx] = record;
+  } else {
+    list.unshift(record);
+  }
+  config.orderPurchases = list.slice(0, MAX_INVENTORY_ORDER_PURCHASES);
+  const prevDisp = prev?.returnDisposition || "none";
+  if (returnDisposition !== prevDisp && (returnDisposition === "restock_good" || returnDisposition === "damaged")) {
+    const moveDate = getDhakaDateStr(nowIso);
+    for (const it of items) {
+      config.movements.unshift({
+        id: makeMoveId(returnDisposition === "restock_good" ? "oretg" : "oretd"),
+        createdAt: nowIso,
+        date: moveDate,
+        type: returnDisposition === "restock_good" ? "return_good" : "return_damaged",
+        productId: it.productId || `unmatched:${it.productName.slice(0, 40)}`,
+        productName: it.productName,
+        qtyDelta: returnDisposition === "restock_good" ? it.quantity : 0,
+        qtyAbs: it.quantity,
+        unit: it.unit,
+        orderId: order.id,
+        orderCode: order.orderCode,
+        note: returnDisposition === "restock_good" ? `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AB\u09C7\u09B0\u09A4: \u09A0\u09BF\u0995 \u0986\u099B\u09C7 (\u09B8\u09CD\u099F\u0995\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4) \u2014 ${order.orderCode}` : `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AB\u09C7\u09B0\u09A4: \u09A8\u09B7\u09CD\u099F (\u09B8\u09CD\u099F\u0995\u09C7 \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF) \u2014 ${order.orderCode}`
+      });
+    }
+    config.movements = config.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
+  }
+  config.updatedAt = nowIso;
+  return config;
+}
+function deleteOrderPurchaseAtomic(rawConfig, orderId, products) {
+  const config = normalizeInventoryConfig(rawConfig);
+  const list = [...config.orderPurchases || []];
+  const prev = list.find((op) => op.orderId === orderId);
+  if (!prev) return config;
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  for (const prevItem of prev.items) {
+    const prevRestocked = Math.max(0, roundQty(prevItem.restockedQty || 0, 0));
+    if (prevRestocked > 0 && prevItem.productId) {
+      const prod = products.find((p) => p.id === prevItem.productId);
+      if (prod) {
+        const st = getOrCreateItemState(config, prod);
+        st.currentStock = Math.max(0, roundQty(st.currentStock - prevRestocked, 0));
+        st.updatedAt = nowIso;
+      }
+    }
+  }
+  config.orderPurchases = list.filter((op) => op.orderId !== orderId);
+  config.updatedAt = nowIso;
+  return config;
 }
 
 // server.ts
@@ -4924,7 +5386,7 @@ function createOrderRecord(params) {
     deliveryArea,
     settings: store.settings
   });
-  const deliveryCharge = deliveryCalc.charge;
+  const deliveryCharge = typeof params.deliveryChargeOverride === "number" && Number.isFinite(params.deliveryChargeOverride) && params.deliveryChargeOverride >= 0 ? Math.round(params.deliveryChargeOverride) : deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
   const codeNumber = store.orderCounter;
   store.orderCounter = codeNumber + 1;
@@ -5141,6 +5603,147 @@ function addOrderItemRecord(order, product, productName, quantity, customerMessa
   const idx = store.orders.findIndex((o) => o.id === order.id);
   if (idx >= 0) {
     store.orders[idx] = updated;
+    saveStore();
+  }
+  return updated;
+}
+function isGenericPlaceholderProductName(name) {
+  const n = (name || "").trim().toLowerCase();
+  if (!n) return true;
+  return n === "\u09AA\u09A3\u09CD\u09AF" || n === "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF" || n === "product" || n === "item" || n === "unknown";
+}
+function normalizeOrderPhoneKey(phone) {
+  const digits = bnDigitsToAscii(String(phone || "")).replace(/\D+/g, "");
+  if (!digits) return "";
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+function findRecentPendingOrderForConsolidation(openOrders, params) {
+  const cleanPhoneKey = normalizeOrderPhoneKey(params.phone);
+  const cleanSender = (params.senderName || "").trim().toLowerCase();
+  const candidates = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  for (const o of [...Array.isArray(openOrders) ? openOrders : [], ...store.orders]) {
+    if (!o || o.status !== "pending" || seenIds.has(o.id)) continue;
+    seenIds.add(o.id);
+    candidates.push(o);
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
+    const ta = Date.parse(a.updatedAt || a.createdAt || "") || 0;
+    const tb = Date.parse(b.updatedAt || b.createdAt || "") || 0;
+    return tb - ta;
+  });
+  for (const o of candidates) {
+    const orderPhoneKey = normalizeOrderPhoneKey(o.phone);
+    if (cleanPhoneKey.length >= 8 && orderPhoneKey.length >= 8 && orderPhoneKey === cleanPhoneKey) {
+      return o;
+    }
+  }
+  const canMatchByName = cleanSender.length >= 2 && cleanSender !== "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" && cleanSender !== "customer" && (params.matchByNameWhenNoPhone !== false || cleanPhoneKey.length < 8);
+  if (canMatchByName) {
+    for (const o of candidates) {
+      const orderSender = (o.senderName || "").trim().toLowerCase();
+      const orderCustomer = (o.customerName || "").trim().toLowerCase();
+      if (orderSender === cleanSender || orderCustomer === cleanSender) {
+        const orderPhoneKey = normalizeOrderPhoneKey(o.phone);
+        if (cleanPhoneKey.length >= 8 && orderPhoneKey.length >= 8 && orderPhoneKey !== cleanPhoneKey) {
+          continue;
+        }
+        return o;
+      }
+    }
+  }
+  return null;
+}
+function consolidateIntoRecentPendingOrder(existingOrder, params) {
+  const nextName = params.customerName && params.customerName.trim() && params.customerName.trim() !== "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" ? params.customerName.trim().slice(0, 80) : existingOrder.customerName;
+  const nextPhone = normalizePhoneField(params.phone || "") || existingOrder.phone;
+  const nextAddress = params.address && params.address.trim().length >= 5 ? params.address.trim().slice(0, 260) : existingOrder.address;
+  const existingIsPlaceholder = !existingOrder.productId && isGenericPlaceholderProductName(existingOrder.productName);
+  const incomingValidItems = params.items.filter(
+    (it) => it && (it.productId || !isGenericPlaceholderProductName(it.productName))
+  );
+  const prevItems = Array.isArray(existingOrder.items) && existingOrder.items.length > 0 ? existingOrder.items.map((it) => ({ ...it })) : [
+    {
+      productId: existingOrder.productId,
+      productName: existingOrder.productName,
+      quantity: Math.max(0.05, Number(existingOrder.quantity) || 1),
+      unitPrice: Math.max(0, Number(existingOrder.unitPrice) || 0)
+    }
+  ];
+  const isExplicitAddMsg = params.mergeMode === "append" || /(আরও|আরো|সাথে|আরেক|আরও\s*একটা|যোগ\s*কর|এড\s*কর|add|extra|more|plus)/i.test(
+    params.customerMessage || ""
+  );
+  let nextItems;
+  if (incomingValidItems.length === 0) {
+    nextItems = prevItems;
+  } else if (existingIsPlaceholder) {
+    nextItems = incomingValidItems.map((it) => ({ ...it }));
+  } else {
+    const merged = prevItems.map((it) => ({ ...it }));
+    for (const incoming of incomingValidItems) {
+      const incomingNameLow = String(incoming.productName || "").trim().toLowerCase();
+      const matchIdx = merged.findIndex(
+        (ex) => incoming.productId && ex.productId && ex.productId === incoming.productId || ex.productName.trim().toLowerCase() === incomingNameLow
+      );
+      if (matchIdx >= 0) {
+        const cur = merged[matchIdx];
+        const incomingQty = Math.round(Math.max(0.05, Math.min(500, Number(incoming.quantity) || 1)) * 1e3) / 1e3;
+        const nextQty = isExplicitAddMsg ? Math.round(Math.min(500, (Number(cur.quantity) || 0) + incomingQty) * 1e3) / 1e3 : incomingQty;
+        const nextUnitPrice = Number(incoming.unitPrice) > 0 ? Number(incoming.unitPrice) : Number(cur.unitPrice) || 0;
+        merged[matchIdx] = {
+          ...cur,
+          productId: cur.productId || incoming.productId || null,
+          quantity: nextQty,
+          unitPrice: nextUnitPrice
+        };
+      } else {
+        merged.push({
+          productId: incoming.productId || null,
+          productName: String(incoming.productName || "").trim().slice(0, 120) || "\u09AA\u09A3\u09CD\u09AF",
+          quantity: Math.round(Math.max(0.05, Math.min(500, Number(incoming.quantity) || 1)) * 1e3) / 1e3,
+          unitPrice: Math.max(0, Number(incoming.unitPrice) || 0)
+        });
+      }
+    }
+    nextItems = merged;
+  }
+  const summary = summarizeOrderItems(nextItems);
+  const nextArea = inferDeliveryArea(
+    nextAddress,
+    params.deliveryArea && params.deliveryArea !== "unknown" ? params.deliveryArea : existingOrder.deliveryArea
+  );
+  const deliveryCalc = computeDeliveryCharge({
+    items: nextItems,
+    products: store.products,
+    deliveryArea: nextArea,
+    settings: store.settings
+  });
+  const deliveryCharge = typeof params.deliveryChargeOverride === "number" && Number.isFinite(params.deliveryChargeOverride) && params.deliveryChargeOverride >= 0 ? Math.round(params.deliveryChargeOverride) : deliveryCalc.charge;
+  const totalAmount = summary.subtotal + deliveryCharge;
+  const noteSource = (params.notes || params.customerMessage || "").trim();
+  const updateNote = `\u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4/\u0986\u09AA\u09A1\u09C7\u099F: ${noteSource.slice(0, 90)}`;
+  const updated = {
+    ...existingOrder,
+    customerName: nextName,
+    phone: nextPhone,
+    address: nextAddress,
+    items: nextItems,
+    productId: summary.productId,
+    productName: summary.productName,
+    quantity: summary.quantity,
+    unitPrice: summary.unitPrice,
+    deliveryArea: nextArea,
+    deliveryCharge,
+    totalAmount,
+    modificationNote: updateNote.slice(0, 260),
+    notes: existingOrder.notes ? `${existingOrder.notes} | ${updateNote}`.slice(-300) : updateNote.slice(0, 300),
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  const idx = store.orders.findIndex((o) => o.id === existingOrder.id);
+  if (idx >= 0) {
+    store.orders[idx] = updated;
+    autoTagCustomerOnOrder(updated);
     saveStore();
   }
   return updated;
@@ -5523,6 +6126,59 @@ ${formatOrderInvoice(updatedOrder2)}`;
     const lastOrderAt = recentAutoOrderKeys.get(orderKey);
     if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1e3) {
       recentAutoOrderKeys.set(orderKey, Date.now());
+      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+        customerMessage,
+        phone: savedContact.phone,
+        senderName,
+        incomingProduct: localProductMatch.product,
+        incomingProductName: localProductMatch.product.name
+      });
+      if (pendingMergeTarget) {
+        const specPrice = parseProductMoqSpec(localProductMatch.product);
+        const unitPrice = resolveVariantPriceForCartItem(
+          specPrice,
+          orderQty,
+          `${customerMessage} ${localProductMatch.product.name}`
+        ).unitPrice;
+        const mergedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+          customerName: savedContact.customerName,
+          phone: savedContact.phone,
+          address: savedContact.address,
+          deliveryArea: savedContact.deliveryArea,
+          items: [
+            {
+              productId: localProductMatch.product.id,
+              productName: localProductMatch.product.name,
+              quantity: orderQty,
+              unitPrice
+            }
+          ],
+          customerMessage,
+          mergeMode: "append"
+        });
+        const reply2 = `\u0986\u09AA\u09A8\u09BE\u09B0 \u0986\u0997\u09C7\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 (${mergedOrder.orderCode}) \u09B8\u09BE\u09A5\u09C7 "${localProductMatch.product.name}" \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09C7 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7!
+
+${formatOrderInvoice(mergedOrder)}`;
+        if (convKey && options?.recordMemory !== false) {
+          appendConversationTurn(convKey, customerMessage, reply2, {
+            displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+            profileName: effectiveProfileName,
+            platform,
+            phone: savedContact.phone || void 0,
+            address: savedContact.address || void 0
+          });
+        }
+        store.replyStats.localRepliesCount += 1;
+        store.replyStats.lastProvider = "local-pending-order-merge";
+        saveStore();
+        return {
+          reply: reply2,
+          matchedProductId: mergedOrder.productId,
+          matchedProductName: mergedOrder.productName,
+          intent: "\u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09AA\u09A3\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4",
+          updatedOrder: mergedOrder
+        };
+      }
       const newOrder = createOrderRecord({
         platform,
         source: options?.source || "phone_notification",
@@ -5537,7 +6193,7 @@ ${formatOrderInvoice(updatedOrder2)}`;
         customerProblem: "",
         notes: `\u0986\u0997\u09C7\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE\u09AF\u09BC \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0: ${customerMessage.slice(0, 120)}`
       });
-      const prevNote = latestOpenOrder ? ` (\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${latestOpenOrder.orderCode} \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u09B0\u09AF\u09BC\u09C7\u099B\u09C7)` : "";
+      const prevNote = latestOpenOrder ? ` (\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${latestOpenOrder.orderCode} \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1/\u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u09B0\u09AF\u09BC\u09C7\u099B\u09C7)` : "";
       const reply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF (${newOrder.orderCode}) \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7${prevNote}!
 
 ${formatOrderInvoice(newOrder)}`;
@@ -5690,6 +6346,46 @@ ${formatOrderInvoice(updatedOrder2)}`;
           quantity: it.quantity,
           unitPrice: it.unitPrice
         }));
+        const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+          customerMessage,
+          phone: phoneToUse,
+          senderName,
+          incomingProduct: parsedItems.length === 1 ? parsedItems[0].product : null,
+          incomingProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null
+        });
+        if (pendingMergeTarget) {
+          const mergedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+            customerName: explicitChatName || savedContact.customerName || senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+            phone: phoneToUse,
+            address: addrToUse || savedContact.address || "",
+            deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
+            items: orderItems,
+            customerMessage,
+            mergeMode: "smart"
+          });
+          const reply3 = `\u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 (${mergedOrder.orderCode}) \u09AA\u09A3\u09CD\u09AF \u0993 \u09A4\u09A5\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09C7 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7!
+
+${formatOrderInvoice(mergedOrder)}`;
+          if (convKey && options?.recordMemory !== false) {
+            appendConversationTurn(convKey, customerMessage, reply3, {
+              displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+              profileName: effectiveProfileName,
+              platform,
+              phone: phoneToUse || void 0,
+              address: addrToUse || void 0
+            });
+          }
+          store.replyStats.localRepliesCount += 1;
+          store.replyStats.lastProvider = "local-moq-order-merge";
+          saveStore();
+          return {
+            reply: reply3,
+            matchedProductId: mergedOrder.productId,
+            matchedProductName: mergedOrder.productName,
+            intent: "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u09AA\u09A1\u09C7\u099F (\u09A1\u09C1\u09AA\u09CD\u09B2\u09BF\u0995\u09C7\u099F \u09B0\u09CB\u09A7)",
+            updatedOrder: mergedOrder
+          };
+        }
         const newOrder = createOrderRecord({
           platform,
           source: options?.source || "phone_notification",
@@ -5757,9 +6453,13 @@ ${formatOrderInvoice(updatedOrder2)}`;
           store.orders[ordIdx] = {
             ...store.orders[ordIdx],
             courierStatus: live.statusText,
+            consignmentId: live.consignmentId || store.orders[ordIdx].consignmentId || "",
+            trackingCode: live.trackingCode || store.orders[ordIdx].trackingCode || "",
             updatedAt: (/* @__PURE__ */ new Date()).toISOString()
           };
           targetOrder.courierStatus = live.statusText;
+          targetOrder.consignmentId = store.orders[ordIdx].consignmentId;
+          targetOrder.trackingCode = store.orders[ordIdx].trackingCode;
           saveStore();
         }
       } catch {
@@ -5772,7 +6472,8 @@ ${formatOrderInvoice(updatedOrder2)}`;
       products,
       settings,
       customerOrders,
-      alreadyGreeted
+      alreadyGreeted,
+      history
     });
     if (localHit) {
       if (convKey && options?.recordMemory !== false) {
@@ -5829,13 +6530,14 @@ ${greetingRule}
 \u09EC. \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09BE \u09B2\u09BF\u09B8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u099B\u09CB\u099F \u09B2\u09BE\u0987\u09A8\u09C7 \u09E7., \u09E8., \u09E9. \u0995\u09B0\u09C7 \u09A8\u09BE\u09AE \u0993 \u09A6\u09BE\u09AE \u09B2\u09BF\u0996\u09C1\u09A8\u0964 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09B2\u09C7 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0987 \u0995\u09AF\u09BC\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u09A6\u09BF\u09A8: \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u0987\u09A1\u09BF, \u09A8\u09BE\u09AE, \u09AB\u09CB\u09A8, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C, \u099F\u09CB\u099F\u09BE\u09B2 \u09AC\u09BF\u09B2 \u098F\u09AC\u0982 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC \u2014 \u09AC\u09BE\u09A1\u09BC\u09A4\u09BF \u0995\u09CB\u09A8\u09CB \u0995\u09A5\u09BE \u09AC\u09BE \u09AE\u09BE\u09B0\u09CD\u0995\u09A1\u09BE\u0989\u09A8 (**) \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
 \u09ED. \u09A6\u09BE\u09AE\u09C7\u09B0 \u098F\u0995\u09AE\u09BE\u09A4\u09CD\u09B0 \u0989\u09CE\u09B8 \u0989\u09AA\u09B0\u09C7\u09B0 "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997" \u0993 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u09B9\u09BF\u09B8\u09BE\u09AC\u0964 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0986\u09B2\u09BE\u09A6\u09BE/\u0995\u09AE \u09A6\u09BE\u09AE \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09B8\u09C7\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u09A6\u09BE\u09AE\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 \u2014 \u09AA\u09CD\u09B0\u09A4\u09BF \u0995\u09C7\u099C\u09BF \xD7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0995\u09B0\u09C7 \u09AC\u09C7\u09B6\u09BF \u09A6\u09BE\u09AE \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09A8\u09BF\u099C\u09C7 \u0995\u09CB\u09A8\u09CB \u09A6\u09BE\u09AE \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0986\u099B\u09C7 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF"\u0964 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09C7\u0987 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964" (\u09A4\u09AC\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09AC\u09BE \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0995\u09A4?" \u09AC\u09B2\u09B2\u09C7 \u09B8\u09A0\u09BF\u0995 \u099A\u09BE\u09B0\u09CD\u099C \u099C\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8)\u0964
 \u09EE. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC \u09B2\u09BF\u0996\u09B2\u09C7 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, Banglish-\u098F \u09B2\u09BF\u0996\u09B2\u09C7 \u09B8\u09B9\u099C \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u09B2\u09BF\u0996\u09B2\u09C7 \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964
-\u09EF. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09AC\u09BE \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A4\u0996\u09A8\u0987 orderDraft.shouldCreateOrder = true \u09A6\u09BF\u09A8\u0964 \u09B6\u09C1\u09A7\u09C1 \u09A6\u09BE\u09AE \u09AC\u09BE \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 shouldCreateOrder = false \u09A6\u09BF\u09A8\u0964
+\u09EF. \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09BE\u09B0 \u0986\u0997\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09A4\u09BF\u09A8\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09C1\u09A8: (\u0995) \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0993 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, (\u0996) \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0, (\u0997) \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE\u0964 \u0995\u09CB\u09A8\u09CB \u098F\u0995\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u09AC\u09BE\u0995\u09BF \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 shouldCreateOrder = false \u09B0\u09BE\u0996\u09C1\u09A8 \u098F\u09AC\u0982 \u09AC\u09BE\u0995\u09BF \u09A4\u09A5\u09CD\u09AF\u099F\u09BF \u09AC\u09BF\u09A8\u09C0\u09A4\u09AD\u09BE\u09AC\u09C7 \u099A\u09C7\u09AF\u09BC\u09C7 \u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09BE \u0995\u09B0\u09C1\u09A8 \u2014 \u0995\u0996\u09A8\u09CB\u0987 \u0985\u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A4\u09A5\u09CD\u09AF\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09B6\u09C1\u09A7\u09C1 \u09A6\u09BE\u09AE \u09AC\u09BE \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7\u0993 shouldCreateOrder = false \u09A6\u09BF\u09A8\u0964
 \u09E7\u09E6. \u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB / \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09B2\u09C1\u09A8 \u09AF\u09C7 "\u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB\u09B0 \u09AC\u09BF\u09B7\u09AF\u09BC\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7, \u098F\u09A1\u09AE\u09BF\u09A8 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09C7\u09A8\u0964" \u098F\u09AC\u0982 escalationCategory = "discount" \u09A6\u09BF\u09A8\u0964 \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 / \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u099A\u09BE\u0987\u09B2\u09C7 "wholesale"; \u09A6\u09C1\u099F\u09CB\u0987 \u09B9\u09B2\u09C7 "both"; \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 "cancel_request" \u0993 orderDraft.action = "cancel_request" \u09A6\u09BF\u09A8\u0964
 \u09E7\u09E7. \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u098F\u0995\u0987 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09AC\u09A6\u09B2\u09BE\u09A4\u09C7 \u09AC\u09B2\u09B2\u09C7 orderDraft.action = "modify", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1, quantity = \u09A8\u09A4\u09C1\u09A8 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09BF\u09A8\u0964
 \u09E7\u09E8. \u09B8\u09CD\u09AA\u09B7\u09CD\u099F\u09AD\u09BE\u09AC\u09C7 "\u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 [\u0985\u09A8\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF]\u0993 \u09A6\u09C7\u09A8" \u09AC\u09B2\u09B2\u09C7 orderDraft.action = "add_item", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1 \u09A6\u09BF\u09A8\u0964
-\u09E7\u09E9. \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7 \u0985\u09A8\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099A\u09BE\u0987\u09B2\u09C7 orderDraft.action = "create" \u0993 shouldCreateOrder = true \u09A6\u09BF\u09A8\u0964
+\u09E7\u09E9. \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1 \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09A5\u09BE\u0995\u09B2\u09C7 \u098F\u09AC\u0982 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099A\u09BE\u0987\u09B2\u09C7 orderDraft.action = "create" \u0993 shouldCreateOrder = true \u09A6\u09BF\u09A8 (\u09A4\u09AC\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09AB\u09CB\u09A8, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0993 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE \u0989\u09AA\u09B8\u09CD\u09A5\u09BF\u09A4 \u09A5\u09BE\u0995\u09A4\u09C7 \u09B9\u09AC\u09C7)\u0964 \u0986\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u098F\u0996\u09A8\u09CB \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09AC\u09B8\u09CD\u09A5\u09BE\u09AF\u09BC \u09A5\u09BE\u0995\u09B2\u09C7 \u09A8\u09A4\u09C1\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF \u099A\u09BE\u0987\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 orderDraft.action = "add_item" \u0993 targetOrderCode = \u0986\u0997\u09C7\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1 \u09A6\u09BF\u09A8 \u2014 \u0986\u09B2\u09BE\u09A6\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
 \u09E7\u09EA. \u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u0985\u09AD\u09BF\u09AF\u09CB\u0997 \u0995\u09B0\u09B2\u09C7 \u0995\u0996\u09A8\u09CB\u0987 action = "modify" \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u09A6\u09C1\u0983\u0996 \u09AA\u09CD\u09B0\u0995\u09BE\u09B6 \u0995\u09B0\u09C7 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u0986\u099B\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u0964
-\u09E7\u09EB. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09BF\u0982\u09AF\u09BC\u09C7\u09B0 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09B8\u09AE\u09AF\u09BC \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 (\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u0995\u09B0\u09B2\u09C7\u0993) \u0985\u09AC\u09B6\u09CD\u09AF\u0987 orderDraft.customerName \u09AB\u09BF\u09B2\u09CD\u09A1\u09C7 \u09B8\u09C7\u0987 \u09A8\u09BE\u09AE\u099F\u09BF \u09B2\u09BF\u0996\u09C1\u09A8\u0964`;
+\u09E7\u09EB. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09BF\u0982\u09AF\u09BC\u09C7\u09B0 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09B8\u09AE\u09AF\u09BC \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 (\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u0995\u09B0\u09B2\u09C7\u0993) \u0985\u09AC\u09B6\u09CD\u09AF\u0987 orderDraft.customerName \u09AB\u09BF\u09B2\u09CD\u09A1\u09C7 \u09B8\u09C7\u0987 \u09A8\u09BE\u09AE\u099F\u09BF \u09B2\u09BF\u0996\u09C1\u09A8\u0964
+\u09E7\u09EC. \u0995\u09CB\u09A8\u09CB \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1 \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09A8\u09BE \u09B9\u0993\u09AF\u09BC\u09BE \u09AA\u09B0\u09CD\u09AF\u09A8\u09CD\u09A4 \u09A4\u09BE\u09B0 \u09B8\u09AE\u09B8\u09CD\u09A4 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0, \u09AA\u09A3\u09CD\u09AF \u0993 \u09A4\u09A5\u09CD\u09AF \u098F\u0995\u0987 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AE\u09A7\u09CD\u09AF\u09C7\u0987 \u09AF\u09C1\u0995\u09CD\u09A4 \u0993 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u099A\u09B2\u09C7 \u0997\u09C7\u09B2\u09C7 \u09A4\u09AC\u09C7\u0987 \u09AA\u09B0\u09AC\u09B0\u09CD\u09A4\u09C0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0995\u09B0\u09C7 \u09B9\u09AC\u09C7\u0964`;
   const interactionInput = hasMediaData ? options.mediaMimeType.startsWith("image/") ? [
     {
       type: "image",
@@ -6009,11 +6711,12 @@ ${greetingRule}
       replyMessage: cleanReply
     });
     updatedOrder = targetOrder;
-  } else if ((draft?.action === "add_item" || explicitAddToOrder) && latestOpenOrder && resolvedMatched && options?.autoCreateOrder !== false) {
-    const targetOrder = (draft?.targetOrderCode ? openOrders.find(
+  } else if ((draft?.action === "add_item" || explicitAddToOrder) && latestOpenOrder && resolvedMatched && options?.autoCreateOrder !== false && (latestOpenOrder.status === "pending" || explicitAddToOrder)) {
+    const requestedTarget = draft?.targetOrderCode ? openOrders.find(
       (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
-    ) : null) || latestOpenOrder;
-    const addQty = Math.max(1, Number(draft?.quantity || localMsgQty || 1));
+    ) : null;
+    const targetOrder = (requestedTarget && (requestedTarget.status === "pending" || explicitAddToOrder) ? requestedTarget : null) || openOrders.find((o) => o.status === "pending") || latestOpenOrder;
+    const addQty = Math.max(0.05, Number(draft?.quantity || localMsgQty || 1));
     updatedOrder = addOrderItemRecord(
       targetOrder,
       resolvedMatched,
@@ -6024,7 +6727,7 @@ ${greetingRule}
     cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 (${updatedOrder.orderCode}) \u09B8\u09BE\u09A5\u09C7 "${resolvedMatched.name}" (${addQty}) \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7!
 
 ${formatOrderInvoice(updatedOrder)}`;
-  } else if (draft?.action === "modify" && latestOpenOrder && Number(draft?.quantity || 0) >= 1 && !wrongProductComplaint && options?.autoCreateOrder !== false) {
+  } else if (draft?.action === "modify" && latestOpenOrder && Number(draft?.quantity || 0) > 0 && !wrongProductComplaint && options?.autoCreateOrder !== false) {
     const targetOrder = (draft.targetOrderCode ? openOrders.find(
       (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
     ) : null) || latestOpenOrder;
@@ -6032,9 +6735,39 @@ ${formatOrderInvoice(updatedOrder)}`;
       (resolvedMatched || parsed.matchedProductName) && !orderContainsProduct(targetOrder, resolvedMatched, parsed.matchedProductName)
     );
     if (aiTargetsDifferentProduct && !explicitAddToOrder) {
-      if (effectivePhone.length >= 8 || effectiveAddress.length >= 6) {
-        const orderQty = Math.max(1, Number(draft.quantity || localMsgQty || 1));
-        const orderKey = `${senderName || "cust"}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || parsed.matchedProductName || ""}|${orderQty}`;
+      const orderQty = Math.max(0.05, Number(draft.quantity || localMsgQty || 1));
+      const candidateProductName = (resolvedMatched?.name || parsed.matchedProductName || "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF").trim();
+      const specForPrice = resolvedMatched ? parseProductMoqSpec(resolvedMatched) : null;
+      const computedUnitPrice = specForPrice ? resolveVariantPriceForCartItem(specForPrice, orderQty, `${customerMessage} ${candidateProductName}`).unitPrice : resolvedMatched ? resolvedMatched.price : 0;
+      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+        customerMessage,
+        phone: effectivePhone,
+        senderName,
+        incomingProduct: resolvedMatched,
+        incomingProductName: candidateProductName
+      });
+      if (pendingMergeTarget) {
+        updatedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+          customerName: effectiveCustomerName,
+          phone: effectivePhone,
+          address: effectiveAddress,
+          deliveryArea: draft.deliveryArea || savedContact.deliveryArea || "unknown",
+          items: [
+            {
+              productId: resolvedMatched ? resolvedMatched.id : null,
+              productName: candidateProductName,
+              quantity: orderQty,
+              unitPrice: computedUnitPrice
+            }
+          ],
+          customerMessage,
+          mergeMode: "append"
+        });
+        cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 (${updatedOrder.orderCode}) \u09B8\u09BE\u09A5\u09C7 "${candidateProductName}" \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09C7 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7!
+
+${formatOrderInvoice(updatedOrder)}`;
+      } else if (effectivePhone.length >= 8 || effectiveAddress.length >= 6) {
+        const orderKey = `${senderName || "cust"}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || candidateProductName}|${orderQty}`;
         const lastOrderAt = recentAutoOrderKeys.get(orderKey);
         if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1e3) {
           recentAutoOrderKeys.set(orderKey, Date.now());
@@ -6046,18 +6779,18 @@ ${formatOrderInvoice(updatedOrder)}`;
             phone: effectivePhone,
             address: effectiveAddress,
             product: resolvedMatched,
-            productName: resolvedMatched?.name || parsed.matchedProductName || "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF",
+            productName: candidateProductName,
             quantity: orderQty,
             deliveryArea: draft.deliveryArea || savedContact.deliveryArea || "unknown",
             customerProblem: "",
             notes: `\u09A8\u09A4\u09C1\u09A8 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u0986\u09B2\u09BE\u09A6\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0: ${customerMessage.slice(0, 120)}`
           });
-          cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF (${createdOrder.orderCode}) \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 (\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${targetOrder.orderCode} \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u09B0\u09AF\u09BC\u09C7\u099B\u09C7)!
+          cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF (${createdOrder.orderCode}) \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 (\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${targetOrder.orderCode} \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1/\u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u09B0\u09AF\u09BC\u09C7\u099B\u09C7)!
 
 ${formatOrderInvoice(createdOrder)}`;
         }
       } else {
-        cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (${targetOrder.orderCode}: ${targetOrder.productName}) \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u09B0\u09BE\u0996\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964 \u09A8\u09A4\u09C1\u09A8 \u09AA\u09A3\u09CD\u09AF "${resolvedMatched?.name || parsed.matchedProductName}" \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09A8\u0964`;
+        cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (${targetOrder.orderCode}: ${targetOrder.productName}) \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u09B0\u09BE\u0996\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964 \u09A8\u09A4\u09C1\u09A8 \u09AA\u09A3\u09CD\u09AF "${candidateProductName}" \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09A8\u0964`;
       }
     } else {
       updatedOrder = updateOrderQuantityRecord(
@@ -6070,27 +6803,79 @@ ${formatOrderInvoice(createdOrder)}`;
 
 ${formatOrderInvoice(updatedOrder)}`;
     }
-  } else if (options?.autoCreateOrder && !wrongProductComplaint && (draft?.shouldCreateOrder || draft?.action === "create") && (effectivePhone.length >= 8 || effectiveAddress.length >= 8)) {
-    const orderQty = Math.max(1, Number(draft?.quantity || localMsgQty || 1));
-    const orderKey = `${senderName || "cust"}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || parsed.matchedProductName || ""}|${orderQty}`;
-    const lastOrderAt = recentAutoOrderKeys.get(orderKey);
-    if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1e3) {
-      recentAutoOrderKeys.set(orderKey, Date.now());
-      createdOrder = createOrderRecord({
-        platform,
-        source: options.source || "phone_notification",
-        senderName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
-        customerName: effectiveCustomerName,
+  } else if (options?.autoCreateOrder && !wrongProductComplaint && (draft?.shouldCreateOrder || draft?.action === "create")) {
+    const hasRealPhone = effectivePhone.replace(/\D+/g, "").length >= 10;
+    const hasRealAddress = effectiveAddress.length >= 6;
+    const candidateProductName = (resolvedMatched?.name || parsed.matchedProductName || "").trim();
+    const hasRealProduct = Boolean(
+      resolvedMatched || !isGenericPlaceholderProductName(candidateProductName)
+    );
+    if (!hasRealProduct) {
+      if (hasRealPhone && hasRealAddress) {
+        cleanReply = "\u09A7\u09A8\u09CD\u09AF\u09AC\u09BE\u09A6 \u09AD\u09BE\u0987\u09AF\u09BC\u09BE! \u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BE\u09AE, \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09B8\u0982\u09B0\u0995\u09CD\u09B7\u09A3 \u0995\u09B0\u09C7\u099B\u09BF\u0964 \u0995\u09CB\u09A8 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u099F\u09BF \u0995\u09A4 \u0995\u09C7\u099C\u09BF/\u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A8\u09C7\u09AC\u09C7\u09A8 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u09B8\u09C1\u09A8\u09CD\u09A6\u09B0 \u0995\u09B0\u09C7 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964";
+      } else {
+        cleanReply = "\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u0995\u09CB\u09A8 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u099F\u09BF \u0995\u09A4\u099F\u09C1\u0995\u09C1 \u09A8\u09C7\u09AC\u09C7\u09A8 \u098F\u09AC\u0982 \u0986\u09AA\u09A8\u09BE\u09B0 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0993 \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u099C\u09BE\u09A8\u09BE\u09B2\u09C7\u0987 \u098F\u0996\u09A8\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964";
+      }
+    } else if (!hasRealPhone || !hasRealAddress) {
+      const missingParts = [];
+      if (!hasRealPhone) missingParts.push("\u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0");
+      if (!hasRealAddress) missingParts.push("\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE");
+      cleanReply = `\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, ${candidateProductName}-\u098F\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u09B0\u09C7\u09A1\u09BF \u0995\u09B0\u099B\u09BF\u0964 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09A4\u09C7 \u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 ${missingParts.join(" \u0993 ")} \u09A6\u09BF\u09A8\u0964`;
+    } else {
+      const orderQty = Math.max(0.05, Number(draft?.quantity || localMsgQty || 1));
+      const specForPrice = resolvedMatched ? parseProductMoqSpec(resolvedMatched) : null;
+      const computedUnitPrice = specForPrice ? resolveVariantPriceForCartItem(specForPrice, orderQty, `${customerMessage} ${candidateProductName}`).unitPrice : resolvedMatched ? resolvedMatched.price : 0;
+      const incomingItems = [
+        {
+          productId: resolvedMatched ? resolvedMatched.id : null,
+          productName: candidateProductName,
+          quantity: orderQty,
+          unitPrice: computedUnitPrice
+        }
+      ];
+      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+        customerMessage,
         phone: effectivePhone,
-        address: effectiveAddress,
-        product: resolvedMatched,
-        productName: resolvedMatched?.name || parsed.matchedProductName || "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF",
-        quantity: orderQty,
-        deliveryArea: draft?.deliveryArea || savedContact.deliveryArea || "unknown",
-        customerProblem: "",
-        notes: `\u099A\u09CD\u09AF\u09BE\u099F \u09A5\u09C7\u0995\u09C7 \u0985\u099F\u09CB-\u0985\u09B0\u09CD\u09A1\u09BE\u09B0: ${customerMessage.slice(0, 120)}`
+        senderName,
+        incomingProduct: resolvedMatched,
+        incomingProductName: candidateProductName
       });
-      cleanReply = formatOrderInvoice(createdOrder);
+      if (pendingMergeTarget) {
+        updatedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+          customerName: effectiveCustomerName,
+          phone: effectivePhone,
+          address: effectiveAddress,
+          deliveryArea: draft?.deliveryArea || savedContact.deliveryArea || "unknown",
+          items: incomingItems,
+          customerMessage,
+          mergeMode: "smart"
+        });
+        cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 (${updatedOrder.orderCode}) \u09AA\u09A3\u09CD\u09AF \u0993 \u09A4\u09A5\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4 \u0995\u09B0\u09C7 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7!
+
+${formatOrderInvoice(updatedOrder)}`;
+      } else {
+        const orderKey = `${senderName || "cust"}|${effectivePhone}|${resolvedMatched?.id || candidateProductName}|${orderQty}`;
+        const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+        if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1e3) {
+          recentAutoOrderKeys.set(orderKey, Date.now());
+          createdOrder = createOrderRecord({
+            platform,
+            source: options.source || "phone_notification",
+            senderName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
+            customerName: effectiveCustomerName,
+            phone: effectivePhone,
+            address: effectiveAddress,
+            product: resolvedMatched,
+            productName: candidateProductName,
+            quantity: orderQty,
+            items: incomingItems,
+            deliveryArea: draft?.deliveryArea || savedContact.deliveryArea || "unknown",
+            customerProblem: "",
+            notes: `\u099A\u09CD\u09AF\u09BE\u099F \u09A5\u09C7\u0995\u09C7 \u0985\u099F\u09CB-\u0985\u09B0\u09CD\u09A1\u09BE\u09B0: ${customerMessage.slice(0, 120)}`
+          });
+          cleanReply = formatOrderInvoice(createdOrder);
+        }
+      }
     }
   }
   const detectedCategory = mergeEscalationCategories(
@@ -6446,7 +7231,7 @@ async function startServer() {
     } else if (p.startsWith("/team")) {
       minRole = "admin";
       blockShopLink = true;
-    } else if (p === "/sync/hydrate" || p.startsWith("/backup")) {
+    } else if (p === "/sync/hydrate" || p === "/integrations/export-for-cloud" || p.startsWith("/backup")) {
       minRole = "admin";
       blockShopLink = true;
     } else if (p === "/settings" || p === "/phone-bridge" || p === "/phone-bridge/rotate-token" || p === "/ai/parse-knowledge" || p === "/ai/apply-delivery-policy" || p === "/ai/apply-advanced-options" || p === "/ai/reset-memory" || p === "/ai/debug-moq" || p === "/wholesale" && req.method !== "GET" || p.startsWith("/inventory") && req.method !== "GET" || p.startsWith("/integrations") || p.startsWith("/products") && req.method !== "GET") {
@@ -6802,9 +7587,21 @@ async function startServer() {
       const localInvTime = store.inventoryConfig?.updatedAt ? Date.parse(store.inventoryConfig.updatedAt) || 0 : 0;
       const cloudInvTime = incomingInv.updatedAt ? Date.parse(incomingInv.updatedAt) || 0 : 0;
       const localInv = normalizeInventoryConfig(store.inventoryConfig);
-      const hasLocalInv = localInv.suppliers.length > 0 || localInv.purchases.length > 0 || localInv.itemStates.length > 0 || localInv.movements.length > 0 || localInv.returns.length > 0;
+      const hasLocalInv = localInv.suppliers.length > 0 || localInv.purchases.length > 0 || localInv.itemStates.length > 0 || localInv.movements.length > 0 || localInv.returns.length > 0 || (localInv.orderPurchases?.length || 0) > 0;
       if (!hasLocalInv || cloudInvTime >= localInvTime || mode === "restore") {
         store.inventoryConfig = incomingInv;
+      }
+    }
+    if (b.integrations && typeof b.integrations === "object") {
+      const incomingInt = normalizeExternalIntegrations(b.integrations);
+      const localHasInt = hasConfiguredExternalIntegrations(store.integrations);
+      const cloudHasInt = hasConfiguredExternalIntegrations(incomingInt);
+      const localIntTime = store.integrations?.updatedAt ? Date.parse(store.integrations.updatedAt) || 0 : 0;
+      const cloudIntTime = incomingInt.updatedAt ? Date.parse(incomingInt.updatedAt) || 0 : 0;
+      if (cloudHasInt && (!localHasInt || cloudIntTime >= localIntTime || mode === "restore")) {
+        store.integrations = incomingInt;
+      } else if (!localHasInt && !cloudHasInt && (cloudIntTime > localIntTime || mode === "restore")) {
+        store.integrations = incomingInt;
       }
     }
     if (b.settings && typeof b.settings === "object") {
@@ -6872,7 +7669,15 @@ async function startServer() {
           } else {
             const localTs = String(o.updatedAt || o.createdAt || "");
             const cloudTs = String(prev.updatedAt || prev.createdAt || "");
-            if (localTs > cloudTs) map.set(o.id, o);
+            const winner = localTs > cloudTs ? o : prev;
+            const loser = localTs > cloudTs ? prev : o;
+            map.set(o.id, {
+              ...winner,
+              courierName: winner.courierName || loser.courierName || "",
+              trackingCode: winner.trackingCode || loser.trackingCode || "",
+              consignmentId: winner.consignmentId || loser.consignmentId || "",
+              courierStatus: winner.courierStatus || loser.courierStatus || ""
+            });
           }
         }
         store.orders = Array.from(map.values()).sort((a, z) => String(z.createdAt || "").localeCompare(String(a.createdAt || ""))).slice(0, MAX_ORDERS);
@@ -8244,6 +9049,19 @@ class BartaNotificationService : NotificationListenerService() {
     saveStore();
     res.json({ ok: true, settings: store.settings, parsed });
   });
+  app.post("/api/ai/apply-delivery-reply-templates", (req, res) => {
+    const standardReply = typeof req.body?.standardReply === "string" ? req.body.standardReply.trim().slice(0, 700) : "";
+    const freeProductReply = typeof req.body?.freeProductReply === "string" ? req.body.freeProductReply.trim().slice(0, 700) : "";
+    const nextParagraph = upsertDeliveryReplyTemplates(store.settings.knowledgeParagraph || "", {
+      standardReply,
+      freeProductReply
+    });
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 8e3);
+    store.settings.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    conversationMemory.clear();
+    saveStore();
+    res.json({ ok: true, settings: store.settings });
+  });
   app.post("/api/ai/apply-advanced-options", (req, res) => {
     const b = req.body ?? {};
     const nextParagraph = upsertAdvancedAutomationOptions(store.settings.knowledgeParagraph || "", {
@@ -8553,6 +9371,12 @@ class BartaNotificationService : NotificationListenerService() {
     if (b.avgCostPrice !== void 0) {
       state.avgCostPrice = roundMoney(b.avgCostPrice, 0);
     }
+    if (b.stockMode !== void 0) {
+      state.stockMode = sanitizeStockMode(b.stockMode);
+    }
+    if (b.markedOutOfStock !== void 0) {
+      state.markedOutOfStock = Boolean(b.markedOutOfStock);
+    }
     if (b.currentStock !== void 0) {
       const nextStock = Math.max(0, roundQty(b.currentStock, state.currentStock));
       const diff = roundQty(nextStock - state.currentStock, 0);
@@ -8578,6 +9402,111 @@ class BartaNotificationService : NotificationListenerService() {
     store.inventoryConfig = inv;
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
+  });
+  app.post("/api/inventory/bulk-stock-mode", (req, res) => {
+    const mode = sanitizeStockMode(req.body?.stockMode);
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    for (const product of store.products) {
+      const state = getOrCreateItemState(inv, product);
+      state.stockMode = mode;
+      if (mode === "supplier" && req.body?.resetOutOfStock === true) {
+        state.markedOutOfStock = false;
+      }
+      state.updatedAt = nowIso;
+    }
+    inv.updatedAt = nowIso;
+    store.inventoryConfig = inv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: inv });
+  });
+  app.put("/api/inventory/order-purchases/:orderId", (req, res) => {
+    const orderId = String(req.params.orderId || "").trim();
+    const order = store.orders.find((o) => o.id === orderId);
+    if (!order) {
+      res.status(404).json({ error: "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" });
+      return;
+    }
+    const b = req.body ?? {};
+    const items = Array.isArray(b.items) ? b.items : [];
+    if (items.length === 0) {
+      res.status(400).json({ error: "\u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09BF\u09A8\u0964" });
+      return;
+    }
+    const paymentStatus = b.paymentStatus === "paid" || b.paymentStatus === "partial" ? b.paymentStatus : "due";
+    const paymentMethod = b.paymentMethod === "bkash" || b.paymentMethod === "nagad" || b.paymentMethod === "bank" ? b.paymentMethod : "cash";
+    const nextInv = upsertOrderPurchaseAtomic(
+      store.inventoryConfig,
+      {
+        orderId,
+        source: sanitizeSourcingSource(b.source),
+        supplierId: typeof b.supplierId === "string" ? b.supplierId : "",
+        supplierName: typeof b.supplierName === "string" ? b.supplierName : "",
+        items: items.map((it) => ({
+          productId: typeof it?.productId === "string" ? it.productId : null,
+          productName: String(it?.productName || "\u09AA\u09A3\u09CD\u09AF"),
+          quantity: Math.max(0, roundQty(it?.quantity, 0)),
+          unit: sanitizeInventoryUnit(it?.unit),
+          unitCost: roundMoney(it?.unitCost, 0)
+        })),
+        paymentStatus,
+        paidAmount: b.paidAmount !== void 0 ? roundMoney(b.paidAmount, 0) : void 0,
+        paymentMethod,
+        returnDisposition: sanitizeReturnDisposition(b.returnDisposition),
+        note: typeof b.note === "string" ? b.note : ""
+      },
+      order,
+      store.products
+    );
+    store.inventoryConfig = nextInv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: nextInv });
+  });
+  app.post("/api/inventory/order-purchases/:orderId/mark-paid", (req, res) => {
+    const orderId = String(req.params.orderId || "").trim();
+    const order = store.orders.find((o) => o.id === orderId);
+    const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const existing = (inv.orderPurchases || []).find((op) => op.orderId === orderId);
+    if (!order || !existing) {
+      res.status(404).json({ error: "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B9\u09BF\u09B8\u09BE\u09AC \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" });
+      return;
+    }
+    const b = req.body ?? {};
+    const status = b.paymentStatus === "due" || b.paymentStatus === "partial" ? b.paymentStatus : "paid";
+    const paymentMethod = b.paymentMethod === "bkash" || b.paymentMethod === "nagad" || b.paymentMethod === "bank" ? b.paymentMethod : existing.paymentMethod || "cash";
+    const nextInv = upsertOrderPurchaseAtomic(
+      inv,
+      {
+        orderId,
+        source: existing.source,
+        supplierId: existing.supplierId,
+        supplierName: existing.supplierName,
+        items: existing.items.map((it) => ({
+          productId: it.productId || null,
+          productName: it.productName,
+          quantity: it.quantity,
+          unit: it.unit,
+          unitCost: it.unitCost
+        })),
+        paymentStatus: status,
+        paidAmount: status === "partial" ? roundMoney(b.paidAmount, existing.paidAmount) : void 0,
+        paymentMethod,
+        returnDisposition: existing.returnDisposition,
+        note: typeof b.note === "string" ? b.note : existing.note
+      },
+      order,
+      store.products
+    );
+    store.inventoryConfig = nextInv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: nextInv });
+  });
+  app.delete("/api/inventory/order-purchases/:orderId", (req, res) => {
+    const orderId = String(req.params.orderId || "").trim();
+    const nextInv = deleteOrderPurchaseAtomic(store.inventoryConfig, orderId, store.products);
+    store.inventoryConfig = nextInv;
+    saveStore();
+    res.json({ ok: true, inventoryConfig: nextInv });
   });
   app.post("/api/ai/debug-moq", (req, res) => {
     const rawMsg = typeof req.body?.message === "string" ? req.body.message.trim().slice(0, 600) : "";
@@ -8814,6 +9743,37 @@ class BartaNotificationService : NotificationListenerService() {
     }
     const items = sanitizeOrderItems(b.items);
     const product = b.productId ? store.products.find((p) => p.id === b.productId) ?? null : productName ? store.products.find((p) => p.name.toLowerCase().includes(productName.toLowerCase())) ?? null : null;
+    const deliveryChargeOverride = b.deliveryCharge !== void 0 && b.deliveryCharge !== null && b.deliveryCharge !== "" && Number.isFinite(Number(b.deliveryCharge)) && Number(b.deliveryCharge) >= 0 ? Math.round(Number(b.deliveryCharge)) : void 0;
+    const deliveryArea = b.deliveryArea === "inside_dhaka" ? "inside_dhaka" : "outside_dhaka";
+    const resolvedItems = items && items.length > 0 ? items : [
+      {
+        productId: product ? product.id : null,
+        productName: productName || product?.name || "\u09AA\u09A3\u09CD\u09AF",
+        quantity: Math.max(0.05, Number(b.quantity || 1)),
+        unitPrice: product ? product.price : 0
+      }
+    ];
+    const existingPending = findRecentPendingOrderForConsolidation(store.orders, {
+      phone,
+      senderName: customerName || phone,
+      customerMessage: String(b.notes || ""),
+      matchByNameWhenNoPhone: true
+    });
+    if (existingPending) {
+      const merged = consolidateIntoRecentPendingOrder(existingPending, {
+        customerName: customerName || existingPending.customerName,
+        phone: phone || existingPending.phone,
+        address: address || existingPending.address,
+        deliveryArea,
+        deliveryChargeOverride,
+        items: resolvedItems,
+        customerMessage: String(b.notes || `${resolvedItems.map((i) => i.productName).join(", ")}`),
+        notes: String(b.notes || ""),
+        mergeMode: "append"
+      });
+      res.status(200).json({ ...merged, mergedIntoExisting: true });
+      return;
+    }
     const order = createOrderRecord({
       platform: b.platform === "messenger" ? "messenger" : "whatsapp",
       source: "manual",
@@ -8825,7 +9785,8 @@ class BartaNotificationService : NotificationListenerService() {
       productName: productName || product?.name || "\u09AA\u09A3\u09CD\u09AF",
       quantity: Number(b.quantity || 1),
       items,
-      deliveryArea: b.deliveryArea === "inside_dhaka" ? "inside_dhaka" : "outside_dhaka",
+      deliveryArea,
+      deliveryChargeOverride,
       customerProblem: String(b.customerProblem || ""),
       notes: String(b.notes || "")
     });
@@ -8938,6 +9899,176 @@ class BartaNotificationService : NotificationListenerService() {
   }
   app.get("/api/orders", handleListOrders);
   app.post("/api/orders", handleCreateOrder);
+  app.post("/api/orders/parse-paragraph", async (req, res) => {
+    const rawText = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 3e3) : "";
+    if (rawText.length < 4) {
+      res.status(400).json({ error: "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF\u09B8\u09B9 \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09B2\u09BF\u0996\u09C1\u09A8 \u09AC\u09BE \u09AA\u09C7\u09B8\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const extractLabeled = (patterns) => {
+      for (const re of patterns) {
+        const m = rawText.match(re);
+        if (m?.[1]?.trim()) return m[1].trim();
+      }
+      return "";
+    };
+    const asciiText = bnDigitsToAscii(rawText);
+    let customerName = extractLabeled([
+      /(?:নাম|name|কাস্টমার)\s*[:\-–=]\s*([^\n,;|।]+)/i
+    ]);
+    let phone = extractPhoneFromText(rawText) || "";
+    let address = extractLabeled([
+      /(?:ঠিকানা|address|ডেলিভারি\s*ঠিকানা|লোকেশন|location)\s*[:\-–=]\s*([^\n।]+)/i
+    ]);
+    let notes = extractLabeled([
+      /(?:নোট|note|বিশেষ\s*নোট|সমস্যা|মন্তব্য)\s*[:\-–=]\s*([^\n]+)/i
+    ]);
+    let customDeliveryCharge = null;
+    const deliveryMatch = asciiText.match(
+      /(?:ডেলিভারি(?:\s*চার্জ)?|delivery(?:\s*charge)?)\s*[:\-–=]?\s*(?:৳|tk\.?\s*)?(\d{1,4})/i
+    );
+    if (deliveryMatch?.[1]) {
+      const dc = Number(deliveryMatch[1]);
+      if (Number.isFinite(dc) && dc >= 0 && dc <= 5e3) customDeliveryCharge = Math.round(dc);
+    }
+    const advMoq = getAdvancedOptionsFromSettings(store.settings);
+    const parsedLocalItems = extractOrderItemsFromText(rawText, store.products, advMoq.moqDefaultMinKg);
+    let items = parsedLocalItems.map((it) => ({
+      productId: it.product.id,
+      productName: it.product.name,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice
+    }));
+    let usedAi = false;
+    const needsAi = Boolean(process.env.GEMINI_API_KEY?.trim()) && (!customerName || !address || items.length === 0 || !phone);
+    if (needsAi) {
+      try {
+        const catalogShort = store.products.slice(0, 60).map((p) => {
+          const spec = parseProductMoqSpec(p);
+          const varStr = spec.variations.length > 0 ? ` | \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F: ${spec.variations.map((v) => `${v.label}=\u09F3${v.price || spec.unitPrice}`).join(", ")}` : "";
+          return `- id:${p.id} | ${p.name} | \u09F3${spec.unitPrice}/${spec.unitLabelBn}${varStr}`;
+        }).join("\n");
+        const aiRes = await getAiClient().interactions.create({
+          model: "gemini-3.5-flash-lite",
+          input: `\u09A8\u09BF\u099A\u09C7\u09B0 \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09A5\u09C7\u0995\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF \u09A8\u09BF\u09B0\u09CD\u09AD\u09C1\u09B2\u09AD\u09BE\u09AC\u09C7 \u09AC\u09C7\u09B0 \u0995\u09B0\u09C1\u09A8:
+
+${rawText}`,
+          system_instruction: `\u0986\u09AA\u09A8\u09BF \u098F\u0995\u099C\u09A8 \u09A8\u09BF\u09B0\u09CD\u09AD\u09C1\u09B2 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A1\u09C7\u099F\u09BE \u098F\u0995\u09CD\u09B8\u099F\u09CD\u09B0\u09BE\u0995\u09CD\u099F\u09B0\u0964 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 \u09A5\u09C7\u0995\u09C7 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09CD\u09AF\u09BE\u099A \u0995\u09B0\u09C1\u09A8 \u098F\u09AC\u0982 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC JSON \u09A6\u09BF\u09A8:
+${catalogShort}
+
+\u09A8\u09BF\u09AF\u09BC\u09AE:
+- \u09AB\u09CB\u09A8 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u0987\u0982\u09B0\u09C7\u099C\u09BF 11 \u09A1\u09BF\u099C\u09BF\u099F (01XXXXXXXXX) \u09A6\u09BF\u09A8\u0964
+- \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AE\u09BF\u09B2\u09B2\u09C7 \u09B8\u09A0\u09BF\u0995 productId \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09A4\u09BF \u0987\u0989\u09A8\u09BF\u099F\u09C7\u09B0 (\u0995\u09C7\u099C\u09BF/\u09B2\u09BF\u099F\u09BE\u09B0/\u09AA\u09BF\u09B8) \u09A6\u09BE\u09AE unitPrice \u09A6\u09BF\u09A8 (\u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09AA\u09CD\u09AF\u09BE\u0995 \u09A6\u09BE\u09AE \u09A5\u09BE\u0995\u09B2\u09C7 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09A6\u09BE\u09AE \xF7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09BF\u09A8)\u0964
+- \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB\u09C7 \u0995\u09CB\u09A8\u09CB \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B2\u09C7\u0996\u09BE \u09A5\u09BE\u0995\u09B2\u09C7 customDeliveryCharge \u09A6\u09BF\u09A8, \u09A8\u09BE\u09B9\u09B2\u09C7 null \u09A6\u09BF\u09A8\u0964`,
+          generation_config: { thinking_level: "minimal" },
+          response_format: {
+            type: "object",
+            schema: {
+              type: "object",
+              properties: {
+                customerName: { type: ["string", "null"] },
+                phone: { type: ["string", "null"] },
+                address: { type: ["string", "null"] },
+                deliveryArea: {
+                  type: ["string", "null"],
+                  enum: ["inside_dhaka", "outside_dhaka", "unknown", null]
+                },
+                customDeliveryCharge: { type: ["number", "null"] },
+                notes: { type: ["string", "null"] },
+                items: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      productId: { type: ["string", "null"] },
+                      productName: { type: "string" },
+                      quantity: { type: "number" },
+                      unitPrice: { type: "number" }
+                    },
+                    required: ["productName", "quantity"]
+                  }
+                }
+              },
+              required: ["items"]
+            }
+          }
+        });
+        const rawOut = aiRes.output_text?.trim();
+        if (rawOut) {
+          const parsedAi = JSON.parse(rawOut);
+          usedAi = true;
+          if (!customerName && parsedAi.customerName?.trim()) {
+            customerName = parsedAi.customerName.trim().slice(0, 80);
+          }
+          if (!phone && parsedAi.phone?.trim()) {
+            phone = normalizePhoneField(parsedAi.phone.trim());
+          }
+          if (!address && parsedAi.address?.trim()) {
+            address = parsedAi.address.trim().slice(0, 260);
+          }
+          if (!notes && parsedAi.notes?.trim()) {
+            notes = parsedAi.notes.trim().slice(0, 260);
+          }
+          if (customDeliveryCharge === null && typeof parsedAi.customDeliveryCharge === "number" && Number.isFinite(parsedAi.customDeliveryCharge) && parsedAi.customDeliveryCharge >= 0) {
+            customDeliveryCharge = Math.round(parsedAi.customDeliveryCharge);
+          }
+          if (items.length === 0 && Array.isArray(parsedAi.items) && parsedAi.items.length > 0) {
+            items = parsedAi.items.filter((it) => it && String(it.productName || "").trim()).map((it) => {
+              const matchedProd = (it.productId ? store.products.find((p) => p.id === it.productId) : null) || findBestMatchingProduct(it.productName, store.products, 4)?.product || null;
+              const qty = Math.round(Math.max(0.05, Math.min(500, Number(it.quantity) || 1)) * 1e3) / 1e3;
+              const spec = matchedProd ? parseProductMoqSpec(matchedProd) : null;
+              const catalogPrice = spec ? resolveVariantPriceForCartItem(spec, qty, `${rawText} ${it.productName}`).unitPrice : matchedProd ? matchedProd.price : Math.max(0, Number(it.unitPrice) || 0);
+              return {
+                productId: matchedProd ? matchedProd.id : null,
+                productName: matchedProd ? matchedProd.name : String(it.productName).trim().slice(0, 120),
+                quantity: qty,
+                unitPrice: catalogPrice > 0 ? catalogPrice : Math.max(0, Math.round((Number(it.unitPrice) || 0) * 100) / 100)
+              };
+            });
+          }
+        }
+      } catch {
+      }
+    }
+    if (!address && rawText.length >= 6) {
+      const cleanedAddr = stripBdPhonesFromText(rawText).replace(/(?:নাম|name|ফোন|মোবাইল|phone)\s*[:\-–=]\s*[^\n,]+/gi, "").replace(/\n+/g, ", ").trim();
+      if (cleanedAddr.length >= 6 && cleanedAddr.length <= 200) {
+        address = cleanedAddr;
+      }
+    }
+    const deliveryArea = inferDeliveryArea(address || rawText);
+    const subtotal = Math.round(
+      items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0)
+    );
+    const deliveryCalc = computeDeliveryCharge({
+      items,
+      products: store.products,
+      deliveryArea,
+      settings: store.settings
+    });
+    const deliveryCharge = customDeliveryCharge !== null ? customDeliveryCharge : deliveryCalc.charge;
+    const totalAmount = subtotal + deliveryCharge;
+    const warnings = [];
+    if (!customerName) warnings.push("\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF \u2014 \u09A8\u09BF\u099A\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09A8\u0964");
+    if (!phone || phone.replace(/\D+/g, "").length < 10) warnings.push("\u09B8\u09A0\u09BF\u0995 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964");
+    if (!address || address.length < 5) warnings.push("\u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0985\u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u2014 \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09C7 \u09A8\u09BF\u09A8\u0964");
+    if (items.length === 0) warnings.push("\u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB\u09C7 \u0995\u09CB\u09A8\u09CB \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09C7\u09B2\u09C7\u09A8\u09BF \u2014 \u09A8\u09BF\u099A\u09C7 \u09A5\u09C7\u0995\u09C7 \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u09AC\u09BE \u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964");
+    res.json({
+      customerName: customerName.slice(0, 80),
+      phone: normalizePhoneField(phone),
+      address: address.slice(0, 260),
+      deliveryArea,
+      deliveryCharge,
+      customDeliveryCharge: customDeliveryCharge !== null,
+      deliveryReasonLabel: customDeliveryCharge !== null ? "\u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09A5\u09C7\u0995\u09C7 \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09BF\u09A4 \u099A\u09BE\u09B0\u09CD\u099C" : deliveryCalc.reasonLabel,
+      items,
+      subtotal,
+      totalAmount,
+      notes: notes.slice(0, 260),
+      usedAi,
+      warnings
+    });
+  });
   app.put("/api/orders/:id", handleUpdateOrder);
   app.delete("/api/orders/:id", handleDeleteOrder);
   app.post("/api/orders/bulk-status", (req, res) => {
@@ -9019,7 +10150,7 @@ class BartaNotificationService : NotificationListenerService() {
           ...order,
           courierName: result.courierName,
           trackingCode: result.trackingCode,
-          consignmentId: result.consignmentId || result.trackingCode,
+          consignmentId: result.consignmentId || "",
           courierStatus: result.courierStatus,
           status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
           updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -9028,7 +10159,7 @@ class BartaNotificationService : NotificationListenerService() {
         succeeded.push({
           orderCode: updated.orderCode,
           trackingCode: result.trackingCode,
-          consignmentId: result.consignmentId || result.trackingCode,
+          consignmentId: result.consignmentId || "",
           courierName: result.courierName
         });
       } catch (err) {
@@ -9043,7 +10174,9 @@ class BartaNotificationService : NotificationListenerService() {
       const summaryMsg = [
         `\u{1F69A} \u09AC\u09BE\u09B2\u09CD\u0995 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A1\u09BF\u09B8\u09AA\u09CD\u09AF\u09BE\u099A \u2014 ${store.settings.shopName}`,
         `\u09B8\u09AB\u09B2: ${succeeded.length}\u099F\u09BF | \u09B8\u09CD\u0995\u09BF\u09AA: ${skipped.length}\u099F\u09BF | \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5: ${failed.length}\u099F\u09BF`,
-        ...succeeded.slice(0, 12).map((s) => `\u2022 ${s.orderCode} \u2192 CN: #${s.consignmentId} | \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982: ${s.trackingCode} (${s.courierName})`)
+        ...succeeded.slice(0, 12).map(
+          (s) => s.consignmentId ? `\u2022 ${s.orderCode} \u2192 \u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 ID: #${s.consignmentId} (${s.courierName})` : `\u2022 ${s.orderCode} (${s.courierName})`
+        )
       ].join("\n");
       void sendTelegramAlert(store.integrations, summaryMsg).then(() => saveStore());
     }
@@ -9071,7 +10204,7 @@ class BartaNotificationService : NotificationListenerService() {
         ...order,
         courierName: result.courierName,
         trackingCode: result.trackingCode,
-        consignmentId: result.consignmentId || result.trackingCode,
+        consignmentId: result.consignmentId || "",
         courierStatus: result.courierStatus,
         status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -9084,11 +10217,10 @@ class BartaNotificationService : NotificationListenerService() {
           `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ${updated.orderCode}`,
           `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0: ${updated.customerName} (${updated.phone})`,
           `\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0: ${result.courierName}`,
-          `\u0995\u09A8\u09B8\u09BE\u0987\u09A8\u09AE\u09C7\u09A8\u09CD\u099F ID: #${updated.consignmentId}`,
-          `\u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u0995\u09CB\u09A1: ${result.trackingCode}`,
+          updated.consignmentId ? `\u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 / \u0995\u09A8\u09B8\u09BE\u0987\u09A8\u09AE\u09C7\u09A8\u09CD\u099F ID: #${updated.consignmentId}` : "",
           `\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8: ${result.courierStatus}`,
           `COD \u09AC\u09BF\u09B2: \u09F3${updated.totalAmount}`
-        ].join("\n");
+        ].filter(Boolean).join("\n");
         void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
       }
       res.json({ ok: true, order: updated, dispatch: result });
@@ -9110,6 +10242,8 @@ class BartaNotificationService : NotificationListenerService() {
       const updated = {
         ...order,
         courierStatus: live.statusText,
+        consignmentId: live.consignmentId || order.consignmentId || "",
+        trackingCode: live.trackingCode || order.trackingCode || "",
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
       store.orders[idx] = updated;
@@ -9123,6 +10257,15 @@ class BartaNotificationService : NotificationListenerService() {
   });
   app.get("/api/integrations", (_req, res) => {
     res.json(getPublicIntegrationsStatus(store.integrations));
+  });
+  app.get("/api/integrations/export-for-cloud", (_req, res) => {
+    const ext = normalizeExternalIntegrations(store.integrations);
+    res.json({
+      couriers: ext.couriers,
+      telegram: ext.telegram,
+      updatedAt: ext.updatedAt || (/* @__PURE__ */ new Date()).toISOString(),
+      hasConfigured: hasConfiguredExternalIntegrations(ext)
+    });
   });
   app.put("/api/integrations/couriers", (req, res) => {
     const b = req.body ?? {};
@@ -9181,6 +10324,7 @@ class BartaNotificationService : NotificationListenerService() {
         rx.apiToken = b.redx.apiToken.trim().slice(0, 600);
       }
     }
+    store.integrations.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     saveStore();
     res.json(getPublicIntegrationsStatus(store.integrations));
   });
@@ -9204,7 +10348,7 @@ class BartaNotificationService : NotificationListenerService() {
   });
   app.post("/api/integrations/couriers/sync-all", async (_req, res) => {
     const targets = store.orders.filter(
-      (o) => Boolean(o.trackingCode) && o.status !== "cancelled" && o.status !== "delivered"
+      (o) => Boolean(o.trackingCode || o.consignmentId) && o.status !== "cancelled" && o.status !== "delivered"
     );
     let updatedCount = 0;
     const errors = [];
@@ -9216,6 +10360,8 @@ class BartaNotificationService : NotificationListenerService() {
           store.orders[idx] = {
             ...store.orders[idx],
             courierStatus: live.statusText,
+            consignmentId: live.consignmentId || store.orders[idx].consignmentId || "",
+            trackingCode: live.trackingCode || store.orders[idx].trackingCode || "",
             updatedAt: (/* @__PURE__ */ new Date()).toISOString()
           };
           updatedCount += 1;
@@ -9248,6 +10394,7 @@ class BartaNotificationService : NotificationListenerService() {
       tg.notifyOnCourierDispatch = Boolean(b.notifyOnCourierDispatch);
     }
     if (b.notifyOnEscalation !== void 0) tg.notifyOnEscalation = Boolean(b.notifyOnEscalation);
+    store.integrations.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     saveStore();
     res.json(getPublicIntegrationsStatus(store.integrations));
   });

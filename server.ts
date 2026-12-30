@@ -9,6 +9,7 @@ import { GoogleGenAI } from '@google/genai';
 import { buildAndroidProjectZip } from './server-android-template';
 import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from './server-auth';
 import {
+  bnDigitsToAscii,
   callOpenAiCompatibleProvider,
   detectCancelRequest,
   detectQuantityChange,
@@ -31,6 +32,7 @@ import {
   analyzeMoqInquiry,
   buildMixed10kgAcceptedMessage,
   buildVerifiedMoqContextForAi,
+  extractOrderItemsFromText,
   formatMoqSummaryReply,
   formatNumberBn,
   formatQtyDisplay,
@@ -1401,6 +1403,7 @@ function createOrderRecord(params: {
   quantity: number;
   items?: OrderItem[];
   deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
+  deliveryChargeOverride?: number;
   customerProblem?: string;
   notes?: string;
 }): Order {
@@ -1436,7 +1439,12 @@ function createOrderRecord(params: {
     deliveryArea,
     settings: store.settings,
   });
-  const deliveryCharge = deliveryCalc.charge;
+  const deliveryCharge =
+    typeof params.deliveryChargeOverride === 'number' &&
+    Number.isFinite(params.deliveryChargeOverride) &&
+    params.deliveryChargeOverride >= 0
+      ? Math.round(params.deliveryChargeOverride)
+      : deliveryCalc.charge;
   const totalAmount = summary.subtotal + deliveryCharge;
 
   const codeNumber = store.orderCounter;
@@ -1728,6 +1736,230 @@ function addOrderItemRecord(
   const idx = store.orders.findIndex((o) => o.id === order.id);
   if (idx >= 0) {
     store.orders[idx] = updated;
+    saveStore();
+  }
+  return updated;
+}
+
+function isGenericPlaceholderProductName(name?: string | null): boolean {
+  const n = (name || '').trim().toLowerCase();
+  if (!n) return true;
+  return (
+    n === 'পণ্য' ||
+    n === 'অর্ডারকৃত পণ্য' ||
+    n === 'product' ||
+    n === 'item' ||
+    n === 'unknown'
+  );
+}
+
+function normalizeOrderPhoneKey(phone?: string | null): string {
+  const digits = bnDigitsToAscii(String(phone || '')).replace(/\D+/g, '');
+  if (!digits) return '';
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function findRecentPendingOrderForConsolidation(
+  openOrders: Order[],
+  params: {
+    customerMessage?: string;
+    phone?: string;
+    senderName?: string;
+    incomingProduct?: Product | null;
+    incomingProductName?: string | null;
+    matchByNameWhenNoPhone?: boolean;
+  }
+): Order | null {
+  const cleanPhoneKey = normalizeOrderPhoneKey(params.phone);
+  const cleanSender = (params.senderName || '').trim().toLowerCase();
+
+  // Check scoped customer open orders first, then fall back to all store orders by phone
+  // so phone-matched pending orders are NEVER duplicated even if senderName differs.
+  const candidates: Order[] = [];
+  const seenIds = new Set<string>();
+  for (const o of [...(Array.isArray(openOrders) ? openOrders : []), ...store.orders]) {
+    if (!o || o.status !== 'pending' || seenIds.has(o.id)) continue;
+    seenIds.add(o.id);
+    candidates.push(o);
+  }
+  if (candidates.length === 0) return null;
+
+  // Prefer the most recently updated/created pending order
+  candidates.sort((a, b) => {
+    const ta = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+    const tb = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+    return tb - ta;
+  });
+
+  // Rule: Until the previous order is confirmed/shipped/delivered/cancelled,
+  // ANY new order from the same customer merges into their existing pending order.
+  for (const o of candidates) {
+    const orderPhoneKey = normalizeOrderPhoneKey(o.phone);
+    if (cleanPhoneKey.length >= 8 && orderPhoneKey.length >= 8 && orderPhoneKey === cleanPhoneKey) {
+      return o;
+    }
+  }
+
+  // Fallback by senderName / customerName when phone doesn't match or isn't provided
+  const canMatchByName =
+    cleanSender.length >= 2 &&
+    cleanSender !== 'কাস্টমার' &&
+    cleanSender !== 'customer' &&
+    (params.matchByNameWhenNoPhone !== false || cleanPhoneKey.length < 8);
+  if (canMatchByName) {
+    for (const o of candidates) {
+      const orderSender = (o.senderName || '').trim().toLowerCase();
+      const orderCustomer = (o.customerName || '').trim().toLowerCase();
+      if (orderSender === cleanSender || orderCustomer === cleanSender) {
+        // Avoid merging two different people who happen to share a name but have DIFFERENT phones
+        const orderPhoneKey = normalizeOrderPhoneKey(o.phone);
+        if (cleanPhoneKey.length >= 8 && orderPhoneKey.length >= 8 && orderPhoneKey !== cleanPhoneKey) {
+          continue;
+        }
+        return o;
+      }
+    }
+  }
+
+  return null;
+}
+
+function consolidateIntoRecentPendingOrder(
+  existingOrder: Order,
+  params: {
+    customerName?: string;
+    phone?: string;
+    address?: string;
+    deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
+    deliveryChargeOverride?: number;
+    items: OrderItem[];
+    customerMessage: string;
+    notes?: string;
+    mergeMode?: 'append' | 'smart';
+  }
+): Order {
+  const nextName =
+    params.customerName && params.customerName.trim() && params.customerName.trim() !== 'কাস্টমার'
+      ? params.customerName.trim().slice(0, 80)
+      : existingOrder.customerName;
+  const nextPhone = normalizePhoneField(params.phone || '') || existingOrder.phone;
+  const nextAddress =
+    params.address && params.address.trim().length >= 5
+      ? params.address.trim().slice(0, 260)
+      : existingOrder.address;
+
+  const existingIsPlaceholder =
+    !existingOrder.productId && isGenericPlaceholderProductName(existingOrder.productName);
+  const incomingValidItems = params.items.filter(
+    (it) => it && (it.productId || !isGenericPlaceholderProductName(it.productName))
+  );
+
+  const prevItems: OrderItem[] =
+    Array.isArray(existingOrder.items) && existingOrder.items.length > 0
+      ? existingOrder.items.map((it) => ({ ...it }))
+      : [
+          {
+            productId: existingOrder.productId,
+            productName: existingOrder.productName,
+            quantity: Math.max(0.05, Number(existingOrder.quantity) || 1),
+            unitPrice: Math.max(0, Number(existingOrder.unitPrice) || 0),
+          },
+        ];
+
+  const isExplicitAddMsg =
+    params.mergeMode === 'append' ||
+    /(আরও|আরো|সাথে|আরেক|আরও\s*একটা|যোগ\s*কর|এড\s*কর|add|extra|more|plus)/i.test(
+      params.customerMessage || ''
+    );
+
+  let nextItems: OrderItem[];
+  if (incomingValidItems.length === 0) {
+    nextItems = prevItems;
+  } else if (existingIsPlaceholder) {
+    nextItems = incomingValidItems.map((it) => ({ ...it }));
+  } else {
+    // Preserve ALL existing products inside the pending order and merge incoming items!
+    const merged: OrderItem[] = prevItems.map((it) => ({ ...it }));
+    for (const incoming of incomingValidItems) {
+      const incomingNameLow = String(incoming.productName || '').trim().toLowerCase();
+      const matchIdx = merged.findIndex(
+        (ex) =>
+          (incoming.productId && ex.productId && ex.productId === incoming.productId) ||
+          ex.productName.trim().toLowerCase() === incomingNameLow
+      );
+      if (matchIdx >= 0) {
+        const cur = merged[matchIdx];
+        const incomingQty = Math.round(Math.max(0.05, Math.min(500, Number(incoming.quantity) || 1)) * 1000) / 1000;
+        const nextQty = isExplicitAddMsg
+          ? Math.round(Math.min(500, (Number(cur.quantity) || 0) + incomingQty) * 1000) / 1000
+          : incomingQty;
+        const nextUnitPrice =
+          Number(incoming.unitPrice) > 0 ? Number(incoming.unitPrice) : Number(cur.unitPrice) || 0;
+        merged[matchIdx] = {
+          ...cur,
+          productId: cur.productId || incoming.productId || null,
+          quantity: nextQty,
+          unitPrice: nextUnitPrice,
+        };
+      } else {
+        merged.push({
+          productId: incoming.productId || null,
+          productName: String(incoming.productName || '').trim().slice(0, 120) || 'পণ্য',
+          quantity: Math.round(Math.max(0.05, Math.min(500, Number(incoming.quantity) || 1)) * 1000) / 1000,
+          unitPrice: Math.max(0, Number(incoming.unitPrice) || 0),
+        });
+      }
+    }
+    nextItems = merged;
+  }
+
+  const summary = summarizeOrderItems(nextItems);
+  const nextArea = inferDeliveryArea(
+    nextAddress,
+    params.deliveryArea && params.deliveryArea !== 'unknown'
+      ? params.deliveryArea
+      : existingOrder.deliveryArea
+  );
+  const deliveryCalc = computeDeliveryCharge({
+    items: nextItems,
+    products: store.products,
+    deliveryArea: nextArea,
+    settings: store.settings,
+  });
+  const deliveryCharge =
+    typeof params.deliveryChargeOverride === 'number' &&
+    Number.isFinite(params.deliveryChargeOverride) &&
+    params.deliveryChargeOverride >= 0
+      ? Math.round(params.deliveryChargeOverride)
+      : deliveryCalc.charge;
+  const totalAmount = summary.subtotal + deliveryCharge;
+  const noteSource = (params.notes || params.customerMessage || '').trim();
+  const updateNote = `পেন্ডিং অর্ডারে যুক্ত/আপডেট: ${noteSource.slice(0, 90)}`;
+
+  const updated: Order = {
+    ...existingOrder,
+    customerName: nextName,
+    phone: nextPhone,
+    address: nextAddress,
+    items: nextItems,
+    productId: summary.productId,
+    productName: summary.productName,
+    quantity: summary.quantity,
+    unitPrice: summary.unitPrice,
+    deliveryArea: nextArea,
+    deliveryCharge,
+    totalAmount,
+    modificationNote: updateNote.slice(0, 260),
+    notes: existingOrder.notes
+      ? `${existingOrder.notes} | ${updateNote}`.slice(-300)
+      : updateNote.slice(0, 300),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const idx = store.orders.findIndex((o) => o.id === existingOrder.id);
+  if (idx >= 0) {
+    store.orders[idx] = updated;
+    autoTagCustomerOnOrder(updated);
     saveStore();
   }
   return updated;
@@ -2221,6 +2453,57 @@ async function generateProductReply(
     const lastOrderAt = recentAutoOrderKeys.get(orderKey);
     if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
       recentAutoOrderKeys.set(orderKey, Date.now());
+      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+        customerMessage,
+        phone: savedContact.phone,
+        senderName,
+        incomingProduct: localProductMatch.product,
+        incomingProductName: localProductMatch.product.name,
+      });
+      if (pendingMergeTarget) {
+        const specPrice = parseProductMoqSpec(localProductMatch.product);
+        const unitPrice = resolveVariantPriceForCartItem(
+          specPrice,
+          orderQty,
+          `${customerMessage} ${localProductMatch.product.name}`
+        ).unitPrice;
+        const mergedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+          customerName: savedContact.customerName,
+          phone: savedContact.phone,
+          address: savedContact.address,
+          deliveryArea: savedContact.deliveryArea,
+          items: [
+            {
+              productId: localProductMatch.product.id,
+              productName: localProductMatch.product.name,
+              quantity: orderQty,
+              unitPrice,
+            },
+          ],
+          customerMessage,
+          mergeMode: 'append',
+        });
+        const reply = `আপনার আগের পেন্ডিং অর্ডারের (${mergedOrder.orderCode}) সাথে "${localProductMatch.product.name}" যুক্ত করে আপডেট করা হয়েছে!\n\n${formatOrderInvoice(mergedOrder)}`;
+        if (convKey && options?.recordMemory !== false) {
+          appendConversationTurn(convKey, customerMessage, reply, {
+            displayName: senderName || 'কাস্টমার',
+            profileName: effectiveProfileName,
+            platform,
+            phone: savedContact.phone || undefined,
+            address: savedContact.address || undefined,
+          });
+        }
+        store.replyStats.localRepliesCount += 1;
+        store.replyStats.lastProvider = 'local-pending-order-merge';
+        saveStore();
+        return {
+          reply,
+          matchedProductId: mergedOrder.productId,
+          matchedProductName: mergedOrder.productName,
+          intent: 'পেন্ডিং অর্ডারে পণ্য যুক্ত',
+          updatedOrder: mergedOrder,
+        };
+      }
       const newOrder = createOrderRecord({
         platform,
         source: options?.source || 'phone_notification',
@@ -2236,7 +2519,7 @@ async function generateProductReply(
         notes: `আগের ঠিকানায় নতুন অর্ডার: ${customerMessage.slice(0, 120)}`,
       });
       const prevNote = latestOpenOrder
-        ? ` (আগের অর্ডার ${latestOpenOrder.orderCode} অপরিবর্তিত রয়েছে)`
+        ? ` (আগের অর্ডার ${latestOpenOrder.orderCode} কনফার্মড/অপরিবর্তিত রয়েছে)`
         : '';
       const reply = `আপনার নতুন অর্ডারটি (${newOrder.orderCode}) আলাদাভাবে তৈরি করা হয়েছে${prevNote}!\n\n${formatOrderInvoice(newOrder)}`;
       if (convKey && options?.recordMemory !== false) {
@@ -2428,6 +2711,44 @@ async function generateProductReply(
           quantity: it.quantity,
           unitPrice: it.unitPrice,
         }));
+        const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+          customerMessage,
+          phone: phoneToUse,
+          senderName,
+          incomingProduct: parsedItems.length === 1 ? parsedItems[0].product : null,
+          incomingProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+        });
+        if (pendingMergeTarget) {
+          const mergedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+            customerName: explicitChatName || savedContact.customerName || senderName || 'কাস্টমার',
+            phone: phoneToUse,
+            address: addrToUse || savedContact.address || '',
+            deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
+            items: orderItems,
+            customerMessage,
+            mergeMode: 'smart',
+          });
+          const reply = `আপনার পেন্ডিং অর্ডারে (${mergedOrder.orderCode}) পণ্য ও তথ্য যুক্ত করে আপডেট করা হয়েছে!\n\n${formatOrderInvoice(mergedOrder)}`;
+          if (convKey && options?.recordMemory !== false) {
+            appendConversationTurn(convKey, customerMessage, reply, {
+              displayName: senderName || 'কাস্টমার',
+              profileName: effectiveProfileName,
+              platform,
+              phone: phoneToUse || undefined,
+              address: addrToUse || undefined,
+            });
+          }
+          store.replyStats.localRepliesCount += 1;
+          store.replyStats.lastProvider = 'local-moq-order-merge';
+          saveStore();
+          return {
+            reply,
+            matchedProductId: mergedOrder.productId,
+            matchedProductName: mergedOrder.productName,
+            intent: 'অর্ডার আপডেট (ডুপ্লিকেট রোধ)',
+            updatedOrder: mergedOrder,
+          };
+        }
         const newOrder = createOrderRecord({
           platform,
           source: options?.source || 'phone_notification',
@@ -2609,13 +2930,14 @@ ${greetingRule}
 ৬. শুধুমাত্র একাধিক প্রোডাক্ট জানতে চাইলে বা লিস্ট চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম লিখুন। অর্ডার কনফার্ম করলে শুধুমাত্র এই কয়টি তথ্য দিন: অর্ডার আইডি, নাম, ফোন, ঠিকানা, অর্ডারকৃত পণ্য, ডেলিভারি চার্জ, টোটাল বিল এবং ডেলিভারি সময় — বাড়তি কোনো কথা বা মার্কডাউন (**) লিখবেন না।
 ৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ" ও সার্ভার যাচাইকৃত হিসাব। কোনো পণ্যে ভেরিয়েন্টের আলাদা/কম দাম থাকলে অবশ্যই সেই ভেরিয়েন্টের দামই বলবেন — প্রতি কেজি × পরিমাণ করে বেশি দাম বলবেন না। নিজে কোনো দাম বানাবেন না। যে পণ্যে ফ্রি ডেলিভারি আছে সেটিতে অবশ্যই বলবেন "ডেলিভারি চার্জ ফ্রি"। যে পণ্যে ফ্রি ডেলিভারি নেই সেটিতে বলবেন "দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।" (তবে কাস্টমার ঠিকানা দিলে বা সরাসরি "ডেলিভারি চার্জ কত?" বললে সঠিক চার্জ জানাবেন)।
 ৮. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
-৯. কাস্টমার অর্ডার কনফার্ম করার জন্য মোবাইল নম্বর বা পূর্ণ ঠিকানা দিলে তখনই orderDraft.shouldCreateOrder = true দিন। শুধু দাম বা আগের অর্ডার জানতে চাইলে shouldCreateOrder = false দিন।
+৯. অর্ডার কনফার্ম করার আগে অবশ্যই তিনটি তথ্য নিশ্চিত করুন: (ক) নির্দিষ্ট প্রোডাক্ট ও পরিমাণ, (খ) কাস্টমারের মোবাইল নম্বর, (গ) পূর্ণ ঠিকানা। কোনো একটি তথ্য বাকি থাকলে অবশ্যই shouldCreateOrder = false রাখুন এবং বাকি তথ্যটি বিনীতভাবে চেয়ে অপেক্ষা করুন — কখনোই অসম্পূর্ণ তথ্যে অর্ডার কনফার্ম করবেন না। শুধু দাম বা আগের অর্ডার জানতে চাইলেও shouldCreateOrder = false দিন।
 ১০. দাম কমানো / ডিসকাউন্ট চাইলে বলুন যে "দাম কমানোর বিষয়টি আমাদের এডমিনকে জানানো হয়েছে, এডমিন দ্রুত আপনার সাথে যোগাযোগ করে জানিয়ে দেবেন।" এবং escalationCategory = "discount" দিন। হোলসেল / পাইকারি চাইলে "wholesale"; দুটোই হলে "both"; অর্ডার বাতিল করতে চাইলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
 ১১. আগের অর্ডারের একই পণ্যের পরিমাণ বদলাতে বললে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
 ১২. স্পষ্টভাবে "এই অর্ডারের সাথে [অন্য পণ্য]ও দেন" বললে orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
-১৩. আগের অর্ডারের বাইরে অন্য পণ্যের নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন।
+১৩. আগের অর্ডারটি কনফার্মড বা কুরিয়ারে থাকলে এবং কাস্টমার নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন (তবে অবশ্যই ফোন, ঠিকানা ও প্রোডাক্টের নাম উপস্থিত থাকতে হবে)। আর আগের অর্ডারটি এখনো পেন্ডিং অবস্থায় থাকলে নতুন কোনো পণ্য চাইলে অবশ্যই orderDraft.action = "add_item" ও targetOrderCode = আগের পেন্ডিং অর্ডার কোড দিন — আলাদা অর্ডার তৈরি করবেন না।
 ১৪. ভুল পণ্যের অভিযোগ করলে কখনোই action = "modify" দেবেন না — নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।
-১৫. কাস্টমার চ্যাটিংয়ের যেকোনো সময় নিজের আসল নাম বললে (অর্ডার না করলেও) অবশ্যই orderDraft.customerName ফিল্ডে সেই নামটি লিখুন।`;
+১৫. কাস্টমার চ্যাটিংয়ের যেকোনো সময় নিজের আসল নাম বললে (অর্ডার না করলেও) অবশ্যই orderDraft.customerName ফিল্ডে সেই নামটি লিখুন।
+১৬. কোনো কাস্টমারের আগের অর্ডার কনফার্মড বা কুরিয়ারে পাঠানো না হওয়া পর্যন্ত তার সমস্ত নতুন অর্ডার, পণ্য ও তথ্য একই পেন্ডিং অর্ডারের মধ্যেই যুক্ত ও আপডেট করতে হবে। আগের অর্ডার কনফার্ম বা কুরিয়ারে চলে গেলে তবেই পরবর্তী অর্ডার নতুন করে হবে।`;
 
   const interactionInput = hasMediaData
     ? options!.mediaMimeType!.startsWith('image/')
@@ -2833,15 +3155,21 @@ ${greetingRule}
     (draft?.action === 'add_item' || explicitAddToOrder) &&
     latestOpenOrder &&
     resolvedMatched &&
-    options?.autoCreateOrder !== false
+    options?.autoCreateOrder !== false &&
+    (latestOpenOrder.status === 'pending' || explicitAddToOrder)
   ) {
+    const requestedTarget = draft?.targetOrderCode
+      ? openOrders.find(
+          (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
+        )
+      : null;
     const targetOrder =
-      (draft?.targetOrderCode
-        ? openOrders.find(
-            (o) => o.orderCode.toUpperCase() === String(draft.targetOrderCode).toUpperCase()
-          )
-        : null) || latestOpenOrder;
-    const addQty = Math.max(1, Number(draft?.quantity || localMsgQty || 1));
+      (requestedTarget && (requestedTarget.status === 'pending' || explicitAddToOrder)
+        ? requestedTarget
+        : null) ||
+      openOrders.find((o) => o.status === 'pending') ||
+      latestOpenOrder;
+    const addQty = Math.max(0.05, Number(draft?.quantity || localMsgQty || 1));
     updatedOrder = addOrderItemRecord(
       targetOrder,
       resolvedMatched,
@@ -2853,7 +3181,7 @@ ${greetingRule}
   } else if (
     draft?.action === 'modify' &&
     latestOpenOrder &&
-    Number(draft?.quantity || 0) >= 1 &&
+    Number(draft?.quantity || 0) > 0 &&
     !wrongProductComplaint &&
     options?.autoCreateOrder !== false
   ) {
@@ -2870,9 +3198,41 @@ ${greetingRule}
 
     // STRICT SAFETY: Never overwrite an existing order's product quantity when customer requested a DIFFERENT product!
     if (aiTargetsDifferentProduct && !explicitAddToOrder) {
-      if (effectivePhone.length >= 8 || effectiveAddress.length >= 6) {
-        const orderQty = Math.max(1, Number(draft.quantity || localMsgQty || 1));
-        const orderKey = `${senderName || 'cust'}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || parsed.matchedProductName || ''}|${orderQty}`;
+      const orderQty = Math.max(0.05, Number(draft.quantity || localMsgQty || 1));
+      const candidateProductName = (resolvedMatched?.name || parsed.matchedProductName || 'অর্ডারকৃত পণ্য').trim();
+      const specForPrice = resolvedMatched ? parseProductMoqSpec(resolvedMatched) : null;
+      const computedUnitPrice = specForPrice
+        ? resolveVariantPriceForCartItem(specForPrice, orderQty, `${customerMessage} ${candidateProductName}`).unitPrice
+        : resolvedMatched
+          ? resolvedMatched.price
+          : 0;
+      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+        customerMessage,
+        phone: effectivePhone,
+        senderName,
+        incomingProduct: resolvedMatched,
+        incomingProductName: candidateProductName,
+      });
+      if (pendingMergeTarget) {
+        updatedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+          customerName: effectiveCustomerName,
+          phone: effectivePhone,
+          address: effectiveAddress,
+          deliveryArea: draft.deliveryArea || savedContact.deliveryArea || 'unknown',
+          items: [
+            {
+              productId: resolvedMatched ? resolvedMatched.id : null,
+              productName: candidateProductName,
+              quantity: orderQty,
+              unitPrice: computedUnitPrice,
+            },
+          ],
+          customerMessage,
+          mergeMode: 'append',
+        });
+        cleanReply = `আপনার পেন্ডিং অর্ডারের (${updatedOrder.orderCode}) সাথে "${candidateProductName}" যুক্ত করে আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+      } else if (effectivePhone.length >= 8 || effectiveAddress.length >= 6) {
+        const orderKey = `${senderName || 'cust'}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || candidateProductName}|${orderQty}`;
         const lastOrderAt = recentAutoOrderKeys.get(orderKey);
         if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
           recentAutoOrderKeys.set(orderKey, Date.now());
@@ -2884,16 +3244,16 @@ ${greetingRule}
             phone: effectivePhone,
             address: effectiveAddress,
             product: resolvedMatched,
-            productName: resolvedMatched?.name || parsed.matchedProductName || 'অর্ডারকৃত পণ্য',
+            productName: candidateProductName,
             quantity: orderQty,
             deliveryArea: draft.deliveryArea || savedContact.deliveryArea || 'unknown',
             customerProblem: '',
             notes: `নতুন পণ্যের আলাদা অর্ডার: ${customerMessage.slice(0, 120)}`,
           });
-          cleanReply = `আপনার নতুন অর্ডারটি (${createdOrder.orderCode}) আলাদাভাবে তৈরি করা হয়েছে (আগের অর্ডার ${targetOrder.orderCode} অপরিবর্তিত রয়েছে)!\n\n${formatOrderInvoice(createdOrder)}`;
+          cleanReply = `আপনার নতুন অর্ডারটি (${createdOrder.orderCode}) আলাদাভাবে তৈরি করা হয়েছে (আগের অর্ডার ${targetOrder.orderCode} কনফার্মড/অপরিবর্তিত রয়েছে)!\n\n${formatOrderInvoice(createdOrder)}`;
         }
       } else {
-        cleanReply = `আপনার আগের অর্ডার (${targetOrder.orderCode}: ${targetOrder.productName}) অপরিবর্তিত রাখা হয়েছে। নতুন পণ্য "${resolvedMatched?.name || parsed.matchedProductName}" অর্ডার করতে আপনার মোবাইল নম্বর ও ঠিকানা দিন।`;
+        cleanReply = `আপনার আগের অর্ডার (${targetOrder.orderCode}: ${targetOrder.productName}) অপরিবর্তিত রাখা হয়েছে। নতুন পণ্য "${candidateProductName}" অর্ডার করতে আপনার মোবাইল নম্বর ও ঠিকানা দিন।`;
       }
     } else {
       updatedOrder = updateOrderQuantityRecord(
@@ -2907,29 +3267,90 @@ ${greetingRule}
   } else if (
     options?.autoCreateOrder &&
     !wrongProductComplaint &&
-    (draft?.shouldCreateOrder || draft?.action === 'create') &&
-    (effectivePhone.length >= 8 || effectiveAddress.length >= 8)
+    (draft?.shouldCreateOrder || draft?.action === 'create')
   ) {
-    const orderQty = Math.max(1, Number(draft?.quantity || localMsgQty || 1));
-    const orderKey = `${senderName || 'cust'}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || parsed.matchedProductName || ''}|${orderQty}`;
-    const lastOrderAt = recentAutoOrderKeys.get(orderKey);
-    if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
-      recentAutoOrderKeys.set(orderKey, Date.now());
-      createdOrder = createOrderRecord({
-        platform,
-        source: options.source || 'phone_notification',
-        senderName: senderName || 'কাস্টমার',
-        customerName: effectiveCustomerName,
+    const hasRealPhone = effectivePhone.replace(/\D+/g, '').length >= 10;
+    const hasRealAddress = effectiveAddress.length >= 6;
+    const candidateProductName = (resolvedMatched?.name || parsed.matchedProductName || '').trim();
+    const hasRealProduct = Boolean(
+      resolvedMatched || !isGenericPlaceholderProductName(candidateProductName)
+    );
+
+    if (!hasRealProduct) {
+      // Wait for product name/quantity before creating an order — NEVER create a hollow placeholder order!
+      if (hasRealPhone && hasRealAddress) {
+        cleanReply =
+          'ধন্যবাদ ভাইয়া! আপনার নাম, মোবাইল নম্বর ও ঠিকানা সংরক্ষণ করেছি। কোন প্রোডাক্টটি কত কেজি/পরিমাণ নেবেন জানালেই অর্ডারটি সুন্দর করে কনফার্ম করে দিচ্ছি।';
+      } else {
+        cleanReply =
+          'জি ভাইয়া, অর্ডারটি কনফার্ম করার জন্য কোন প্রোডাক্টটি কতটুকু নেবেন এবং আপনার মোবাইল নম্বর ও পূর্ণ ঠিকানা জানালেই এখনই অর্ডার করে দিচ্ছি।';
+      }
+    } else if (!hasRealPhone || !hasRealAddress) {
+      // Wait until both phone AND address are present
+      const missingParts: string[] = [];
+      if (!hasRealPhone) missingParts.push('মোবাইল নম্বর');
+      if (!hasRealAddress) missingParts.push('পূর্ণ ঠিকানা');
+      cleanReply = `জি ভাইয়া, ${candidateProductName}-এর অর্ডারটি রেডি করছি। অর্ডার কনফার্ম করতে অনুগ্রহ করে আপনার ${missingParts.join(' ও ')} দিন।`;
+    } else {
+      const orderQty = Math.max(0.05, Number(draft?.quantity || localMsgQty || 1));
+      const specForPrice = resolvedMatched ? parseProductMoqSpec(resolvedMatched) : null;
+      const computedUnitPrice = specForPrice
+        ? resolveVariantPriceForCartItem(specForPrice, orderQty, `${customerMessage} ${candidateProductName}`).unitPrice
+        : resolvedMatched
+          ? resolvedMatched.price
+          : 0;
+      const incomingItems: OrderItem[] = [
+        {
+          productId: resolvedMatched ? resolvedMatched.id : null,
+          productName: candidateProductName,
+          quantity: orderQty,
+          unitPrice: computedUnitPrice,
+        },
+      ];
+
+      // Check for a recent pending order from this same customer -> UPDATE instead of creating a duplicate!
+      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+        customerMessage,
         phone: effectivePhone,
-        address: effectiveAddress,
-        product: resolvedMatched,
-        productName: resolvedMatched?.name || parsed.matchedProductName || 'অর্ডারকৃত পণ্য',
-        quantity: orderQty,
-        deliveryArea: draft?.deliveryArea || savedContact.deliveryArea || 'unknown',
-        customerProblem: '',
-        notes: `চ্যাট থেকে অটো-অর্ডার: ${customerMessage.slice(0, 120)}`,
+        senderName,
+        incomingProduct: resolvedMatched,
+        incomingProductName: candidateProductName,
       });
-      cleanReply = formatOrderInvoice(createdOrder);
+
+      if (pendingMergeTarget) {
+        updatedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
+          customerName: effectiveCustomerName,
+          phone: effectivePhone,
+          address: effectiveAddress,
+          deliveryArea: draft?.deliveryArea || savedContact.deliveryArea || 'unknown',
+          items: incomingItems,
+          customerMessage,
+          mergeMode: 'smart',
+        });
+        cleanReply = `আপনার পেন্ডিং অর্ডারে (${updatedOrder.orderCode}) পণ্য ও তথ্য যুক্ত করে আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
+      } else {
+        const orderKey = `${senderName || 'cust'}|${effectivePhone}|${resolvedMatched?.id || candidateProductName}|${orderQty}`;
+        const lastOrderAt = recentAutoOrderKeys.get(orderKey);
+        if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
+          recentAutoOrderKeys.set(orderKey, Date.now());
+          createdOrder = createOrderRecord({
+            platform,
+            source: options.source || 'phone_notification',
+            senderName: senderName || 'কাস্টমার',
+            customerName: effectiveCustomerName,
+            phone: effectivePhone,
+            address: effectiveAddress,
+            product: resolvedMatched,
+            productName: candidateProductName,
+            quantity: orderQty,
+            items: incomingItems,
+            deliveryArea: draft?.deliveryArea || savedContact.deliveryArea || 'unknown',
+            customerProblem: '',
+            notes: `চ্যাট থেকে অটো-অর্ডার: ${customerMessage.slice(0, 120)}`,
+          });
+          cleanReply = formatOrderInvoice(createdOrder);
+        }
+      }
     }
   }
 
@@ -6541,6 +6962,53 @@ class BartaNotificationService : NotificationListenerService() {
         ? store.products.find((p) => p.name.toLowerCase().includes(productName.toLowerCase())) ?? null
         : null;
 
+    const deliveryChargeOverride =
+      b.deliveryCharge !== undefined &&
+      b.deliveryCharge !== null &&
+      b.deliveryCharge !== '' &&
+      Number.isFinite(Number(b.deliveryCharge)) &&
+      Number(b.deliveryCharge) >= 0
+        ? Math.round(Number(b.deliveryCharge))
+        : undefined;
+
+    const deliveryArea: 'inside_dhaka' | 'outside_dhaka' =
+      b.deliveryArea === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka';
+    const resolvedItems: OrderItem[] =
+      items && items.length > 0
+        ? items
+        : [
+            {
+              productId: product ? product.id : null,
+              productName: productName || product?.name || 'পণ্য',
+              quantity: Math.max(0.05, Number(b.quantity || 1)),
+              unitPrice: product ? product.price : 0,
+            },
+          ];
+
+    // If this customer already has a pending (unconfirmed) order, merge into it!
+    // Once confirmed/shipped/delivered/cancelled, create a fresh new order.
+    const existingPending = findRecentPendingOrderForConsolidation(store.orders, {
+      phone,
+      senderName: customerName || phone,
+      customerMessage: String(b.notes || ''),
+      matchByNameWhenNoPhone: true,
+    });
+    if (existingPending) {
+      const merged = consolidateIntoRecentPendingOrder(existingPending, {
+        customerName: customerName || existingPending.customerName,
+        phone: phone || existingPending.phone,
+        address: address || existingPending.address,
+        deliveryArea,
+        deliveryChargeOverride,
+        items: resolvedItems,
+        customerMessage: String(b.notes || `${resolvedItems.map((i) => i.productName).join(', ')}`),
+        notes: String(b.notes || ''),
+        mergeMode: 'append',
+      });
+      res.status(200).json({ ...merged, mergedIntoExisting: true });
+      return;
+    }
+
     const order = createOrderRecord({
       platform: b.platform === 'messenger' ? 'messenger' : 'whatsapp',
       source: 'manual',
@@ -6552,7 +7020,8 @@ class BartaNotificationService : NotificationListenerService() {
       productName: productName || product?.name || 'পণ্য',
       quantity: Number(b.quantity || 1),
       items,
-      deliveryArea: b.deliveryArea === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka',
+      deliveryArea,
+      deliveryChargeOverride,
       customerProblem: String(b.customerProblem || ''),
       notes: String(b.notes || ''),
     });
@@ -6711,6 +7180,224 @@ class BartaNotificationService : NotificationListenerService() {
 
   app.get('/api/orders', handleListOrders);
   app.post('/api/orders', handleCreateOrder);
+  app.post('/api/orders/parse-paragraph', async (req: Request, res: Response) => {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 3000) : '';
+    if (rawText.length < 4) {
+      res.status(400).json({ error: 'কাস্টমারের তথ্যসহ প্যারাগ্রাফ লিখুন বা পেস্ট করুন।' });
+      return;
+    }
+
+    const extractLabeled = (patterns: RegExp[]): string => {
+      for (const re of patterns) {
+        const m = rawText.match(re);
+        if (m?.[1]?.trim()) return m[1].trim();
+      }
+      return '';
+    };
+
+    const asciiText = bnDigitsToAscii(rawText);
+    let customerName = extractLabeled([
+      /(?:নাম|name|কাস্টমার)\s*[:\-–=]\s*([^\n,;|।]+)/i,
+    ]);
+    let phone = extractPhoneFromText(rawText) || '';
+    let address = extractLabeled([
+      /(?:ঠিকানা|address|ডেলিভারি\s*ঠিকানা|লোকেশন|location)\s*[:\-–=]\s*([^\n।]+)/i,
+    ]);
+    let notes = extractLabeled([
+      /(?:নোট|note|বিশেষ\s*নোট|সমস্যা|মন্তব্য)\s*[:\-–=]\s*([^\n]+)/i,
+    ]);
+    let customDeliveryCharge: number | null = null;
+    const deliveryMatch = asciiText.match(
+      /(?:ডেলিভারি(?:\s*চার্জ)?|delivery(?:\s*charge)?)\s*[:\-–=]?\s*(?:৳|tk\.?\s*)?(\d{1,4})/i
+    );
+    if (deliveryMatch?.[1]) {
+      const dc = Number(deliveryMatch[1]);
+      if (Number.isFinite(dc) && dc >= 0 && dc <= 5000) customDeliveryCharge = Math.round(dc);
+    }
+
+    // Deterministic product extraction using real catalog & MOQ pricing
+    const advMoq = getAdvancedOptionsFromSettings(store.settings);
+    const parsedLocalItems = extractOrderItemsFromText(rawText, store.products, advMoq.moqDefaultMinKg);
+    let items: OrderItem[] = parsedLocalItems.map((it) => ({
+      productId: it.product.id,
+      productName: it.product.name,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+    }));
+
+    let usedAi = false;
+    const needsAi =
+      Boolean(process.env.GEMINI_API_KEY?.trim()) &&
+      (!customerName || !address || items.length === 0 || !phone);
+
+    if (needsAi) {
+      try {
+        const catalogShort = store.products
+          .slice(0, 60)
+          .map((p) => {
+            const spec = parseProductMoqSpec(p);
+            const varStr =
+              spec.variations.length > 0
+                ? ` | ভেরিয়েন্ট: ${spec.variations.map((v) => `${v.label}=৳${v.price || spec.unitPrice}`).join(', ')}`
+                : '';
+            return `- id:${p.id} | ${p.name} | ৳${spec.unitPrice}/${spec.unitLabelBn}${varStr}`;
+          })
+          .join('\n');
+        const aiRes = await getAiClient().interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          input: `নিচের প্যারাগ্রাফ থেকে অর্ডারের তথ্য নির্ভুলভাবে বের করুন:\n\n${rawText}`,
+          system_instruction: `আপনি একজন নির্ভুল অর্ডার ডেটা এক্সট্রাক্টর। ক্যাটালগ থেকে প্রোডাক্ট ম্যাচ করুন এবং বাংলায় JSON দিন:\n${catalogShort}\n\nনিয়ম:\n- ফোন নম্বর অবশ্যই ইংরেজি 11 ডিজিট (01XXXXXXXXX) দিন।\n- ক্যাটালগের সাথে মিললে সঠিক productId এবং প্রতি ইউনিটের (কেজি/লিটার/পিস) দাম unitPrice দিন (কোনো পণ্যের ভেরিয়েন্ট প্যাক দাম থাকলে প্যাকেজ দাম ÷ পরিমাণ দিন)।\n- প্যারাগ্রাফে কোনো ডেলিভারি চার্জ লেখা থাকলে customDeliveryCharge দিন, নাহলে null দিন।`,
+          generation_config: { thinking_level: 'minimal' },
+          response_format: {
+            type: 'object',
+            schema: {
+              type: 'object',
+              properties: {
+                customerName: { type: ['string', 'null'] },
+                phone: { type: ['string', 'null'] },
+                address: { type: ['string', 'null'] },
+                deliveryArea: {
+                  type: ['string', 'null'],
+                  enum: ['inside_dhaka', 'outside_dhaka', 'unknown', null],
+                },
+                customDeliveryCharge: { type: ['number', 'null'] },
+                notes: { type: ['string', 'null'] },
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      productId: { type: ['string', 'null'] },
+                      productName: { type: 'string' },
+                      quantity: { type: 'number' },
+                      unitPrice: { type: 'number' },
+                    },
+                    required: ['productName', 'quantity'],
+                  },
+                },
+              },
+              required: ['items'],
+            },
+          },
+        });
+        const rawOut = aiRes.output_text?.trim();
+        if (rawOut) {
+          const parsedAi = JSON.parse(rawOut) as {
+            customerName?: string | null;
+            phone?: string | null;
+            address?: string | null;
+            deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown' | null;
+            customDeliveryCharge?: number | null;
+            notes?: string | null;
+            items?: Array<{
+              productId?: string | null;
+              productName: string;
+              quantity: number;
+              unitPrice?: number;
+            }>;
+          };
+          usedAi = true;
+          if (!customerName && parsedAi.customerName?.trim()) {
+            customerName = parsedAi.customerName.trim().slice(0, 80);
+          }
+          if (!phone && parsedAi.phone?.trim()) {
+            phone = normalizePhoneField(parsedAi.phone.trim());
+          }
+          if (!address && parsedAi.address?.trim()) {
+            address = parsedAi.address.trim().slice(0, 260);
+          }
+          if (!notes && parsedAi.notes?.trim()) {
+            notes = parsedAi.notes.trim().slice(0, 260);
+          }
+          if (
+            customDeliveryCharge === null &&
+            typeof parsedAi.customDeliveryCharge === 'number' &&
+            Number.isFinite(parsedAi.customDeliveryCharge) &&
+            parsedAi.customDeliveryCharge >= 0
+          ) {
+            customDeliveryCharge = Math.round(parsedAi.customDeliveryCharge);
+          }
+          if (items.length === 0 && Array.isArray(parsedAi.items) && parsedAi.items.length > 0) {
+            items = parsedAi.items
+              .filter((it) => it && String(it.productName || '').trim())
+              .map((it) => {
+                const matchedProd =
+                  (it.productId ? store.products.find((p) => p.id === it.productId) : null) ||
+                  findBestMatchingProduct(it.productName, store.products, 4)?.product ||
+                  null;
+                const qty = Math.round(Math.max(0.05, Math.min(500, Number(it.quantity) || 1)) * 1000) / 1000;
+                const spec = matchedProd ? parseProductMoqSpec(matchedProd) : null;
+                const catalogPrice = spec
+                  ? resolveVariantPriceForCartItem(spec, qty, `${rawText} ${it.productName}`).unitPrice
+                  : matchedProd
+                    ? matchedProd.price
+                    : Math.max(0, Number(it.unitPrice) || 0);
+                return {
+                  productId: matchedProd ? matchedProd.id : null,
+                  productName: matchedProd ? matchedProd.name : String(it.productName).trim().slice(0, 120),
+                  quantity: qty,
+                  unitPrice:
+                    catalogPrice > 0
+                      ? catalogPrice
+                      : Math.max(0, Math.round((Number(it.unitPrice) || 0) * 100) / 100),
+                };
+              });
+          }
+        }
+      } catch {
+        // Fallback smoothly to deterministic result
+      }
+    }
+
+    // Also try line-based fallback for missing name/address if still blank
+    if (!address && rawText.length >= 6) {
+      const cleanedAddr = stripBdPhonesFromText(rawText)
+        .replace(/(?:নাম|name|ফোন|মোবাইল|phone)\s*[:\-–=]\s*[^\n,]+/gi, '')
+        .replace(/\n+/g, ', ')
+        .trim();
+      if (cleanedAddr.length >= 6 && cleanedAddr.length <= 200) {
+        address = cleanedAddr;
+      }
+    }
+
+    const deliveryArea = inferDeliveryArea(address || rawText);
+    const subtotal = Math.round(
+      items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0)
+    );
+    const deliveryCalc = computeDeliveryCharge({
+      items,
+      products: store.products,
+      deliveryArea,
+      settings: store.settings,
+    });
+    const deliveryCharge = customDeliveryCharge !== null ? customDeliveryCharge : deliveryCalc.charge;
+    const totalAmount = subtotal + deliveryCharge;
+
+    const warnings: string[] = [];
+    if (!customerName) warnings.push('কাস্টমারের নাম পাওয়া যায়নি — নিচে লিখে দিন।');
+    if (!phone || phone.replace(/\D+/g, '').length < 10) warnings.push('সঠিক মোবাইল নম্বর পাওয়া যায়নি।');
+    if (!address || address.length < 5) warnings.push('ঠিকানা অসম্পূর্ণ — যাচাই করে নিন।');
+    if (items.length === 0) warnings.push('প্যারাগ্রাফে কোনো ক্যাটালগ প্রোডাক্ট মেলেনি — নিচে থেকে সিলেক্ট বা যোগ করুন।');
+
+    res.json({
+      customerName: customerName.slice(0, 80),
+      phone: normalizePhoneField(phone),
+      address: address.slice(0, 260),
+      deliveryArea,
+      deliveryCharge,
+      customDeliveryCharge: customDeliveryCharge !== null,
+      deliveryReasonLabel:
+        customDeliveryCharge !== null
+          ? 'প্যারাগ্রাফ থেকে নির্ধারিত চার্জ'
+          : deliveryCalc.reasonLabel,
+      items,
+      subtotal,
+      totalAmount,
+      notes: notes.slice(0, 260),
+      usedAi,
+      warnings,
+    });
+  });
   app.put('/api/orders/:id', handleUpdateOrder);
   app.delete('/api/orders/:id', handleDeleteOrder);
 

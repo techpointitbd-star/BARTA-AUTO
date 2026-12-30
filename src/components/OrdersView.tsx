@@ -16,6 +16,9 @@ import {
   RotateCcw,
   AlertTriangle,
   Copy,
+  FileText,
+  Loader2,
+  Sparkles,
 } from 'lucide-react';
 import type {
   CustomerProfile,
@@ -42,6 +45,7 @@ import {
   type DateFilterState,
 } from '../utils/dateFilter';
 import { DateFilterBar } from './DateFilterBar';
+import { computeDeliveryCharge } from '../utils/delivery';
 
 interface OrdersViewProps {
   orders: Order[];
@@ -151,6 +155,16 @@ export function OrdersView({
     customerProblem: '',
     notes: '',
   });
+  const [paragraphText, setParagraphText] = useState('');
+  const [parsingParagraph, setParsingParagraph] = useState(false);
+  const [parseError, setParseError] = useState('');
+  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+  const [parseUsedAi, setParseUsedAi] = useState(false);
+  const [parseDeliveryReason, setParseDeliveryReason] = useState('');
+  const [createItems, setCreateItems] = useState<OrderItem[]>([]);
+  const [createAddProductId, setCreateAddProductId] = useState<string>(products[0]?.id || '');
+  const [createDeliveryOverride, setCreateDeliveryOverride] = useState('');
+  const [createError, setCreateError] = useState('');
 
   async function refreshOrders() {
     setRefreshing(true);
@@ -573,42 +587,239 @@ export function OrdersView({
     }
   }
 
+  function resetCreateForm() {
+    setForm({
+      customerName: '',
+      phone: '',
+      address: '',
+      productId: products[0]?.id || '',
+      productName: '',
+      quantity: 1,
+      deliveryArea: 'inside_dhaka',
+      customerProblem: '',
+      notes: '',
+    });
+    setParagraphText('');
+    setParseError('');
+    setParseWarnings([]);
+    setParseUsedAi(false);
+    setParseDeliveryReason('');
+    setCreateItems([]);
+    setCreateAddProductId(products[0]?.id || '');
+    setCreateDeliveryOverride('');
+    setCreateError('');
+  }
+
+  async function handleParseParagraph() {
+    const clean = paragraphText.trim();
+    if (clean.length < 4) {
+      setParseError('কাস্টমারের নাম, ঠিকানা, ফোন ও প্রোডাক্টসহ প্যারাগ্রাফ লিখুন বা পেস্ট করুন।');
+      return;
+    }
+    setParsingParagraph(true);
+    setParseError('');
+    setCreateError('');
+    try {
+      const res = await apiFetch('/api/orders/parse-paragraph', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        customerName?: string;
+        phone?: string;
+        address?: string;
+        deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
+        deliveryCharge?: number;
+        customDeliveryCharge?: boolean;
+        deliveryReasonLabel?: string;
+        items?: OrderItem[];
+        notes?: string;
+        usedAi?: boolean;
+        warnings?: string[];
+      };
+      if (!res.ok) {
+        setParseError(data.error || 'প্যারাগ্রাফ বিশ্লেষণ করা যায়নি। আবার চেষ্টা করুন।');
+        return;
+      }
+      setForm((prev) => ({
+        ...prev,
+        customerName: data.customerName ?? prev.customerName,
+        phone: data.phone ? normalizeBdPhoneLocal(data.phone) || data.phone : prev.phone,
+        address: data.address ?? prev.address,
+        deliveryArea:
+          data.deliveryArea === 'outside_dhaka'
+            ? 'outside_dhaka'
+            : data.deliveryArea === 'inside_dhaka'
+              ? 'inside_dhaka'
+              : prev.deliveryArea,
+        notes: data.notes ?? prev.notes,
+      }));
+      const parsedItems = Array.isArray(data.items)
+        ? data.items.map((it) => ({
+            productId: it.productId || null,
+            productName: String(it.productName || '').trim() || 'পণ্য',
+            quantity: Math.max(0.05, Number(it.quantity) || 1),
+            unitPrice: Math.max(0, Number(it.unitPrice) || 0),
+          }))
+        : [];
+      setCreateItems(parsedItems);
+      if (data.customDeliveryCharge && typeof data.deliveryCharge === 'number') {
+        setCreateDeliveryOverride(String(Math.max(0, Math.round(data.deliveryCharge))));
+      } else {
+        setCreateDeliveryOverride('');
+      }
+      setParseDeliveryReason(data.deliveryReasonLabel || '');
+      setParseUsedAi(Boolean(data.usedAi));
+      setParseWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+    } catch (err) {
+      setParseError(err instanceof Error ? err.message : 'সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
+    } finally {
+      setParsingParagraph(false);
+    }
+  }
+
+  function addCatalogItemToCreate() {
+    const chosen = products.find((p) => p.id === createAddProductId) || products[0];
+    if (!chosen) return;
+    setCreateItems((prev) => [
+      ...prev,
+      {
+        productId: chosen.id,
+        productName: chosen.name,
+        quantity: 1,
+        unitPrice: Math.max(0, Number(chosen.price) || 0),
+      },
+    ]);
+  }
+
+  function addCustomItemToCreate() {
+    setCreateItems((prev) => [
+      ...prev,
+      {
+        productId: null,
+        productName: '',
+        quantity: 1,
+        unitPrice: 0,
+      },
+    ]);
+  }
+
+  function updateCreateItem(index: number, patch: Partial<OrderItem>) {
+    setCreateItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
+  }
+
+  function removeCreateItem(index: number) {
+    setCreateItems((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  const effectiveCreateItems: OrderItem[] = (() => {
+    if (createItems.length > 0) return createItems;
+    const chosen = products.find((p) => p.id === form.productId);
+    const name = form.productName.trim() || chosen?.name || '';
+    if (!name && !chosen) return [];
+    return [
+      {
+        productId: chosen?.id || null,
+        productName: name || 'পণ্য',
+        quantity: Math.max(0.05, Number(form.quantity) || 1),
+        unitPrice: Math.max(0, Number(chosen?.price) || 0),
+      },
+    ];
+  })();
+
+  const createSubtotal = Math.round(
+    effectiveCreateItems.reduce(
+      (sum, it) => sum + Math.max(0, Number(it.quantity) || 0) * Math.max(0, Number(it.unitPrice) || 0),
+      0
+    )
+  );
+  const createDeliveryCalc = computeDeliveryCharge({
+    items: effectiveCreateItems,
+    products,
+    deliveryArea: form.deliveryArea,
+    settings: {
+      deliveryInsideDhaka: insideCharge,
+      deliveryOutsideDhaka: outsideCharge,
+      knowledgeParagraph: settings?.knowledgeParagraph || '',
+    },
+  });
+  const hasDeliveryOverride = createDeliveryOverride.trim() !== '';
+  const createDeliveryCharge = hasDeliveryOverride
+    ? Math.max(0, Math.round(Number(createDeliveryOverride) || 0))
+    : createDeliveryCalc.charge;
+  const createTotalAmount = createSubtotal + createDeliveryCharge;
+
   async function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.customerName.trim() && !form.phone.trim()) return;
+    setCreateError('');
+    if (!form.customerName.trim() && !form.phone.trim()) {
+      setCreateError('কাস্টমারের নাম বা মোবাইল নম্বর অন্তত একটি লিখুন।');
+      return;
+    }
+    const validCreateItems = createItems
+      .map((it) => ({
+        productId: it.productId || null,
+        productName: it.productName.trim() || 'পণ্য',
+        quantity: Math.max(0.05, Math.round((Number(it.quantity) || 1) * 1000) / 1000),
+        unitPrice: Math.max(0, Math.round((Number(it.unitPrice) || 0) * 100) / 100),
+      }))
+      .filter((it) => it.productName.trim().length > 0);
+
     setSaving(true);
     try {
       const chosenProduct = products.find((p) => p.id === form.productId);
+      const payload: Record<string, unknown> = {
+        customerName: form.customerName.trim(),
+        phone: normalizeBdPhoneLocal(form.phone.trim()) || form.phone.trim(),
+        address: form.address.trim(),
+        deliveryArea: form.deliveryArea,
+        customerProblem: form.customerProblem.trim(),
+        notes: form.notes.trim(),
+      };
+      if (validCreateItems.length > 0) {
+        payload.items = validCreateItems;
+        payload.productId = validCreateItems[0].productId;
+        payload.productName = validCreateItems[0].productName;
+        payload.quantity = validCreateItems[0].quantity;
+      } else {
+        payload.productId = chosenProduct?.id || null;
+        payload.productName = form.productName.trim() || chosenProduct?.name || 'পণ্য';
+        payload.quantity = Math.max(0.05, Number(form.quantity) || 1);
+      }
+      if (hasDeliveryOverride) {
+        payload.deliveryCharge = createDeliveryCharge;
+      }
+
       const res = await apiFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName: form.customerName.trim(),
-          phone: normalizeBdPhoneLocal(form.phone.trim()) || form.phone.trim(),
-          address: form.address.trim(),
-          productId: chosenProduct?.id || null,
-          productName: form.productName.trim() || chosenProduct?.name || 'পণ্য',
-          quantity: Number(form.quantity) || 1,
-          deliveryArea: form.deliveryArea,
-          customerProblem: form.customerProblem.trim(),
-          notes: form.notes.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) return;
-      const created = (await res.json()) as Order;
-      onOrdersChange([created, ...orders]);
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setCreateError(errData.error || 'অর্ডার সেভ করতে সমস্যা হয়েছে।');
+        return;
+      }
+      const created = (await res.json()) as Order & { mergedIntoExisting?: boolean };
+      const alreadyExists = orders.some((o) => o.id === created.id);
+      if (alreadyExists) {
+        onOrdersChange(orders.map((o) => (o.id === created.id ? created : o)));
+      } else {
+        onOrdersChange([created, ...orders]);
+      }
+      if (created.mergedIntoExisting) {
+        setBulkSummary({
+          title: `আগের পেন্ডিং অর্ডারে (${created.orderCode}) নতুন পণ্য/তথ্য যুক্ত করে আপডেট করা হয়েছে।`,
+        });
+      }
       setShowCreate(false);
-      setForm({
-        customerName: '',
-        phone: '',
-        address: '',
-        productId: products[0]?.id || '',
-        productName: '',
-        quantity: 1,
-        deliveryArea: 'inside_dhaka',
-        customerProblem: '',
-        notes: '',
-      });
+      resetCreateForm();
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'অর্ডার সেভ করতে সমস্যা হয়েছে।');
     } finally {
       setSaving(false);
     }
@@ -767,50 +978,89 @@ export function OrdersView({
           {showCreate && (
             <form
               onSubmit={handleCreateSubmit}
-              className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm"
+              className="pt-4 border-t border-slate-200 space-y-4 text-sm"
             >
-              <input
-                type="text"
-                placeholder="কাস্টমারের নাম"
-                value={form.customerName}
-                onChange={(e) => setForm({ ...form, customerName: e.target.value })}
-                className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
-                required
-              />
-              <input
-                type="text"
-                placeholder="মোবাইল নম্বর"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
-              />
-              <select
-                value={form.productId}
-                onChange={(e) => setForm({ ...form, productId: e.target.value })}
-                className="h-9 px-3 border border-slate-200 rounded-lg text-xs bg-white"
-              >
-                <option value="">অন্যান্য পণ্য (নিচে লিখুন)</option>
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (৳{p.price})
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                placeholder="পূর্ণ ঠিকানা"
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                className="h-9 px-3 border border-slate-200 rounded-lg text-xs sm:col-span-2"
-              />
-              <div className="flex items-center gap-2">
+              {/* Paragraph-to-order auto parser */}
+              <div className="bg-teal-50/70 border border-teal-200 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-900">
+                    <FileText className="h-4 w-4 text-teal-700" />
+                    <span>প্যারাগ্রাফ / মেসেজ পেস্ট করে অটো-অর্ডার</span>
+                    {parseUsedAi && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-teal-200 text-[10px] font-medium text-teal-800">
+                        <Sparkles className="h-3 w-3" />
+                        স্মার্ট এক্সট্রাকশন
+                      </span>
+                    )}
+                  </div>
+                  {(paragraphText || createItems.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={resetCreateForm}
+                      className="text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      ফর্ম ক্লিয়ার করুন
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  value={paragraphText}
+                  onChange={(e) => setParagraphText(e.target.value)}
+                  placeholder={`কাস্টমারের মেসেজ এখানে পেস্ট করুন...\nউদাহরণ: নাম: রহিম, ফোন: 01711223344, ঠিকানা: মিরপুর ১০, ঢাকা, কাউনের চাল ৫ কেজি, মধু ১ কেজি`}
+                  className="w-full px-3 py-2 bg-white border border-teal-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-teal-800/80">
+                    নাম, ফোন, ঠিকানা ও প্রোডাক্ট আলাদা করে ক্যাটালগ দাম ও ডেলিভারি চার্জসহ নির্ভুল হিসাব করে দেবে।
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleParseParagraph}
+                    disabled={parsingParagraph}
+                    className="h-8 px-3.5 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {parsingParagraph ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    {parsingParagraph ? 'হিসাব করা হচ্ছে...' : 'তথ্য বের করে হিসাব করুন'}
+                  </button>
+                </div>
+                {parseError && (
+                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    {parseError}
+                  </p>
+                )}
+                {parseWarnings.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 space-y-0.5">
+                    {parseWarnings.map((w, i) => (
+                      <p key={i} className="text-[11px] text-amber-900 flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <span>{w}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Contact & address fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <input
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={form.quantity}
-                  onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })}
-                  className="w-20 h-9 px-2 border border-slate-200 rounded-lg text-xs"
+                  type="text"
+                  placeholder="কাস্টমারের নাম"
+                  value={form.customerName}
+                  onChange={(e) => setForm({ ...form, customerName: e.target.value })}
+                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
+                  required={!form.phone.trim()}
+                />
+                <input
+                  type="text"
+                  placeholder="মোবাইল নম্বর"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
                 />
                 <select
                   value={form.deliveryArea}
@@ -820,26 +1070,240 @@ export function OrdersView({
                       deliveryArea: e.target.value as 'inside_dhaka' | 'outside_dhaka',
                     })
                   }
-                  className="flex-1 h-9 px-2 border border-slate-200 rounded-lg text-xs bg-white"
+                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs bg-white"
                 >
-                  <option value="inside_dhaka">ঢাকার ভেতরে (৳{insideCharge})</option>
-                  <option value="outside_dhaka">ঢাকার বাইরে (৳{outsideCharge})</option>
+                  <option value="inside_dhaka">ঢাকার ভেতরে (ডিফল্ট ৳{insideCharge})</option>
+                  <option value="outside_dhaka">ঢাকার বাইরে (ডিফল্ট ৳{outsideCharge})</option>
                 </select>
+                <input
+                  type="text"
+                  placeholder="পূর্ণ ঠিকানা"
+                  value={form.address}
+                  onChange={(e) => setForm({ ...form, address: e.target.value })}
+                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs sm:col-span-2 lg:col-span-2"
+                />
+                <input
+                  type="text"
+                  placeholder="কাস্টমারের সমস্যা / বিশেষ নোট (ঐচ্ছিক)"
+                  value={form.customerProblem}
+                  onChange={(e) => setForm({ ...form, customerProblem: e.target.value })}
+                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="অর্ডার নোট (ঐচ্ছিক)"
+                  value={form.notes}
+                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs sm:col-span-2 lg:col-span-3"
+                />
               </div>
-              <input
-                type="text"
-                placeholder="কাস্টমারের সমস্যা / বিশেষ নোট (ঐচ্ছিক)"
-                value={form.customerProblem}
-                onChange={(e) => setForm({ ...form, customerProblem: e.target.value })}
-                className="h-9 px-3 border border-slate-200 rounded-lg text-xs sm:col-span-2"
-              />
-              <button
-                type="submit"
-                disabled={saving}
-                className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg cursor-pointer"
-              >
-                {saving ? 'সেভ হচ্ছে...' : 'অর্ডার যোগ করুন'}
-              </button>
+
+              {/* Products / Multi-item editor */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-800">
+                    অর্ডারকৃত প্রোডাক্ট ({effectiveCreateItems.length})
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={createAddProductId}
+                      onChange={(e) => setCreateAddProductId(e.target.value)}
+                      className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-[11px] max-w-[180px]"
+                    >
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} (৳{p.price})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={addCatalogItemToCreate}
+                      disabled={products.length === 0}
+                      className="h-8 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-[11px] font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      যোগ করুন
+                    </button>
+                    <button
+                      type="button"
+                      onClick={addCustomItemToCreate}
+                      className="h-8 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-medium rounded-lg cursor-pointer"
+                    >
+                      + কাস্টম পণ্য
+                    </button>
+                  </div>
+                </div>
+
+                {createItems.length === 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <select
+                      value={form.productId}
+                      onChange={(e) => setForm({ ...form, productId: e.target.value })}
+                      className="h-9 px-3 border border-slate-200 rounded-lg text-xs bg-white sm:col-span-2"
+                    >
+                      <option value="">অন্যান্য পণ্য (পাশে লিখুন)</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} (৳{p.price})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-2">
+                      {!form.productId && (
+                        <input
+                          type="text"
+                          placeholder="পণ্যের নাম"
+                          value={form.productName}
+                          onChange={(e) => setForm({ ...form, productName: e.target.value })}
+                          className="flex-1 h-9 px-2.5 border border-slate-200 rounded-lg text-xs bg-white"
+                        />
+                      )}
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0.05}
+                        max={500}
+                        value={form.quantity}
+                        onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })}
+                        className="w-24 h-9 px-2 border border-slate-200 rounded-lg text-xs bg-white"
+                        title="পরিমাণ"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {createItems.map((item, idx) => {
+                      const lineTotal = Math.round(
+                        (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
+                      );
+                      return (
+                        <div
+                          key={`${item.productId || 'custom'}-${idx}`}
+                          className="grid grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2"
+                        >
+                          <input
+                            type="text"
+                            value={item.productName}
+                            onChange={(e) =>
+                              updateCreateItem(idx, { productName: e.target.value })
+                            }
+                            placeholder="পণ্যের নাম"
+                            className="col-span-12 sm:col-span-5 h-8 px-2.5 border border-slate-200 rounded-md text-xs"
+                          />
+                          <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
+                            <input
+                              type="number"
+                              step="0.1"
+                              min={0.05}
+                              value={item.quantity}
+                              onChange={(e) =>
+                                updateCreateItem(idx, {
+                                  quantity: Math.max(0.05, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-full h-8 px-2 border border-slate-200 rounded-md text-xs tabular-nums"
+                              title="পরিমাণ / কেজি"
+                            />
+                          </div>
+                          <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
+                            <span className="text-[11px] text-slate-400">৳</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="1"
+                              value={item.unitPrice}
+                              onChange={(e) =>
+                                updateCreateItem(idx, {
+                                  unitPrice: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-full h-8 px-2 border border-slate-200 rounded-md text-xs tabular-nums"
+                              title="একক দাম"
+                            />
+                          </div>
+                          <div className="col-span-3 sm:col-span-2 text-right text-xs font-semibold text-slate-900 tabular-nums">
+                            ৳{lineTotal}
+                          </div>
+                          <div className="col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => removeCreateItem(idx)}
+                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                              title="আইটেম বাদ দিন"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Calculation Summary & Submit */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3.5">
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div>
+                    <p className="text-[11px] text-slate-500">পণ্যের মোট</p>
+                    <p className="font-semibold text-slate-900 tabular-nums">৳{createSubtotal}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div>
+                      <p className="text-[11px] text-slate-500">
+                        ডেলিভারি চার্জ
+                        {hasDeliveryOverride ? (
+                          <button
+                            type="button"
+                            onClick={() => setCreateDeliveryOverride('')}
+                            className="ml-1.5 text-teal-700 hover:underline cursor-pointer"
+                          >
+                            (অটো করুন)
+                          </button>
+                        ) : (
+                          <span className="ml-1 text-[10px] text-slate-400">
+                            {parseDeliveryReason && createDeliveryCalc.reason === 'default'
+                              ? ''
+                              : createDeliveryCalc.reasonLabel
+                                ? `(${createDeliveryCalc.reasonLabel})`
+                                : ''}
+                          </span>
+                        )}
+                      </p>
+                      <div className="flex items-center gap-1 mt-0.5">
+                        <span className="text-slate-400">৳</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={hasDeliveryOverride ? createDeliveryOverride : createDeliveryCharge}
+                          onChange={(e) => setCreateDeliveryOverride(e.target.value)}
+                          className="w-20 h-7 px-2 border border-slate-200 rounded-md text-xs font-semibold tabular-nums"
+                          title="ইচ্ছেমতো ডেলিভারি চার্জ পরিবর্তন করুন"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pl-3 border-l border-slate-200">
+                    <p className="text-[11px] text-slate-500">সর্বমোট বিল</p>
+                    <p className="text-base font-bold text-teal-800 tabular-nums">
+                      ৳{createTotalAmount}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {createError && (
+                    <p className="text-xs text-red-700">{createError}</p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="h-9 px-5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-medium rounded-lg cursor-pointer shrink-0"
+                  >
+                    {saving ? 'সেভ হচ্ছে...' : 'অর্ডার সেভ করুন'}
+                  </button>
+                </div>
+              </div>
             </form>
           )}
 
