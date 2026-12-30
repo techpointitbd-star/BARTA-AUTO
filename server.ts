@@ -496,6 +496,125 @@ function ensureStoreFile(): StoreData {
 
 let store: StoreData = ensureStoreFile();
 
+function cleanParsedCustomerName(raw?: string | null): string {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  s = s.replace(/^[•\-*\s]+/, '');
+  // Strip leading label (with or without colon)
+  s = s.replace(/^(?:কাস্টমার(?:ের)?\s*নাম|নাম|name)\s*[:\-–=]?\s+/i, '');
+  // Stop before any inline next field label (address, phone, note, discount, delivery, or BD phone)
+  s = s.split(/\s+(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address|লোকেশন|location|মোবাইল(?:\s*নম্বর|\s*নাম্বার)?|ফোন(?:\s*নম্বর|\s*নাম্বার)?|phone|নম্বর|নাম্বার|বিশেষ\s*নোট|নোট|note|ডিসকাউন্ট|ছাড়|discount|ডেলিভারি\s*চার্জ)(?=\s|$|[:\-–=.,;|।])/i)[0];
+  s = s.split(/(?:\+?88)?0?1[3-9]\d{8}|(?:০১)[৩-৯][০-৯]{8}/)[0];
+  // Stop at trailing punctuation / separators
+  s = s.replace(/[,;|।\-–:]+$/g, '').trim();
+  // Reject if what's left is purely digits/phone or address keywords
+  if (/^\d{6,}$/.test(bnDigitsToAscii(s).replace(/\D+/g, ''))) return '';
+  return s.slice(0, 80);
+}
+
+function cleanParsedAddress(raw?: string | null): string {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  s = s.replace(/^[•\-*\s]+/, '');
+  // Strip leading label (repeatedly if duplicated like "ঠিকানা: ঠিকানা ...")
+  s = s.replace(/^(?:(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address|লোকেশন|location)\s*[:\-–=]?\s+)+/i, '');
+  // Stop before inline phone/note/discount/delivery labels
+  s = s.split(/\s+(?:মোবাইল(?:\s*নম্বর|\s*নাম্বার)?|ফোন(?:\s*নম্বর|\s*নাম্বার)?|phone|নম্বর|নাম্বার|কাস্টমার(?:ের)?\s*নাম|বিশেষ\s*নোট|নোট|note|ডিসকাউন্ট|ছাড়|discount|ডেলিভারি\s*চার্জ)(?=\s|$|[:\-–=.,;|।])/i)[0];
+  s = stripBdPhonesFromText(s);
+  s = s.replace(/[,;|।\-–:\s]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+  return s.slice(0, 260);
+}
+
+function syncOrderCounterAndDeduplicateCodes(): boolean {
+  let maxNum = 1000;
+  for (const o of store.orders) {
+    const m = String(o.orderCode || '').match(/(\d+)$/);
+    if (m?.[1]) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let changed = false;
+  if (!Number.isFinite(store.orderCounter) || store.orderCounter <= maxNum) {
+    store.orderCounter = maxNum + 1;
+    changed = true;
+  }
+
+  // Repair duplicate orderCode entries: orders with courier consignment/tracking (or oldest) KEEP their code.
+  const byCode = new Map<string, Order[]>();
+  for (const o of store.orders) {
+    const code = String(o.orderCode || '').trim().toUpperCase();
+    if (!code) continue;
+    const arr = byCode.get(code) || [];
+    arr.push(o);
+    byCode.set(code, arr);
+  }
+  for (const [, dupes] of byCode) {
+    if (dupes.length <= 1) continue;
+    dupes.sort((a, b) => {
+      const aHasCourier = Boolean(a.consignmentId || a.trackingCode);
+      const bHasCourier = Boolean(b.consignmentId || b.trackingCode);
+      if (aHasCourier !== bHasCourier) return aHasCourier ? -1 : 1;
+      return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+    });
+    // Keep dupes[0] unchanged; assign unique sequential codes to dupes[1..]
+    for (let i = 1; i < dupes.length; i++) {
+      dupes[i].orderCode = `ORD-${store.orderCounter}`;
+      store.orderCounter += 1;
+      changed = true;
+    }
+  }
+
+  // Gently clean any order where inline "ঠিকানা" leaked into customerName or duplicated at start of address
+  for (const o of store.orders) {
+    const rawName = String(o.customerName || '');
+    if (/\s+ঠিকানা\s+/i.test(rawName)) {
+      const splitIdx = rawName.search(/\s+ঠিকানা\s+/i);
+      const extractedName = cleanParsedCustomerName(rawName.slice(0, splitIdx));
+      const extractedAddr = cleanParsedAddress(rawName.slice(splitIdx));
+      if (extractedName && extractedName !== o.customerName) {
+        o.customerName = extractedName;
+        changed = true;
+      }
+      if (!o.address && extractedAddr) {
+        o.address = extractedAddr;
+        changed = true;
+      }
+    }
+    const cleanedAddr = cleanParsedAddress(o.address);
+    if (cleanedAddr && cleanedAddr !== o.address && /^(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address)\s*[:\-–=]?\s+/i.test(o.address || '')) {
+      o.address = cleanedAddr;
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
+function allocateUniqueOrderCode(): string {
+  const existingCodes = new Set(
+    store.orders.map((o) => String(o.orderCode || '').trim().toUpperCase())
+  );
+  let maxNum = Math.max(1000, (Number(store.orderCounter) || 1001) - 1);
+  for (const code of existingCodes) {
+    const m = code.match(/(\d+)$/);
+    if (m?.[1]) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let candidate = maxNum + 1;
+  while (existingCodes.has(`ORD-${candidate}`)) {
+    candidate += 1;
+  }
+  store.orderCounter = candidate + 1;
+  return `ORD-${candidate}`;
+}
+
+if (syncOrderCounterAndDeduplicateCodes()) {
+  saveStore();
+}
+
 function sanitizeCustomerProfile(c: CustomerProfile): { profile: CustomerProfile; changed: boolean } {
   const cleaned = cleanCustomerNameAndPhone(c.displayName, c.phone, c.whatsappProfileName);
   const nextDisplay = cleaned.displayName;
@@ -1454,19 +1573,20 @@ function createOrderRecord(params: {
       : 0;
   const totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
 
-  const codeNumber = store.orderCounter;
-  store.orderCounter = codeNumber + 1;
+  const orderCode = allocateUniqueOrderCode();
+  const cleanName = cleanParsedCustomerName(params.customerName || params.senderName) || (params.customerName || params.senderName).trim().slice(0, 80);
+  const cleanAddr = cleanParsedAddress(params.address);
 
   const order: Order = {
     id: `ord-${crypto.randomUUID().slice(0, 8)}`,
-    orderCode: `ORD-${codeNumber}`,
+    orderCode,
     createdAt: new Date().toISOString(),
     platform: params.platform,
     source: params.source,
     senderName: params.senderName.slice(0, 80),
-    customerName: (params.customerName || params.senderName).trim().slice(0, 80),
+    customerName: cleanName || 'কাস্টমার',
     phone: normalizePhoneField(params.phone),
-    address: params.address.trim().slice(0, 260),
+    address: cleanAddr || params.address.trim().slice(0, 260),
     productId: summary.productId,
     productName: summary.productName,
     quantity: summary.quantity,
@@ -4519,6 +4639,7 @@ async function startServer() {
     ) {
       store.orderCounter = Math.max(store.orderCounter, Math.round(b.orderCounter));
     }
+    syncOrderCounterAndDeduplicateCodes();
     if (Array.isArray(b.teamMembers) && b.teamMembers.length > 0) {
       if (mode === 'restore') {
         store.teamMembers = b.teamMembers
@@ -7232,19 +7353,19 @@ class BartaNotificationService : NotificationListenerService() {
     };
 
     const asciiText = bnDigitsToAscii(rawText);
-    let customerName = extractLabeled([
-      /(?:^|[\n,;])[\s•\-*]*?(?:কাস্টমার(?:ের)?\s*নাম|নাম|name)\s*[:\-–=]?\s+([^\n,;|।]+)/i,
-      /(?:নাম|name|কাস্টমার)\s*[:\-–=]\s*([^\n,;|।]+)/i,
-    ]);
-    // Avoid accidentally capturing a phone number or address as customerName
-    if (/^(?:\+?88)?0?1[3-9]\d{8}/.test(bnDigitsToAscii(customerName).replace(/\D+/g, ''))) {
-      customerName = '';
-    }
+    let customerName = cleanParsedCustomerName(
+      extractLabeled([
+        /(?:^|[\n,;])[\s•\-*]*?(?:কাস্টমার(?:ের)?\s*নাম|নাম|name)\s*[:\-–=]?\s+([^\n,;|।]+)/i,
+        /(?:নাম|name|কাস্টমার)\s*[:\-–=]\s*([^\n,;|।]+)/i,
+      ])
+    );
     let phone = extractPhoneFromText(rawText) || '';
-    let address = extractLabeled([
-      /(?:^|[\n,;])[\s•\-*]*?(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address|লোকেশন|location)\s*[:\-–=]?\s+([^\n।]+)/i,
-      /(?:ঠিকানা|address|ডেলিভারি\s*ঠিকানা|লোকেশন|location)\s*[:\-–=]\s*([^\n।]+)/i,
-    ]);
+    let address = cleanParsedAddress(
+      extractLabeled([
+        /(?:^|[\n,;\s])[\s•\-*]*?(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address|লোকেশন|location)\s*[:\-–=]?\s+([^\n।]+)/i,
+        /(?:ঠিকানা|address|ডেলিভারি\s*ঠিকানা|লোকেশন|location)\s*[:\-–=]\s*([^\n।]+)/i,
+      ])
+    );
     let notes = extractLabeled([
       /(?:^|[\n,;])[\s•\-*]*?(?:বিশেষ\s*নোট|নোট|note|সমস্যা|মন্তব্য)\s*[:\-–=]\s*([^\n]+)/i,
     ]);
@@ -7410,6 +7531,10 @@ class BartaNotificationService : NotificationListenerService() {
       }
     }
 
+    // Final safety cleanup on parsed name/address (handles both regex and AI outputs)
+    customerName = cleanParsedCustomerName(customerName);
+    address = cleanParsedAddress(address);
+
     const deliveryArea = inferDeliveryArea(address || rawText);
     const subtotal = Math.round(
       items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0)
@@ -7433,7 +7558,7 @@ class BartaNotificationService : NotificationListenerService() {
     res.json({
       customerName: customerName.slice(0, 80),
       phone: normalizePhoneField(phone),
-      address: address.replace(/^(?:ঠিকানা|address)\s*[:\-–=]?\s*/i, '').slice(0, 260),
+      address: address.slice(0, 260),
       deliveryArea,
       deliveryCharge,
       discount: cappedDiscount,
@@ -8464,6 +8589,7 @@ class BartaNotificationService : NotificationListenerService() {
       if (typeof incoming.orderCounter === 'number' && incoming.orderCounter >= 1001) {
         store.orderCounter = incoming.orderCounter;
       }
+      syncOrderCounterAndDeduplicateCodes();
       saveStore();
       res.json({
         ok: true,

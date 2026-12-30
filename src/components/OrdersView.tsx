@@ -1724,7 +1724,9 @@ export function OrdersView({
                         </div>
 
                         {order.address && (
-                          <p className="text-xs text-slate-500">ঠিকানা: {order.address}</p>
+                          <p className="text-xs text-slate-500">
+                            ঠিকানা: {order.address.replace(/^(?:(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address)\s*[:\-–=]?\s+)+/i, '')}
+                          </p>
                         )}
                         {order.modificationNote && (
                           <p className="text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded-md px-2.5 py-1.5 inline-block">
