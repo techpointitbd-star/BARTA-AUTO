@@ -23,6 +23,7 @@ import {
   isReuseSavedAddressIntent,
   isWrongProductComplaint,
   orderContainsProduct,
+  resolveContextProductFromHistory,
   tryLocalZeroTokenReply,
 } from './server-ai-engine';
 import {
@@ -1791,6 +1792,308 @@ function getCustomerSavedContact(
   return { customerName, phone, address, deliveryArea };
 }
 
+function isUsableOrderCustomerName(name?: string | null): boolean {
+  const n = String(name || '').trim();
+  if (!n || n.length < 2) return false;
+  if (isPlaceholderCustomerName(n) || isPhoneLikeName(n)) return false;
+  const low = n.toLowerCase();
+  if (
+    /^(কাস্টমার|গ্রাহক|ক্রেতা|customer|user|guest|unknown|ভাই|ভাইয়া|ভাইয়া|আপা|স্যার|ম্যাম|ok|okay|yes|no|জি|জ্বি|হ্যাঁ|হ্যা|না|ওকে)$/i.test(
+      low
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function looksLikeAddressText(text?: string | null): boolean {
+  const s = String(text || '').trim();
+  if (s.length < 6) return false;
+  return /(?:ঠিকানা|গ্রাম|বাড়ি|বাড়ি|বাসা|হোল্ডিং|রোড|রাস্তা|ব্লক|সেক্টর|পাড়া|পাড়া|মহল্লা|থানা|উপজেলা|জেলা|পোস্ট|ডাকঘর|মার্কেট|বাজার|মসজিদ|মোড়|মোড়|মিরপুর|উত্তরা|ধানমন্ডি|মোহাম্মদপুর|বনানী|গুলশান|বাড্ডা|রামপুরা|খিলগাঁও|যাত্রাবাড়ী|যাত্রাবাড়ি|ডেমরা|কেরানীগঞ্জ|সাভার|আশুলিয়া|গাজীপুর|টঙ্গী|নারায়ণগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|কুমিল্লা|বগুড়া|বগুড়া|ফরিদপুর|টাঙ্গাইল|নরসিংদী|address|house|road|village|thana|district|sector|block|mirpur|uttara|dhanmondi|mohammadpur|banani|gulshan|dhaka|chattogram|chittagong|sylhet|rajshahi|khulna|barishal|rangpur|mymensingh)/i.test(
+    s
+  );
+}
+
+function looksLikeShortStandaloneName(text?: string | null): boolean {
+  const s = String(text || '').trim();
+  if (s.length < 2 || s.length > 45) return false;
+  if (/[0-9০-৯?؟!৳]/.test(s)) return false;
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 4) return false;
+  if (looksLikeAddressText(s)) return false;
+  if (/(দাম|কত|টাকা|কেজি|গ্রাম|লিটার|পিস|অর্ডার|order|price|koto|delivery|ডেলিভারি|চার্জ|ফ্রি|চাই|দাও|দেন|দিন|নিব|নেব|কনফার্ম|বাতিল|হ্যাঁ|হ্যা|জ্বি|জি|ওকে|ঠিক|ধন্যবাদ|আসসালামু|সালাম|hello|hi)/i.test(s)) {
+    return false;
+  }
+  return isUsableOrderCustomerName(s);
+}
+
+function extractLatestProductAndQtyFromHistory(
+  currentMessage: string,
+  history: Array<{ role: 'customer' | 'assistant'; text: string }>,
+  products: Product[],
+  aiDraftQty?: number | null
+): { product: Product | null; quantity: number | null } {
+  const direct = findBestMatchingProduct(currentMessage, products, 4);
+  if (direct) {
+    return {
+      product: direct.product,
+      quantity: extractRequestedQuantity(currentMessage) || (aiDraftQty && aiDraftQty > 0 ? aiDraftQty : null),
+    };
+  }
+  // Scan customer messages newest -> oldest to get the latest product they discussed + its qty
+  const recentCustomer = history.slice(-10).reverse().filter((t) => t.role === 'customer');
+  for (const turn of recentCustomer) {
+    const hit = findBestMatchingProduct(turn.text, products, 4);
+    if (hit) {
+      return {
+        product: hit.product,
+        quantity:
+          extractRequestedQuantity(currentMessage) ||
+          extractRequestedQuantity(turn.text) ||
+          (aiDraftQty && aiDraftQty > 0 ? aiDraftQty : null),
+      };
+    }
+  }
+  // Fallback to shared context resolver (can also inspect clear single-product assistant replies)
+  const ctxProd = resolveContextProductFromHistory(currentMessage, history, products);
+  return {
+    product: ctxProd,
+    quantity: extractRequestedQuantity(currentMessage) || (aiDraftQty && aiDraftQty > 0 ? aiDraftQty : null),
+  };
+}
+
+function collectVerifiedOrderDetailsFromChat(params: {
+  customerMessage: string;
+  history: Array<{ role: 'customer' | 'assistant'; text: string }>;
+  explicitChatName?: string;
+  draftName?: string | null;
+  draftPhone?: string | null;
+  draftAddress?: string | null;
+  savedContact: {
+    customerName: string;
+    phone: string;
+    address: string;
+    deliveryArea: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
+  };
+  profile?: CustomerProfile;
+  reuseSavedAddr: boolean;
+  products: Product[];
+}): {
+  name: string;
+  phone: string;
+  address: string;
+  hasName: boolean;
+  hasPhone: boolean;
+  hasAddress: boolean;
+  justGotName: boolean;
+  justGotPhone: boolean;
+  justGotAddress: boolean;
+} {
+  const {
+    customerMessage,
+    history,
+    explicitChatName,
+    draftName,
+    draftPhone,
+    draftAddress,
+    savedContact,
+    profile,
+    reuseSavedAddr,
+    products,
+  } = params;
+
+  const recentCustomerTurns = history.slice(-12).reverse().filter((t) => t.role === 'customer');
+  const lastAssistantTurn = [...history].reverse().find((t) => t.role === 'assistant');
+  const allCustomerText = [customerMessage, ...recentCustomerTurns.map((t) => t.text)].join(' ');
+  const allCustomerDigits = bnDigitsToAscii(allCustomerText).replace(/\D+/g, '');
+
+  // 1. PHONE: Must come from chat message(s) (NEVER silently use WhatsApp sender/profile phone!)
+  const phoneInCurrentMsg = extractPhoneFromText(customerMessage);
+  let realPhone = phoneInCurrentMsg;
+  if (!realPhone) {
+    for (const t of recentCustomerTurns) {
+      const p = extractPhoneFromText(t.text);
+      if (p) {
+        realPhone = p;
+        break;
+      }
+    }
+  }
+  if (!realPhone && draftPhone) {
+    const draftKey = normalizeOrderPhoneKey(draftPhone);
+    if (draftKey.length >= 10 && allCustomerDigits.includes(draftKey)) {
+      realPhone = normalizePhoneField(draftPhone);
+    }
+  }
+  if (!realPhone && reuseSavedAddr && savedContact.phone) {
+    realPhone = normalizePhoneField(savedContact.phone);
+  }
+
+  // 2. NAME: Must come from chat message(s) or previously confirmed name in chat (NEVER 'কাস্টমার' or raw profile!)
+  let realName = '';
+  let justGotName = false;
+  if (explicitChatName && isUsableOrderCustomerName(explicitChatName)) {
+    realName = cleanParsedCustomerName(explicitChatName) || explicitChatName.trim();
+    justGotName = true;
+  }
+  if (!realName && draftName && isUsableOrderCustomerName(draftName)) {
+    const cleanedDraftName = cleanParsedCustomerName(draftName);
+    const mentionedInCurrent = cleanedDraftName && customerMessage.includes(cleanedDraftName);
+    const mentionedInHistory = cleanedDraftName && allCustomerText.includes(cleanedDraftName);
+    const alreadyConfirmed = Boolean(profile?.nameConfirmedInChat);
+    if (cleanedDraftName && isUsableOrderCustomerName(cleanedDraftName) && (mentionedInCurrent || mentionedInHistory || alreadyConfirmed)) {
+      realName = cleanedDraftName;
+      if (mentionedInCurrent) justGotName = true;
+    }
+  }
+  if (!realName) {
+    for (const t of recentCustomerTurns) {
+      const extracted = extractCustomerNameFromText(t.text);
+      if (extracted && isUsableOrderCustomerName(extracted)) {
+        realName = cleanParsedCustomerName(extracted) || extracted.trim();
+        break;
+      }
+    }
+  }
+  // Handle short standalone name reply right after assistant asked for name
+  if (
+    !realName &&
+    lastAssistantTurn &&
+    /(নাম|name)/i.test(lastAssistantTurn.text) &&
+    looksLikeShortStandaloneName(customerMessage) &&
+    !findBestMatchingProduct(customerMessage, products, 5)
+  ) {
+    realName = cleanParsedCustomerName(customerMessage) || customerMessage.trim();
+    justGotName = true;
+  }
+  if (!realName && profile?.nameConfirmedInChat && isUsableOrderCustomerName(savedContact.customerName)) {
+    realName = savedContact.customerName.trim();
+  }
+
+  // 3. ADDRESS: From current message, AI draft grounded in chat, previous chat turn, or saved chat address
+  let realAddress = '';
+  let justGotAddress = false;
+  const cleanedDraftAddr = cleanParsedAddress(draftAddress || '');
+  if (cleanedDraftAddr.length >= 6 && looksLikeAddressText(cleanedDraftAddr)) {
+    realAddress = cleanedDraftAddr;
+    if (looksLikeAddressText(customerMessage)) justGotAddress = true;
+  }
+  if (!realAddress && looksLikeAddressText(customerMessage)) {
+    const stripped = cleanParsedAddress(stripBdPhonesFromText(customerMessage))
+      .replace(/(?:নাম|name|কাস্টমার(?:ের)?\s*নাম)\s*[:\-–=]?\s*[^\n,;]+/gi, '')
+      .trim();
+    if (stripped.length >= 6) {
+      realAddress = stripped;
+      justGotAddress = true;
+    }
+  }
+  if (!realAddress && cleanedDraftAddr.length >= 6) {
+    realAddress = cleanedDraftAddr;
+  }
+  if (!realAddress) {
+    for (const t of recentCustomerTurns) {
+      if (looksLikeAddressText(t.text)) {
+        const stripped = cleanParsedAddress(stripBdPhonesFromText(t.text));
+        if (stripped.length >= 6) {
+          realAddress = stripped;
+          break;
+        }
+      }
+    }
+  }
+  if (!realAddress && profile?.address && profile.address.trim().length >= 6) {
+    realAddress = profile.address.trim();
+  }
+  if (!realAddress && reuseSavedAddr && savedContact.address && savedContact.address.trim().length >= 6) {
+    realAddress = savedContact.address.trim();
+  }
+
+  return {
+    name: realName.slice(0, 80),
+    phone: normalizePhoneField(realPhone),
+    address: realAddress.slice(0, 260),
+    hasName: isUsableOrderCustomerName(realName),
+    hasPhone: realPhone.replace(/\D+/g, '').length >= 10,
+    hasAddress: realAddress.length >= 6,
+    justGotName,
+    justGotPhone: Boolean(phoneInCurrentMsg),
+    justGotAddress,
+  };
+}
+
+function savePartialCustomerDetails(
+  convKey: string,
+  platform: Platform,
+  senderName: string | undefined,
+  effectiveProfileName: string | undefined,
+  details: { name: string; phone: string; address: string; hasName: boolean; hasAddress: boolean; justGotName: boolean; justGotAddress: boolean }
+): void {
+  if (!convKey) return;
+  const norm = normalizeCustomerKey(convKey);
+  const prev = store.customers[norm];
+  const nowIso = new Date().toISOString();
+  const nextAddress = details.hasAddress ? details.address.slice(0, 260) : prev?.address || '';
+  const nextDisplayName = details.hasName
+    ? details.name.slice(0, 80)
+    : prev?.displayName || senderName || 'কাস্টমার';
+  const nextNameConfirmed = Boolean(prev?.nameConfirmedInChat) || (details.hasName && details.justGotName);
+  if (
+    nextAddress === (prev?.address || '') &&
+    nextDisplayName === (prev?.displayName || '') &&
+    nextNameConfirmed === Boolean(prev?.nameConfirmedInChat)
+  ) {
+    return;
+  }
+  store.customers[norm] = {
+    ...prev,
+    key: norm,
+    displayName: nextDisplayName,
+    whatsappProfileName: effectiveProfileName || prev?.whatsappProfileName || '',
+    nameConfirmedInChat: nextNameConfirmed,
+    platform: prev?.platform || platform,
+    phone: prev?.phone || '',
+    address: nextAddress,
+    firstSeenAt: prev?.firstSeenAt || nowIso,
+    lastSeenAt: nowIso,
+    totalMessages: prev?.totalMessages || 0,
+    messages: prev?.messages || [],
+  };
+  saveStore();
+}
+
+function buildMissingOrderInfoReply(params: {
+  hasName: boolean;
+  hasPhone: boolean;
+  hasAddress: boolean;
+  hasProduct: boolean;
+  knownName?: string;
+  productName?: string;
+}): string {
+  const gotParts: string[] = [];
+  if (params.hasName) gotParts.push('নাম');
+  if (params.hasPhone) gotParts.push('মোবাইল নম্বর');
+  if (params.hasAddress) gotParts.push('ঠিকানা');
+
+  const missingParts: string[] = [];
+  if (!params.hasName) missingParts.push('নাম');
+  if (!params.hasPhone) missingParts.push('মোবাইল নম্বর');
+  if (!params.hasAddress) missingParts.push('পূর্ণ ঠিকানা');
+
+  const greet = params.hasName && params.knownName ? `ধন্যবাদ ${params.knownName}!` : 'ধন্যবাদ!';
+  const gotText = gotParts.length > 0 ? ` আপনার ${gotParts.join(', ')} পেয়েছি।` : '';
+
+  if (!params.hasProduct) {
+    if (missingParts.length > 0) {
+      return `${greet}${gotText} অর্ডারটি কনফার্ম করার জন্য কোন প্রোডাক্টটি কত কেজি/পরিমাণ নেবেন এবং আপনার ${missingParts.join(' ও ')} দিন।`;
+    }
+    return `${greet}${gotText} কোন প্রোডাক্টটি কত কেজি/পরিমাণ নেবেন জানালেই অর্ডারটি কনফার্ম করে দিচ্ছি।`;
+  }
+
+  const prodPrefix = params.productName ? ` "${params.productName}"-এর` : '';
+  return `${greet}${gotText}${prodPrefix} অর্ডারটি কনফার্ম করতে অনুগ্রহ করে আপনার ${missingParts.join(' ও ')} দিন।`;
+}
+
 function addOrderItemRecord(
   order: Order,
   product: Product | null,
@@ -2806,10 +3109,22 @@ async function generateProductReply(
   ) {
     const parsedItems = moqAnalysis.items;
     const validation = moqAnalysis.validation;
-    const hasPhoneInMsg = extractPhoneFromText(customerMessage).length >= 10;
+    const customerProfile = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
+    const verifiedDetails = collectVerifiedOrderDetailsFromChat({
+      customerMessage,
+      history,
+      explicitChatName,
+      savedContact,
+      profile: customerProfile,
+      reuseSavedAddr,
+      products,
+    });
+    const hasAllRequiredForOrder =
+      verifiedDetails.hasName && verifiedDetails.hasPhone && verifiedDetails.hasAddress;
+    const hasAnyContactHintInMsg =
+      verifiedDetails.justGotPhone || verifiedDetails.justGotAddress || verifiedDetails.justGotName || reuseSavedAddr;
     const canConfirmNow =
-      options?.autoCreateOrder !== false &&
-      (hasPhoneInMsg || (reuseSavedAddr && (savedContact.phone.length >= 8 || savedContact.address.length >= 6)));
+      options?.autoCreateOrder !== false && hasAllRequiredForOrder && hasAnyContactHintInMsg;
 
     // If customer requested below MOQ -> REJECT cleanly, NEVER create order!
     if (!validation.accepted) {
@@ -2832,12 +3147,44 @@ async function generateProductReply(
       };
     }
 
-    // If valid AND customer supplied phone/saved address -> CREATE order with exact per-kg/liter prices & decimal qty!
+    // If valid MOQ product AND customer tried to give contact info, but name/phone/address is still incomplete ->
+    // save what we got and ask ONLY for the missing fields! NEVER auto-fill 'কাস্টমার' or profile phone!
+    if (options?.autoCreateOrder !== false && hasAnyContactHintInMsg && !hasAllRequiredForOrder) {
+      if (convKey && options?.recordMemory !== false) {
+        savePartialCustomerDetails(convKey, platform, senderName, effectiveProfileName, verifiedDetails);
+      }
+      const reply = buildMissingOrderInfoReply({
+        hasName: verifiedDetails.hasName,
+        hasPhone: verifiedDetails.hasPhone,
+        hasAddress: verifiedDetails.hasAddress,
+        hasProduct: true,
+        knownName: verifiedDetails.name,
+        productName: parsedItems.map((it) => it.product.name).join(', '),
+      });
+      if (convKey && options?.recordMemory !== false) {
+        appendConversationTurn(convKey, customerMessage, reply, {
+          displayName: verifiedDetails.hasName ? verifiedDetails.name : senderName || 'কাস্টমার',
+          profileName: effectiveProfileName,
+          platform,
+          phone: verifiedDetails.hasPhone ? verifiedDetails.phone : undefined,
+        });
+      }
+      store.replyStats.localRepliesCount += 1;
+      store.replyStats.lastProvider = 'local-order-collect-info';
+      saveStore();
+      return {
+        reply,
+        matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
+        matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+        intent: 'অর্ডারের তথ্য সংগ্রহ',
+      };
+    }
+
+    // If valid AND customer supplied REAL name + phone + address -> CREATE/MERGE order!
     if (canConfirmNow) {
-      const phoneToUse = extractPhoneFromText(customerMessage) || normalizePhoneField(savedContact.phone);
-      const addrToUse =
-        (reuseSavedAddr && savedContact.address) ||
-        stripBdPhonesFromText(customerMessage).slice(0, 220);
+      const phoneToUse = verifiedDetails.phone;
+      const addrToUse = verifiedDetails.address;
+      const nameToUse = verifiedDetails.name;
       const orderKey = `${senderName || 'cust'}|${phoneToUse}|${parsedItems.map((i) => `${i.product.id}:${i.quantity}`).join(',')}`;
       const lastOrderAt = recentAutoOrderKeys.get(orderKey);
       if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
@@ -2857,9 +3204,9 @@ async function generateProductReply(
         });
         if (pendingMergeTarget) {
           const mergedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
-            customerName: explicitChatName || savedContact.customerName || senderName || 'কাস্টমার',
+            customerName: nameToUse,
             phone: phoneToUse,
-            address: addrToUse || savedContact.address || '',
+            address: addrToUse,
             deliveryArea: addrToUse ? inferDeliveryArea(addrToUse, savedContact.deliveryArea) : savedContact.deliveryArea,
             items: orderItems,
             customerMessage,
@@ -2868,7 +3215,7 @@ async function generateProductReply(
           const reply = `আপনার পেন্ডিং অর্ডারে (${mergedOrder.orderCode}) পণ্য ও তথ্য যুক্ত করে আপডেট করা হয়েছে!\n\n${formatOrderInvoice(mergedOrder)}`;
           if (convKey && options?.recordMemory !== false) {
             appendConversationTurn(convKey, customerMessage, reply, {
-              displayName: senderName || 'কাস্টমার',
+              displayName: nameToUse,
               profileName: effectiveProfileName,
               platform,
               phone: phoneToUse || undefined,
@@ -2889,10 +3236,10 @@ async function generateProductReply(
         const newOrder = createOrderRecord({
           platform,
           source: options?.source || 'phone_notification',
-          senderName: senderName || 'কাস্টমার',
-          customerName: explicitChatName || savedContact.customerName || senderName || 'কাস্টমার',
+          senderName: senderName || nameToUse,
+          customerName: nameToUse,
           phone: phoneToUse,
-          address: addrToUse || savedContact.address || '',
+          address: addrToUse,
           product: parsedItems[0].product,
           productName: parsedItems[0].product.name,
           quantity: parsedItems[0].quantity,
@@ -2903,8 +3250,8 @@ async function generateProductReply(
         const reply = formatOrderInvoice(newOrder);
         if (convKey && options?.recordMemory !== false) {
           appendConversationTurn(convKey, customerMessage, reply, {
-            displayName: senderName || 'কাস্টমার',
-          profileName: effectiveProfileName,
+            displayName: nameToUse,
+            profileName: effectiveProfileName,
             platform,
             phone: phoneToUse || undefined,
             address: addrToUse || undefined,
@@ -3067,14 +3414,15 @@ ${greetingRule}
 ৬. শুধুমাত্র একাধিক প্রোডাক্ট জানতে চাইলে বা লিস্ট চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম লিখুন। অর্ডার কনফার্ম করলে শুধুমাত্র এই কয়টি তথ্য দিন: অর্ডার আইডি, নাম, ফোন, ঠিকানা, অর্ডারকৃত পণ্য, ডেলিভারি চার্জ, টোটাল বিল এবং ডেলিভারি সময় — বাড়তি কোনো কথা বা মার্কডাউন (**) লিখবেন না।
 ৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ" ও সার্ভার যাচাইকৃত হিসাব। কোনো পণ্যে ভেরিয়েন্টের আলাদা/কম দাম থাকলে অবশ্যই সেই ভেরিয়েন্টের দামই বলবেন — প্রতি কেজি × পরিমাণ করে বেশি দাম বলবেন না। নিজে কোনো দাম বানাবেন না। যে পণ্যে ফ্রি ডেলিভারি আছে সেটিতে অবশ্যই বলবেন "ডেলিভারি চার্জ ফ্রি"। যে পণ্যে ফ্রি ডেলিভারি নেই সেটিতে বলবেন "দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।" (তবে কাস্টমার ঠিকানা দিলে বা সরাসরি "ডেলিভারি চার্জ কত?" বললে সঠিক চার্জ জানাবেন)।
 ৮. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
-৯. অর্ডার কনফার্ম করার আগে অবশ্যই তিনটি তথ্য নিশ্চিত করুন: (ক) নির্দিষ্ট প্রোডাক্ট ও পরিমাণ, (খ) কাস্টমারের মোবাইল নম্বর, (গ) পূর্ণ ঠিকানা। কোনো একটি তথ্য বাকি থাকলে অবশ্যই shouldCreateOrder = false রাখুন এবং বাকি তথ্যটি বিনীতভাবে চেয়ে অপেক্ষা করুন — কখনোই অসম্পূর্ণ তথ্যে অর্ডার কনফার্ম করবেন না। শুধু দাম বা আগের অর্ডার জানতে চাইলেও shouldCreateOrder = false দিন।
+৯. অর্ডার কনফার্ম করার আগে অবশ্যই চারটি তথ্য চ্যাট থেকে নিশ্চিত করুন: (ক) নির্দিষ্ট প্রোডাক্ট ও পরিমাণ, (খ) কাস্টমারের আসল নাম, (গ) কাস্টমারের নিজের দেওয়া মোবাইল নম্বর, (ঘ) পূর্ণ ঠিকানা। কখনোই নিজের মন থেকে নাম হিসেবে "কাস্টমার" বসাবেন না এবং প্রেরকের WhatsApp/প্রোফাইল নম্বর অটোমেটিক ব্যবহার করবেন না। কোনো একটি তথ্য বাকি থাকলে অবশ্যই shouldCreateOrder = false রাখুন এবং শুধুমাত্র বাকি তথ্যটি বিনীতভাবে চান (যেমন ঠিকানা পেলে বলুন: "আপনার ঠিকানাটি পেয়েছি, অর্ডার কনফার্ম করতে আপনার নাম ও মোবাইল নম্বর দিন")।
 ১০. দাম কমানো / ডিসকাউন্ট চাইলে বলুন যে "দাম কমানোর বিষয়টি আমাদের এডমিনকে জানানো হয়েছে, এডমিন দ্রুত আপনার সাথে যোগাযোগ করে জানিয়ে দেবেন।" এবং escalationCategory = "discount" দিন। হোলসেল / পাইকারি চাইলে "wholesale"; দুটোই হলে "both"; অর্ডার বাতিল করতে চাইলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
 ১১. আগের অর্ডারের একই পণ্যের পরিমাণ বদলাতে বললে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
 ১২. স্পষ্টভাবে "এই অর্ডারের সাথে [অন্য পণ্য]ও দেন" বললে orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
-১৩. আগের অর্ডারটি কনফার্মড বা কুরিয়ারে থাকলে এবং কাস্টমার নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন (তবে অবশ্যই ফোন, ঠিকানা ও প্রোডাক্টের নাম উপস্থিত থাকতে হবে)। আর আগের অর্ডারটি এখনো পেন্ডিং অবস্থায় থাকলে নতুন কোনো পণ্য চাইলে অবশ্যই orderDraft.action = "add_item" ও targetOrderCode = আগের পেন্ডিং অর্ডার কোড দিন — আলাদা অর্ডার তৈরি করবেন না।
+১৩. আগের অর্ডারটি কনফার্মড বা কুরিয়ারে থাকলে এবং কাস্টমার নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন (তবে অবশ্যই চ্যাটে দেওয়া প্রোডাক্ট, আসল নাম, ফোন ও ঠিকানা থাকতে হবে)। আর আগের অর্ডারটি এখনো পেন্ডিং অবস্থায় থাকলে নতুন কোনো পণ্য চাইলে অবশ্যই orderDraft.action = "add_item" ও targetOrderCode = আগের পেন্ডিং অর্ডার কোড দিন — আলাদা অর্ডার তৈরি করবেন না।
 ১৪. ভুল পণ্যের অভিযোগ করলে কখনোই action = "modify" দেবেন না — নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।
 ১৫. কাস্টমার চ্যাটিংয়ের যেকোনো সময় নিজের আসল নাম বললে (অর্ডার না করলেও) অবশ্যই orderDraft.customerName ফিল্ডে সেই নামটি লিখুন।
-১৬. কোনো কাস্টমারের আগের অর্ডার কনফার্মড বা কুরিয়ারে পাঠানো না হওয়া পর্যন্ত তার সমস্ত নতুন অর্ডার, পণ্য ও তথ্য একই পেন্ডিং অর্ডারের মধ্যেই যুক্ত ও আপডেট করতে হবে। আগের অর্ডার কনফার্ম বা কুরিয়ারে চলে গেলে তবেই পরবর্তী অর্ডার নতুন করে হবে।`;
+১৬. কোনো কাস্টমারের আগের অর্ডার কনফার্মড বা কুরিয়ারে পাঠানো না হওয়া পর্যন্ত তার সমস্ত নতুন অর্ডার, পণ্য ও তথ্য একই পেন্ডিং অর্ডারের মধ্যেই যুক্ত ও আপডেট করতে হবে। আগের অর্ডার কনফার্ম বা কুরিয়ারে চলে গেলে তবেই পরবর্তী অর্ডার নতুন করে হবে।
+১৭. কাস্টমার আলাদা আলাদা মেসেজে তথ্য দিলে (যেমন আগে প্রোডাক্ট, পরে ঠিকানা, শেষে নাম ও ফোন) আগের দেওয়া তথ্য আবার চাইবেন না — চ্যাট হিস্ট্রি দেখে সর্বশেষ যে প্রোডাক্ট নিয়ে কথা হয়েছে সেটি ধরেই অর্ডার কনফার্ম করুন।`;
 
   const interactionInput = hasMediaData
     ? options!.mediaMimeType!.startsWith('image/')
@@ -3252,19 +3600,44 @@ ${greetingRule}
   const draft = parsed.orderDraft;
   const phoneVal = (draft?.phone || '').trim();
   const addressVal = (draft?.address || '').trim();
+  const customerProfileForAi = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
 
+  const historyProdQty = extractLatestProductAndQtyFromHistory(
+    customerMessage,
+    history,
+    products,
+    draft?.quantity || localMsgQty
+  );
   const resolvedMatched =
     matched ||
     (parsed.matchedProductName
       ? findBestMatchingProduct(parsed.matchedProductName, products, 4)?.product ?? null
       : null) ||
     localProductMatch?.product ||
+    historyProdQty.product ||
     null;
-  const effectivePhone =
-    phoneVal || ((reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === 'create') ? savedContact.phone : '');
-  const effectiveAddress =
-    addressVal || ((reuseSavedAddr || draft?.shouldCreateOrder || draft?.action === 'create') ? savedContact.address : '');
-  const effectiveCustomerName = (explicitChatName || draft?.customerName || savedContact.customerName || senderName || 'কাস্টমার').trim();
+
+  const verifiedChat = collectVerifiedOrderDetailsFromChat({
+    customerMessage,
+    history,
+    explicitChatName,
+    draftName: draft?.customerName,
+    draftPhone: phoneVal,
+    draftAddress: addressVal,
+    savedContact,
+    profile: customerProfileForAi,
+    reuseSavedAddr,
+    products,
+  });
+
+  // Persist any newly learned name/address immediately so multi-turn collection never forgets earlier pieces!
+  if (convKey && options?.recordMemory !== false && (verifiedChat.justGotName || verifiedChat.justGotAddress)) {
+    savePartialCustomerDetails(convKey, platform, senderName, effectiveProfileName, verifiedChat);
+  }
+
+  const effectivePhone = verifiedChat.phone;
+  const effectiveAddress = verifiedChat.address;
+  const effectiveCustomerName = verifiedChat.name;
 
   // Handle AI-detected order cancel request (keep pending + alert admin/moderator!)
   if (
@@ -3368,15 +3741,15 @@ ${greetingRule}
           mergeMode: 'append',
         });
         cleanReply = `আপনার পেন্ডিং অর্ডারের (${updatedOrder.orderCode}) সাথে "${candidateProductName}" যুক্ত করে আপডেট করা হয়েছে!\n\n${formatOrderInvoice(updatedOrder)}`;
-      } else if (effectivePhone.length >= 8 || effectiveAddress.length >= 6) {
-        const orderKey = `${senderName || 'cust'}|${effectivePhone || effectiveAddress}|${resolvedMatched?.id || candidateProductName}|${orderQty}`;
+      } else if (verifiedChat.hasName && verifiedChat.hasPhone && verifiedChat.hasAddress) {
+        const orderKey = `${senderName || 'cust'}|${effectivePhone}|${resolvedMatched?.id || candidateProductName}|${orderQty}`;
         const lastOrderAt = recentAutoOrderKeys.get(orderKey);
         if (!lastOrderAt || Date.now() - lastOrderAt > 90 * 1000) {
           recentAutoOrderKeys.set(orderKey, Date.now());
           createdOrder = createOrderRecord({
             platform,
             source: options?.source || 'phone_notification',
-            senderName: senderName || 'কাস্টমার',
+            senderName: senderName || effectiveCustomerName,
             customerName: effectiveCustomerName,
             phone: effectivePhone,
             address: effectiveAddress,
@@ -3390,7 +3763,14 @@ ${greetingRule}
           cleanReply = `আপনার নতুন অর্ডারটি (${createdOrder.orderCode}) আলাদাভাবে তৈরি করা হয়েছে (আগের অর্ডার ${targetOrder.orderCode} কনফার্মড/অপরিবর্তিত রয়েছে)!\n\n${formatOrderInvoice(createdOrder)}`;
         }
       } else {
-        cleanReply = `আপনার আগের অর্ডার (${targetOrder.orderCode}: ${targetOrder.productName}) অপরিবর্তিত রাখা হয়েছে। নতুন পণ্য "${candidateProductName}" অর্ডার করতে আপনার মোবাইল নম্বর ও ঠিকানা দিন।`;
+        cleanReply = buildMissingOrderInfoReply({
+          hasName: verifiedChat.hasName,
+          hasPhone: verifiedChat.hasPhone,
+          hasAddress: verifiedChat.hasAddress,
+          hasProduct: true,
+          knownName: effectiveCustomerName,
+          productName: candidateProductName,
+        });
       }
     } else {
       updatedOrder = updateOrderQuantityRecord(
@@ -3404,32 +3784,35 @@ ${greetingRule}
   } else if (
     options?.autoCreateOrder &&
     !wrongProductComplaint &&
-    (draft?.shouldCreateOrder || draft?.action === 'create')
+    (draft?.shouldCreateOrder ||
+      draft?.action === 'create' ||
+      ((verifiedChat.justGotAddress || verifiedChat.justGotPhone || verifiedChat.justGotName) &&
+        !/(ডেলিভারি\s*চার্জ|কত\s*টাকা|দাম\s*কত|\?|؟)/i.test(customerMessage) &&
+        !detectEscalationCategory(customerMessage)))
   ) {
-    const hasRealPhone = effectivePhone.replace(/\D+/g, '').length >= 10;
-    const hasRealAddress = effectiveAddress.length >= 6;
+    const hasRealName = verifiedChat.hasName;
+    const hasRealPhone = verifiedChat.hasPhone;
+    const hasRealAddress = verifiedChat.hasAddress;
     const candidateProductName = (resolvedMatched?.name || parsed.matchedProductName || '').trim();
     const hasRealProduct = Boolean(
       resolvedMatched || !isGenericPlaceholderProductName(candidateProductName)
     );
 
-    if (!hasRealProduct) {
-      // Wait for product name/quantity before creating an order — NEVER create a hollow placeholder order!
-      if (hasRealPhone && hasRealAddress) {
-        cleanReply =
-          'ধন্যবাদ ভাইয়া! আপনার নাম, মোবাইল নম্বর ও ঠিকানা সংরক্ষণ করেছি। কোন প্রোডাক্টটি কত কেজি/পরিমাণ নেবেন জানালেই অর্ডারটি সুন্দর করে কনফার্ম করে দিচ্ছি।';
-      } else {
-        cleanReply =
-          'জি ভাইয়া, অর্ডারটি কনফার্ম করার জন্য কোন প্রোডাক্টটি কতটুকু নেবেন এবং আপনার মোবাইল নম্বর ও পূর্ণ ঠিকানা জানালেই এখনই অর্ডার করে দিচ্ছি।';
-      }
-    } else if (!hasRealPhone || !hasRealAddress) {
-      // Wait until both phone AND address are present
-      const missingParts: string[] = [];
-      if (!hasRealPhone) missingParts.push('মোবাইল নম্বর');
-      if (!hasRealAddress) missingParts.push('পূর্ণ ঠিকানা');
-      cleanReply = `জি ভাইয়া, ${candidateProductName}-এর অর্ডারটি রেডি করছি। অর্ডার কনফার্ম করতে অনুগ্রহ করে আপনার ${missingParts.join(' ও ')} দিন।`;
+    if (!hasRealProduct || !hasRealName || !hasRealPhone || !hasRealAddress) {
+      // Wait until ALL 4 are explicitly collected from chat: product + REAL name + phone + address!
+      cleanReply = buildMissingOrderInfoReply({
+        hasName: hasRealName,
+        hasPhone: hasRealPhone,
+        hasAddress: hasRealAddress,
+        hasProduct: hasRealProduct,
+        knownName: effectiveCustomerName,
+        productName: hasRealProduct ? candidateProductName : '',
+      });
     } else {
-      const orderQty = Math.max(0.05, Number(draft?.quantity || localMsgQty || 1));
+      const orderQty = Math.max(
+        0.05,
+        Number(draft?.quantity || localMsgQty || historyProdQty.quantity || 1)
+      );
       const specForPrice = resolvedMatched ? parseProductMoqSpec(resolvedMatched) : null;
       const computedUnitPrice = specForPrice
         ? resolveVariantPriceForCartItem(specForPrice, orderQty, `${customerMessage} ${candidateProductName}`).unitPrice
@@ -3445,7 +3828,7 @@ ${greetingRule}
         },
       ];
 
-      // Check for a recent pending order from this same customer -> UPDATE instead of creating a duplicate!
+      // Check for a pending order from this same customer -> UPDATE instead of creating a duplicate!
       const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
         customerMessage,
         phone: effectivePhone,
@@ -3473,7 +3856,7 @@ ${greetingRule}
           createdOrder = createOrderRecord({
             platform,
             source: options.source || 'phone_notification',
-            senderName: senderName || 'কাস্টমার',
+            senderName: senderName || effectiveCustomerName,
             customerName: effectiveCustomerName,
             phone: effectivePhone,
             address: effectiveAddress,
