@@ -293,19 +293,24 @@ async function getPathaoAccessToken(
   return token;
 }
 
+export type CourierDeliveryMode = 'home' | 'point';
+
 export interface CourierDispatchResult {
   courierName: string;
   trackingCode: string;
   courierStatus: string;
   consignmentId: string;
+  deliveryType: CourierDeliveryMode;
 }
 
 export async function dispatchOrderViaCourierApi(
   ext: ExternalIntegrationsStore,
   provider: CourierProviderId,
   order: Order,
-  products: Product[] = []
+  products: Product[] = [],
+  deliveryType: CourierDeliveryMode = 'home'
 ): Promise<CourierDispatchResult> {
+  const mode: CourierDeliveryMode = deliveryType === 'point' ? 'point' : 'home';
   const recipientPhone = safePhoneForCourier(order.phone);
   if (recipientPhone.length < 10) {
     throw new Error('কুরিয়ারে পাঠাতে সঠিক মোবাইল নম্বর প্রয়োজন।');
@@ -315,7 +320,9 @@ export async function dispatchOrderViaCourierApi(
   }
 
   // Strictly ONLY product name + quantity/weight (NO customer name, phone, address, or internal order notes)
-  const productOnlyNote = buildCourierProductOnlyNote(order, products) || `${order.productName} ${order.quantity} kg`;
+  const baseProductNote = buildCourierProductOnlyNote(order, products) || `${order.productName} ${order.quantity} kg`;
+  const productOnlyNote =
+    mode === 'point' ? `${baseProductNote} | Point Delivery` : baseProductNote;
   const codAmount = Math.max(0, Math.round(order.totalAmount || 0));
 
   if (provider === 'steadfast') {
@@ -338,6 +345,7 @@ export async function dispatchOrderViaCourierApi(
         recipient_address: order.address.trim(),
         cod_amount: codAmount,
         note: productOnlyNote.slice(0, 250),
+        delivery_type: mode === 'point' ? 1 : 0,
       }),
     });
     const consignment = (res.data.consignment || {}) as Record<string, unknown>;
@@ -359,6 +367,7 @@ export async function dispatchOrderViaCourierApi(
       trackingCode,
       consignmentId,
       courierStatus: String(consignment.status || 'in_review'),
+      deliveryType: mode,
     };
   }
 
@@ -385,10 +394,13 @@ export async function dispatchOrderViaCourierApi(
         recipient_address: order.address.trim(),
         delivery_type: 48,
         item_type: 2,
-        special_instruction: productOnlyNote.slice(0, 250),
+        special_instruction:
+          mode === 'point'
+            ? `Point Delivery / Hub Pickup - ${baseProductNote}`.slice(0, 250)
+            : baseProductNote.slice(0, 250),
         item_quantity: Math.max(1, Math.round(order.quantity || 1)),
         item_weight: 1,
-        item_description: productOnlyNote.slice(0, 250),
+        item_description: baseProductNote.slice(0, 250),
         amount_to_collect: codAmount,
       }),
     });
@@ -406,6 +418,7 @@ export async function dispatchOrderViaCourierApi(
       trackingCode: consignmentId,
       consignmentId,
       courierStatus: String(inner.order_status || 'Pending'),
+      deliveryType: mode,
     };
   }
 
@@ -430,7 +443,10 @@ export async function dispatchOrderViaCourierApi(
       merchant_invoice_id: order.orderCode,
       cash_collection_amount: codAmount,
       parcel_weight: 1000,
-      instruction: productOnlyNote.slice(0, 250),
+      instruction:
+        mode === 'point'
+          ? `Point Delivery / Hub Pickup - ${baseProductNote}`.slice(0, 250)
+          : baseProductNote.slice(0, 250),
       value: codAmount,
       pickup_store_id: rx.storeId ? Number(rx.storeId) || undefined : undefined,
     }),
@@ -448,6 +464,7 @@ export async function dispatchOrderViaCourierApi(
     trackingCode: trackingId,
     consignmentId: trackingId,
     courierStatus: 'pickup-pending',
+    deliveryType: mode,
   };
 }
 

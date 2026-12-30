@@ -128,6 +128,7 @@ export function OrdersView({
   const [savedOrderId, setSavedOrderId] = useState<string | null>(null);
   const [expandedCustomerKey, setExpandedCustomerKey] = useState<string | null>(null);
   const [dispatchProvider, setDispatchProvider] = useState<'steadfast' | 'pathao' | 'redx'>('steadfast');
+  const [dispatchDeliveryType, setDispatchDeliveryType] = useState<'home' | 'point'>('home');
   const [dispatchingOrderId, setDispatchingOrderId] = useState<string | null>(null);
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
   const [courierActionMsg, setCourierActionMsg] = useState<{ id: string; text: string; isError?: boolean } | null>(null);
@@ -211,6 +212,12 @@ export function OrdersView({
       return;
     }
     setEditingCourierId(order.id);
+    const inferredMode: 'home' | 'point' =
+      order.courierDeliveryType ||
+      (/পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(order.courierStatus || ''))
+        ? 'point'
+        : 'home');
+    setDispatchDeliveryType(inferredMode);
     setCourierDraft({
       courierName: order.courierName || '',
       trackingCode: order.trackingCode || '',
@@ -370,7 +377,7 @@ export function OrdersView({
       const res = await apiFetch(`/api/orders/${order.id}/dispatch-courier`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: dispatchProvider }),
+        body: JSON.stringify({ provider: dispatchProvider, deliveryType: dispatchDeliveryType }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -378,6 +385,7 @@ export function OrdersView({
       }
       if (data.order) {
         const updated = data.order as Order;
+        const typeLabel = dispatchDeliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
         onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
         setCourierDraft({
           courierName: updated.courierName || '',
@@ -388,8 +396,8 @@ export function OrdersView({
         setCourierActionMsg({
           id: order.id,
           text: updated.consignmentId
-            ? `সফলভাবে ${updated.courierName}-এ পাঠানো হয়েছে! পার্সেল ID: #${updated.consignmentId}`
-            : `সফলভাবে ${updated.courierName}-এ পাঠানো হয়েছে!`,
+            ? `সফলভাবে ${updated.courierName} (${typeLabel})-এ পাঠানো হয়েছে! পার্সেল ID: #${updated.consignmentId}`
+            : `সফলভাবে ${updated.courierName} (${typeLabel})-এ পাঠানো হয়েছে!`,
         });
       }
     } catch (err) {
@@ -497,7 +505,11 @@ export function OrdersView({
       const res = await apiFetch('/api/orders/bulk-dispatch-courier', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids, provider: dispatchProvider }),
+        body: JSON.stringify({
+          ids,
+          provider: dispatchProvider,
+          deliveryType: dispatchDeliveryType,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'বাল্ক কুরিয়ারে পাঠানো যায়নি।');
@@ -507,8 +519,9 @@ export function OrdersView({
       const succeeded = Array.isArray(data.succeeded) ? data.succeeded : [];
       const skipped = Array.isArray(data.skipped) ? data.skipped : [];
       const failed = Array.isArray(data.failed) ? data.failed : [];
+      const typeLabel = dispatchDeliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
       setBulkSummary({
-        title: `বাল্ক কুরিয়ার ফলাফল: সফল ${succeeded.length}টি · স্কিপ ${skipped.length}টি · ব্যর্থ ${failed.length}টি`,
+        title: `বাল্ক কুরিয়ার (${typeLabel}): সফল ${succeeded.length}টি · স্কিপ ${skipped.length}টি · ব্যর্থ ${failed.length}টি`,
         isError: failed.length > 0 && succeeded.length === 0,
         succeeded,
         skipped,
@@ -1427,7 +1440,7 @@ export function OrdersView({
 
           {selectedIds.size > 0 && (
             <div className="bg-slate-900 text-white rounded-xl p-3 flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   value={dispatchProvider}
                   onChange={(e) =>
@@ -1439,11 +1452,35 @@ export function OrdersView({
                   <option value="pathao">Pathao</option>
                   <option value="redx">RedX</option>
                 </select>
+                <div className="inline-flex p-0.5 bg-slate-800 rounded-lg border border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setDispatchDeliveryType('home')}
+                    className={`h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      dispatchDeliveryType === 'home'
+                        ? 'bg-white text-slate-900'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    হোম ডেলিভারি
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDispatchDeliveryType('point')}
+                    className={`h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      dispatchDeliveryType === 'point'
+                        ? 'bg-amber-400 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    পয়েন্ট ডেলিভারি
+                  </button>
+                </div>
                 <button
                   type="button"
                   disabled={bulkBusy}
                   onClick={() => void handleBulkDispatchCourier()}
-                  className="h-8 px-3 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                  className="h-8 px-3 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Truck className="h-3.5 w-3.5" />
                   {bulkBusy ? 'প্রসেস হচ্ছে...' : `বাল্ক কুরিয়ারে পাঠান (${selectedIds.size})`}
@@ -2109,14 +2146,46 @@ export function OrdersView({
                               <option value="pathao">Pathao</option>
                               <option value="redx">RedX</option>
                             </select>
+                            <div
+                              role="group"
+                              aria-label="ডেলিভারির ধরন নির্বাচন করুন"
+                              className="inline-flex p-0.5 bg-slate-200/80 rounded-lg"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setDispatchDeliveryType('home')}
+                                className={`h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                  dispatchDeliveryType === 'home'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                হোম ডেলিভারি
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDispatchDeliveryType('point')}
+                                className={`h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                  dispatchDeliveryType === 'point'
+                                    ? 'bg-amber-500 text-white shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                পয়েন্ট ডেলিভারি
+                              </button>
+                            </div>
                             <button
                               type="button"
                               disabled={dispatchingOrderId === order.id}
                               onClick={() => handleDispatchToCourierApi(order)}
-                              className="h-8 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-md inline-flex items-center gap-1 cursor-pointer"
+                              className="h-8 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-md inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                             >
                               <Truck className="h-3.5 w-3.5" />
-                              {dispatchingOrderId === order.id ? 'পাঠানো হচ্ছে...' : 'কুরিয়ারে পাঠান (API)'}
+                              {dispatchingOrderId === order.id
+                                ? 'পাঠানো হচ্ছে...'
+                                : dispatchDeliveryType === 'point'
+                                  ? 'পয়েন্ট ডেলিভারিতে পাঠান'
+                                  : 'হোম ডেলিভারিতে পাঠান'}
                             </button>
                           </div>
                           {order.trackingCode && (

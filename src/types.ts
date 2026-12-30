@@ -191,6 +191,7 @@ export interface Order {
   totalAmount: number;
   status: OrderStatus;
   courierName?: string;
+  courierDeliveryType?: 'home' | 'point';
   trackingCode?: string;
   consignmentId?: string;
   courierStatus?: string;

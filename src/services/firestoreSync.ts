@@ -495,6 +495,11 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         totalAmount: Number(o.totalAmount) || 0,
         status: safeOrderStatus(o.status),
         courierName: o.courierName || '',
+        courierDeliveryType: /পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(o.courierStatus || ''))
+          ? ('point' as const)
+          : /হোম ডেলিভারি|home delivery/i.test(String(o.courierStatus || ''))
+            ? ('home' as const)
+            : undefined,
         trackingCode: o.trackingCode || '',
         consignmentId: o.consignmentId || '',
         courierStatus: o.courierStatus || '',
