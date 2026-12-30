@@ -621,12 +621,12 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
           if (items.length > 0) setMobileTab('quote');
         }}
         aria-label="প্রোডাক্ট ক্যালকুলেটর খুলুন"
-        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 group flex items-center gap-2.5 h-13 sm:h-14 pl-3.5 pr-4 rounded-full bg-gradient-to-r from-slate-950 via-slate-900 to-teal-800 text-white shadow-[0_10px_30px_rgba(15,118,110,0.45)] ring-1 ring-teal-400/40 hover:ring-teal-300 hover:shadow-[0_14px_38px_rgba(20,184,166,0.5)] active:scale-95 transition-all cursor-pointer"
+        className="fixed bottom-[72px] right-4 lg:bottom-6 lg:right-6 z-40 group flex items-center gap-2.5 h-12 lg:h-13 pl-3 pr-4 rounded-2xl bg-[#0b1220] hover:bg-slate-800 text-white shadow-lg border border-white/[0.12] active:scale-95 transition-all cursor-pointer"
       >
-        <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-teal-400/20 text-teal-200 ring-1 ring-teal-300/30">
-          <Calculator className="h-4.5 w-4.5" />
+        <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/15 text-teal-300 border border-teal-400/25">
+          <Calculator className="h-4 w-4" />
           {items.length > 0 && (
-            <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-teal-300 text-slate-950 text-[10px] font-bold flex items-center justify-center tabular-nums">
+            <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-teal-400 text-slate-950 text-[10px] font-bold flex items-center justify-center tabular-nums">
               {items.length}
             </span>
           )}

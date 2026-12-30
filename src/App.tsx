@@ -15,13 +15,14 @@ import {
   ShieldCheck,
   LogOut,
   Lock,
-  Link2,
   Truck,
   Sparkles,
   BarChart3,
   ContactRound,
   Boxes,
   Warehouse,
+  LayoutDashboard,
+  Search,
 } from 'lucide-react';
 import {
   auth,
@@ -29,6 +30,7 @@ import {
   connectGoogleDrive,
   getDriveAccessToken,
   logOutFirebase,
+  rememberGoogleAccount,
   signInWithGoogle,
 } from './firebase';
 import {
@@ -99,8 +101,12 @@ import { ProductCalculator } from './components/ProductCalculator';
 import { CloudSyncCard } from './components/CloudSyncCard';
 import { WholesaleView } from './components/WholesaleView';
 import { InventoryView } from './components/InventoryView';
+import { LoginScreen } from './components/LoginScreen';
+import { CommandOverview } from './components/CommandOverview';
+import { CommandPalette } from './components/CommandPalette';
 
 type TabKey =
+  | 'overview'
   | 'phone'
   | 'orders'
   | 'reports'
@@ -123,59 +129,68 @@ const ROLE_SHORT_LABELS: Record<UserRole, string> = {
   staff: 'স্টাফ',
 };
 
+type NavGroupKey = 'home' | 'operations' | 'catalog' | 'automation';
+
+const NAV_GROUP_LABELS: Record<NavGroupKey, string> = {
+  home: 'প্রধান',
+  operations: 'অপারেশন ও বিক্রি',
+  catalog: 'পণ্য ও সাপ্লায়ার',
+  automation: 'অটোমেশন ও সিস্টেম',
+};
+
 const NAV_ITEMS: {
   key: TabKey;
   label: string;
   title: string;
+  group: NavGroupKey;
   icon: typeof MessageSquareText;
   minRole: UserRole;
 }[] = [
   {
-    key: 'phone',
-    label: 'ফোন কানেক্ট',
-    title: 'ফোন নোটিফিকেশন অটো-রিপ্লাই ব্রিজ',
-    icon: Smartphone,
-    minRole: 'admin',
+    key: 'overview',
+    label: 'কমান্ড সেন্টার',
+    title: 'কমান্ড সেন্টার',
+    group: 'home',
+    icon: LayoutDashboard,
+    minRole: 'staff',
   },
   {
     key: 'orders',
     label: 'অর্ডার ও হিস্ট্রি',
     title: 'অর্ডার, কুরিয়ার ও কাস্টমার হিস্ট্রি',
+    group: 'operations',
     icon: ShoppingBag,
-    minRole: 'staff',
-  },
-  {
-    key: 'reports',
-    label: 'রিপোর্ট ও বাকি',
-    title: 'দৈনিক/মাসিক রিপোর্ট, বাকি ডেলিভারি ও কল তালিকা',
-    icon: BarChart3,
-    minRole: 'staff',
-  },
-  {
-    key: 'crm',
-    label: 'কাস্টমার CRM',
-    title: 'কাস্টমার CRM, ফলোআপ ও সার্ভার ব্যাকআপ',
-    icon: ContactRound,
     minRole: 'staff',
   },
   {
     key: 'escalations',
     label: 'দামাদামি ও ক্যানসেল',
     title: 'ক্যানসেল অনুরোধ, দামাদামি ও হোলসেল ফলো-আপ',
+    group: 'operations',
     icon: Handshake,
     minRole: 'staff',
   },
   {
-    key: 'simulator',
-    label: 'রিপ্লাই টেস্টার',
-    title: 'WhatsApp Business ও Meta Business Suite রিপ্লাই টেস্টার',
-    icon: MessageSquareText,
-    minRole: 'moderator',
+    key: 'crm',
+    label: 'কাস্টমার CRM',
+    title: 'কাস্টমার CRM, ফলোআপ ও সার্ভার ব্যাকআপ',
+    group: 'operations',
+    icon: ContactRound,
+    minRole: 'staff',
+  },
+  {
+    key: 'reports',
+    label: 'রিপোর্ট ও বাকি',
+    title: 'দৈনিক/মাসিক রিপোর্ট, বাকি ডেলিভারি ও কল তালিকা',
+    group: 'operations',
+    icon: BarChart3,
+    minRole: 'staff',
   },
   {
     key: 'catalog',
     label: 'প্রোডাক্ট ক্যাটালগ',
     title: 'প্রোডাক্ট ক্যাটালগ, প্যাকেজ, MOQ ও ভ্যারিয়েশন',
+    group: 'catalog',
     icon: Package,
     minRole: 'admin',
   },
@@ -183,6 +198,7 @@ const NAV_ITEMS: {
     key: 'wholesale',
     label: 'পাইকার / হোলসেল',
     title: 'পাইকারি দাম, মিনিমাম কেজি ও পয়েন্ট ডেলিভারি কুরিয়ার চার্জ',
+    group: 'catalog',
     icon: Boxes,
     minRole: 'staff',
   },
@@ -190,20 +206,39 @@ const NAV_ITEMS: {
     key: 'inventory',
     label: 'ইনভেন্টরি ও সাপ্লায়ার',
     title: 'সহজ স্টক, সাপ্লায়ার বাকি হিসাব, রিটার্ন যাচাই ও লো-স্টক রিমাইন্ডার',
+    group: 'catalog',
     icon: Warehouse,
     minRole: 'staff',
+  },
+  {
+    key: 'phone',
+    label: 'ফোন কানেক্ট',
+    title: 'ফোন নোটিফিকেশন অটো-রিপ্লাই ব্রিজ',
+    group: 'automation',
+    icon: Smartphone,
+    minRole: 'admin',
   },
   {
     key: 'ai-policy',
     label: 'AI নির্দেশনা ও পলিসি',
     title: 'AI নির্দেশনা, ডেলিভারি চার্জ ও স্মার্ট টেস্টার',
+    group: 'automation',
     icon: Sparkles,
     minRole: 'admin',
+  },
+  {
+    key: 'simulator',
+    label: 'রিপ্লাই টেস্টার',
+    title: 'WhatsApp Business ও Meta Business Suite রিপ্লাই টেস্টার',
+    group: 'automation',
+    icon: MessageSquareText,
+    minRole: 'moderator',
   },
   {
     key: 'integrations',
     label: 'কুরিয়ার ও টেলিগ্রাম',
     title: 'Steadfast, Pathao, RedX API ও টেলিগ্রাম অ্যালার্ট',
+    group: 'automation',
     icon: Truck,
     minRole: 'admin',
   },
@@ -211,6 +246,7 @@ const NAV_ITEMS: {
     key: 'team',
     label: 'টিম ও SaaS',
     title: 'টিম, SaaS শপ, জিরো-টোকেন FAQ ও AI ব্যাকআপ',
+    group: 'automation',
     icon: Users,
     minRole: 'admin',
   },
@@ -218,6 +254,7 @@ const NAV_ITEMS: {
     key: 'logs',
     label: 'রিপ্লাই লগ',
     title: 'অটো-রিপ্লাই ইতিহাস',
+    group: 'automation',
     icon: History,
     minRole: 'staff',
   },
@@ -225,6 +262,7 @@ const NAV_ITEMS: {
     key: 'setup',
     label: 'দোকানের তথ্য',
     title: 'দোকানের তথ্য ও রিপ্লাই নীতিমালা',
+    group: 'automation',
     icon: BookOpen,
     minRole: 'admin',
   },
@@ -331,8 +369,9 @@ function writeDeletedTombstones(uid: string, t: DeletedTombstones): void {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('phone');
+  const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -462,6 +501,7 @@ export default function App() {
       setAuthUser(user);
       setAuthReady(true);
       if (user) {
+        rememberGoogleAccount(user);
         clearShopAccessToken();
         setShopSession(null);
         setAccessDeniedMessage(null);
@@ -1334,16 +1374,38 @@ export default function App() {
     }
   }, [loading, isAuthenticated, accessDeniedMessage, userRole, activeTab]);
 
-  async function handleCloudSignIn() {
+  // Global Ctrl+K / Cmd+K shortcut for instant Command Palette launcher
+  useEffect(() => {
+    if (!isAuthenticated || accessDeniedMessage) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAuthenticated, accessDeniedMessage]);
+
+  async function handleCloudSignIn(loginHintEmail?: string) {
     setCloudError(null);
     setError(null);
     try {
-      await signInWithGoogle();
+      await signInWithGoogle(loginHintEmail);
       setDriveConnected(Boolean(getDriveAccessToken()));
-    } catch {
-      setCloudError(
-        'Google সাইন-ইন সম্পন্ন হয়নি। নতুন শপ মালিক হলে অ্যাডমিনের পাঠানো “লগইন লিংক” ব্যবহার করে সরাসরি ঢুকুন।'
-      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-blocked') {
+        setCloudError(
+          'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি চালু করে আবার চেষ্টা করুন অথবা শপ লগইন লিংক ব্যবহার করুন।'
+        );
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setCloudError('লগইন উইন্ডো বন্ধ করা হয়েছে। আবার অ্যাকাউন্ট বেছে নিন।');
+      } else {
+        setCloudError(
+          'Google সাইন-ইন সম্পন্ন হয়নি। পুনরায় চেষ্টা করুন অথবা “শপ লগইন লিংক” ট্যাব থেকে সরাসরি প্রবেশ করুন।'
+        );
+      }
     }
   }
 
@@ -1433,102 +1495,42 @@ export default function App() {
   // Show loading splash while checking auth session
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <div className="h-9 w-9 mx-auto rounded-full border-2 border-teal-700 border-t-transparent animate-spin" />
-          <p className="text-sm text-slate-600">সুরক্ষিত সংযোগ যাচাই হচ্ছে...</p>
+      <div className="min-h-screen bg-[#060a12] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <div className="h-9 w-9 mx-auto rounded-full border-2 border-teal-400 border-t-transparent animate-spin" />
+          <p className="text-sm text-slate-300">সুরক্ষিত সংযোগ যাচাই হচ্ছে...</p>
         </div>
       </div>
     );
   }
 
-  // Strict Login Gate: block unauthenticated visitors from seeing any shop data
+  // Strict Login Gate: Futuristic Obsidian Split Login with saved Google account chooser
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-7 sm:p-8 space-y-5">
-          <div className="text-center space-y-2">
-            <div className="h-12 w-12 mx-auto rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-sm">
-              <ShieldCheck className="h-6 w-6" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">বার্তা অটো</h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              আপনার দোকানের অর্ডার, কাস্টমার চ্যাট ও অটো-রিপ্লাই সুরক্ষিত রাখতে লগইন করুন।
-            </p>
-          </div>
-
-          {cloudError && (
-            <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{cloudError}</span>
-            </div>
-          )}
-
-          {/* Primary clean Google Sign-In (zero sensitive scopes) */}
-          <button
-            type="button"
-            onClick={() => void handleCloudSignIn()}
-            className="w-full h-11 px-4 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-sm font-medium rounded-xl inline-flex items-center justify-center gap-3 transition-colors shadow-xs cursor-pointer"
-          >
-            <svg className="h-5 w-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
-              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-            </svg>
-            Google দিয়ে লগইন
-          </button>
-
-          <div className="relative flex items-center py-0.5">
-            <div className="flex-grow border-t border-slate-200" />
-            <span className="shrink-0 mx-3 text-[11px] font-medium text-slate-400">
-              অথবা শপ লগইন লিংক
-            </span>
-            <div className="flex-grow border-t border-slate-200" />
-          </div>
-
-          {/* Instant 1-Tap Magic Shop Link Login (zero Google verification barrier) */}
-          <form onSubmit={handleShopLinkSubmit} className="space-y-2.5">
-            <div className="relative">
-              <Link2 className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={shopLinkInput}
-                onChange={(e) => setShopLinkInput(e.target.value)}
-                placeholder="অ্যাডমিনের পাঠানো শপ লগইন লিংক পেস্ট করুন"
-                className="w-full h-10 pl-9 pr-3 text-xs border border-slate-300 rounded-xl focus:outline-none focus:border-teal-600"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={shopLinkBusy || !shopLinkInput.trim()}
-              className="w-full h-10 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-            >
-              {shopLinkBusy ? 'যাচাই হচ্ছে...' : 'লিংক দিয়ে সরাসরি প্রবেশ করুন'}
-            </button>
-          </form>
-
-          <p className="text-[11px] text-center text-slate-500 leading-relaxed">
-            নতুন শপ মালিকরা অ্যাডমিনের পাঠানো লিংকে ট্যাপ করলেই কোনো Google ভেরিফিকেশন ঝামেলা ছাড়াই সাথে সাথে প্রবেশ করতে পারবেন।
-          </p>
-        </div>
-      </div>
+      <LoginScreen
+        cloudError={cloudError}
+        shopLinkInput={shopLinkInput}
+        shopLinkBusy={shopLinkBusy}
+        onShopLinkInputChange={setShopLinkInput}
+        onShopLinkSubmit={handleShopLinkSubmit}
+        onGoogleSignIn={handleCloudSignIn}
+      />
     );
   }
 
   // Unauthorized / suspended / expired account gate (403)
   if (accessDeniedMessage) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-rose-200 shadow-sm p-7 text-center space-y-5">
-          <div className="h-12 w-12 mx-auto rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center">
+      <div className="min-h-screen bg-[#060a12] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-[#0b1220] rounded-2xl border border-rose-400/25 p-7 text-center space-y-5">
+          <div className="h-12 w-12 mx-auto rounded-2xl bg-rose-500/15 border border-rose-400/30 text-rose-300 flex items-center justify-center">
             <Lock className="h-6 w-6" />
           </div>
           <div className="space-y-2">
-            <h1 className="text-lg font-bold text-slate-900">অনুমতি প্রয়োজন</h1>
-            <p className="text-sm text-slate-600 leading-relaxed">{accessDeniedMessage}</p>
+            <h1 className="font-display text-lg font-semibold text-white">অনুমতি প্রয়োজন</h1>
+            <p className="text-sm text-slate-300 leading-relaxed">{accessDeniedMessage}</p>
             {activeEmailLabel && (
-              <p className="text-xs font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded-lg py-2 px-3">
+              <p className="text-xs font-mono text-slate-200 bg-white/[0.04] border border-white/[0.08] rounded-xl py-2.5 px-3">
                 {activeEmailLabel}
               </p>
             )}
@@ -1536,10 +1538,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => void handleCloudSignOut()}
-            className="h-10 px-5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg inline-flex items-center gap-2 cursor-pointer"
+            className="h-10 px-5 bg-white hover:bg-slate-100 text-slate-950 text-sm font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
-            সাইন-আউট করুন
+            অন্য অ্যাকাউন্টে লগইন করুন
           </button>
         </div>
       </div>
@@ -1547,84 +1549,114 @@ export default function App() {
   }
 
   const activeNav =
-    visibleNavItems.find((item) => item.key === activeTab) ?? visibleNavItems[0] ?? NAV_ITEMS[1];
+    visibleNavItems.find((item) => item.key === activeTab) ?? visibleNavItems[0] ?? NAV_ITEMS[0];
+
+  const todayDhakaBadge = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const openEscCount = escalations.filter((e) => e.status === 'open').length;
+  const dueCrmCount = customers.filter((c) => c.followUpDate && c.followUpDate <= todayDhakaBadge).length;
+  const teamAlertCount = (() => {
+    if (userRole !== 'owner' || isShopLinkSession) return 0;
+    const [ty, tm, td] = todayDhakaBadge.split('-').map(Number);
+    const todayMs = Date.UTC(ty, tm - 1, td);
+    return workspaces.filter((ws) => {
+      if (ws.id === 'main-shop') return false;
+      if ((ws.balanceDue || 0) > 0) return true;
+      if (ws.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(ws.expiresAt)) {
+        const [ey, em, ed] = ws.expiresAt.split('-').map(Number);
+        const daysLeft = Math.round((Date.UTC(ey, em - 1, ed) - todayMs) / 86400000);
+        return daysLeft <= (ws.reminderDaysBefore ?? 7);
+      }
+      return false;
+    }).length;
+  })();
+
+  const groupedOrder: NavGroupKey[] = ['home', 'operations', 'catalog', 'automation'];
+
+  function renderNavBadge(key: TabKey) {
+    if (key === 'escalations' && openEscCount > 0) {
+      return (
+        <span className="text-[11px] font-mono font-semibold text-rose-300 tabular-nums shrink-0">
+          {openEscCount}
+        </span>
+      );
+    }
+    if (key === 'crm' && dueCrmCount > 0) {
+      return (
+        <span className="text-[11px] font-mono font-semibold text-teal-300 tabular-nums shrink-0">
+          {dueCrmCount}
+        </span>
+      );
+    }
+    if (key === 'team' && teamAlertCount > 0) {
+      return (
+        <span className="text-[11px] font-mono font-semibold text-amber-300 tabular-nums shrink-0">
+          {teamAlertCount}
+        </span>
+      );
+    }
+    return null;
+  }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen">
-        <div className="h-16 px-6 border-b border-slate-200 flex items-center justify-between gap-2">
+    <div className="min-h-screen workspace-canvas text-slate-900 flex">
+      {/* Desktop Obsidian Glass Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-[#0b1220] text-slate-200 border-r border-slate-800/80 sticky top-0 h-screen">
+        <div className="h-16 px-5 border-b border-white/[0.06] flex items-center">
           <button
             type="button"
-            onClick={() => handleSelectTab(ROLE_RANK[userRole] >= ROLE_RANK.admin ? 'phone' : 'orders')}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => handleSelectTab('overview')}
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer"
           >
-            বার্তা অটো
+            <div className="h-8 w-8 rounded-lg bg-teal-500/15 border border-teal-400/30 text-teal-300 flex items-center justify-center shrink-0">
+              <ShieldCheck className="h-4.5 w-4.5" strokeWidth={1.75} />
+            </div>
+            <span className="font-display text-base font-semibold tracking-tight text-white">
+              বার্তা অটো
+            </span>
           </button>
-          <span className="px-2 py-0.5 text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded-md whitespace-nowrap">
-            {ROLE_SHORT_LABELS[userRole]}
-          </span>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.key;
+        <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto obsidian-scroll">
+          {groupedOrder.map((groupKey) => {
+            const items = visibleNavItems.filter((item) => item.group === groupKey);
+            if (items.length === 0) return null;
             return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => handleSelectTab(item.key)}
-                className={`w-full h-10 px-3 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-slate-100 text-slate-900'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <Icon className="h-4.5 w-4.5 shrink-0" strokeWidth={1.75} />
-                <span className="truncate flex-1 text-left">{item.label}</span>
-                {item.key === 'escalations' && escalations.filter((e) => e.status === 'open').length > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded-full tabular-nums">
-                    {escalations.filter((e) => e.status === 'open').length}
-                  </span>
-                )}
-                {item.key === 'crm' && (() => {
-                  const todayDhaka = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
-                  const dueCount = customers.filter((c) => c.followUpDate && c.followUpDate <= todayDhaka).length;
-                  return dueCount > 0 ? (
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-teal-700 text-white rounded-full tabular-nums">
-                      {dueCount}
-                    </span>
-                  ) : null;
-                })()}
-                {item.key === 'team' && userRole === 'owner' && !isShopLinkSession && (() => {
-                  const todayDhaka = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
-                  const [ty, tm, td] = todayDhaka.split('-').map(Number);
-                  const todayMs = Date.UTC(ty, tm - 1, td);
-                  const count = workspaces.filter((ws) => {
-                    if (ws.id === 'main-shop') return false;
-                    if ((ws.balanceDue || 0) > 0) return true;
-                    if (ws.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(ws.expiresAt)) {
-                      const [ey, em, ed] = ws.expiresAt.split('-').map(Number);
-                      const daysLeft = Math.round((Date.UTC(ey, em - 1, ed) - todayMs) / 86400000);
-                      return daysLeft <= (ws.reminderDaysBefore ?? 7);
-                    }
-                    return false;
-                  }).length;
-                  return count > 0 ? (
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-500 text-white rounded-full tabular-nums">
-                      {count}
-                    </span>
-                  ) : null;
-                })()}
-              </button>
+              <div key={groupKey} className="space-y-1">
+                <p className="px-3 pb-1 text-[11px] font-medium text-slate-400/80">
+                  {NAV_GROUP_LABELS[groupKey]}
+                </p>
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => handleSelectTab(item.key)}
+                      className={`w-full h-9 px-3 rounded-lg flex items-center gap-2.5 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-white/[0.1] text-white'
+                          : 'text-slate-300/90 hover:bg-white/[0.05] hover:text-white'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${active ? 'text-teal-300' : 'text-slate-400'}`}
+                        strokeWidth={1.75}
+                      />
+                      <span className="truncate flex-1 text-left">{item.label}</span>
+                      {renderNavBadge(item.key)}
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-3">
+        <div className="p-3.5 border-t border-white/[0.06] space-y-3">
           {ROLE_RANK[userRole] >= ROLE_RANK.admin && authUser && (
             <CloudSyncCard
+              variant="dark"
               user={authUser}
               authReady={authReady}
               syncing={cloudSyncing}
@@ -1644,74 +1676,96 @@ export default function App() {
               }}
             />
           )}
-          <PWAInstallButton />
-          <div className="text-xs text-slate-500 space-y-1 px-1">
-            <p className="font-medium text-slate-800 truncate">
-              {isShopLinkSession && shopSession?.shopName ? shopSession.shopName : settings.shopName}
-            </p>
-            <p className="truncate font-mono text-[11px]">{activeEmailLabel}</p>
+          <PWAInstallButton variant="dark" />
+          <div className="pt-1 px-1 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-white truncate">
+                {isShopLinkSession && shopSession?.shopName ? shopSession.shopName : settings.shopName}
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">
+                {ROLE_SHORT_LABELS[userRole]}
+                {activeEmailLabel ? ` · ${activeEmailLabel}` : ''}
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => void handleCloudSignOut()}
-              className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-700 hover:text-rose-800 cursor-pointer"
+              title="সাইন-আউট"
+              aria-label="সাইন-আউট"
+              className="h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" />
-              সাইন-আউট
             </button>
           </div>
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Obsidian Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-[80vw] bg-white h-full border-r border-slate-200 flex flex-col">
-            <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-                বার্তা অটো
-              </span>
+          <aside className="relative w-72 max-w-[84vw] bg-[#0b1220] text-slate-200 h-full border-r border-slate-800 flex flex-col">
+            <div className="h-16 px-5 border-b border-white/[0.06] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-teal-500/15 border border-teal-400/30 text-teal-300 flex items-center justify-center">
+                  <ShieldCheck className="h-4.5 w-4.5" strokeWidth={1.75} />
+                </div>
+                <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap">
+                  বার্তা অটো
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
                 aria-label="মেনু বন্ধ করুন"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-              {visibleNavItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.key;
+            <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto obsidian-scroll">
+              {groupedOrder.map((groupKey) => {
+                const items = visibleNavItems.filter((item) => item.group === groupKey);
+                if (items.length === 0) return null;
                 return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => handleSelectTab(item.key)}
-                    className={`w-full h-11 px-3 rounded-lg flex items-center gap-3 text-sm font-medium whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-slate-100 text-slate-900'
-                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon className="h-4.5 w-4.5 shrink-0" strokeWidth={1.75} />
-                    <span className="flex-1 text-left">{item.label}</span>
-                    {item.key === 'escalations' && escalations.filter((e) => e.status === 'open').length > 0 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded-full tabular-nums">
-                        {escalations.filter((e) => e.status === 'open').length}
-                      </span>
-                    )}
-                  </button>
+                  <div key={groupKey} className="space-y-1">
+                    <p className="px-3 pb-1 text-[11px] font-medium text-slate-400/80">
+                      {NAV_GROUP_LABELS[groupKey]}
+                    </p>
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeTab === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => handleSelectTab(item.key)}
+                          className={`w-full h-10 px-3 rounded-lg flex items-center gap-3 text-sm font-medium whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'bg-white/[0.1] text-white'
+                              : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                          }`}
+                        >
+                          <Icon
+                            className={`h-4 w-4 shrink-0 ${active ? 'text-teal-300' : 'text-slate-400'}`}
+                            strokeWidth={1.75}
+                          />
+                          <span className="flex-1 text-left truncate">{item.label}</span>
+                          {renderNavBadge(item.key)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-200 space-y-3">
+            <div className="p-4 border-t border-white/[0.06] space-y-3">
               {ROLE_RANK[userRole] >= ROLE_RANK.admin && authUser && (
                 <CloudSyncCard
+                  variant="dark"
                   user={authUser}
                   authReady={authReady}
                   syncing={cloudSyncing}
@@ -1731,11 +1785,11 @@ export default function App() {
                   }}
                 />
               )}
-              <PWAInstallButton />
+              <PWAInstallButton variant="dark" />
               <button
                 type="button"
                 onClick={() => void handleCloudSignOut()}
-                className="w-full h-9 px-3 border border-rose-200 bg-rose-50 text-rose-700 text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full h-9 px-3 border border-rose-400/25 bg-rose-500/10 text-rose-200 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 সাইন-আউট ({ROLE_SHORT_LABELS[userRole]})
@@ -1747,7 +1801,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 px-4 sm:px-6 lg:px-8 bg-white border-b border-slate-200 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="h-16 px-4 sm:px-6 lg:px-8 bg-white/85 backdrop-blur-xl border-b border-slate-200/80 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -1757,25 +1811,43 @@ export default function App() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
-              {activeNav.title}
-            </h1>
+            <div className="flex items-center gap-2 min-w-0 text-sm">
+              <span className="hidden sm:inline text-slate-400 whitespace-nowrap shrink-0">
+                {NAV_GROUP_LABELS[activeNav.group]}
+              </span>
+              <span className="hidden sm:inline text-slate-300" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-display text-base font-semibold text-slate-900 truncate">
+                {activeNav.label}
+              </h1>
+            </div>
           </div>
 
-          {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="h-9 px-3 bg-slate-100/90 hover:bg-slate-200/80 text-slate-600 text-xs font-medium rounded-xl inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">দ্রুত খুঁজুন</span>
+              <span className="hidden md:inline font-mono text-[10px] text-slate-400">⌘K</span>
+            </button>
+
             <button
               type="button"
               onClick={() =>
-                handleSelectTab(activeTab === 'phone' ? 'simulator' : 'phone')
+                handleSelectTab(activeTab === 'orders' ? 'overview' : 'orders')
               }
-              className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 px-4 bg-[#0b1220] hover:bg-slate-800 text-white text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {activeTab === 'phone' ? 'রিপ্লাই টেস্টার' : 'ফোন কানেক্ট'}
+              {activeTab === 'orders' ? 'কমান্ড সেন্টার' : 'অর্ডার'}
             </button>
-          )}
+          </div>
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-24 sm:pb-24">
+        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-28 lg:pb-24">
           {error && (
             <div className="mb-6 flex items-start gap-2.5 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">
               <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-red-600" />
@@ -1785,13 +1857,29 @@ export default function App() {
 
           {loading ? (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
-                <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
-                <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              <div className="h-44 bg-white border border-slate-200/80 rounded-2xl animate-pulse" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="h-28 bg-white border border-slate-200/80 rounded-2xl animate-pulse" />
+                <div className="h-28 bg-white border border-slate-200/80 rounded-2xl animate-pulse" />
+                <div className="h-28 bg-white border border-slate-200/80 rounded-2xl animate-pulse" />
+                <div className="h-28 bg-white border border-slate-200/80 rounded-2xl animate-pulse" />
               </div>
-              <div className="h-96 bg-white border border-slate-200 rounded-xl animate-pulse" />
+              <div className="h-72 bg-white border border-slate-200/80 rounded-2xl animate-pulse" />
             </div>
+          ) : activeTab === 'overview' ? (
+            <CommandOverview
+              shopName={isShopLinkSession && shopSession?.shopName ? shopSession.shopName : settings.shopName}
+              userRole={userRole}
+              orders={orders}
+              products={products}
+              customers={customers}
+              escalations={escalations}
+              phoneBridge={phoneBridge}
+              replyStats={replyStats}
+              settings={settings}
+              onNavigate={(tab) => handleSelectTab(tab)}
+              onOpenCommandPalette={() => setCommandOpen(true)}
+            />
           ) : activeTab === 'phone' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <PhoneBridgeView
               phoneBridge={phoneBridge}
@@ -2022,6 +2110,59 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Compact Mobile Bottom Quick Navigation (<= 15% viewport height) */}
+      <nav
+        aria-label="মোবাইল দ্রুত নেভিগেশন"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0b1220]/95 backdrop-blur-xl border-t border-white/[0.08] grid grid-cols-4 px-1"
+      >
+        {[
+          { key: 'overview' as const, label: 'হোম', icon: LayoutDashboard },
+          { key: 'orders' as const, label: 'অর্ডার', icon: ShoppingBag },
+          { key: 'reports' as const, label: 'রিপোর্ট', icon: BarChart3 },
+        ].map((nav) => {
+          const Icon = nav.icon;
+          const active = activeTab === nav.key;
+          return (
+            <button
+              key={nav.key}
+              type="button"
+              onClick={() => handleSelectTab(nav.key)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                active ? 'text-teal-300' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Icon className="h-4 w-4" strokeWidth={1.75} />
+              <span className="whitespace-nowrap">{nav.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
+        >
+          <Menu className="h-4 w-4" strokeWidth={1.75} />
+          <span className="whitespace-nowrap">মেনু</span>
+        </button>
+      </nav>
+
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        navItems={visibleNavItems.map((item) => ({
+          key: item.key,
+          label: item.label,
+          title: item.title,
+          group: NAV_GROUP_LABELS[item.group],
+          icon: item.icon,
+        }))}
+        orders={orders}
+        products={products}
+        customers={customers}
+        onNavigate={(tab) => handleSelectTab(tab)}
+      />
+
       <ProductCalculator products={products} settings={settings} />
       <OfflineIndicator />
     </div>

@@ -238,7 +238,7 @@ export function PhoneBridgeView({
       )}
 
       {/* One-Tap Ready APK Download & Instant Store Setup */}
-      <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 text-white rounded-xl p-6 space-y-5 shadow-xs">
+      <section className="bg-[#0b1220] text-white border border-slate-800 rounded-2xl p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-teal-200">

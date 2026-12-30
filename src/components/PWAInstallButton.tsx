@@ -4,9 +4,10 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
+  variant?: 'light' | 'dark';
 }
 
-export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
+export function PWAInstallButton({ compact = false, variant = 'light' }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
@@ -22,16 +23,18 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
     setShowGuide(true);
   }
 
+  const buttonClass = compact
+    ? 'h-9 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer'
+    : variant === 'dark'
+      ? 'w-full h-9 px-3 bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-slate-200 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors'
+      : 'w-full h-10 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors';
+
   return (
     <>
       <button
         type="button"
         onClick={handleClick}
-        className={
-          compact
-            ? 'h-9 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer'
-            : 'w-full h-10 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors'
-        }
+        className={buttonClass}
       >
         <Download className="h-3.5 w-3.5 shrink-0" />
         <span>ফোনে ইনস্টল করুন</span>
