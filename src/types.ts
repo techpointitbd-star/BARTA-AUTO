@@ -187,6 +187,7 @@ export interface Order {
   items?: OrderItem[];
   deliveryArea?: 'inside_dhaka' | 'outside_dhaka';
   deliveryCharge: number;
+  discount?: number;
   totalAmount: number;
   status: OrderStatus;
   courierName?: string;

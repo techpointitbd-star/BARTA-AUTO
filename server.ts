@@ -1376,6 +1376,7 @@ function formatOrderInvoice(order: Order): string {
 
   const deliveryChargeText =
     order.deliveryCharge > 0 ? `৳${formatNumberBn(order.deliveryCharge)}` : 'ফ্রি';
+  const discountAmt = Math.max(0, Math.round(Number(order.discount) || 0));
 
   const lines = [
     `অর্ডার আইডি: ${order.orderCode}`,
@@ -1384,6 +1385,7 @@ function formatOrderInvoice(order: Order): string {
     order.address ? `ঠিকানা: ${order.address}` : '',
     `অর্ডারকৃত পণ্য: ${productSummary}`,
     `ডেলিভারি চার্জ: ${deliveryChargeText}`,
+    discountAmt > 0 ? `ডিসকাউন্ট: -৳${formatNumberBn(discountAmt)}` : '',
     order.totalAmount > 0 ? `টোটাল বিল: ৳${formatNumberBn(order.totalAmount)}` : '',
     store.settings.deliveryTime ? `ডেলিভারি সময়: ${store.settings.deliveryTime}` : '',
   ];
@@ -1404,6 +1406,7 @@ function createOrderRecord(params: {
   items?: OrderItem[];
   deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
   deliveryChargeOverride?: number;
+  discount?: number;
   customerProblem?: string;
   notes?: string;
 }): Order {
@@ -1445,7 +1448,11 @@ function createOrderRecord(params: {
     params.deliveryChargeOverride >= 0
       ? Math.round(params.deliveryChargeOverride)
       : deliveryCalc.charge;
-  const totalAmount = summary.subtotal + deliveryCharge;
+  const discount =
+    typeof params.discount === 'number' && Number.isFinite(params.discount) && params.discount > 0
+      ? Math.min(summary.subtotal + deliveryCharge, Math.round(params.discount))
+      : 0;
+  const totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
 
   const codeNumber = store.orderCounter;
   store.orderCounter = codeNumber + 1;
@@ -1467,6 +1474,7 @@ function createOrderRecord(params: {
     items,
     deliveryArea,
     deliveryCharge,
+    discount,
     totalAmount,
     status: 'pending',
     courierName: '',
@@ -1832,6 +1840,7 @@ function consolidateIntoRecentPendingOrder(
     address?: string;
     deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
     deliveryChargeOverride?: number;
+    discountOverride?: number;
     items: OrderItem[];
     customerMessage: string;
     notes?: string;
@@ -1932,7 +1941,14 @@ function consolidateIntoRecentPendingOrder(
     params.deliveryChargeOverride >= 0
       ? Math.round(params.deliveryChargeOverride)
       : deliveryCalc.charge;
-  const totalAmount = summary.subtotal + deliveryCharge;
+  const baseDiscount =
+    typeof params.discountOverride === 'number' &&
+    Number.isFinite(params.discountOverride) &&
+    params.discountOverride >= 0
+      ? Math.round(params.discountOverride)
+      : Math.max(0, Math.round(Number(existingOrder.discount) || 0));
+  const discount = Math.min(summary.subtotal + deliveryCharge, baseDiscount);
+  const totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
   const noteSource = (params.notes || params.customerMessage || '').trim();
   const updateNote = `পেন্ডিং অর্ডারে যুক্ত/আপডেট: ${noteSource.slice(0, 90)}`;
 
@@ -1948,6 +1964,7 @@ function consolidateIntoRecentPendingOrder(
     unitPrice: summary.unitPrice,
     deliveryArea: nextArea,
     deliveryCharge,
+    discount,
     totalAmount,
     modificationNote: updateNote.slice(0, 260),
     notes: existingOrder.notes
@@ -6970,6 +6987,14 @@ class BartaNotificationService : NotificationListenerService() {
       Number(b.deliveryCharge) >= 0
         ? Math.round(Number(b.deliveryCharge))
         : undefined;
+    const discountValue =
+      b.discount !== undefined &&
+      b.discount !== null &&
+      b.discount !== '' &&
+      Number.isFinite(Number(b.discount)) &&
+      Number(b.discount) >= 0
+        ? Math.round(Number(b.discount))
+        : undefined;
 
     const deliveryArea: 'inside_dhaka' | 'outside_dhaka' =
       b.deliveryArea === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka';
@@ -7000,6 +7025,7 @@ class BartaNotificationService : NotificationListenerService() {
         address: address || existingPending.address,
         deliveryArea,
         deliveryChargeOverride,
+        discountOverride: discountValue,
         items: resolvedItems,
         customerMessage: String(b.notes || `${resolvedItems.map((i) => i.productName).join(', ')}`),
         notes: String(b.notes || ''),
@@ -7022,6 +7048,7 @@ class BartaNotificationService : NotificationListenerService() {
       items,
       deliveryArea,
       deliveryChargeOverride,
+      discount: discountValue ?? 0,
       customerProblem: String(b.customerProblem || ''),
       notes: String(b.notes || ''),
     });
@@ -7059,6 +7086,10 @@ class BartaNotificationService : NotificationListenerService() {
       b.deliveryCharge !== undefined
         ? Math.max(0, Math.round(Number(b.deliveryCharge) || 0))
         : existing.deliveryCharge;
+    let discount =
+      b.discount !== undefined && b.discount !== null && b.discount !== ''
+        ? Math.max(0, Math.round(Number(b.discount) || 0))
+        : Math.max(0, Math.round(Number(existing.discount) || 0));
     let totalAmount = existing.totalAmount;
 
     if (nextItems) {
@@ -7076,12 +7107,14 @@ class BartaNotificationService : NotificationListenerService() {
           settings: store.settings,
         }).charge;
       }
-      totalAmount = summary.subtotal + deliveryCharge;
+      discount = Math.min(summary.subtotal + deliveryCharge, discount);
+      totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
     } else if (
       b.quantity !== undefined ||
       b.unitPrice !== undefined ||
       b.deliveryCharge !== undefined ||
-      b.deliveryArea !== undefined
+      b.deliveryArea !== undefined ||
+      b.discount !== undefined
     ) {
       const singleItems: OrderItem[] = [
         {
@@ -7099,7 +7132,9 @@ class BartaNotificationService : NotificationListenerService() {
           settings: store.settings,
         }).charge;
       }
-      totalAmount = unitPrice > 0 ? unitPrice * qty + deliveryCharge : deliveryCharge;
+      const sub = unitPrice > 0 ? unitPrice * qty : 0;
+      discount = Math.min(sub + deliveryCharge, discount);
+      totalAmount = Math.max(0, sub + deliveryCharge - discount);
       itemsToSave = singleItems;
     }
 
@@ -7120,6 +7155,7 @@ class BartaNotificationService : NotificationListenerService() {
       items: itemsToSave,
       deliveryArea: nextArea,
       deliveryCharge,
+      discount,
       totalAmount,
       courierName:
         typeof b.courierName === 'string' ? b.courierName.trim().slice(0, 80) : existing.courierName || '',
@@ -7197,14 +7233,20 @@ class BartaNotificationService : NotificationListenerService() {
 
     const asciiText = bnDigitsToAscii(rawText);
     let customerName = extractLabeled([
+      /(?:^|[\n,;])[\s•\-*]*?(?:কাস্টমার(?:ের)?\s*নাম|নাম|name)\s*[:\-–=]?\s+([^\n,;|।]+)/i,
       /(?:নাম|name|কাস্টমার)\s*[:\-–=]\s*([^\n,;|।]+)/i,
     ]);
+    // Avoid accidentally capturing a phone number or address as customerName
+    if (/^(?:\+?88)?0?1[3-9]\d{8}/.test(bnDigitsToAscii(customerName).replace(/\D+/g, ''))) {
+      customerName = '';
+    }
     let phone = extractPhoneFromText(rawText) || '';
     let address = extractLabeled([
+      /(?:^|[\n,;])[\s•\-*]*?(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address|লোকেশন|location)\s*[:\-–=]?\s+([^\n।]+)/i,
       /(?:ঠিকানা|address|ডেলিভারি\s*ঠিকানা|লোকেশন|location)\s*[:\-–=]\s*([^\n।]+)/i,
     ]);
     let notes = extractLabeled([
-      /(?:নোট|note|বিশেষ\s*নোট|সমস্যা|মন্তব্য)\s*[:\-–=]\s*([^\n]+)/i,
+      /(?:^|[\n,;])[\s•\-*]*?(?:বিশেষ\s*নোট|নোট|note|সমস্যা|মন্তব্য)\s*[:\-–=]\s*([^\n]+)/i,
     ]);
     let customDeliveryCharge: number | null = null;
     const deliveryMatch = asciiText.match(
@@ -7213,6 +7255,14 @@ class BartaNotificationService : NotificationListenerService() {
     if (deliveryMatch?.[1]) {
       const dc = Number(deliveryMatch[1]);
       if (Number.isFinite(dc) && dc >= 0 && dc <= 5000) customDeliveryCharge = Math.round(dc);
+    }
+    let discountAmount = 0;
+    const discountMatch = asciiText.match(
+      /(?:ডিসকাউন্ট|ছাড়|ছার|discount|ডিসকাউন্ড)\s*[:\-–=]?\s*(?:৳|tk\.?\s*)?(\d{1,5})/i
+    );
+    if (discountMatch?.[1]) {
+      const d = Number(discountMatch[1]);
+      if (Number.isFinite(d) && d > 0 && d <= 100000) discountAmount = Math.round(d);
     }
 
     // Deterministic product extraction using real catalog & MOQ pricing
@@ -7371,7 +7421,8 @@ class BartaNotificationService : NotificationListenerService() {
       settings: store.settings,
     });
     const deliveryCharge = customDeliveryCharge !== null ? customDeliveryCharge : deliveryCalc.charge;
-    const totalAmount = subtotal + deliveryCharge;
+    const cappedDiscount = Math.min(subtotal + deliveryCharge, Math.max(0, discountAmount));
+    const totalAmount = Math.max(0, subtotal + deliveryCharge - cappedDiscount);
 
     const warnings: string[] = [];
     if (!customerName) warnings.push('কাস্টমারের নাম পাওয়া যায়নি — নিচে লিখে দিন।');
@@ -7382,9 +7433,10 @@ class BartaNotificationService : NotificationListenerService() {
     res.json({
       customerName: customerName.slice(0, 80),
       phone: normalizePhoneField(phone),
-      address: address.slice(0, 260),
+      address: address.replace(/^(?:ঠিকানা|address)\s*[:\-–=]?\s*/i, '').slice(0, 260),
       deliveryArea,
       deliveryCharge,
+      discount: cappedDiscount,
       customDeliveryCharge: customDeliveryCharge !== null,
       deliveryReasonLabel:
         customDeliveryCharge !== null

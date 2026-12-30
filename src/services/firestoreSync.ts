@@ -473,6 +473,25 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         ...(Array.isArray(o.items) ? { items: o.items } : {}),
         ...(o.deliveryArea ? { deliveryArea: o.deliveryArea } : {}),
         deliveryCharge: Number(o.deliveryCharge) || 0,
+        discount: (() => {
+          if (typeof o.discount === 'number' && Number.isFinite(o.discount) && o.discount > 0) {
+            return Math.round(o.discount);
+          }
+          const itemsArr =
+            Array.isArray(o.items) && o.items.length > 0
+              ? o.items
+              : [{ quantity: Number(o.quantity) || 1, unitPrice: Number(o.unitPrice) || 0 }];
+          const sub = Math.round(
+            itemsArr.reduce(
+              (s, it) => s + Math.max(0, Number(it.quantity) || 0) * Math.max(0, Number(it.unitPrice) || 0),
+              0
+            )
+          );
+          const del = Number(o.deliveryCharge) || 0;
+          const tot = Number(o.totalAmount) || 0;
+          const diff = Math.round(sub + del - tot);
+          return sub > 0 && tot >= 0 && diff >= 1 ? diff : 0;
+        })(),
         totalAmount: Number(o.totalAmount) || 0,
         status: safeOrderStatus(o.status),
         courierName: o.courierName || '',

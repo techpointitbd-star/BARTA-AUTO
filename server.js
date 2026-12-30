@@ -5349,6 +5349,7 @@ function formatOrderInvoice(order) {
     return `${it.productName} (${qtyLabel})`;
   }).join(", ");
   const deliveryChargeText = order.deliveryCharge > 0 ? `\u09F3${formatNumberBn(order.deliveryCharge)}` : "\u09AB\u09CD\u09B0\u09BF";
+  const discountAmt = Math.max(0, Math.round(Number(order.discount) || 0));
   const lines = [
     `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u0987\u09A1\u09BF: ${order.orderCode}`,
     `\u09A8\u09BE\u09AE: ${order.customerName}`,
@@ -5356,6 +5357,7 @@ function formatOrderInvoice(order) {
     order.address ? `\u09A0\u09BF\u0995\u09BE\u09A8\u09BE: ${order.address}` : "",
     `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF: ${productSummary}`,
     `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C: ${deliveryChargeText}`,
+    discountAmt > 0 ? `\u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F: -\u09F3${formatNumberBn(discountAmt)}` : "",
     order.totalAmount > 0 ? `\u099F\u09CB\u099F\u09BE\u09B2 \u09AC\u09BF\u09B2: \u09F3${formatNumberBn(order.totalAmount)}` : "",
     store.settings.deliveryTime ? `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC: ${store.settings.deliveryTime}` : ""
   ];
@@ -5387,7 +5389,8 @@ function createOrderRecord(params) {
     settings: store.settings
   });
   const deliveryCharge = typeof params.deliveryChargeOverride === "number" && Number.isFinite(params.deliveryChargeOverride) && params.deliveryChargeOverride >= 0 ? Math.round(params.deliveryChargeOverride) : deliveryCalc.charge;
-  const totalAmount = summary.subtotal + deliveryCharge;
+  const discount = typeof params.discount === "number" && Number.isFinite(params.discount) && params.discount > 0 ? Math.min(summary.subtotal + deliveryCharge, Math.round(params.discount)) : 0;
+  const totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
   const codeNumber = store.orderCounter;
   store.orderCounter = codeNumber + 1;
   const order = {
@@ -5407,6 +5410,7 @@ function createOrderRecord(params) {
     items,
     deliveryArea,
     deliveryCharge,
+    discount,
     totalAmount,
     status: "pending",
     courierName: "",
@@ -5720,7 +5724,9 @@ function consolidateIntoRecentPendingOrder(existingOrder, params) {
     settings: store.settings
   });
   const deliveryCharge = typeof params.deliveryChargeOverride === "number" && Number.isFinite(params.deliveryChargeOverride) && params.deliveryChargeOverride >= 0 ? Math.round(params.deliveryChargeOverride) : deliveryCalc.charge;
-  const totalAmount = summary.subtotal + deliveryCharge;
+  const baseDiscount = typeof params.discountOverride === "number" && Number.isFinite(params.discountOverride) && params.discountOverride >= 0 ? Math.round(params.discountOverride) : Math.max(0, Math.round(Number(existingOrder.discount) || 0));
+  const discount = Math.min(summary.subtotal + deliveryCharge, baseDiscount);
+  const totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
   const noteSource = (params.notes || params.customerMessage || "").trim();
   const updateNote = `\u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4/\u0986\u09AA\u09A1\u09C7\u099F: ${noteSource.slice(0, 90)}`;
   const updated = {
@@ -5735,6 +5741,7 @@ function consolidateIntoRecentPendingOrder(existingOrder, params) {
     unitPrice: summary.unitPrice,
     deliveryArea: nextArea,
     deliveryCharge,
+    discount,
     totalAmount,
     modificationNote: updateNote.slice(0, 260),
     notes: existingOrder.notes ? `${existingOrder.notes} | ${updateNote}`.slice(-300) : updateNote.slice(0, 300),
@@ -9744,6 +9751,7 @@ class BartaNotificationService : NotificationListenerService() {
     const items = sanitizeOrderItems(b.items);
     const product = b.productId ? store.products.find((p) => p.id === b.productId) ?? null : productName ? store.products.find((p) => p.name.toLowerCase().includes(productName.toLowerCase())) ?? null : null;
     const deliveryChargeOverride = b.deliveryCharge !== void 0 && b.deliveryCharge !== null && b.deliveryCharge !== "" && Number.isFinite(Number(b.deliveryCharge)) && Number(b.deliveryCharge) >= 0 ? Math.round(Number(b.deliveryCharge)) : void 0;
+    const discountValue = b.discount !== void 0 && b.discount !== null && b.discount !== "" && Number.isFinite(Number(b.discount)) && Number(b.discount) >= 0 ? Math.round(Number(b.discount)) : void 0;
     const deliveryArea = b.deliveryArea === "inside_dhaka" ? "inside_dhaka" : "outside_dhaka";
     const resolvedItems = items && items.length > 0 ? items : [
       {
@@ -9766,6 +9774,7 @@ class BartaNotificationService : NotificationListenerService() {
         address: address || existingPending.address,
         deliveryArea,
         deliveryChargeOverride,
+        discountOverride: discountValue,
         items: resolvedItems,
         customerMessage: String(b.notes || `${resolvedItems.map((i) => i.productName).join(", ")}`),
         notes: String(b.notes || ""),
@@ -9787,6 +9796,7 @@ class BartaNotificationService : NotificationListenerService() {
       items,
       deliveryArea,
       deliveryChargeOverride,
+      discount: discountValue ?? 0,
       customerProblem: String(b.customerProblem || ""),
       notes: String(b.notes || "")
     });
@@ -9810,6 +9820,7 @@ class BartaNotificationService : NotificationListenerService() {
     let unitPrice = b.unitPrice !== void 0 ? Math.max(0, Math.round(Number(b.unitPrice) || 0)) : existing.unitPrice;
     let itemsToSave = existing.items;
     let deliveryCharge = b.deliveryCharge !== void 0 ? Math.max(0, Math.round(Number(b.deliveryCharge) || 0)) : existing.deliveryCharge;
+    let discount = b.discount !== void 0 && b.discount !== null && b.discount !== "" ? Math.max(0, Math.round(Number(b.discount) || 0)) : Math.max(0, Math.round(Number(existing.discount) || 0));
     let totalAmount = existing.totalAmount;
     if (nextItems) {
       itemsToSave = nextItems;
@@ -9826,8 +9837,9 @@ class BartaNotificationService : NotificationListenerService() {
           settings: store.settings
         }).charge;
       }
-      totalAmount = summary.subtotal + deliveryCharge;
-    } else if (b.quantity !== void 0 || b.unitPrice !== void 0 || b.deliveryCharge !== void 0 || b.deliveryArea !== void 0) {
+      discount = Math.min(summary.subtotal + deliveryCharge, discount);
+      totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
+    } else if (b.quantity !== void 0 || b.unitPrice !== void 0 || b.deliveryCharge !== void 0 || b.deliveryArea !== void 0 || b.discount !== void 0) {
       const singleItems = [
         {
           productId,
@@ -9844,7 +9856,9 @@ class BartaNotificationService : NotificationListenerService() {
           settings: store.settings
         }).charge;
       }
-      totalAmount = unitPrice > 0 ? unitPrice * qty + deliveryCharge : deliveryCharge;
+      const sub = unitPrice > 0 ? unitPrice * qty : 0;
+      discount = Math.min(sub + deliveryCharge, discount);
+      totalAmount = Math.max(0, sub + deliveryCharge - discount);
       itemsToSave = singleItems;
     }
     const updated = {
@@ -9861,6 +9875,7 @@ class BartaNotificationService : NotificationListenerService() {
       items: itemsToSave,
       deliveryArea: nextArea,
       deliveryCharge,
+      discount,
       totalAmount,
       courierName: typeof b.courierName === "string" ? b.courierName.trim().slice(0, 80) : existing.courierName || "",
       trackingCode: typeof b.trackingCode === "string" ? b.trackingCode.trim().slice(0, 80) : existing.trackingCode || "",
@@ -9914,14 +9929,19 @@ class BartaNotificationService : NotificationListenerService() {
     };
     const asciiText = bnDigitsToAscii(rawText);
     let customerName = extractLabeled([
+      /(?:^|[\n,;])[\s•\-*]*?(?:কাস্টমার(?:ের)?\s*নাম|নাম|name)\s*[:\-–=]?\s+([^\n,;|।]+)/i,
       /(?:নাম|name|কাস্টমার)\s*[:\-–=]\s*([^\n,;|।]+)/i
     ]);
+    if (/^(?:\+?88)?0?1[3-9]\d{8}/.test(bnDigitsToAscii(customerName).replace(/\D+/g, ""))) {
+      customerName = "";
+    }
     let phone = extractPhoneFromText(rawText) || "";
     let address = extractLabeled([
+      /(?:^|[\n,;])[\s•\-*]*?(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address|লোকেশন|location)\s*[:\-–=]?\s+([^\n।]+)/i,
       /(?:ঠিকানা|address|ডেলিভারি\s*ঠিকানা|লোকেশন|location)\s*[:\-–=]\s*([^\n।]+)/i
     ]);
     let notes = extractLabeled([
-      /(?:নোট|note|বিশেষ\s*নোট|সমস্যা|মন্তব্য)\s*[:\-–=]\s*([^\n]+)/i
+      /(?:^|[\n,;])[\s•\-*]*?(?:বিশেষ\s*নোট|নোট|note|সমস্যা|মন্তব্য)\s*[:\-–=]\s*([^\n]+)/i
     ]);
     let customDeliveryCharge = null;
     const deliveryMatch = asciiText.match(
@@ -9930,6 +9950,14 @@ class BartaNotificationService : NotificationListenerService() {
     if (deliveryMatch?.[1]) {
       const dc = Number(deliveryMatch[1]);
       if (Number.isFinite(dc) && dc >= 0 && dc <= 5e3) customDeliveryCharge = Math.round(dc);
+    }
+    let discountAmount = 0;
+    const discountMatch = asciiText.match(
+      /(?:ডিসকাউন্ট|ছাড়|ছার|discount|ডিসকাউন্ড)\s*[:\-–=]?\s*(?:৳|tk\.?\s*)?(\d{1,5})/i
+    );
+    if (discountMatch?.[1]) {
+      const d = Number(discountMatch[1]);
+      if (Number.isFinite(d) && d > 0 && d <= 1e5) discountAmount = Math.round(d);
     }
     const advMoq = getAdvancedOptionsFromSettings(store.settings);
     const parsedLocalItems = extractOrderItemsFromText(rawText, store.products, advMoq.moqDefaultMinKg);
@@ -10047,7 +10075,8 @@ ${catalogShort}
       settings: store.settings
     });
     const deliveryCharge = customDeliveryCharge !== null ? customDeliveryCharge : deliveryCalc.charge;
-    const totalAmount = subtotal + deliveryCharge;
+    const cappedDiscount = Math.min(subtotal + deliveryCharge, Math.max(0, discountAmount));
+    const totalAmount = Math.max(0, subtotal + deliveryCharge - cappedDiscount);
     const warnings = [];
     if (!customerName) warnings.push("\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF \u2014 \u09A8\u09BF\u099A\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09A8\u0964");
     if (!phone || phone.replace(/\D+/g, "").length < 10) warnings.push("\u09B8\u09A0\u09BF\u0995 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964");
@@ -10056,9 +10085,10 @@ ${catalogShort}
     res.json({
       customerName: customerName.slice(0, 80),
       phone: normalizePhoneField(phone),
-      address: address.slice(0, 260),
+      address: address.replace(/^(?:ঠিকানা|address)\s*[:\-–=]?\s*/i, "").slice(0, 260),
       deliveryArea,
       deliveryCharge,
+      discount: cappedDiscount,
       customDeliveryCharge: customDeliveryCharge !== null,
       deliveryReasonLabel: customDeliveryCharge !== null ? "\u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09A5\u09C7\u0995\u09C7 \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09BF\u09A4 \u099A\u09BE\u09B0\u09CD\u099C" : deliveryCalc.reasonLabel,
       items,

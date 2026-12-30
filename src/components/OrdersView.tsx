@@ -89,6 +89,7 @@ interface OrderEditDraft {
   status: OrderStatus;
   customerProblem: string;
   notes: string;
+  discount: number;
   items: OrderItem[];
   selectedProductToAdd: string;
 }
@@ -164,6 +165,7 @@ export function OrdersView({
   const [createItems, setCreateItems] = useState<OrderItem[]>([]);
   const [createAddProductId, setCreateAddProductId] = useState<string>(products[0]?.id || '');
   const [createDeliveryOverride, setCreateDeliveryOverride] = useState('');
+  const [createDiscount, setCreateDiscount] = useState('');
   const [createError, setCreateError] = useState('');
 
   async function refreshOrders() {
@@ -254,6 +256,7 @@ export function OrdersView({
       status: order.status,
       customerProblem: order.customerProblem || '',
       notes: order.notes || '',
+      discount: Math.max(0, Math.round(Number(order.discount) || 0)),
       items: getEffectiveOrderItems(order).map((it) => ({ ...it })),
       selectedProductToAdd: products[0]?.id || '',
     });
@@ -318,6 +321,7 @@ export function OrdersView({
           status: editDraft.status,
           customerProblem: editDraft.customerProblem.trim(),
           notes: editDraft.notes.trim(),
+          discount: Math.max(0, Math.round(Number(editDraft.discount) || 0)),
           items: safeItems,
         }),
       });
@@ -607,6 +611,7 @@ export function OrdersView({
     setCreateItems([]);
     setCreateAddProductId(products[0]?.id || '');
     setCreateDeliveryOverride('');
+    setCreateDiscount('');
     setCreateError('');
   }
 
@@ -632,6 +637,7 @@ export function OrdersView({
         address?: string;
         deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
         deliveryCharge?: number;
+        discount?: number;
         customDeliveryCharge?: boolean;
         deliveryReasonLabel?: string;
         items?: OrderItem[];
@@ -669,6 +675,9 @@ export function OrdersView({
         setCreateDeliveryOverride(String(Math.max(0, Math.round(data.deliveryCharge))));
       } else {
         setCreateDeliveryOverride('');
+      }
+      if (typeof data.discount === 'number' && data.discount > 0) {
+        setCreateDiscount(String(Math.round(data.discount)));
       }
       setParseDeliveryReason(data.deliveryReasonLabel || '');
       setParseUsedAi(Boolean(data.usedAi));
@@ -751,7 +760,11 @@ export function OrdersView({
   const createDeliveryCharge = hasDeliveryOverride
     ? Math.max(0, Math.round(Number(createDeliveryOverride) || 0))
     : createDeliveryCalc.charge;
-  const createTotalAmount = createSubtotal + createDeliveryCharge;
+  const createDiscountAmount = Math.min(
+    createSubtotal + createDeliveryCharge,
+    Math.max(0, Math.round(Number(createDiscount) || 0))
+  );
+  const createTotalAmount = Math.max(0, createSubtotal + createDeliveryCharge - createDiscountAmount);
 
   async function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -792,6 +805,9 @@ export function OrdersView({
       }
       if (hasDeliveryOverride) {
         payload.deliveryCharge = createDeliveryCharge;
+      }
+      if (createDiscountAmount > 0) {
+        payload.discount = createDiscountAmount;
       }
 
       const res = await apiFetch('/api/orders', {
@@ -1161,8 +1177,8 @@ export function OrdersView({
                       )}
                       <input
                         type="number"
-                        step="0.1"
-                        min={0.05}
+                        step="any"
+                        min={0.01}
                         max={500}
                         value={form.quantity}
                         onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })}
@@ -1194,12 +1210,12 @@ export function OrdersView({
                           <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
                             <input
                               type="number"
-                              step="0.1"
-                              min={0.05}
+                              step="any"
+                              min={0.01}
                               value={item.quantity}
                               onChange={(e) =>
                                 updateCreateItem(idx, {
-                                  quantity: Math.max(0.05, Number(e.target.value) || 0),
+                                  quantity: Number(e.target.value) || 0,
                                 })
                               }
                               className="w-full h-8 px-2 border border-slate-200 rounded-md text-xs tabular-nums"
@@ -1211,7 +1227,7 @@ export function OrdersView({
                             <input
                               type="number"
                               min={0}
-                              step="1"
+                              step="any"
                               value={item.unitPrice}
                               onChange={(e) =>
                                 updateCreateItem(idx, {
@@ -1276,12 +1292,29 @@ export function OrdersView({
                         <input
                           type="number"
                           min={0}
+                          step="any"
                           value={hasDeliveryOverride ? createDeliveryOverride : createDeliveryCharge}
                           onChange={(e) => setCreateDeliveryOverride(e.target.value)}
                           className="w-20 h-7 px-2 border border-slate-200 rounded-md text-xs font-semibold tabular-nums"
                           title="ইচ্ছেমতো ডেলিভারি চার্জ পরিবর্তন করুন"
                         />
                       </div>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">ডিসকাউন্ট (-)</p>
+                    <div className="flex items-center gap-1 mt-0.5">
+                      <span className="text-rose-500 font-semibold">-৳</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        placeholder="0"
+                        value={createDiscount}
+                        onChange={(e) => setCreateDiscount(e.target.value)}
+                        className="w-20 h-7 px-2 border border-rose-200 rounded-md text-xs font-semibold text-rose-700 tabular-nums focus:outline-none focus:border-rose-500"
+                        title="ডিসকাউন্ট / ছাড়ের পরিমাণ (টাকা)"
+                      />
                     </div>
                   </div>
                   <div className="pl-3 border-l border-slate-200">
@@ -1522,22 +1555,34 @@ export function OrdersView({
                 const waUrl = buildWhatsAppOrderUrl(order, shopName);
 
                 const draftSubtotal = isEditOpen
-                  ? editDraft.items.reduce(
-                      (s, it) =>
-                        s +
-                        Math.max(0, Number(it.unitPrice) || 0) *
-                          Math.max(1, Number(it.quantity) || 1),
-                      0
+                  ? Math.round(
+                      editDraft.items.reduce(
+                        (s, it) =>
+                          s +
+                          Math.max(0, Number(it.unitPrice) || 0) *
+                            Math.max(0.05, Number(it.quantity) || 0),
+                        0
+                      )
                     )
                   : 0;
                 const draftDelivery = isEditOpen
                   ? draftSubtotal > 0
-                    ? editDraft.deliveryArea === 'inside_dhaka'
-                      ? insideCharge
-                      : outsideCharge
+                    ? computeDeliveryCharge({
+                        items: editDraft.items,
+                        products,
+                        deliveryArea: editDraft.deliveryArea,
+                        settings: {
+                          deliveryInsideDhaka: insideCharge,
+                          deliveryOutsideDhaka: outsideCharge,
+                          knowledgeParagraph: settings?.knowledgeParagraph || '',
+                        },
+                      }).charge
                     : 0
                   : 0;
-                const draftTotal = draftSubtotal + draftDelivery;
+                const draftDiscount = isEditOpen
+                  ? Math.min(draftSubtotal + draftDelivery, Math.max(0, Math.round(Number(editDraft.discount) || 0)))
+                  : 0;
+                const draftTotal = Math.max(0, draftSubtotal + draftDelivery - draftDiscount);
 
                 return (
                   <div
@@ -1671,6 +1716,7 @@ export function OrdersView({
                                   : order.deliveryArea === 'outside_dhaka'
                                     ? ' · ঢাকার বাইরে'
                                     : ''}
+                                {(order.discount || 0) > 0 ? ` · ডিসকাউন্ট -৳${order.discount}` : ''}
                                 )
                               </span>
                             </p>
@@ -1919,13 +1965,13 @@ export function OrdersView({
                                 />
                                 <input
                                   type="number"
-                                  step="0.05"
-                                  min={0.05}
+                                  step="any"
+                                  min={0.01}
                                   max={999}
                                   value={it.quantity}
                                   onChange={(e) =>
                                     updateDraftItem(idx, {
-                                      quantity: Math.max(0.05, Number(e.target.value) || 0.05),
+                                      quantity: Math.max(0.01, Number(e.target.value) || 0),
                                     })
                                   }
                                   className="col-span-2 h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
@@ -2008,11 +2054,29 @@ export function OrdersView({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
-                          <div className="text-xs text-slate-700 tabular-nums">
-                            সাবটোটাল: <strong>৳{draftSubtotal}</strong> + ডেলিভারি:{' '}
-                            <strong>৳{draftDelivery}</strong> ={' '}
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 tabular-nums">
+                            <span>
+                              সাবটোটাল: <strong>৳{draftSubtotal}</strong> + ডেলিভারি:{' '}
+                              <strong>৳{draftDelivery}</strong>
+                            </span>
+                            <label className="inline-flex items-center gap-1 text-rose-700">
+                              <span>− ডিসকাউন্ট: ৳</span>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={editDraft.discount || 0}
+                                onChange={(e) =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    discount: Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                                className="w-20 h-7 px-2 bg-white border border-rose-200 rounded-md text-xs font-semibold text-rose-700 tabular-nums"
+                              />
+                            </label>
                             <span className="text-sm font-bold text-teal-800">
-                              মোট ৳{draftTotal}
+                              = মোট ৳{draftTotal}
                             </span>
                           </div>
                           <button
