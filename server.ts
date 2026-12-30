@@ -94,6 +94,7 @@ import {
   parseFreeformDeliveryPolicy,
   upsertDeliveryPolicyInParagraph,
   upsertDeliveryPolicyParagraph,
+  upsertDeliveryReplyTemplates,
 } from './src/utils/delivery';
 import {
   getAdvancedOptionsFromSettings,
@@ -2504,9 +2505,13 @@ async function generateProductReply(
           store.orders[ordIdx] = {
             ...store.orders[ordIdx],
             courierStatus: live.statusText,
+            consignmentId: live.consignmentId || store.orders[ordIdx].consignmentId || '',
+            trackingCode: live.trackingCode || store.orders[ordIdx].trackingCode || '',
             updatedAt: new Date().toISOString(),
           };
           targetOrder.courierStatus = live.statusText;
+          targetOrder.consignmentId = store.orders[ordIdx].consignmentId;
+          targetOrder.trackingCode = store.orders[ordIdx].trackingCode;
           saveStore();
         }
       } catch {
@@ -2523,6 +2528,7 @@ async function generateProductReply(
       settings,
       customerOrders,
       alreadyGreeted,
+      history,
     });
     if (localHit) {
       if (convKey && options?.recordMemory !== false) {
@@ -3945,7 +3951,16 @@ async function startServer() {
           } else {
             const localTs = String(o.updatedAt || o.createdAt || '');
             const cloudTs = String(prev.updatedAt || prev.createdAt || '');
-            if (localTs > cloudTs) map.set(o.id, o);
+            const winner = localTs > cloudTs ? o : prev;
+            const loser = localTs > cloudTs ? prev : o;
+            // Never let a stripped/older snapshot wipe an existing courier Parcel ID / tracking code
+            map.set(o.id, {
+              ...winner,
+              courierName: winner.courierName || loser.courierName || '',
+              trackingCode: winner.trackingCode || loser.trackingCode || '',
+              consignmentId: winner.consignmentId || loser.consignmentId || '',
+              courierStatus: winner.courierStatus || loser.courierStatus || '',
+            });
           }
         }
         store.orders = Array.from(map.values())
@@ -5691,6 +5706,27 @@ class BartaNotificationService : NotificationListenerService() {
     saveStore();
 
     res.json({ ok: true, settings: store.settings, parsed });
+  });
+
+  // Save custom delivery charge & free-delivery product reply templates
+  app.post('/api/ai/apply-delivery-reply-templates', (req: Request, res: Response) => {
+    const standardReply =
+      typeof req.body?.standardReply === 'string' ? req.body.standardReply.trim().slice(0, 700) : '';
+    const freeProductReply =
+      typeof req.body?.freeProductReply === 'string'
+        ? req.body.freeProductReply.trim().slice(0, 700)
+        : '';
+
+    const nextParagraph = upsertDeliveryReplyTemplates(store.settings.knowledgeParagraph || '', {
+      standardReply,
+      freeProductReply,
+    });
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 8000);
+    store.settings.updatedAt = new Date().toISOString();
+    conversationMemory.clear();
+    saveStore();
+
+    res.json({ ok: true, settings: store.settings });
   });
 
   // Save/apply advanced automation options (discount/wholesale escalation replies + human takeover pause duration)

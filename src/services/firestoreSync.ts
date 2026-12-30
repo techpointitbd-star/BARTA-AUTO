@@ -477,6 +477,7 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         status: safeOrderStatus(o.status),
         courierName: o.courierName || '',
         trackingCode: o.trackingCode || '',
+        consignmentId: o.consignmentId || '',
         courierStatus: o.courierStatus || '',
         customerProblem: o.customerProblem || '',
         cancelRequested: Boolean(o.cancelRequested),

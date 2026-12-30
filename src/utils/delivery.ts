@@ -43,6 +43,15 @@ export const DELIVERY_BLOCK_START = '[ওজনভিত্তিক ডেল�
 export const DELIVERY_BLOCK_END = '[/ওজনভিত্তিক ডেলিভারি নিয়ম]';
 export const DELIVERY_PARA_START = '[ডেলিভারি পলিসি প্যারাগ্রাফ]';
 export const DELIVERY_PARA_END = '[/ডেলিভারি পলিসি প্যারাগ্রাফ]';
+export const DELIVERY_REPLY_START = '[ডেলিভারি চার্জ রিপ্লাই]';
+export const DELIVERY_REPLY_END = '[/ডেলিভারি চার্জ রিপ্লাই]';
+export const FREE_DELIVERY_REPLY_START = '[ফ্রি ডেলিভারি রিপ্লাই]';
+export const FREE_DELIVERY_REPLY_END = '[/ফ্রি ডেলিভারি রিপ্লাই]';
+
+export interface DeliveryReplyTemplates {
+  standardReply: string;
+  freeProductReply: string;
+}
 
 export interface ParsedFreeformDeliveryPolicy {
   insideDhaka: number | null;
@@ -76,6 +85,103 @@ export function upsertDeliveryPolicyParagraph(
   if (!clean) return stripped;
   const wrapped = `${DELIVERY_PARA_START}\n${clean}\n${DELIVERY_PARA_END}`;
   return stripped ? `${stripped}\n\n${wrapped}` : wrapped;
+}
+
+function extractMarkerBlock(text: string | undefined, start: string, end: string): string {
+  if (!text) return '';
+  const startIdx = text.indexOf(start);
+  const endIdx = text.indexOf(end);
+  if (startIdx >= 0 && endIdx > startIdx) {
+    return text.slice(startIdx + start.length, endIdx).trim();
+  }
+  return '';
+}
+
+function upsertMarkerBlock(
+  text: string,
+  start: string,
+  end: string,
+  value: string
+): string {
+  const raw = (text || '').trim();
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const blockRegex = new RegExp(`${esc(start)}[\\s\\S]*?${esc(end)}`, 'g');
+  const stripped = raw.replace(blockRegex, '').replace(/\n{3,}/g, '\n\n').trim();
+  const clean = (value || '').trim();
+  if (!clean) return stripped;
+  const wrapped = `${start}\n${clean}\n${end}`;
+  return stripped ? `${stripped}\n\n${wrapped}` : wrapped;
+}
+
+export function extractDeliveryReplyTemplates(knowledgeParagraph?: string): DeliveryReplyTemplates {
+  return {
+    standardReply: extractMarkerBlock(knowledgeParagraph, DELIVERY_REPLY_START, DELIVERY_REPLY_END),
+    freeProductReply: extractMarkerBlock(
+      knowledgeParagraph,
+      FREE_DELIVERY_REPLY_START,
+      FREE_DELIVERY_REPLY_END
+    ),
+  };
+}
+
+export function upsertDeliveryReplyTemplates(
+  knowledgeParagraph: string,
+  templates: Partial<DeliveryReplyTemplates>
+): string {
+  let next = knowledgeParagraph || '';
+  if (templates.standardReply !== undefined) {
+    next = upsertMarkerBlock(
+      next,
+      DELIVERY_REPLY_START,
+      DELIVERY_REPLY_END,
+      templates.standardReply.slice(0, 700)
+    );
+  }
+  if (templates.freeProductReply !== undefined) {
+    next = upsertMarkerBlock(
+      next,
+      FREE_DELIVERY_REPLY_START,
+      FREE_DELIVERY_REPLY_END,
+      templates.freeProductReply.slice(0, 700)
+    );
+  }
+  return next;
+}
+
+export function renderDeliveryReplyTemplate(
+  template: string,
+  ctx: {
+    productName?: string | null;
+    insideCharge: number;
+    outsideCharge: number;
+    deliveryTime: string;
+    isFree?: boolean;
+  }
+): string {
+  const pName = (ctx.productName || '').trim();
+  const insideStr = ctx.isFree ? 'ফ্রি' : `৳${Math.round(ctx.insideCharge)}`;
+  const outsideStr = ctx.isFree ? 'ফ্রি' : `৳${Math.round(ctx.outsideCharge)}`;
+  const timeStr = (ctx.deliveryTime || '').trim() || '২–৩ কার্যদিবস';
+  const statusStr = ctx.isFree ? 'ফ্রি ডেলিভারি' : 'ডেলিভারি চার্জ প্রযোজ্য';
+
+  let out = (template || '').trim();
+  if (!pName) {
+    // Gracefully remove "{product}-এ" / "{product} এর" / "{product}:" style fragments when no product is in context
+    out = out
+      .replace(/\{product\}\s*(?:-?এ|-?এর|এর|তে|সম্বন্ধে|:|-)?\s*/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  } else {
+    out = out.replace(/\{product\}/gi, pName);
+  }
+
+  return out
+    .replace(/\{inside\}/gi, insideStr)
+    .replace(/\{outside\}/gi, outsideStr)
+    .replace(/\{time\}/gi, timeStr)
+    .replace(/\{status\}/gi, statusStr)
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 function parseMoneyValue(raw: string): number | null {

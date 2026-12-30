@@ -21,10 +21,13 @@ import { normalizeBdPhoneLocal } from '../utils/contact';
 import {
   type DeliveryTierRule,
   extractDeliveryPolicyParagraph,
+  extractDeliveryReplyTemplates,
   parseDeliveryPolicy,
   parseFreeformDeliveryPolicy,
+  renderDeliveryReplyTemplate,
   upsertDeliveryPolicyInParagraph,
   upsertDeliveryPolicyParagraph,
+  upsertDeliveryReplyTemplates,
 } from '../utils/delivery';
 import {
   type AutoPauseMinutes,
@@ -194,6 +197,16 @@ export function AiPolicyView({
   const [savingDeliveryPara, setSavingDeliveryPara] = useState(false);
   const deliveryFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const initialReplyTemplates = extractDeliveryReplyTemplates(settings.knowledgeParagraph);
+  const [deliveryStandardReply, setDeliveryStandardReply] = useState(
+    initialReplyTemplates.standardReply
+  );
+  const [deliveryFreeReply, setDeliveryFreeReply] = useState(
+    initialReplyTemplates.freeProductReply
+  );
+  const [deliveryReplyDirty, setDeliveryReplyDirty] = useState(false);
+  const [savingDeliveryReply, setSavingDeliveryReply] = useState(false);
+
   const initialDeliveryPolicy = parseDeliveryPolicy(settings.knowledgeParagraph);
   const [deliveryTiers, setDeliveryTiers] = useState<DeliveryTierRule[]>(initialDeliveryPolicy.tiers);
   const [freeMinWeightKg, setFreeMinWeightKg] = useState(
@@ -275,6 +288,14 @@ export function AiPolicyView({
   }, [settings.knowledgeParagraph, deliveryParaDirty]);
 
   useEffect(() => {
+    if (!deliveryReplyDirty) {
+      const tpl = extractDeliveryReplyTemplates(settings.knowledgeParagraph);
+      setDeliveryStandardReply(tpl.standardReply);
+      setDeliveryFreeReply(tpl.freeProductReply);
+    }
+  }, [settings.knowledgeParagraph, deliveryReplyDirty]);
+
+  useEffect(() => {
     if (!advDirty) {
       const parsed = parseAdvancedAutomationOptions(settings.knowledgeParagraph);
       setAdvDiscountEnabled(parsed.discountEscalationEnabled);
@@ -312,7 +333,13 @@ export function AiPolicyView({
     const withDeliveryPara = deliveryParaDirty
       ? upsertDeliveryPolicyParagraph(paragraphText, deliveryParagraph)
       : paragraphText;
-    const withDeliveryRules = upsertDeliveryPolicyInParagraph(withDeliveryPara, {
+    const withDeliveryReply = deliveryReplyDirty
+      ? upsertDeliveryReplyTemplates(withDeliveryPara, {
+          standardReply: deliveryStandardReply,
+          freeProductReply: deliveryFreeReply,
+        })
+      : withDeliveryPara;
+    const withDeliveryRules = upsertDeliveryPolicyInParagraph(withDeliveryReply, {
       tiers: deliveryTiers,
       freeMinWeightKg: Number.isFinite(parsedMinW) && parsedMinW > 0 ? parsedMinW : null,
       freeMinAmount: Number.isFinite(parsedMinA) && parsedMinA > 0 ? parsedMinA : null,
@@ -328,6 +355,38 @@ export function AiPolicyView({
       moqMixedThresholdKg: Math.max(0.5, Number(moqMixedThresholdKg) || 10),
       moqFreeAfterItemCount: Math.max(0, Math.floor(Number(moqFreeAfterItemCount) || 0)),
     });
+  }
+
+  async function handleSaveDeliveryReplyTemplates() {
+    setSavingDeliveryReply(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await apiFetch('/api/ai/apply-delivery-reply-templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          standardReply: deliveryStandardReply.trim(),
+          freeProductReply: deliveryFreeReply.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'ডেলিভারি রিপ্লাই টেমপ্লেট সেভ করা যায়নি।');
+      const nextSettings = data.settings as StoreSettings;
+      const syncedTpl = extractDeliveryReplyTemplates(nextSettings.knowledgeParagraph);
+      setDeliveryReplyDirty(false);
+      setDeliveryStandardReply(syncedTpl.standardReply);
+      setDeliveryFreeReply(syncedTpl.freeProductReply);
+      setParagraphText(nextSettings.knowledgeParagraph || '');
+      onSettingsSaved(nextSettings);
+      setStatusMsg(
+        'ডেলিভারি চার্জ অটো-রিপ্লাই সেভ হয়েছে! এখন কেউ ডেলিভারি চার্জ জিজ্ঞেস করলে আগের দেখা প্রোডাক্ট অনুযায়ী ঠিক এই উত্তরই যাবে।'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setSavingDeliveryReply(false);
+    }
   }
 
   async function handleSaveAdvancedOptions() {
@@ -1050,6 +1109,119 @@ export function AiPolicyView({
               <Save className="h-3.5 w-3.5" />
               {savingDeliveryPara ? 'সেভ হচ্ছে...' : 'ডেলিভারি পলিসি সেভ ও চালু করুন'}
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 1.25 Custom Delivery Charge Question Auto-Reply Templates (Product-Aware) */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Truck className="h-4.5 w-4.5 text-teal-700" />
+              ডেলিভারি চার্জ জিজ্ঞেস করলে কী উত্তর যাবে (প্রোডাক্ট অনুযায়ী)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              কাস্টমার “ডেলিভারি চার্জ কত?” জিজ্ঞেস করলে বট আগে দেখবে সে আগে কোন প্রোডাক্ট দেখছিল বা জানতে চেয়েছিল। সেই প্রোডাক্টে ফ্রি ডেলিভারি থাকলে ফ্রি উত্তর, আর সাধারণ প্রোডাক্ট হলে সাধারণ ডেলিভারি চার্জের উত্তর যাবে।
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={savingDeliveryReply}
+            onClick={() => void handleSaveDeliveryReplyTemplates()}
+            className="h-9 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs sm:text-sm font-medium rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingDeliveryReply ? 'সেভ হচ্ছে...' : 'ডেলিভারি রিপ্লাই সেভ করুন'}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+          <span className="font-medium">ব্যবহারযোগ্য শর্টকাট (ক্লিক করলে সাধারণ বক্সে বসবে):</span>
+          {[
+            { tag: '{product}', hint: 'প্রোডাক্টের নাম' },
+            { tag: '{inside}', hint: 'ঢাকার ভেতরে চার্জ' },
+            { tag: '{outside}', hint: 'ঢাকার বাইরে চার্জ' },
+            { tag: '{time}', hint: 'ডেলিভারি সময়' },
+          ].map((chip) => (
+            <button
+              key={chip.tag}
+              type="button"
+              onClick={() => {
+                setDeliveryStandardReply((prev) => (prev ? `${prev} ${chip.tag}` : chip.tag));
+                setDeliveryReplyDirty(true);
+              }}
+              className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-900 font-mono text-[10px] cursor-pointer"
+              title={chip.hint}
+            >
+              {chip.tag} ({chip.hint})
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              সাধারণ প্রোডাক্ট / সাধারণ ডেলিভারি প্রশ্নের উত্তর
+            </label>
+            <textarea
+              rows={3}
+              value={deliveryStandardReply}
+              onChange={(e) => {
+                setDeliveryStandardReply(e.target.value);
+                setDeliveryReplyDirty(true);
+              }}
+              placeholder="যেমন: ভাইয়া, {product}-এ ডেলিভারি চার্জ ঢাকার ভেতরে {inside}, ঢাকার বাইরে {outside}। সময় লাগে {time}।"
+              className="w-full p-2.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
+            />
+            <p className="text-[11px] text-slate-500">
+              প্রিভিউ:{' '}
+              <span className="text-slate-700">
+                {renderDeliveryReplyTemplate(
+                  deliveryStandardReply ||
+                    'ভাইয়া, {product}-এ ডেলিভারি চার্জ ঢাকার ভেতরে {inside}, ঢাকার বাইরে {outside}। সময় লাগে {time}।',
+                  {
+                    productName: 'কাউনের চাল',
+                    insideCharge: Number(policyForm.deliveryInsideDhaka) || 70,
+                    outsideCharge: Number(policyForm.deliveryOutsideDhaka) || 130,
+                    deliveryTime: policyForm.deliveryTime || '২–৩ কার্যদিবস',
+                    isFree: false,
+                  }
+                )}
+              </span>
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              ফ্রি ডেলিভারি প্রোডাক্ট দেখার পর উত্তর
+            </label>
+            <textarea
+              rows={3}
+              value={deliveryFreeReply}
+              onChange={(e) => {
+                setDeliveryFreeReply(e.target.value);
+                setDeliveryReplyDirty(true);
+              }}
+              placeholder="যেমন: ভাইয়া, {product}-এ ডেলিভারি চার্জ সম্পূর্ণ ফ্রি! সময় লাগে {time}।"
+              className="w-full p-2.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
+            />
+            <p className="text-[11px] text-slate-500">
+              প্রিভিউ:{' '}
+              <span className="text-emerald-800">
+                {renderDeliveryReplyTemplate(
+                  deliveryFreeReply ||
+                    'ভাইয়া, {product}-এ ডেলিভারি চার্জ সম্পূর্ণ ফ্রি! সময় লাগে {time}।',
+                  {
+                    productName: 'আমন ফুল ফাইবার লাল চাল',
+                    insideCharge: 0,
+                    outsideCharge: 0,
+                    deliveryTime: policyForm.deliveryTime || '২–৩ কার্যদিবস',
+                    isFree: true,
+                  }
+                )}
+              </span>
+            </p>
           </div>
         </div>
       </section>

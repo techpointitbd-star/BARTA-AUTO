@@ -14,8 +14,11 @@ import {
 } from './server-moq-engine';
 import { extractBdPhoneFromText, stripBdPhonesFromText } from './src/utils/contact';
 import {
+  computeDeliveryChargePair,
   extractDeliveryPolicyParagraph,
+  extractDeliveryReplyTemplates,
   formatDeliveryPolicySummaryBn,
+  renderDeliveryReplyTemplate,
 } from './src/utils/delivery';
 
 export function getAiProvidersStatus(): AiProviderStatus[] {
@@ -154,10 +157,28 @@ function escapeRegExp(s: string): string {
 function tokenInText(textLower: string, token: string): boolean {
   const t = token.trim().toLowerCase();
   if (!t) return false;
-  // ASCII words: require word boundary so "ghi" does not match "high" or "job" does not match inside another word
+  // ASCII words: require word boundary so "ghi" does not match "high"
   if (/^[a-z0-9\s-]+$/.test(t)) {
     const pat = new RegExp(`(^|[^a-z0-9])${escapeRegExp(t)}([^a-z0-9]|$)`, 'i');
     return pat.test(textLower);
+  }
+  // Bengali / Unicode words: prevent ultra-short words like "চা" from matching "চার্জ"/"চাল"/"চাই"
+  // or "আম" from matching "আমার"/"আমন"/"আমি"/"আমাদের"
+  const charLen = Array.from(t).length;
+  if (charLen <= 3 && !t.includes(' ')) {
+    const exactOrSuffix = new RegExp(
+      `(^|[^\\u0980-\\u09FF])${escapeRegExp(t)}(?:ের|এর|টা|টি|গুলো|গুলা|র)?($|[^\\u0980-\\u09FF])`,
+      'u'
+    );
+    if (charLen <= 2) {
+      // For 2-char Bengali tokens like "চা"/"আম", disallow common false suffixes (e.g., চার্জ, চাল, চাই, আমন, আমার)
+      const strict = new RegExp(
+        `(^|[^\\u0980-\\u09FF])${escapeRegExp(t)}(?:টা|টি|য়ের|য়ের)?($|[^\\u0980-\\u09FF])`,
+        'u'
+      );
+      return strict.test(textLower);
+    }
+    return exactOrSuffix.test(textLower);
   }
   return textLower.includes(t);
 }
@@ -481,14 +502,60 @@ export interface LocalReplyMatch {
   intent: string;
 }
 
+export function isDeliveryChargeQuestion(raw: string): boolean {
+  const lower = (raw || '').toLowerCase().trim();
+  if (!lower) return false;
+  return (
+    /(ডেলিভারি|ডেলিভারী|ডিলেভারি|ডেলিবারি|শিপিং|কুরিয়ার\s*চার্জ|delivery|shipping)\s*(চার্জ|ফি|খরচ|কত|টাকা|হবে|লাগবে|লাগে|সময়|সময়|চার্জে|ফ্রি|charge|fee|cost|koto|taka|time|free)?/i.test(
+      lower
+    ) ||
+    /(কত\s*(টাকা\s*)?(ডেলিভারি|শিপিং)|ঢাকার\s*(ভেতরে|ভিতরে|বাইরে)|inside\s*dhaka|outside\s*dhaka|কবে\s*পাব)/i.test(
+      lower
+    )
+  );
+}
+
+export function resolveContextProductFromHistory(
+  currentMessage: string,
+  history: Array<{ role: 'customer' | 'assistant'; text: string }> | undefined,
+  products: Product[]
+): Product | null {
+  if (products.length === 0) return null;
+  // 1. Check current message itself first (e.g., "কাউনের চালের ডেলিভারি চার্জ কত?")
+  const directHit = findBestMatchingProduct(currentMessage, products, 5);
+  if (directHit) return directHit.product;
+
+  // 2. Scan recent history newest -> oldest (prefer customer mentions, fall back to assistant single-product replies)
+  if (!Array.isArray(history) || history.length === 0) return null;
+  const recent = history.slice(-8).reverse();
+  for (const turn of recent) {
+    if (turn.role !== 'customer') continue;
+    if (isDeliveryChargeQuestion(turn.text) && findBestMatchingProduct(turn.text, products, 7) === null) {
+      continue;
+    }
+    const hit = findBestMatchingProduct(turn.text, products, 5);
+    if (hit) return hit.product;
+  }
+  for (const turn of recent) {
+    if (turn.role !== 'assistant') continue;
+    const hit = findAllMatchingProducts(turn.text, products, 10);
+    // Only trust assistant turn if one product stands out clearly (not a full catalog dump)
+    if (hit.length === 1 || (hit.length >= 2 && hit[0].score >= hit[1].score + 4)) {
+      return hit[0].product;
+    }
+  }
+  return null;
+}
+
 export function tryLocalZeroTokenReply(params: {
   message: string;
   products: Product[];
   settings: StoreSettings;
   customerOrders: Order[];
   alreadyGreeted: boolean;
+  history?: Array<{ role: 'customer' | 'assistant'; text: string }>;
 }): LocalReplyMatch | null {
-  const { message, products, settings, customerOrders, alreadyGreeted } = params;
+  const { message, products, settings, customerOrders, alreadyGreeted, history } = params;
   if (settings.zeroTokenEnabled === false) return null;
 
   const raw = (message || '').trim();
@@ -607,7 +674,87 @@ export function tryLocalZeroTokenReply(params: {
     };
   }
 
-  // 5. Specific product name / SKU lookup — list ALL matching sizes/products with EXACT catalog prices!
+  // 5. Delivery charge / time (checked BEFORE generic price lookup so "ডেলিভারি চার্জ কত" NEVER matches a product!)
+  const isDeliveryAsk = isDeliveryChargeQuestion(raw);
+  const alsoAsksProductPrice = /(দাম|প্রাইস|price|dam)/i.test(lower);
+  if (isDeliveryAsk && !alsoAsksProductPrice) {
+    const contextProduct = resolveContextProductFromHistory(raw, history, products);
+    const contextSpec = contextProduct ? parseProductMoqSpec(contextProduct) : null;
+    const isSpecificAreaAsk = /(গাজীপুর|সাভার|কেরানীগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|সাব|অগ্রিম|advance|শুক্রবার|রিটার্ন|চেক)/i.test(
+      lower
+    );
+    const templates = extractDeliveryReplyTemplates(settings.knowledgeParagraph);
+    const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
+
+    // If customer asks a nuanced area/condition question and a rich policy paragraph exists, let AI answer naturally
+    if (isSpecificAreaAsk && freePara && !contextSpec?.freeDelivery) {
+      return null;
+    }
+
+    // Compute accurate charges (product-aware if a product was previously viewed/mentioned!)
+    const chargePair = contextProduct && contextSpec
+      ? computeDeliveryChargePair({
+          items: [
+            {
+              productId: contextProduct.id,
+              productName: contextProduct.name,
+              quantity: Math.max(1, contextSpec.packageQty || contextSpec.moqQty || 1),
+              unitPrice: contextSpec.unitPrice,
+            },
+          ],
+          products,
+          settings,
+        })
+      : null;
+
+    const isFreeForContext = Boolean(contextSpec?.freeDelivery || chargePair?.isFree);
+    const insideCharge = chargePair ? chargePair.inside.charge : settings.deliveryInsideDhaka;
+    const outsideCharge = chargePair ? chargePair.outside.charge : settings.deliveryOutsideDhaka;
+    const timeStr = (settings.deliveryTime || '').trim() || 'ঢাকার ভেতরে ২৪ ঘণ্টা এবং ঢাকার বাইরে ২–৩ কার্যদিবস';
+
+    let reply: string;
+    if (isFreeForContext && contextProduct) {
+      if (templates.freeProductReply) {
+        reply = renderDeliveryReplyTemplate(templates.freeProductReply, {
+          productName: contextProduct.name,
+          insideCharge: 0,
+          outsideCharge: 0,
+          deliveryTime: timeStr,
+          isFree: true,
+        });
+      } else {
+        reply = `ভাইয়া, ${contextProduct.name}-এ ডেলিভারি চার্জ সম্পূর্ণ ফ্রি! সময় লাগে ${timeStr}।`;
+      }
+    } else if (templates.standardReply) {
+      reply = renderDeliveryReplyTemplate(templates.standardReply, {
+        productName: contextProduct?.name || null,
+        insideCharge,
+        outsideCharge,
+        deliveryTime: timeStr,
+        isFree: false,
+      });
+    } else if (freePara && freePara.length <= 260) {
+      reply = contextProduct
+        ? `ভাইয়া, ${contextProduct.name} এর জন্য ডেলিভারি তথ্য:\n${freePara}`
+        : freePara;
+    } else {
+      const summary = formatDeliveryPolicySummaryBn(settings);
+      reply = contextProduct
+        ? `ভাইয়া, ${contextProduct.name}-এ ডেলিভারি চার্জ: ${summary}। সময় লাগে ${timeStr}।`
+        : `ভাইয়া, ডেলিভারি ${summary}। সময় লাগে ${timeStr}।`;
+    }
+
+    return {
+      reply,
+      matchedProductId: contextProduct ? contextProduct.id : null,
+      matchedProductName: contextProduct ? contextProduct.name : null,
+      intent: contextProduct
+        ? `ডেলিভারি তথ্য — ${contextProduct.name} (০ টোকেন)`
+        : 'ডেলিভারি তথ্য (০ টোকেন)',
+    };
+  }
+
+  // 6. Specific product name / SKU lookup — list ALL matching sizes/products with EXACT catalog prices!
   const isPriceOrStockQuery =
     /(দাম|প্রাইস|কত|price|dam|koto|স্টক|আছে|stock|ache|available|বিস্তারিত|ডিটেইল|details)/i.test(
       lower
@@ -632,30 +779,6 @@ export function tryLocalZeroTokenReply(params: {
         intent: 'দাম ও স্টক (০ টোকেন)',
       };
     }
-  }
-
-  // 6. Delivery charge / time / payment / phone number
-  if (/(ডেলিভারি\s*(চার্জ|ফি|খরচ|কত|সময়)|delivery\s*(charge|fee|cost|time)|ঢাকার\s*(ভেতরে|বাইরে)|কবে\s*পাব)/i.test(lower)) {
-    const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
-    // If customer asks about a specific area/condition/weight while a custom paragraph exists, let AI read the full paragraph and answer naturally!
-    if (freePara && (freePara.length > 180 || /(কেজি|kg|অগ্রিম|advance|সাব|গাজীপুর|সাভার|কেরানীগঞ্জ|শুক্রবার|রিটার্ন|চেক)/i.test(lower))) {
-      return null;
-    }
-    if (freePara) {
-      return {
-        reply: freePara,
-        matchedProductId: null,
-        matchedProductName: null,
-        intent: 'ডেলিভারি তথ্য (০ টোকেন)',
-      };
-    }
-    const summary = formatDeliveryPolicySummaryBn(settings);
-    return {
-      reply: `ভাইয়া, ডেলিভারি ${summary}। সময় লাগে ${settings.deliveryTime}।`,
-      matchedProductId: null,
-      matchedProductName: null,
-      intent: 'ডেলিভারি তথ্য (০ টোকেন)',
-    };
   }
 
   if (/(পেমেন্ট|বিকাশ|নগদ|ক্যাশ\s*অন|payment|bkash|nagad|cod|cash\s*on)/i.test(lower)) {

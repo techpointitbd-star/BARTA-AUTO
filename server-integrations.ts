@@ -480,6 +480,21 @@ export async function fetchCourierTrackingStatus(
     let foundCid = '';
     let foundTrk = '';
 
+    const pickCid = (root: Record<string, unknown>, cons: Record<string, unknown>): string => {
+      const candidates = [
+        root.consignment_id,
+        cons.consignment_id,
+        root.parcel_id,
+        cons.parcel_id,
+        typeof cons.id === 'number' ? cons.id : '',
+      ];
+      for (const c of candidates) {
+        const s = String(c ?? '').trim();
+        if (s && s !== '0') return s;
+      }
+      return '';
+    };
+
     // 1. Try invoice lookup first when we have orderCode (Steadfast often includes consignment_id here)
     if (order.orderCode?.trim()) {
       try {
@@ -490,7 +505,7 @@ export async function fetchCourierTrackingStatus(
         if (invRes.ok) {
           const cons = (invRes.data.consignment || invRes.data) as Record<string, unknown>;
           status = String(invRes.data.delivery_status || cons.delivery_status || cons.status || '').trim();
-          foundCid = String(invRes.data.consignment_id ?? cons.consignment_id ?? '').trim();
+          foundCid = pickCid(invRes.data, cons);
           foundTrk = String(invRes.data.tracking_code ?? cons.tracking_code ?? '').trim();
         }
       } catch {
@@ -508,7 +523,7 @@ export async function fetchCourierTrackingStatus(
         if (cidRes.ok) {
           const cons = (cidRes.data.consignment || cidRes.data) as Record<string, unknown>;
           status = status || String(cidRes.data.delivery_status || cons.delivery_status || cons.status || '').trim();
-          foundCid = foundCid || String(cidRes.data.consignment_id ?? cons.consignment_id ?? order.consignmentId).trim();
+          foundCid = foundCid || pickCid(cidRes.data, cons) || String(order.consignmentId).trim();
           foundTrk = foundTrk || String(cidRes.data.tracking_code ?? cons.tracking_code ?? '').trim();
         }
       } catch {
@@ -525,7 +540,7 @@ export async function fetchCourierTrackingStatus(
       const cons = (res.data.consignment || res.data) as Record<string, unknown>;
       if (res.ok) {
         status = status || String(res.data.delivery_status || cons.delivery_status || res.data.status || '').trim();
-        foundCid = foundCid || String(res.data.consignment_id ?? cons.consignment_id ?? '').trim();
+        foundCid = foundCid || pickCid(res.data, cons);
         foundTrk = foundTrk || String(res.data.tracking_code ?? cons.tracking_code ?? '').trim();
       } else if (!status) {
         const msg = String(res.data.message || `HTTP ${res.status}`);
