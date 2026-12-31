@@ -85,6 +85,7 @@ const STATUS_BADGE: Record<OrderStatus, string> = {
 
 export function ReportsView({
   orders,
+  products,
   escalations,
   customers,
   shopName,
@@ -825,7 +826,7 @@ export function ReportsView({
                   {list.map((order) => {
                     const ageDays = daysBetween(toDhakaDateKey(order.createdAt) || todayKey, todayKey);
                     const telUrl = buildTelUrl(order.phone);
-                    const waUrl = buildWhatsAppOrderUrl(order, shopName);
+                    const waUrl = buildWhatsAppOrderUrl(order, shopName, products);
                     return (
                       <div
                         key={order.id}

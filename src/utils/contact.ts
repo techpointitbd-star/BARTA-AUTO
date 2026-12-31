@@ -332,6 +332,98 @@ export function buildTelUrl(phone: string): string {
   return digits ? `tel:${digits}` : '';
 }
 
+export type OrderUnitKind = 'kg' | 'l' | 'pcs';
+
+export function resolveOrderItemUnit(
+  item: Pick<OrderItem, 'productId' | 'productName'>,
+  products: Product[] = []
+): OrderUnitKind {
+  const cleanName = String(item.productName || '').trim().toLowerCase();
+  const matched =
+    (item.productId ? products.find((p) => p.id === item.productId) : undefined) ||
+    (cleanName
+      ? products.find((p) => {
+          const pName = p.name.trim().toLowerCase();
+          return pName === cleanName || cleanName.includes(pName) || pName.includes(cleanName);
+        })
+      : undefined);
+
+  const meta = digitsToEnglish(
+    `${matched?.variants || ''} ${matched?.shortDescription || ''} ${matched?.name || ''} ${item.productName || ''}`
+  ).toLowerCase();
+
+  // Check explicit "একক:" setting first so merchant config always wins
+  const explicitUnit = meta.match(
+    /(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|gm|g|gram|liter|ltr|l|ml|pcs|bottle|packet)/i
+  );
+  if (explicitUnit) {
+    const u = explicitUnit[1].toLowerCase();
+    if (/^(লিটার|মিলি|liter|ltr|l|ml)$/.test(u)) return 'l';
+    if (/^(পিস|বোতল|প্যাকেট|pcs|bottle|packet)$/.test(u)) return 'pcs';
+    return 'kg';
+  }
+
+  // Check explicit package/MOQ phrase unit (e.g. "প্যাকেজ: ১ লিটার", "প্যাকেজ: ৫০০ গ্রাম")
+  const pkgUnit = meta.match(
+    /(?:প্যাকেজ|moq)\s*(?:\/\s*moq)?\s*[:\-]\s*[\d.]+\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|gm|g|gram|liter|ltr|l|ml|pcs|bottle|packet)/i
+  );
+  if (pkgUnit) {
+    const u = pkgUnit[1].toLowerCase();
+    if (/^(লিটার|মিলি|liter|ltr|l|ml)$/.test(u)) return 'l';
+    if (/^(পিস|বোতল|প্যাকেট|pcs|bottle|packet)$/.test(u)) return 'pcs';
+    return 'kg';
+  }
+
+  if (/(লিটারভিত্তিক|লিটার|liter|litre|ltr|\bml\b|মিলি)/i.test(meta)) return 'l';
+  if (/(কেজি|kg|গ্রাম|gm|gram)/i.test(meta)) return 'kg';
+  if (/(পিস|বোতল|প্যাকেট|pcs|piece|bottle|packet|বক্স|box)/i.test(meta)) return 'pcs';
+  return 'pcs';
+}
+
+export function getOrderUnitLabelBn(unit: OrderUnitKind): string {
+  if (unit === 'kg') return 'কেজি';
+  if (unit === 'l') return 'লিটার';
+  return 'পিস';
+}
+
+export function formatOrderItemQty(qty: number, unit: OrderUnitKind): string {
+  const safe = Math.round(Math.max(0.01, Number(qty) || 0) * 1000) / 1000;
+  if (unit === 'kg') {
+    if (safe < 1) return `${Math.round(safe * 1000)} গ্রাম`;
+    return `${safe} কেজি`;
+  }
+  if (unit === 'l') {
+    if (safe < 1) return `${Math.round(safe * 1000)} মিলি`;
+    return `${safe} লিটার`;
+  }
+  return `${safe} পিস`;
+}
+
+export function summarizeOrderWeight(
+  items: OrderItem[],
+  products: Product[] = []
+): { totalKg: number; totalLiters: number; totalPcs: number; summaryText: string } {
+  let totalKg = 0;
+  let totalLiters = 0;
+  let totalPcs = 0;
+  for (const it of items) {
+    const qty = Math.max(0, Number(it.quantity) || 0);
+    if (qty <= 0) continue;
+    const unit = resolveOrderItemUnit(it, products);
+    if (unit === 'kg') totalKg += qty;
+    else if (unit === 'l') totalLiters += qty;
+    else totalPcs += qty;
+  }
+  totalKg = Math.round(totalKg * 1000) / 1000;
+  totalLiters = Math.round(totalLiters * 1000) / 1000;
+  totalPcs = Math.round(totalPcs * 1000) / 1000;
+
+  const parts: string[] = [];
+  if (totalKg > 0) parts.push(formatOrderItemQty(totalKg, 'kg'));
+  if (totalLiters > 0) parts.push(formatOrderItemQty(totalLiters, 'l'));
+  return { totalKg, totalLiters, totalPcs, summaryText: parts.join(' · ') };
+}
+
 export function getEffectiveOrderItems(order: Order): OrderItem[] {
   if (Array.isArray(order.items) && order.items.length > 0) {
     return order.items;
@@ -340,59 +432,69 @@ export function getEffectiveOrderItems(order: Order): OrderItem[] {
     {
       productId: order.productId,
       productName: order.productName || 'পণ্য',
-      quantity: Math.max(1, Number(order.quantity) || 1),
+      quantity: Math.max(0.01, Number(order.quantity) || 1),
       unitPrice: Math.max(0, Number(order.unitPrice) || 0),
     },
   ];
 }
 
-export function buildWhatsAppOrderUrl(order: Order, shopName?: string): string {
+export function buildWhatsAppOrderUrl(
+  order: Order,
+  shopName?: string,
+  products: Product[] = []
+): string {
   const waPhone = normalizeBdPhone(order.phone);
   if (!waPhone) return '';
   const items = getEffectiveOrderItems(order);
-  const subtotal = items.reduce(
-    (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
-    0
+  const weightSummary = summarizeOrderWeight(items, products);
+  const subtotal = Math.round(
+    items.reduce(
+      (sum, it) =>
+        sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.01, Number(it.quantity) || 1),
+      0
+    )
   );
-  const itemLines = items.map((it, idx) => {
-    const qty = Math.max(1, Number(it.quantity) || 1);
+  const itemLines = items.map((it) => {
+    const cleanName = String(it.productName || 'পণ্য').trim();
+    const qty = Math.max(0.01, Number(it.quantity) || 1);
     const price = Math.max(0, Number(it.unitPrice) || 0);
-    const pricePart = price > 0 ? `   ${qty} × ৳${price} = ৳${price * qty}` : `   পরিমাণ: ${qty}টি`;
-    return `${idx + 1}. ${it.productName}\n${pricePart}`;
+    const lineTotal = Math.round(price * qty);
+    const unit = resolveOrderItemUnit(it, products);
+    const alreadyHasUnit = /\d\s*(kg|কেজি|gm|গ্রাম|লিটার|liter|litre|ltr|ml|মিলি|পিস|pcs)\b/i.test(
+      cleanName
+    );
+    const qtyText = alreadyHasUnit && qty === 1 ? '' : ` — ${formatOrderItemQty(qty, unit)}`;
+    const priceText = lineTotal > 0 ? ` (৳${lineTotal})` : '';
+    return `• ${cleanName}${qtyText}${priceText}`;
   });
-  const courierParts = [
-    order.courierName ? `কুরিয়ার: ${order.courierName}` : '',
-    order.trackingCode ? `ট্র্যাকিং: ${order.trackingCode}` : '',
-    order.courierStatus ? order.courierStatus : '',
-  ].filter(Boolean);
-  const areaLabel = order.deliveryArea === 'inside_dhaka' ? 'ঢাকার ভেতরে' : 'ঢাকার বাইরে';
 
-  const sections = [
-    shopName
-      ? `আসসালামু আলাইকুম! ${shopName} থেকে আপনার অর্ডারের বিস্তারিত:`
-      : 'আসসালামু আলাইকুম! আপনার অর্ডারের বিস্তারিত:',
+  const cleanAddress = (order.address || '')
+    .replace(/^(?:(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address)\s*[:\-–=]?\s+)+/i, '')
+    .trim();
+  const displayShop = (shopName || '').trim() || 'ফানি বাজার';
+  const deliveryCharge = Math.max(0, Math.round(Number(order.deliveryCharge) || 0));
+  const discount = Math.max(0, Math.round(Number(order.discount) || 0));
+  const totalBill =
+    Number(order.totalAmount) > 0
+      ? Math.round(Number(order.totalAmount))
+      : Math.max(0, subtotal + deliveryCharge - discount);
+
+  const lines: string[] = [
+    `*${displayShop} থেকে অর্ডার*${order.orderCode ? ` (${order.orderCode})` : ''}`,
+    order.customerName ? `নাম: ${order.customerName}` : '',
+    cleanAddress ? `ঠিকানা: ${cleanAddress}` : '',
+    order.phone ? `ফোন: ${order.phone}` : '',
     '',
-    `🧾 অর্ডার নং: ${order.orderCode}`,
-    `📌 স্ট্যাটাস: ${ORDER_STATUS_LABELS[order.status] || order.status}`,
-    `👤 নাম: ${order.customerName}`,
-    order.phone ? `📞 মোবাইল: ${order.phone}` : '',
-    order.address ? `📍 ঠিকানা: ${order.address}` : '',
+    '*পণ্য:*',
+    ...itemLines,
     '',
-    '📦 অর্ডারকৃত পণ্য:',
-    '',
-    itemLines.join('\n\n'),
-    '',
-    '──────────────',
-    subtotal > 0 ? `পণ্যের মূল্য: ৳${subtotal}` : '',
-    order.deliveryCharge > 0 ? `ডেলিভারি চার্জ (${areaLabel}): ৳${order.deliveryCharge}` : '',
-    order.totalAmount > 0 ? `মোট বিল: ৳${order.totalAmount}` : '',
-    courierParts.length ? `🚚 ${courierParts.join(' | ')}` : '',
-    order.customerProblem ? `📝 বিশেষ নোট/সমস্যা: ${order.customerProblem}` : '',
-    '',
-    'কোনো পরিবর্তন বা প্রশ্ন থাকলে রিপ্লাই করুন। ধন্যবাদ!',
+    weightSummary.summaryText ? `মোট ওজন: ${weightSummary.summaryText}` : '',
+    deliveryCharge === 0 ? 'ডেলিভারি চার্জ: ফ্রি' : `ডেলিভারি চার্জ: ৳${deliveryCharge}`,
+    discount > 0 ? `ডিসকাউন্ট: -৳${discount}` : '',
+    totalBill > 0 ? `*সর্বমোট: ৳${totalBill}*` : '',
   ];
 
-  const message = sections
+  const message = lines
     .filter((line, idx, arr) => (line === '' ? idx > 0 && arr[idx - 1] !== '' : true))
     .join('\n')
     .trim();

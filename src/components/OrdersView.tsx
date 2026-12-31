@@ -33,10 +33,14 @@ import {
   buildCourierWhatsAppDispatchUrl,
   buildTelUrl,
   buildWhatsAppOrderUrl,
+  formatOrderItemQty,
   getDisplayParcelId,
   getEffectiveOrderItems,
+  getOrderUnitLabelBn,
   normalizeBdPhone,
   normalizeBdPhoneLocal,
+  resolveOrderItemUnit,
+  summarizeOrderWeight,
 } from '../utils/contact';
 import { apiFetch } from '../utils/api';
 import {
@@ -46,6 +50,7 @@ import {
 } from '../utils/dateFilter';
 import { DateFilterBar } from './DateFilterBar';
 import { computeDeliveryCharge } from '../utils/delivery';
+import { parseProductMoqSpec, parseVariantQtyUnit } from '../utils/productPricing';
 
 interface OrdersViewProps {
   orders: Order[];
@@ -92,6 +97,75 @@ interface OrderEditDraft {
   discount: number;
   items: OrderItem[];
   selectedProductToAdd: string;
+}
+
+interface ProductAddOption {
+  key: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  label: string;
+  groupName: string;
+}
+
+function buildProductAddOptions(products: Product[]): ProductAddOption[] {
+  const options: ProductAddOption[] = [];
+  for (const p of products) {
+    const spec = parseProductMoqSpec(p);
+    const stockNote = !p.inStock ? ' (স্টক আউট)' : '';
+    const pricedVars = spec.variations.filter(
+      (v) => typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0
+    );
+
+    if (pricedVars.length > 0) {
+      for (let i = 0; i < pricedVars.length; i++) {
+        const v = pricedVars[i];
+        const parsed = parseVariantQtyUnit(v.label);
+        const qty =
+          parsed && parsed.unit === spec.unit && parsed.qtyBase > 0 ? parsed.qtyBase : 1;
+        const total = Math.round(v.price!);
+        const unitPrice = Math.round((total / qty) * 100) / 100;
+        const rateHint =
+          qty !== 1 ? ` (৳${unitPrice}/${spec.unitLabelBn})` : '';
+        options.push({
+          key: `${p.id}::var::${i}`,
+          productId: p.id,
+          productName: p.name,
+          quantity: qty,
+          unitPrice,
+          label: `${p.name} — ${v.label} · ৳${total}${rateHint}${stockNote}`,
+          groupName: p.name,
+        });
+      }
+      continue;
+    }
+
+    if (spec.pricingMode === 'package' && spec.packageQty > 0) {
+      const rateHint =
+        spec.packageQty !== 1 ? ` (৳${spec.unitPrice}/${spec.unitLabelBn})` : '';
+      options.push({
+        key: `${p.id}::pkg`,
+        productId: p.id,
+        productName: p.name,
+        quantity: spec.packageQty,
+        unitPrice: spec.unitPrice,
+        label: `${p.name} — ${spec.packageLabel} · ৳${spec.packagePrice}${rateHint}${stockNote}`,
+        groupName: p.name,
+      });
+    } else {
+      options.push({
+        key: `${p.id}::unit`,
+        productId: p.id,
+        productName: p.name,
+        quantity: 1,
+        unitPrice: spec.unitPrice,
+        label: `${p.name} — 1 ${spec.unitLabelBn} · ৳${spec.unitPrice}/${spec.unitLabelBn}${stockNote}`,
+        groupName: p.name,
+      });
+    }
+  }
+  return options;
 }
 
 export function OrdersView({
@@ -163,8 +237,9 @@ export function OrdersView({
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [parseUsedAi, setParseUsedAi] = useState(false);
   const [parseDeliveryReason, setParseDeliveryReason] = useState('');
+  const productAddOptions = buildProductAddOptions(products);
   const [createItems, setCreateItems] = useState<OrderItem[]>([]);
-  const [createAddProductId, setCreateAddProductId] = useState<string>(products[0]?.id || '');
+  const [createAddProductId, setCreateAddProductId] = useState<string>('');
   const [createDeliveryOverride, setCreateDeliveryOverride] = useState('');
   const [createDiscount, setCreateDiscount] = useState('');
   const [createError, setCreateError] = useState('');
@@ -265,32 +340,58 @@ export function OrdersView({
       notes: order.notes || '',
       discount: Math.max(0, Math.round(Number(order.discount) || 0)),
       items: getEffectiveOrderItems(order).map((it) => ({ ...it })),
-      selectedProductToAdd: products[0]?.id || '',
+      selectedProductToAdd: '',
     });
   }
 
   function handleAddProductToDraft() {
-    if (!editDraft) return;
-    const prod = products.find((p) => p.id === editDraft.selectedProductToAdd);
-    if (!prod) return;
-    const existingIdx = editDraft.items.findIndex((it) => it.productId === prod.id);
+    if (!editDraft || !editDraft.selectedProductToAdd) return;
+    const option = productAddOptions.find((opt) => opt.key === editDraft.selectedProductToAdd);
+    if (!option) return;
+    const existingIdx = editDraft.items.findIndex(
+      (it) =>
+        (it.productId && it.productId === option.productId) ||
+        it.productName.trim().toLowerCase() === option.productName.trim().toLowerCase()
+    );
     let nextItems: OrderItem[];
     if (existingIdx >= 0) {
       nextItems = editDraft.items.map((it, i) =>
-        i === existingIdx ? { ...it, quantity: Math.min(99, it.quantity + 1) } : it
+        i === existingIdx
+          ? {
+              ...it,
+              quantity: Math.min(999, Math.round((Number(it.quantity) + option.quantity) * 1000) / 1000),
+              unitPrice: option.unitPrice > 0 ? option.unitPrice : it.unitPrice,
+            }
+          : it
       );
     } else {
       nextItems = [
         ...editDraft.items,
         {
-          productId: prod.id,
-          productName: prod.name,
-          quantity: 1,
-          unitPrice: prod.price,
+          productId: option.productId,
+          productName: option.productName,
+          quantity: option.quantity,
+          unitPrice: option.unitPrice,
         },
       ];
     }
-    setEditDraft({ ...editDraft, items: nextItems });
+    setEditDraft({ ...editDraft, items: nextItems, selectedProductToAdd: '' });
+  }
+
+  function handleAddCustomItemToDraft() {
+    if (!editDraft) return;
+    setEditDraft({
+      ...editDraft,
+      items: [
+        ...editDraft.items,
+        {
+          productId: null,
+          productName: '',
+          quantity: 1,
+          unitPrice: 0,
+        },
+      ],
+    });
   }
 
   function updateDraftItem(index: number, patch: Partial<OrderItem>) {
@@ -315,7 +416,14 @@ export function OrdersView({
     try {
       const safeItems =
         editDraft.items.length > 0
-          ? editDraft.items.filter((it) => it.productName.trim())
+          ? editDraft.items
+              .filter((it) => it.productName.trim())
+              .map((it) => ({
+                ...it,
+                productName: it.productName.trim(),
+                quantity: Math.max(0.01, Math.round((Number(it.quantity) || 1) * 1000) / 1000),
+                unitPrice: Math.max(0, Math.round((Number(it.unitPrice) || 0) * 100) / 100),
+              }))
           : getEffectiveOrderItems(order);
       const res = await apiFetch(`/api/orders/${order.id}`, {
         method: 'PUT',
@@ -622,7 +730,7 @@ export function OrdersView({
     setParseUsedAi(false);
     setParseDeliveryReason('');
     setCreateItems([]);
-    setCreateAddProductId(products[0]?.id || '');
+    setCreateAddProductId('');
     setCreateDeliveryOverride('');
     setCreateDiscount('');
     setCreateError('');
@@ -703,17 +811,19 @@ export function OrdersView({
   }
 
   function addCatalogItemToCreate() {
-    const chosen = products.find((p) => p.id === createAddProductId) || products[0];
-    if (!chosen) return;
+    if (!createAddProductId) return;
+    const option = productAddOptions.find((opt) => opt.key === createAddProductId);
+    if (!option) return;
     setCreateItems((prev) => [
       ...prev,
       {
-        productId: chosen.id,
-        productName: chosen.name,
-        quantity: 1,
-        unitPrice: Math.max(0, Number(chosen.price) || 0),
+        productId: option.productId,
+        productName: option.productName,
+        quantity: option.quantity,
+        unitPrice: option.unitPrice,
       },
     ]);
+    setCreateAddProductId('');
   }
 
   function addCustomItemToCreate() {
@@ -778,6 +888,7 @@ export function OrdersView({
     Math.max(0, Math.round(Number(createDiscount) || 0))
   );
   const createTotalAmount = Math.max(0, createSubtotal + createDeliveryCharge - createDiscountAmount);
+  const createWeightSummary = summarizeOrderWeight(effectiveCreateItems, products);
 
   async function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1137,19 +1248,20 @@ export function OrdersView({
                     <select
                       value={createAddProductId}
                       onChange={(e) => setCreateAddProductId(e.target.value)}
-                      className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-[11px] max-w-[180px]"
+                      className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-[11px] max-w-[260px]"
                     >
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (৳{p.price})
+                      <option value="">পণ্য ও ওজন/পরিমাণ নির্বাচন করুন...</option>
+                      {productAddOptions.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label}
                         </option>
                       ))}
                     </select>
                     <button
                       type="button"
                       onClick={addCatalogItemToCreate}
-                      disabled={products.length === 0}
-                      className="h-8 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-[11px] font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      disabled={!createAddProductId}
+                      className="h-8 px-2.5 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-200 text-slate-800 text-[11px] font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="h-3 w-3" />
                       যোগ করুন
@@ -1234,6 +1346,9 @@ export function OrdersView({
                               className="w-full h-8 px-2 border border-slate-200 rounded-md text-xs tabular-nums"
                               title="পরিমাণ / কেজি"
                             />
+                            <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                              {getOrderUnitLabelBn(resolveOrderItemUnit(item, products))}
+                            </span>
                           </div>
                           <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
                             <span className="text-[11px] text-slate-400">৳</span>
@@ -1276,7 +1391,14 @@ export function OrdersView({
                 <div className="flex flex-wrap items-center gap-4 text-xs">
                   <div>
                     <p className="text-[11px] text-slate-500">পণ্যের মোট</p>
-                    <p className="font-semibold text-slate-900 tabular-nums">৳{createSubtotal}</p>
+                    <p className="font-semibold text-slate-900 tabular-nums">
+                      ৳{createSubtotal}
+                      {createWeightSummary.summaryText && (
+                        <span className="ml-1.5 text-[11px] font-medium text-teal-700">
+                          ({createWeightSummary.summaryText})
+                        </span>
+                      )}
+                    </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <div>
@@ -1588,16 +1710,20 @@ export function OrdersView({
                 const isCourierOpen = editingCourierId === order.id;
                 const isEditOpen = editingOrderId === order.id && editDraft !== null;
                 const items = getEffectiveOrderItems(order);
+                const orderWeightSummary = summarizeOrderWeight(items, products);
                 const telUrl = buildTelUrl(order.phone);
-                const waUrl = buildWhatsAppOrderUrl(order, shopName);
+                const waUrl = buildWhatsAppOrderUrl(order, shopName, products);
 
+                const draftWeightSummary = isEditOpen
+                  ? summarizeOrderWeight(editDraft.items, products)
+                  : { totalKg: 0, totalLiters: 0, totalPcs: 0, summaryText: '' };
                 const draftSubtotal = isEditOpen
                   ? Math.round(
                       editDraft.items.reduce(
                         (s, it) =>
                           s +
                           Math.max(0, Number(it.unitPrice) || 0) *
-                            Math.max(0.05, Number(it.quantity) || 0),
+                            Math.max(0.01, Number(it.quantity) || 0),
                         0
                       )
                     )
@@ -1737,25 +1863,42 @@ export function OrdersView({
 
                         {/* Line items list */}
                         <div className="space-y-0.5 text-xs text-slate-700">
-                          {items.map((it, idx) => (
-                            <p key={idx}>
-                              • {it.productName} × {it.quantity}
-                              {it.unitPrice > 0 ? ` (৳${it.unitPrice * it.quantity})` : ''}
-                            </p>
-                          ))}
-                          {order.totalAmount > 0 && (
-                            <p className="font-semibold text-slate-900 pt-0.5 tabular-nums">
-                              মোট: ৳{order.totalAmount}{' '}
-                              <span className="font-normal text-slate-500">
-                                ({order.deliveryCharge === 0 ? 'ফ্রি ডেলিভারি' : `ডেলিভারি ৳${order.deliveryCharge}`}
-                                {order.deliveryArea === 'inside_dhaka'
-                                  ? ' · ঢাকার ভেতরে'
-                                  : order.deliveryArea === 'outside_dhaka'
-                                    ? ' · ঢাকার বাইরে'
-                                    : ''}
-                                {(order.discount || 0) > 0 ? ` · ডিসকাউন্ট -৳${order.discount}` : ''}
-                                )
-                              </span>
+                          {items.map((it, idx) => {
+                            const unit = resolveOrderItemUnit(it, products);
+                            const qtyLabel = formatOrderItemQty(it.quantity, unit);
+                            const lineTotal = Math.round(
+                              Math.max(0, Number(it.unitPrice) || 0) *
+                                Math.max(0.01, Number(it.quantity) || 0)
+                            );
+                            return (
+                              <p key={idx}>
+                                • {it.productName} — <span className="font-medium text-slate-900">{qtyLabel}</span>
+                                {lineTotal > 0 ? ` (৳${lineTotal})` : ''}
+                              </p>
+                            );
+                          })}
+                          {(order.totalAmount > 0 || orderWeightSummary.summaryText) && (
+                            <p className="font-semibold text-slate-900 pt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
+                              {order.totalAmount > 0 && (
+                                <span>
+                                  মোট: ৳{order.totalAmount}{' '}
+                                  <span className="font-normal text-slate-500">
+                                    ({order.deliveryCharge === 0 ? 'ফ্রি ডেলিভারি' : `ডেলিভারি ৳${order.deliveryCharge}`}
+                                    {order.deliveryArea === 'inside_dhaka'
+                                      ? ' · ঢাকার ভেতরে'
+                                      : order.deliveryArea === 'outside_dhaka'
+                                        ? ' · ঢাকার বাইরে'
+                                        : ''}
+                                    {(order.discount || 0) > 0 ? ` · ডিসকাউন্ট -৳${order.discount}` : ''}
+                                    )
+                                  </span>
+                                </span>
+                              )}
+                              {orderWeightSummary.summaryText && (
+                                <span className="px-1.5 py-0.5 text-[11px] font-medium bg-teal-50 text-teal-800 border border-teal-200 rounded">
+                                  মোট ওজন: {orderWeightSummary.summaryText}
+                                </span>
+                              )}
                             </p>
                           )}
                         </div>
@@ -1984,91 +2127,143 @@ export function OrdersView({
 
                         {/* Product items editor */}
                         <div className="space-y-2 pt-2 border-t border-slate-200">
-                          <p className="text-xs font-semibold text-slate-800">
-                            অর্ডারের পণ্যসমূহ (নতুন পণ্য যোগ করলে অটো চার্জ ও মোট হিসাব হবে)
-                          </p>
-                          <div className="space-y-2">
-                            {editDraft.items.map((it, idx) => (
-                              <div
-                                key={idx}
-                                className="grid grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2"
-                              >
-                                <input
-                                  type="text"
-                                  value={it.productName}
-                                  onChange={(e) =>
-                                    updateDraftItem(idx, { productName: e.target.value })
-                                  }
-                                  className="col-span-5 h-8 px-2 text-xs border border-slate-200 rounded"
-                                  placeholder="পণ্যের নাম"
-                                />
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min={0.01}
-                                  max={999}
-                                  value={it.quantity}
-                                  onChange={(e) =>
-                                    updateDraftItem(idx, {
-                                      quantity: Math.max(0.01, Number(e.target.value) || 0),
-                                    })
-                                  }
-                                  className="col-span-2 h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
-                                  placeholder="পরিমাণ"
-                                />
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={it.unitPrice}
-                                  onChange={(e) =>
-                                    updateDraftItem(idx, {
-                                      unitPrice: Math.max(0, Number(e.target.value) || 0),
-                                    })
-                                  }
-                                  className="col-span-3 h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
-                                  placeholder="দাম (৳)"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => removeDraftItem(idx)}
-                                  className="col-span-2 h-8 text-xs text-red-600 hover:bg-red-50 rounded inline-flex items-center justify-center cursor-pointer"
-                                >
-                                  বাদ দিন
-                                </button>
-                              </div>
-                            ))}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-800">
+                              অর্ডারের পণ্যসমূহ ({editDraft.items.length}টি)
+                            </p>
+                            {draftWeightSummary.summaryText && (
+                              <span className="px-2 py-0.5 text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded-md tabular-nums">
+                                মোট ওজন: {draftWeightSummary.summaryText}
+                              </span>
+                            )}
                           </div>
 
-                          {/* Add another product from catalog dropdown */}
-                          {products.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              <select
-                                value={editDraft.selectedProductToAdd}
-                                onChange={(e) =>
-                                  setEditDraft({
-                                    ...editDraft,
-                                    selectedProductToAdd: e.target.value,
-                                  })
-                                }
-                                className="flex-1 min-w-[200px] h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs"
-                              >
-                                {products.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.name} — ৳{p.price}
-                                    {!p.inStock ? ' (স্টক আউট)' : ''}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                onClick={handleAddProductToDraft}
-                                className="h-9 px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                                পণ্য যোগ করুন
-                              </button>
-                            </div>
-                          )}
+                          <div className="hidden sm:grid grid-cols-12 gap-2 px-2 text-[11px] font-medium text-slate-500">
+                            <span className="col-span-5">পণ্যের নাম</span>
+                            <span className="col-span-2">পরিমাণ / ওজন</span>
+                            <span className="col-span-2">দর (৳/একক)</span>
+                            <span className="col-span-2 text-right">মোট</span>
+                            <span className="col-span-1" />
+                          </div>
+
+                          <div className="space-y-2">
+                            {editDraft.items.map((it, idx) => {
+                              const unit = resolveOrderItemUnit(it, products);
+                              const unitLabel = getOrderUnitLabelBn(unit);
+                              const lineTotal = Math.round(
+                                Math.max(0, Number(it.unitPrice) || 0) *
+                                  Math.max(0.01, Number(it.quantity) || 0)
+                              );
+                              return (
+                                <div
+                                  key={idx}
+                                  className="grid grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2"
+                                >
+                                  <input
+                                    type="text"
+                                    value={it.productName}
+                                    onChange={(e) =>
+                                      updateDraftItem(idx, { productName: e.target.value })
+                                    }
+                                    className="col-span-12 sm:col-span-5 h-8 px-2 text-xs border border-slate-200 rounded"
+                                    placeholder="পণ্যের নাম"
+                                  />
+                                  <div className="col-span-5 sm:col-span-2 flex items-center gap-1">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min={0.01}
+                                      max={999}
+                                      value={it.quantity}
+                                      onChange={(e) =>
+                                        updateDraftItem(idx, {
+                                          quantity: Math.max(0.01, Number(e.target.value) || 0),
+                                        })
+                                      }
+                                      className="w-full h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
+                                      placeholder="পরিমাণ"
+                                      title={`পরিমাণ (${unitLabel})`}
+                                    />
+                                    <span className="text-[11px] font-medium text-slate-600 shrink-0">
+                                      {unitLabel}
+                                    </span>
+                                  </div>
+                                  <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
+                                    <span className="text-[11px] text-slate-400">৳</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      step="any"
+                                      value={it.unitPrice}
+                                      onChange={(e) =>
+                                        updateDraftItem(idx, {
+                                          unitPrice: Math.max(0, Number(e.target.value) || 0),
+                                        })
+                                      }
+                                      className="w-full h-8 px-2 text-xs border border-slate-200 rounded tabular-nums"
+                                      placeholder="দর"
+                                      title={`দর (৳/${unitLabel})`}
+                                    />
+                                  </div>
+                                  <div className="col-span-2 sm:col-span-2 text-right text-xs font-semibold text-slate-900 tabular-nums">
+                                    ৳{lineTotal}
+                                  </div>
+                                  <div className="col-span-1 flex justify-end">
+                                    <button
+                                      type="button"
+                                      onClick={() => removeDraftItem(idx)}
+                                      className="p-1.5 text-red-500 hover:bg-red-50 rounded cursor-pointer"
+                                      title="পণ্য বাদ দিন"
+                                      aria-label="পণ্য বাদ দিন"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Add another product from catalog dropdown (no default selection, shows kg/variant options) */}
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {products.length > 0 && (
+                              <>
+                                <select
+                                  value={editDraft.selectedProductToAdd}
+                                  onChange={(e) =>
+                                    setEditDraft({
+                                      ...editDraft,
+                                      selectedProductToAdd: e.target.value,
+                                    })
+                                  }
+                                  className="flex-1 min-w-[220px] h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-teal-600"
+                                >
+                                  <option value="">পণ্য ও ওজন/পরিমাণ নির্বাচন করুন...</option>
+                                  {productAddOptions.map((opt) => (
+                                    <option key={opt.key} value={opt.key}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={handleAddProductToDraft}
+                                  disabled={!editDraft.selectedProductToAdd}
+                                  className="h-9 px-3.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                  পণ্য যোগ করুন
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleAddCustomItemToDraft}
+                              className="h-9 px-3 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium rounded-lg cursor-pointer"
+                            >
+                              + কাস্টম পণ্য
+                            </button>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
@@ -2094,6 +2289,11 @@ export function OrdersView({
 
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
                           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 tabular-nums">
+                            {draftWeightSummary.summaryText && (
+                              <span className="font-semibold text-teal-800">
+                                ওজন: {draftWeightSummary.summaryText}
+                              </span>
+                            )}
                             <span>
                               সাবটোটাল: <strong>৳{draftSubtotal}</strong> + ডেলিভারি:{' '}
                               <strong>৳{draftDelivery}</strong>
