@@ -734,3 +734,123 @@ export function formatTelegramOrderMessage(shopName: string, order: Order): stri
     .join('\n')
     .trim();
 }
+
+export interface SteadfastFraudCheckResult {
+  configured: boolean;
+  available: boolean;
+  phone: string;
+  totalParcels: number;
+  delivered: number;
+  cancelled: number;
+  successRate: number | null;
+  cancelRate: number | null;
+  message?: string;
+}
+
+export async function fetchSteadfastFraudCheck(
+  ext: ExternalIntegrationsStore,
+  rawPhone: string
+): Promise<SteadfastFraudCheckResult> {
+  const phone = normalizeBdPhoneLocal(rawPhone) || safePhoneForCourier(rawPhone);
+  const sf = ext.couriers.steadfast;
+  if (!sf?.apiKey?.trim() || !sf?.secretKey?.trim()) {
+    return {
+      configured: false,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: 'Steadfast API কী সেট করা নেই — শুধু আপনার শপের হিস্ট্রি দেখানো হচ্ছে।',
+    };
+  }
+  if (!phone || phone.length < 10) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর নেই।',
+    };
+  }
+  const base = cleanBaseUrl(sf.baseUrl, 'https://portal.packzy.com/api/v1');
+  try {
+    const res = await fetchJsonWithTimeout(`${base}/fraud_check/${encodeURIComponent(phone)}`, {
+      method: 'GET',
+      headers: {
+        'Api-Key': sf.apiKey.trim(),
+        'Secret-Key': sf.secretKey.trim(),
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) {
+      return {
+        configured: true,
+        available: false,
+        phone,
+        totalParcels: 0,
+        delivered: 0,
+        cancelled: 0,
+        successRate: null,
+        cancelRate: null,
+        message: String(res.data?.message || `Steadfast সাড়া দেয়নি (HTTP ${res.status})`).slice(0, 140),
+      };
+    }
+    const payload =
+      res.data?.data && typeof res.data.data === 'object'
+        ? (res.data.data as Record<string, unknown>)
+        : (res.data as Record<string, unknown>);
+    const delivered = Math.max(
+      0,
+      Math.round(Number(payload.total_delivered ?? payload.delivered ?? 0) || 0)
+    );
+    const cancelled = Math.max(
+      0,
+      Math.round(Number(payload.total_cancelled ?? payload.total_canceled ?? payload.cancelled ?? 0) || 0)
+    );
+    const rawTotal = Math.max(
+      0,
+      Math.round(Number(payload.total_parcels ?? payload.total_orders ?? payload.total ?? 0) || 0)
+    );
+    const totalParcels = Math.max(rawTotal, delivered + cancelled);
+    const decided = delivered + cancelled;
+    const rawRate = Number(payload.delivery_success_rate ?? payload.success_rate);
+    const successRate =
+      Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 100 && decided > 0
+        ? Math.round(rawRate * 10) / 10
+        : decided > 0
+          ? Math.round((delivered / decided) * 1000) / 10
+          : null;
+    const cancelRate =
+      successRate !== null ? Math.round(Math.max(0, 100 - successRate) * 10) / 10 : null;
+
+    return {
+      configured: true,
+      available: true,
+      phone,
+      totalParcels,
+      delivered,
+      cancelled,
+      successRate,
+      cancelRate,
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: err instanceof Error ? err.message.slice(0, 140) : 'Steadfast চেক করতে সমস্যা হয়েছে।',
+    };
+  }
+}

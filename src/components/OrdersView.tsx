@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -20,6 +20,10 @@ import {
   Loader2,
   Sparkles,
   Clock,
+  Search,
+  ShieldCheck,
+  ShieldAlert,
+  ShieldQuestion,
 } from 'lucide-react';
 import type {
   CustomerProfile,
@@ -100,6 +104,133 @@ interface OrderEditDraft {
   discount: number;
   items: OrderItem[];
   selectedProductToAdd: string;
+}
+
+interface CustomerCourierCheck {
+  phone: string;
+  checkedAt: string;
+  riskLevel: 'new' | 'safe' | 'caution' | 'high_risk';
+  combined: {
+    totalDelivered: number;
+    totalCancelled: number;
+    totalDecided: number;
+    successRate: number | null;
+    cancelRate: number | null;
+  };
+  shopHistory: {
+    totalOrders: number;
+    delivered: number;
+    inTransit: number;
+    cancelled: number;
+    pending: number;
+    totalSpent: number;
+    successRate: number | null;
+    cancelRate: number | null;
+    lastOrderCode: string | null;
+    lastOrderDate: string | null;
+  };
+  steadfast: {
+    configured: boolean;
+    available: boolean;
+    phone: string;
+    totalParcels: number;
+    delivered: number;
+    cancelled: number;
+    successRate: number | null;
+    cancelRate: number | null;
+    message?: string;
+  };
+}
+
+const RISK_META: Record<
+  CustomerCourierCheck['riskLevel'],
+  { label: string; shortLabel: string; cardClass: string; badgeClass: string; textClass: string }
+> = {
+  safe: {
+    label: 'নিরাপদ কাস্টমার',
+    shortLabel: 'নিরাপদ',
+    cardClass: 'bg-emerald-50/70 border-emerald-200',
+    badgeClass: 'bg-emerald-600 text-white',
+    textClass: 'text-emerald-800',
+  },
+  caution: {
+    label: 'মাঝারি সতর্কতা',
+    shortLabel: 'সতর্কতা',
+    cardClass: 'bg-amber-50/80 border-amber-300',
+    badgeClass: 'bg-amber-500 text-white',
+    textClass: 'text-amber-900',
+  },
+  high_risk: {
+    label: 'উচ্চ ঝুঁকি — যাচাই করুন',
+    shortLabel: 'ঝুঁকিপূর্ণ',
+    cardClass: 'bg-rose-50/80 border-rose-300',
+    badgeClass: 'bg-rose-600 text-white',
+    textClass: 'text-rose-900',
+  },
+  new: {
+    label: 'নতুন / পূর্বের রেকর্ড নেই',
+    shortLabel: 'নতুন',
+    cardClass: 'bg-slate-50 border-slate-200',
+    badgeClass: 'bg-slate-600 text-white',
+    textClass: 'text-slate-700',
+  },
+};
+
+function normalizeSearchDigits(raw: string): string {
+  return String(raw || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+}
+
+function getPhoneCheckKey(phone: string): string {
+  const digits = normalizeSearchDigits(phone).replace(/\D+/g, '');
+  if (!digits) return '';
+  if (digits.length >= 11) {
+    return digits.startsWith('880') ? `0${digits.slice(3)}` : digits.slice(-11);
+  }
+  return digits;
+}
+
+function orderMatchesSearch(order: Order, rawQuery: string): boolean {
+  const qNorm = normalizeSearchDigits(rawQuery).trim().toLowerCase();
+  if (!qNorm) return true;
+  const qDigits = qNorm.replace(/\D+/g, '');
+  const haystack = [
+    order.orderCode,
+    order.customerName,
+    order.senderName,
+    order.phone,
+    order.address,
+    order.trackingCode,
+    order.consignmentId,
+    order.courierName,
+    order.productName,
+    ...(Array.isArray(order.items) ? order.items.map((it) => it.productName) : []),
+  ]
+    .filter(Boolean)
+    .map((v) => normalizeSearchDigits(String(v)).toLowerCase())
+    .join(' ');
+  if (haystack.includes(qNorm)) return true;
+  if (qDigits.length >= 3) {
+    const phoneDigits = normalizeSearchDigits(order.phone || '').replace(/\D+/g, '');
+    const parcelDigits = normalizeSearchDigits(`${order.consignmentId || ''} ${order.trackingCode || ''}`).replace(/\D+/g, '');
+    if (phoneDigits.includes(qDigits) || parcelDigits.includes(qDigits)) return true;
+  }
+  return false;
+}
+
+function customerMatchesSearch(cust: CustomerProfile, rawQuery: string): boolean {
+  const qNorm = normalizeSearchDigits(rawQuery).trim().toLowerCase();
+  if (!qNorm) return true;
+  const qDigits = qNorm.replace(/\D+/g, '');
+  const haystack = [cust.displayName, cust.phone, cust.address]
+    .filter(Boolean)
+    .map((v) => normalizeSearchDigits(String(v)).toLowerCase())
+    .join(' ');
+  if (haystack.includes(qNorm)) return true;
+  if (qDigits.length >= 3) {
+    const phoneDigits = normalizeSearchDigits(cust.phone || '').replace(/\D+/g, '');
+    if (phoneDigits.includes(qDigits)) return true;
+  }
+  return false;
 }
 
 interface ProductAddOption {
@@ -187,6 +318,9 @@ export function OrdersView({
   const [filter, setFilter] = useState<'all' | OrderStatus>('all');
   const [dateFilter, setDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [productFilter, setProductFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [customerSearchQuery, setCustomerSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [customerDateFilter, setCustomerDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [refreshing, setRefreshing] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -211,6 +345,10 @@ export function OrdersView({
   const [resetConfirmOrderId, setResetConfirmOrderId] = useState<string | null>(null);
   const [resettingCourierId, setResettingCourierId] = useState<string | null>(null);
   const [courierActionMsg, setCourierActionMsg] = useState<{ id: string; text: string; isError?: boolean } | null>(null);
+  const [customerChecks, setCustomerChecks] = useState<Record<string, CustomerCourierCheck>>({});
+  const [checkingPhones, setCheckingPhones] = useState<Record<string, boolean>>({});
+  const [checkErrors, setCheckErrors] = useState<Record<string, string>>({});
+  const [openCheckOrderId, setOpenCheckOrderId] = useState<string | null>(null);
 
   // Bulk order actions state
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -267,6 +405,62 @@ export function OrdersView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (subTab !== 'orders') return;
+      const target = e.target as HTMLElement | null;
+      const isField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (e.key === '/' && !isField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        if (searchQuery) {
+          e.preventDefault();
+          setSearchQuery('');
+        } else {
+          searchInputRef.current?.blur();
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [subTab, searchQuery]);
+
+  async function checkCustomerCourierRatio(rawPhone: string, forceFresh = false) {
+    const phoneKey = getPhoneCheckKey(rawPhone);
+    if (!phoneKey || phoneKey.length < 10) return;
+    if (!forceFresh && customerChecks[phoneKey]) return;
+    if (checkingPhones[phoneKey]) return;
+    setCheckingPhones((prev) => ({ ...prev, [phoneKey]: true }));
+    setCheckErrors((prev) => {
+      if (!prev[phoneKey]) return prev;
+      const next = { ...prev };
+      delete next[phoneKey];
+      return next;
+    });
+    try {
+      const url = `/api/courier/customer-check?phone=${encodeURIComponent(phoneKey)}${forceFresh ? '&refresh=1' : ''}`;
+      const res = await apiFetch(url);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'কাস্টমার রেশিও চেক করা যায়নি।');
+      }
+      setCustomerChecks((prev) => ({ ...prev, [phoneKey]: data as CustomerCourierCheck }));
+    } catch (err) {
+      setCheckErrors((prev) => ({
+        ...prev,
+        [phoneKey]: err instanceof Error ? err.message : 'চেক করতে সমস্যা হয়েছে।',
+      }));
+    } finally {
+      setCheckingPhones((prev) => ({ ...prev, [phoneKey]: false }));
+    }
+  }
+
   async function handleOrderPatch(orderId: string, patch: Partial<Order>) {
     const res = await apiFetch(`/api/orders/${orderId}`, {
       method: 'PUT',
@@ -304,6 +498,9 @@ export function OrdersView({
       consignmentId: order.consignmentId || '',
       courierStatus: order.courierStatus || '',
     });
+    if (order.phone && getPhoneCheckKey(order.phone).length >= 10) {
+      void checkCustomerCourierRatio(order.phone);
+    }
   }
 
   async function handleCopyText(text: string, key: string) {
@@ -1030,19 +1227,39 @@ export function OrdersView({
     return true;
   });
 
-  const filtered =
+  const statusCounts: Record<'all' | OrderStatus, number> = {
+    all: dateFilteredOrders.length,
+    pending: dateFilteredOrders.filter((o) => o.status === 'pending').length,
+    confirmed: dateFilteredOrders.filter((o) => o.status === 'confirmed').length,
+    shipped: dateFilteredOrders.filter((o) => o.status === 'shipped').length,
+    delivered: dateFilteredOrders.filter((o) => o.status === 'delivered').length,
+    cancelled: dateFilteredOrders.filter((o) => o.status === 'cancelled').length,
+  };
+
+  const trimmedSearch = searchQuery.trim();
+  const statusFiltered =
     filter === 'all'
       ? dateFilteredOrders
       : dateFilteredOrders.filter((o) => o.status === filter);
-  const pendingCount = dateFilteredOrders.filter((o) => o.status === 'pending').length;
-  const shippedCount = dateFilteredOrders.filter(
-    (o) => o.status === 'confirmed' || o.status === 'shipped'
-  ).length;
+  const filtered = trimmedSearch
+    ? statusFiltered.filter((o) => orderMatchesSearch(o, trimmedSearch))
+    : statusFiltered;
+  const allSearchMatches = trimmedSearch
+    ? orders.filter((o) => orderMatchesSearch(o, trimmedSearch))
+    : [];
+  const hiddenSearchMatchesCount =
+    trimmedSearch && allSearchMatches.length > filtered.length ? allSearchMatches.length : 0;
+
+  const pendingCount = statusCounts.pending;
+  const shippedCount = statusCounts.confirmed + statusCounts.shipped;
   const revenue = dateFilteredOrders
     .filter((o) => o.status !== 'cancelled')
     .reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
 
   const filteredCustomers = customers.filter((cust) => {
+    if (customerSearchQuery.trim() && !customerMatchesSearch(cust, customerSearchQuery)) {
+      return false;
+    }
     if (customerDateFilter.preset === 'all') return true;
     const custOrders = orders.filter(
       (o) =>
@@ -1055,6 +1272,139 @@ export function OrdersView({
     const hasOrderInRange = custOrders.some((o) => isDateInFilter(o.createdAt, customerDateFilter));
     return hasOrderInRange || isDateInFilter(cust.lastSeenAt, customerDateFilter);
   });
+
+  function renderCustomerRiskCard(order: Order) {
+    const phoneKey = getPhoneCheckKey(order.phone || '');
+    if (!phoneKey || phoneKey.length < 10) {
+      return (
+        <div className="p-3 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-600">
+          সঠিক ১১ ডিজিটের মোবাইল নম্বর নেই — কাস্টমার রেশিও চেক করা যায়নি।
+        </div>
+      );
+    }
+    const check = customerChecks[phoneKey];
+    const isLoading = Boolean(checkingPhones[phoneKey]);
+    const errorText = checkErrors[phoneKey];
+    const risk = check ? RISK_META[check.riskLevel] : null;
+    const rate = check?.combined.successRate;
+    const cancelRate = check?.combined.cancelRate;
+
+    return (
+      <div
+        className={`p-3 rounded-xl border space-y-2.5 transition-colors ${
+          risk ? risk.cardClass : 'bg-white border-slate-200'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {isLoading && !check ? (
+              <Loader2 className="h-4 w-4 text-slate-500 animate-spin" />
+            ) : check?.riskLevel === 'safe' ? (
+              <ShieldCheck className="h-4 w-4 text-emerald-700" />
+            ) : check?.riskLevel === 'high_risk' || check?.riskLevel === 'caution' ? (
+              <ShieldAlert
+                className={`h-4 w-4 ${check.riskLevel === 'high_risk' ? 'text-rose-700' : 'text-amber-700'}`}
+              />
+            ) : (
+              <ShieldQuestion className="h-4 w-4 text-slate-500" />
+            )}
+            <span className="text-xs font-semibold text-slate-900">
+              কুরিয়ার কাস্টমার রেশিও ({phoneKey})
+            </span>
+            {risk && (
+              <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${risk.badgeClass}`}>
+                {risk.label}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={() => void checkCustomerCourierRatio(order.phone, true)}
+            className="h-7 px-2.5 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
+            {isLoading ? 'চেক হচ্ছে...' : 'রিফ্রেশ'}
+          </button>
+        </div>
+
+        {errorText && (
+          <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-2.5 py-1.5">
+            {errorText}
+          </p>
+        )}
+
+        {check && (
+          <>
+            {rate !== null && rate !== undefined && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
+                  <span className="text-emerald-800">
+                    ডেলিভারি সফল: {rate}% ({check.combined.totalDelivered}টি)
+                  </span>
+                  <span className="text-rose-700">
+                    ক্যানসেল / রিটার্ন: {cancelRate ?? 0}% ({check.combined.totalCancelled}টি)
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-rose-200 overflow-hidden">
+                  <svg
+                    className="h-2 w-full block"
+                    preserveAspectRatio="none"
+                    aria-label={`ডেলিভারি সফল ${rate}%`}
+                  >
+                    <rect
+                      x="0"
+                      y="0"
+                      height="100%"
+                      width={`${Math.min(100, Math.max(0, rate))}%`}
+                      className="fill-emerald-600 transition-all duration-300"
+                    />
+                  </svg>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+              <div className="p-2 bg-white/80 border border-slate-200/80 rounded-lg space-y-0.5">
+                <p className="font-semibold text-slate-800">Steadfast গ্লোবাল হিস্ট্রি</p>
+                {check.steadfast.available ? (
+                  <p className="text-slate-700 tabular-nums">
+                    মোট <strong>{check.steadfast.totalParcels}</strong> · ডেলিভার্ড{' '}
+                    <strong className="text-emerald-700">{check.steadfast.delivered}</strong> · ক্যানসেল{' '}
+                    <strong className="text-rose-700">{check.steadfast.cancelled}</strong>
+                    {check.steadfast.successRate !== null ? ` (${check.steadfast.successRate}%)` : ''}
+                  </p>
+                ) : (
+                  <p className="text-slate-500">
+                    {check.steadfast.message || 'Steadfast থেকে তথ্য পাওয়া যায়নি।'}
+                  </p>
+                )}
+              </div>
+
+              <div className="p-2 bg-white/80 border border-slate-200/80 rounded-lg space-y-0.5">
+                <p className="font-semibold text-slate-800">আমাদের শপের হিস্ট্রি</p>
+                {check.shopHistory.totalOrders > 0 ? (
+                  <p className="text-slate-700 tabular-nums">
+                    মোট <strong>{check.shopHistory.totalOrders}</strong> · ডেলিভার্ড{' '}
+                    <strong className="text-emerald-700">{check.shopHistory.delivered}</strong> · ক্যানসেল{' '}
+                    <strong className="text-rose-700">{check.shopHistory.cancelled}</strong>
+                    {check.shopHistory.inTransit > 0 ? ` · পথে ${check.shopHistory.inTransit}` : ''}
+                    {check.shopHistory.totalSpent > 0 ? ` · ৳${check.shopHistory.totalSpent}` : ''}
+                  </p>
+                ) : (
+                  <p className="text-slate-500">আমাদের শপে এটি প্রথম অর্ডার।</p>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        {!check && isLoading && (
+          <p className="text-[11px] text-slate-500">Steadfast ও শপের ডাটা যাচাই করা হচ্ছে...</p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -1104,6 +1454,52 @@ export function OrdersView({
 
       {subTab === 'orders' ? (
         <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          {/* Instant Search Bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="নাম, মোবাইল নম্বর (শেষের ৪ ডিজিটও চলবে), অর্ডার কোড, পার্সেল ID বা ঠিকানা খুঁজুন..."
+                className="w-full h-10 pl-9 pr-20 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="সার্চ ক্লিয়ার করুন"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 px-2 rounded-md bg-slate-200/80 hover:bg-slate-300 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                  মুছুন
+                </button>
+              ) : (
+                <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 bg-white border border-slate-200 rounded absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                  /
+                </kbd>
+              )}
+            </div>
+            {hiddenSearchMatchesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter('all');
+                  setDateFilter(DEFAULT_DATE_FILTER);
+                  setProductFilter('all');
+                }}
+                className="h-10 px-3 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                সব অর্ডার থেকে দেখুন ({hiddenSearchMatchesCount}টি)
+              </button>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {FILTER_OPTIONS.map((opt) => (
@@ -1111,13 +1507,22 @@ export function OrdersView({
                   key={opt.key}
                   type="button"
                   onClick={() => setFilter(opt.key)}
-                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                     filter === opt.key
                       ? 'bg-slate-900 text-white'
                       : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {opt.label}
+                  <span>{opt.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums leading-none ${
+                      filter === opt.key
+                        ? 'bg-white/20 text-white'
+                        : 'bg-white text-slate-500 border border-slate-200/80'
+                    }`}
+                  >
+                    {statusCounts[opt.key]}
+                  </span>
                 </button>
               ))}
             </div>
@@ -1744,12 +2149,45 @@ export function OrdersView({
           )}
 
           {filtered.length === 0 ? (
-            <div className="py-12 text-center space-y-2 text-slate-500">
-              <ShoppingBag className="h-8 w-8 mx-auto text-slate-300" />
-              <p className="text-sm font-medium text-slate-700">এখনো কোনো অর্ডার নেই</p>
-              <p className="text-xs">
-                কাস্টমার হোয়াটসঅ্যাপ বা মেসেঞ্জারে ফোন নম্বর ও ঠিকানা দিলেই এখানে স্বয়ংক্রিয়ভাবে অর্ডার তৈরি হয়ে যাবে।
-              </p>
+            <div className="py-12 text-center space-y-2.5 text-slate-500">
+              {trimmedSearch ? (
+                <>
+                  <Search className="h-8 w-8 mx-auto text-slate-300" />
+                  <p className="text-sm font-medium text-slate-700">
+                    "{trimmedSearch}" — কোনো অর্ডার পাওয়া যায়নি
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {hiddenSearchMatchesCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilter('all');
+                          setDateFilter(DEFAULT_DATE_FILTER);
+                          setProductFilter('all');
+                        }}
+                        className="h-8 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg cursor-pointer"
+                      >
+                        সব অর্ডার থেকে দেখুন ({hiddenSearchMatchesCount}টি)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="h-8 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg cursor-pointer"
+                    >
+                      সার্চ মুছুন
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <ShoppingBag className="h-8 w-8 mx-auto text-slate-300" />
+                  <p className="text-sm font-medium text-slate-700">এখনো কোনো অর্ডার নেই</p>
+                  <p className="text-xs">
+                    কাস্টমার হোয়াটসঅ্যাপ বা মেসেঞ্জারে ফোন নম্বর ও ঠিকানা দিলেই এখানে স্বয়ংক্রিয়ভাবে অর্ডার তৈরি হয়ে যাবে।
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -1889,6 +2327,26 @@ export function OrdersView({
                                   {tag}
                                 </span>
                               ))}
+                              {order.phone && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(orderPhone || order.phone, `ph-${order.id}`)}
+                                  title="মোবাইল নম্বর কপি করুন"
+                                  className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                                >
+                                  {copiedKey === `ph-${order.id}` ? (
+                                    <>
+                                      <Check className="h-3 w-3 text-emerald-600" />
+                                      নম্বর কপি হয়েছে
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-3 w-3 text-slate-500" />
+                                      নম্বর কপি
+                                    </>
+                                  )}
+                                </button>
+                              )}
                               {telUrl && (
                                 <a
                                   href={telUrl}
@@ -1934,9 +2392,55 @@ export function OrdersView({
                                   </>
                                 )}
                               </button>
+                              {orderPhone && orderPhone.length >= 10 && (() => {
+                                const checkKey = getPhoneCheckKey(order.phone);
+                                const checked = customerChecks[checkKey];
+                                const isChecking = Boolean(checkingPhones[checkKey]);
+                                const riskMeta = checked ? RISK_META[checked.riskLevel] : null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (openCheckOrderId === order.id) {
+                                        setOpenCheckOrderId(null);
+                                      } else {
+                                        setOpenCheckOrderId(order.id);
+                                        void checkCustomerCourierRatio(order.phone);
+                                      }
+                                    }}
+                                    title="কুরিয়ারে পাঠানোর আগে কাস্টমারের ডেলিভারি/ক্যানসেল রেশিও চেক করুন"
+                                    className={`h-7 px-2 rounded-md border inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer ${
+                                      riskMeta
+                                        ? `${riskMeta.cardClass} ${riskMeta.textClass}`
+                                        : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+                                    }`}
+                                  >
+                                    {isChecking ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : checked?.riskLevel === 'safe' ? (
+                                      <ShieldCheck className="h-3.5 w-3.5" />
+                                    ) : checked?.riskLevel === 'high_risk' || checked?.riskLevel === 'caution' ? (
+                                      <ShieldAlert className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ShieldQuestion className="h-3.5 w-3.5" />
+                                    )}
+                                    {checked
+                                      ? `${riskMeta!.shortLabel}${
+                                          checked.combined.successRate !== null
+                                            ? ` ${checked.combined.successRate}%`
+                                            : ''
+                                        }`
+                                      : 'রেশিও চেক'}
+                                  </button>
+                                );
+                              })()}
                             </div>
                           );
                         })()}
+
+                        {openCheckOrderId === order.id && !isCourierOpen && (
+                          <div className="pt-1 max-w-xl">{renderCustomerRiskCard(order)}</div>
+                        )}
 
                         {/* Line items list */}
                         <div className="space-y-0.5 text-xs text-slate-700">
@@ -2439,6 +2943,7 @@ export function OrdersView({
 
                     {isCourierOpen && (
                       <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                        {renderCustomerRiskCard(order)}
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-semibold text-slate-800">এক ক্লিকে কুরিয়ার API:</span>
@@ -2621,6 +3126,26 @@ export function OrdersView({
               অটো-রিপ্লাই সিস্টেম প্রতিটি কাস্টমারের আগের সব কথা, অর্ডার ও কুরিয়ার স্ট্যাটাস মনে রেখেই উত্তর দেয়।
             </p>
           </div>
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={customerSearchQuery}
+              onChange={(e) => setCustomerSearchQuery(e.target.value)}
+              placeholder="কাস্টমারের নাম, মোবাইল নম্বর বা ঠিকানা খুঁজুন..."
+              className="w-full h-10 pl-9 pr-16 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors"
+            />
+            {customerSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setCustomerSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 px-2 rounded-md bg-slate-200/80 hover:bg-slate-300 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+                মুছুন
+              </button>
+            )}
+          </div>
           <DateFilterBar
             value={customerDateFilter}
             onChange={setCustomerDateFilter}
@@ -2632,7 +3157,9 @@ export function OrdersView({
             <div className="py-10 text-center text-sm text-slate-500">
               {customers.length === 0
                 ? 'এখনো কোনো কাস্টমারের কথাবার্তা সংরক্ষিত হয়নি।'
-                : 'নির্বাচিত তারিখে কোনো কাস্টমার পাওয়া যায়নি।'}
+                : customerSearchQuery.trim()
+                  ? `"${customerSearchQuery.trim()}" — কোনো কাস্টমার পাওয়া যায়নি।`
+                  : 'নির্বাচিত তারিখে কোনো কাস্টমার পাওয়া যায়নি।'}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">

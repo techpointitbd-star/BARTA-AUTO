@@ -46,6 +46,7 @@ import {
   createDefaultExternalIntegrations,
   dispatchOrderViaCourierApi,
   fetchCourierTrackingStatus,
+  fetchSteadfastFraudCheck,
   formatTelegramOrderMessage,
   getPublicIntegrationsStatus,
   hasConfiguredExternalIntegrations,
@@ -8210,6 +8211,111 @@ class BartaNotificationService : NotificationListenerService() {
       const msg = err instanceof Error ? err.message : 'কুরিয়ারে পাঠাতে সমস্যা হয়েছে।';
       res.status(400).json({ error: msg });
     }
+  });
+
+  // Pre-courier customer risk & delivery ratio checker (own shop + Steadfast fraud_check)
+  const fraudCheckCache = new Map<
+    string,
+    { expiresAt: number; data: Awaited<ReturnType<typeof fetchSteadfastFraudCheck>> }
+  >();
+  app.get('/api/courier/customer-check', async (req: Request, res: Response) => {
+    const rawPhone = String(req.query.phone || '').trim();
+    const digits = rawPhone.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).replace(/\D+/g, '');
+    const phone11 = digits.length >= 11 ? (digits.startsWith('880') ? `0${digits.slice(3)}` : digits.slice(-11)) : digits;
+    if (!phone11 || phone11.length < 10) {
+      res.status(400).json({ error: 'সঠিক মোবাইল নম্বর দিন।' });
+      return;
+    }
+
+    const forceFresh = String(req.query.refresh || '') === '1';
+    const matching = store.orders.filter((o) => {
+      const op = String(o.phone || '')
+        .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+        .replace(/\D+/g, '');
+      const op11 = op.length >= 11 ? (op.startsWith('880') ? `0${op.slice(3)}` : op.slice(-11)) : op;
+      return op11 && op11 === phone11;
+    });
+
+    let delivered = 0;
+    let inTransit = 0;
+    let cancelled = 0;
+    let pending = 0;
+    let totalSpent = 0;
+    for (const o of matching) {
+      if (o.status === 'delivered') {
+        delivered++;
+        totalSpent += Math.max(0, Math.round(Number(o.totalAmount) || 0));
+      } else if (o.status === 'shipped') {
+        inTransit++;
+      } else if (o.status === 'cancelled') {
+        cancelled++;
+      } else {
+        pending++;
+      }
+    }
+    const shopDecided = delivered + cancelled;
+    const shopSuccessRate = shopDecided > 0 ? Math.round((delivered / shopDecided) * 1000) / 10 : null;
+    const shopCancelRate = shopSuccessRate !== null ? Math.round(Math.max(0, 100 - shopSuccessRate) * 10) / 10 : null;
+    const latest = [...matching].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+
+    const shopHistory = {
+      totalOrders: matching.length,
+      delivered,
+      inTransit,
+      cancelled,
+      pending,
+      totalSpent,
+      successRate: shopSuccessRate,
+      cancelRate: shopCancelRate,
+      lastOrderCode: latest?.orderCode || null,
+      lastOrderDate: latest?.createdAt || null,
+    };
+
+    const cached = !forceFresh ? fraudCheckCache.get(phone11) : undefined;
+    let steadfast: Awaited<ReturnType<typeof fetchSteadfastFraudCheck>>;
+    if (cached && cached.expiresAt > Date.now()) {
+      steadfast = cached.data;
+    } else {
+      steadfast = await fetchSteadfastFraudCheck(store.integrations, phone11);
+      if (steadfast.available || !steadfast.configured) {
+        fraudCheckCache.set(phone11, { expiresAt: Date.now() + 10 * 60 * 1000, data: steadfast });
+      }
+    }
+
+    // Combined risk verdict favoring real courier data when available
+    const totalDeliveredAll = (steadfast.available ? steadfast.delivered : 0) + delivered;
+    const totalCancelledAll = (steadfast.available ? steadfast.cancelled : 0) + cancelled;
+    const totalDecidedAll = totalDeliveredAll + totalCancelledAll;
+    const combinedSuccessRate =
+      totalDecidedAll > 0 ? Math.round((totalDeliveredAll / totalDecidedAll) * 1000) / 10 : null;
+    const combinedCancelRate =
+      combinedSuccessRate !== null ? Math.round(Math.max(0, 100 - combinedSuccessRate) * 10) / 10 : null;
+
+    let riskLevel: 'new' | 'safe' | 'caution' | 'high_risk' = 'new';
+    if (combinedSuccessRate === null) {
+      riskLevel = 'new';
+    } else if (combinedSuccessRate >= 80 && !(totalCancelledAll >= 3 && combinedCancelRate !== null && combinedCancelRate >= 20)) {
+      riskLevel = 'safe';
+    } else if (combinedSuccessRate >= 55) {
+      riskLevel = 'caution';
+    } else {
+      riskLevel = 'high_risk';
+    }
+
+    res.json({
+      phone: phone11,
+      checkedAt: new Date().toISOString(),
+      riskLevel,
+      combined: {
+        totalDelivered: totalDeliveredAll,
+        totalCancelled: totalCancelledAll,
+        totalDecided: totalDecidedAll,
+        successRate: combinedSuccessRate,
+        cancelRate: combinedCancelRate,
+      },
+      shopHistory,
+      steadfast,
+    });
   });
 
   // Sync live courier tracking status for a single order
