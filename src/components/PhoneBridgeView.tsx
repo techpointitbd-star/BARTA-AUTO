@@ -297,16 +297,23 @@ export function PhoneBridgeView({
         </div>
       </section>
 
-      {/* Optional future cloud setup (collapsed while Meta app is still in review) */}
+      {/* Cloud API setup for 24/7 image, voice note, and product photo auto-replies */}
       <details className="bg-white border border-slate-200 rounded-xl p-5 group">
-        <summary className="list-none flex items-center justify-between gap-3 cursor-pointer text-sm font-medium text-slate-700">
-          <span>অ্যাডভান্সড · Meta ক্লাউড API</span>
-          <span className="text-xs text-slate-500 shrink-0 group-open:hidden">খুলুন</span>
+        <summary className="list-none flex items-center justify-between gap-3 cursor-pointer text-sm font-medium text-slate-800">
+          <span>অ্যাডভান্সড · Meta ক্লাউড API (২৪/৭ ছবি, ভয়েস নোট ও অটো ফটো রিপ্লাই)</span>
+          <span className="text-xs text-teal-700 font-medium shrink-0 group-open:hidden">খুলুন</span>
         </summary>
         <div className="mt-4 pt-4 border-t border-slate-100">
           <MetaCloudCard />
         </div>
       </details>
+
+      <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 leading-relaxed">
+        <strong className="text-slate-800">ছবি ও ভয়েস নোট সম্পর্কে:</strong> Android ফোনের নোটিফিকেশন মোড (নিচের APK/AutoResponder) কেবল{' '}
+        <strong>টেক্সট মেসেজ</strong> পড়ে টেক্সট রিপ্লাই দিতে পারে — Android নোটিফিকেশনে কাস্টমারের ছবি বা ভয়েস ফাইল থাকে না। কাস্টমারের পাঠানো{' '}
+        <strong>ছবি ও ভয়েস নোট পড়া</strong> এবং <strong>প্রোডাক্টের ছবি অটো পাঠানোর</strong> জন্য উপরের{' '}
+        <strong>Meta ক্লাউড API</strong> সংযোগ ব্যবহার করুন।
+      </div>
 
       {/* Status summary */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

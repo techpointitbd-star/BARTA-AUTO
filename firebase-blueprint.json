@@ -147,7 +147,8 @@
         "inStock": { "type": "boolean" },
         "shortDescription": { "type": "string", "maxLength": 500 },
         "variants": { "type": "string", "maxLength": 200 },
-        "imageUrl": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 150000 },
+        "images": { "type": "array", "description": "Up to 4 product image URLs or compressed data URIs." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "id", "name", "sku", "category", "price", "stock", "inStock", "shortDescription", "variants", "updatedAt"]
@@ -180,6 +181,9 @@
         "trackingCode": { "type": "string", "maxLength": 80 },
         "consignmentId": { "type": "string", "maxLength": 80 },
         "courierStatus": { "type": "string", "maxLength": 120 },
+        "courierHold": { "type": "boolean" },
+        "courierHoldReason": { "type": "string", "maxLength": 300 },
+        "courierSyncedAt": { "type": "string", "maxLength": 60 },
         "customerProblem": { "type": "string", "maxLength": 500 },
         "cancelRequested": { "type": "boolean" },
         "cancelReason": { "type": "string", "maxLength": 300 },

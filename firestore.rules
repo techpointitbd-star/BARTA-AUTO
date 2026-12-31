@@ -155,7 +155,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'ownerId', 'id', 'name', 'sku', 'category', 'price',
-          'stock', 'inStock', 'shortDescription', 'variants', 'imageUrl', 'updatedAt'
+          'stock', 'inStock', 'shortDescription', 'variants', 'imageUrl', 'images', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
         isValidId(data.ownerId) &&
@@ -169,7 +169,12 @@ service cloud.firestore {
         data.inStock is bool &&
         isBoundedString(data.shortDescription, 0, 500) &&
         isBoundedString(data.variants, 0, 200) &&
-        isOptionalString(data, 'imageUrl', 500) &&
+        isOptionalString(data, 'imageUrl', 150000) &&
+        (!('images' in data) || (
+          data.images is list &&
+          data.images.size() <= 4 &&
+          (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 150000))
+        )) &&
         data.updatedAt is timestamp;
     }
 
@@ -194,7 +199,8 @@ service cloud.firestore {
           'senderName', 'customerName', 'phone', 'address', 'productId',
           'productName', 'quantity', 'unitPrice', 'items', 'deliveryArea',
           'deliveryCharge', 'totalAmount', 'status', 'courierName',
-          'trackingCode', 'consignmentId', 'courierStatus', 'customerProblem',
+          'trackingCode', 'consignmentId', 'courierStatus', 'courierHold',
+          'courierHoldReason', 'courierSyncedAt', 'customerProblem',
           'cancelRequested', 'cancelReason', 'modificationNote', 'notes', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
@@ -222,6 +228,9 @@ service cloud.firestore {
         isBoundedString(data.trackingCode, 0, 80) &&
         isOptionalString(data, 'consignmentId', 80) &&
         isBoundedString(data.courierStatus, 0, 120) &&
+        (!('courierHold' in data) || data.courierHold is bool) &&
+        isOptionalString(data, 'courierHoldReason', 300) &&
+        isOptionalString(data, 'courierSyncedAt', 60) &&
         isBoundedString(data.customerProblem, 0, 500) &&
         (!('cancelRequested' in data) || data.cancelRequested is bool) &&
         isOptionalString(data, 'cancelReason', 300) &&
@@ -364,7 +373,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'sku', 'category', 'price', 'stock', 'inStock',
-            'shortDescription', 'variants', 'imageUrl', 'updatedAt'
+            'shortDescription', 'variants', 'imageUrl', 'images', 'updatedAt'
           ]) &&
           parentShopExists(ownerId);
 
@@ -394,7 +403,8 @@ service cloud.firestore {
             'phone', 'address', 'productId', 'productName', 'quantity',
             'unitPrice', 'items', 'deliveryArea', 'deliveryCharge',
             'totalAmount', 'status', 'courierName', 'trackingCode', 'consignmentId',
-            'courierStatus', 'customerProblem', 'cancelRequested',
+            'courierStatus', 'courierHold', 'courierHoldReason', 'courierSyncedAt',
+            'customerProblem', 'cancelRequested',
             'cancelReason', 'modificationNote', 'notes', 'updatedAt'
           ]) &&
           parentShopExists(ownerId);

@@ -8,6 +8,9 @@ import {
   Save,
   Zap,
   ShieldCheck,
+  Copy,
+  Check,
+  Webhook,
 } from 'lucide-react';
 import type {
   CourierProviderId,
@@ -90,6 +93,8 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
   const [testingFraudChecker, setTestingFraudChecker] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [courierWebhookToken, setCourierWebhookToken] = useState('');
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   function applyPayload(data: IntegrationsStatusPayload) {
     setStatus(data);
@@ -144,10 +149,19 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch('/api/integrations');
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'ইন্টিগ্রেশন তথ্য লোড করা যায়নি।');
+      const [intRes, bridgeRes] = await Promise.all([
+        apiFetch('/api/integrations'),
+        apiFetch('/api/phone-bridge/status').catch(() => null),
+      ]);
+      const data = await intRes.json();
+      if (!intRes.ok) throw new Error(data?.error || 'ইন্টিগ্রেশন তথ্য লোড করা যায়নি।');
       applyPayload(data as IntegrationsStatusPayload);
+      if (bridgeRes && bridgeRes.ok) {
+        const bridgeData = (await bridgeRes.json().catch(() => ({}))) as { pairingToken?: string };
+        if (bridgeData.pairingToken) {
+          setCourierWebhookToken(bridgeData.pairingToken);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
     } finally {
@@ -248,7 +262,7 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
       if (!res.ok) throw new Error(data?.error || 'ট্র্যাকিং সিঙ্ক করা যায়নি।');
       if (data.status) applyPayload(data.status as IntegrationsStatusPayload);
       setNotice(
-        `মোট ${data.totalChecked ?? 0} টি অর্ডার যাচাই করে ${data.updatedCount ?? 0} টি অর্ডারের লাইভ ট্র্যাকিং আপডেট হয়েছে।`
+        `মোট ${data.totalChecked ?? 0} টি অর্ডার যাচাই → ${data.updatedCount ?? 0} টি আপডেট · অটো স্ট্যাটাস পরিবর্তন ${data.statusChangedCount ?? 0} টি · হোল্ড/সমস্যা ${data.holdCount ?? 0} টি।`
       );
       if (Array.isArray(data.errors) && data.errors.length > 0) {
         setError(`কিছু অর্ডারে এরর: ${data.errors.slice(0, 2).join(' | ')}`);
@@ -373,9 +387,47 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
             onChange={(e) => setAutoTrackSync(e.target.checked)}
             className="h-4 w-4 accent-teal-700 rounded"
           />
-          <span>কাস্টমার ট্র্যাকিং জানতে চাইলে AI অটোমেটিক লাইভ CN স্ট্যাটাস চেক করবে</span>
+          <span>
+            অটোমেটিক কুরিয়ার স্ট্যাটাস সিঙ্ক চালু রাখুন (প্রতি ২ মিনিটে ডেলিভার্ড / ক্যানসেল / হোল্ড অটো আপডেট হবে এবং AI-ও লাইভ তথ্য দেবে)
+          </span>
         </label>
       </section>
+
+      {courierWebhookToken && (
+        <section className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                <Webhook className="h-3.5 w-3.5 text-teal-700" />
+                তাৎক্ষণিক রিয়েল-টাইম কুরিয়ার Webhook (ঐচ্ছিক — ১ সেকেন্ডে অটো আপডেট)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Steadfast, Pathao বা RedX-এর Webhook সেটিংসে নিচের URL বসালে ডেলিভার্ড, ক্যানসেল বা হোল্ড হওয়ার সাথে সাথেই অর্ডার ট্যাব আপডেট হবে।
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const url = `${window.location.origin}/api/webhooks/courier?token=${encodeURIComponent(courierWebhookToken)}`;
+                try {
+                  await navigator.clipboard.writeText(url);
+                  setCopiedWebhook(true);
+                  setTimeout(() => setCopiedWebhook(false), 1800);
+                } catch {
+                  // ignore clipboard failure
+                }
+              }}
+              className="h-8 px-3 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              {copiedWebhook ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedWebhook ? 'কপি হয়েছে' : 'Webhook URL কপি'}
+            </button>
+          </div>
+          <code className="block w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-[11px] font-mono text-slate-700 overflow-x-auto select-all">
+            {`${window.location.origin}/api/webhooks/courier?token=${courierWebhookToken}`}
+          </code>
+        </section>
+      )}
 
       {/* Courier Provider Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

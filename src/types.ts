@@ -13,6 +13,7 @@ export interface Product {
   shortDescription: string;
   variants: string;
   imageUrl?: string;
+  images?: string[];
 }
 
 export type UserRole = 'owner' | 'admin' | 'moderator' | 'staff';
@@ -132,6 +133,12 @@ export interface PhoneBridgeConfig {
   cloudMetaPageNames?: string[];
 }
 
+export interface ReplyImageItem {
+  productId: string;
+  productName: string;
+  url: string;
+}
+
 export interface MetaConnectedPagePublic {
   id: string;
   name: string;
@@ -148,6 +155,9 @@ export interface MetaCloudStatusPayload {
   verifyTokenFromEnv: boolean;
   webhookPath: string;
   whatsappConfigured: boolean;
+  whatsappPhoneNumberId?: string | null;
+  whatsappTokenLast4?: string | null;
+  whatsappFromEnv?: boolean;
   envMessengerConfigured: boolean;
   lastVerifyAt: string | null;
   verifyCount: number;
@@ -195,6 +205,9 @@ export interface Order {
   trackingCode?: string;
   consignmentId?: string;
   courierStatus?: string;
+  courierHold?: boolean;
+  courierHoldReason?: string;
+  courierSyncedAt?: string;
   customerProblem?: string;
   cancelRequested?: boolean;
   cancelReason?: string;

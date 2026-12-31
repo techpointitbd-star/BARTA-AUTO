@@ -27,7 +27,7 @@ export function getAiProvidersStatus(): AiProviderStatus[] {
       id: 'gemini',
       label: 'Google Gemini (প্রধান)',
       configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      model: 'gemini-3.5-flash-lite',
+      model: 'gemini-4-hydrogen',
     },
     {
       id: 'openrouter',
@@ -499,6 +499,7 @@ export interface LocalReplyMatch {
   reply: string;
   matchedProductId: string | null;
   matchedProductName: string | null;
+  matchedProductIds?: string[];
   intent: string;
 }
 
@@ -754,14 +755,24 @@ export function tryLocalZeroTokenReply(params: {
     };
   }
 
-  // 6. Specific product name / SKU lookup — list ALL matching sizes/products with EXACT catalog prices!
+  // 6. Specific product name / SKU / photo lookup — list matching sizes/products with EXACT catalog prices & auto-attach photos!
   const isPriceOrStockQuery =
     /(দাম|প্রাইস|কত|price|dam|koto|স্টক|আছে|stock|ache|available|বিস্তারিত|ডিটেইল|details)/i.test(
       lower
     );
-  if (isPriceOrStockQuery && products.length > 0) {
+  const isPhotoQuery =
+    /(ছবি|পিক|পিকচার|ফটো|ইমেজ|pic|pics|picture|photo|photos|image|images|দেখান|দেখি|দেখতে\s*চাই|পাঠান)/i.test(
+      lower
+    );
+  if (products.length > 0) {
     const matches = findAllMatchingProducts(lower, products, 5);
-    if (matches.length > 0) {
+    const isStandaloneProductName =
+      matches.length > 0 &&
+      matches[0].score >= 7 &&
+      raw.length <= 60 &&
+      !isNewOrderActionPhrase(raw) &&
+      !isDeliveryAsk;
+    if (matches.length > 0 && (isPriceOrStockQuery || isPhotoQuery || isStandaloneProductName)) {
       const topScore = matches[0].score;
       const closeMatches = matches
         .filter((m) => m.score >= Math.max(5, topScore - 1))
@@ -772,11 +783,19 @@ export function tryLocalZeroTokenReply(params: {
         !isPluralAsk && (matches.length === 1 || matches[0].score >= matches[1].score + 1)
           ? [matches[0].product]
           : closeMatches.slice(0, 4);
+      const anyPhotoAttached = selected.some(
+        (p) => Boolean(p.imageUrl?.trim()) || (Array.isArray(p.images) && p.images.some((u) => Boolean(u?.trim())))
+      );
+      let replyText = formatMultiProductReply(selected, settings);
+      if (isPhotoQuery && anyPhotoAttached && !replyText.includes('ছবি')) {
+        replyText = `${selected.length === 1 ? `${selected[0].name}-এর ছবি নিচে দেওয়া হলো:\n\n` : 'সংশ্লিষ্ট পণ্যের ছবিগুলো নিচে দেওয়া হলো:\n\n'}${replyText}`;
+      }
       return {
-        reply: formatMultiProductReply(selected, settings),
-        matchedProductId: selected.length === 1 ? selected[0].id : null,
-        matchedProductName: selected.length === 1 ? selected[0].name : null,
-        intent: 'দাম ও স্টক (০ টোকেন)',
+        reply: replyText,
+        matchedProductId: selected.length === 1 ? selected[0].id : selected[0].id,
+        matchedProductName: selected.length === 1 ? selected[0].name : selected[0].name,
+        matchedProductIds: selected.map((p) => p.id),
+        intent: isPhotoQuery ? 'পণ্যের ছবি ও দাম (০ টোকেন)' : 'দাম ও স্টক (০ টোকেন)',
       };
     }
   }

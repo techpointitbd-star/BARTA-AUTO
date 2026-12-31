@@ -43,6 +43,7 @@ import {
 } from './server-moq-engine';
 import {
   type CourierBreakdownItem,
+  type CourierTrackingSyncResult,
   type ExternalIntegrationsStore,
   createDefaultExternalIntegrations,
   dispatchOrderViaCourierApi,
@@ -51,7 +52,9 @@ import {
   fetchSteadfastFraudCheck,
   formatTelegramOrderMessage,
   getPublicIntegrationsStatus,
+  hasCourierTrackingCredentials,
   hasConfiguredExternalIntegrations,
+  interpretCourierStatus,
   normalizeExternalIntegrations,
   sendTelegramAlert,
   testCourierConnection,
@@ -177,6 +180,8 @@ interface MetaStoredPage {
 interface MetaCloudStore {
   verifyToken: string;
   pages: MetaStoredPage[];
+  whatsappPhoneNumberId?: string;
+  whatsappAccessToken?: string;
   lastVerifyAt: string | null;
   verifyCount: number;
   lastVerifyError: string | null;
@@ -191,6 +196,8 @@ function createDefaultMetaCloud(): MetaCloudStore {
   return {
     verifyToken: `barta_${crypto.randomBytes(12).toString('hex')}`,
     pages: [],
+    whatsappPhoneNumberId: '',
+    whatsappAccessToken: '',
     lastVerifyAt: null,
     verifyCount: 0,
     lastVerifyError: null,
@@ -479,6 +486,14 @@ function ensureStoreFile(): StoreData {
             pages: Array.isArray(parsed.metaCloud.pages)
               ? parsed.metaCloud.pages.filter((p): p is MetaStoredPage => Boolean(p && p.id && p.accessToken))
               : [],
+            whatsappPhoneNumberId:
+              typeof parsed.metaCloud.whatsappPhoneNumberId === 'string'
+                ? parsed.metaCloud.whatsappPhoneNumberId.trim()
+                : '',
+            whatsappAccessToken:
+              typeof parsed.metaCloud.whatsappAccessToken === 'string'
+                ? parsed.metaCloud.whatsappAccessToken.trim()
+                : '',
             lastVerifyAt: typeof parsed.metaCloud.lastVerifyAt === 'string' ? parsed.metaCloud.lastVerifyAt : null,
             verifyCount: typeof parsed.metaCloud.verifyCount === 'number' ? parsed.metaCloud.verifyCount : 0,
             lastVerifyError: typeof parsed.metaCloud.lastVerifyError === 'string' ? parsed.metaCloud.lastVerifyError : null,
@@ -745,8 +760,243 @@ function saveStore(): void {
   }
 }
 
+let courierAutoSyncRunning = false;
+
+function applyCourierSyncResultToOrder(
+  idx: number,
+  live: Partial<CourierTrackingSyncResult> & { statusText: string }
+): {
+  order: Order;
+  statusChanged: boolean;
+  holdEntered: boolean;
+  changed: boolean;
+} {
+  const existing = store.orders[idx];
+  const savedMode: 'home' | 'point' | undefined =
+    existing.courierDeliveryType ||
+    (/পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(existing.courierStatus || ''))
+      ? 'point'
+      : /হোম ডেলিভারি|home delivery/i.test(String(existing.courierStatus || ''))
+        ? 'home'
+        : undefined);
+  const modeSuffix =
+    savedMode === 'point'
+      ? ' · পয়েন্ট ডেলিভারি'
+      : savedMode === 'home'
+        ? ' · হোম ডেলিভারি'
+        : '';
+  const baseStatusText = String(live.statusText || existing.courierStatus || '').trim();
+  const mergedStatus =
+    baseStatusText &&
+    modeSuffix &&
+    !/(পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|হোম ডেলিভারি)/i.test(baseStatusText)
+      ? `${baseStatusText}${modeSuffix}`.slice(0, 120)
+      : (baseStatusText || existing.courierStatus || '').slice(0, 120);
+
+  let nextStatus: OrderStatus = existing.status;
+  if (live.mappedOrderStatus === 'delivered') {
+    nextStatus = 'delivered';
+  } else if (live.mappedOrderStatus === 'cancelled') {
+    nextStatus = 'cancelled';
+  } else if (
+    live.mappedOrderStatus === 'shipped' &&
+    (existing.status === 'pending' || existing.status === 'confirmed') &&
+    Boolean(live.trackingCode || live.consignmentId || existing.trackingCode || existing.consignmentId)
+  ) {
+    nextStatus = 'shipped';
+  }
+
+  const nextHold = Boolean(live.isHold && nextStatus !== 'delivered' && nextStatus !== 'cancelled');
+  let nextHoldReason = '';
+  if (nextHold) {
+    nextHoldReason = String(live.holdReason || '').trim().slice(0, 300);
+  } else if (nextStatus === 'delivered' && live.holdReason && /আংশিক/.test(baseStatusText)) {
+    nextHoldReason = String(live.holdReason).trim().slice(0, 300);
+  } else if (nextStatus === 'cancelled') {
+    nextHoldReason = String(live.holdReason || existing.courierHoldReason || '').trim().slice(0, 300);
+  }
+
+  const nowIso = new Date().toISOString();
+  const statusChanged = nextStatus !== existing.status;
+  const holdEntered = !existing.courierHold && nextHold;
+  const textChanged =
+    mergedStatus !== (existing.courierStatus || '') ||
+    nextHold !== Boolean(existing.courierHold) ||
+    nextHoldReason !== (existing.courierHoldReason || '') ||
+    (Boolean(live.consignmentId) && live.consignmentId !== (existing.consignmentId || '')) ||
+    (Boolean(live.trackingCode) && live.trackingCode !== (existing.trackingCode || ''));
+
+  const updated: Order = {
+    ...existing,
+    status: nextStatus,
+    courierDeliveryType: savedMode,
+    courierStatus: mergedStatus,
+    courierHold: nextHold,
+    courierHoldReason: nextHoldReason,
+    courierSyncedAt: nowIso,
+    consignmentId: live.consignmentId || existing.consignmentId || '',
+    trackingCode: live.trackingCode || existing.trackingCode || '',
+    cancelRequested: nextStatus === 'cancelled' ? false : existing.cancelRequested,
+    updatedAt: statusChanged || textChanged ? nowIso : existing.updatedAt,
+  };
+  store.orders[idx] = updated;
+
+  if (existing.status !== 'cancelled' && updated.status === 'cancelled') {
+    const restored = restoreCancelledOrder(store.inventoryConfig, updated, store.products);
+    if (restored.changed) store.inventoryConfig = restored.config;
+  } else if (existing.status === 'cancelled' && updated.status !== 'cancelled') {
+    const deducted = applyOrderDeduction(store.inventoryConfig, updated, store.products);
+    if (deducted.changed) store.inventoryConfig = deducted.config;
+  }
+
+  if (
+    store.integrations?.telegram?.enabled &&
+    store.integrations.telegram.botToken &&
+    store.integrations.telegram.chatId &&
+    ((statusChanged && (nextStatus === 'delivered' || nextStatus === 'cancelled')) || holdEntered)
+  ) {
+    const headline = holdEntered
+      ? '⚠️ কুরিয়ার পার্সেল হোল্ড / সমস্যা'
+      : nextStatus === 'delivered'
+        ? '✅ অর্ডার ডেলিভার্ড হয়েছে'
+        : '❌ কুরিয়ার অর্ডার ক্যানসেল / রিটার্ন হয়েছে';
+    const tgMsg = [
+      `${headline} — ${store.settings.shopName}`,
+      `অর্ডার নং: ${updated.orderCode}`,
+      `কাস্টমার: ${updated.customerName} (${updated.phone})`,
+      `কুরিয়ার: ${updated.courierName || 'কুরিয়ার'} · ${mergedStatus}`,
+      nextHoldReason ? `কারণ/নোট: ${nextHoldReason}` : '',
+      `বিল: ৳${updated.totalAmount}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
+  }
+
+  return {
+    order: updated,
+    statusChanged,
+    holdEntered,
+    changed: statusChanged || textChanged,
+  };
+}
+
+async function syncActiveCourierOrdersBatch(options?: {
+  limit?: number;
+  minStaleMs?: number;
+  force?: boolean;
+}): Promise<{
+  totalChecked: number;
+  updatedCount: number;
+  statusChangedCount: number;
+  holdCount: number;
+  errors: string[];
+  skippedBusy: boolean;
+}> {
+  if (courierAutoSyncRunning) {
+    return {
+      totalChecked: 0,
+      updatedCount: 0,
+      statusChangedCount: 0,
+      holdCount: 0,
+      errors: [],
+      skippedBusy: true,
+    };
+  }
+  courierAutoSyncRunning = true;
+  try {
+    const limit = Math.max(1, Math.min(80, Number(options?.limit) || 25));
+    const minStaleMs = Math.max(0, Number(options?.minStaleMs ?? 90_000));
+    const force = Boolean(options?.force);
+    const nowMs = Date.now();
+
+    const candidates = store.orders
+      .filter((o) => {
+        if (o.status === 'delivered' || o.status === 'cancelled') return false;
+        const isCourierActive =
+          o.status === 'shipped' ||
+          Boolean(o.trackingCode?.trim() || o.consignmentId?.trim());
+        if (!isCourierActive) return false;
+        if (!hasCourierTrackingCredentials(store.integrations, o)) return false;
+        if (!force && o.courierSyncedAt) {
+          const lastMs = Date.parse(o.courierSyncedAt);
+          if (Number.isFinite(lastMs) && nowMs - lastMs < minStaleMs) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const aTime = a.courierSyncedAt ? Date.parse(a.courierSyncedAt) : 0;
+        const bTime = b.courierSyncedAt ? Date.parse(b.courierSyncedAt) : 0;
+        return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
+      })
+      .slice(0, limit);
+
+    let updatedCount = 0;
+    let statusChangedCount = 0;
+    let holdCount = 0;
+    const errors: string[] = [];
+
+    let cursor = 0;
+    const concurrency = Math.min(1, candidates.length);
+    async function worker() {
+      while (cursor < candidates.length) {
+        const target = candidates[cursor++];
+        try {
+          const live = await fetchCourierTrackingStatus(store.integrations, target);
+          const idx = store.orders.findIndex((o) => o.id === target.id);
+          if (idx >= 0) {
+            const res = applyCourierSyncResultToOrder(idx, live);
+            if (res.changed) updatedCount += 1;
+            if (res.statusChanged) statusChangedCount += 1;
+            if (res.order.courierHold) holdCount += 1;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'এরর';
+          errors.push(`${target.orderCode}: ${msg}`);
+          if (/429|too many/i.test(msg)) {
+            break;
+          }
+        }
+        if (cursor < candidates.length) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
+    }
+
+    if (concurrency > 0) {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      saveStore();
+    }
+
+    return {
+      totalChecked: candidates.length,
+      updatedCount,
+      statusChangedCount,
+      holdCount,
+      errors: errors.slice(0, 10),
+      skippedBusy: false,
+    };
+  } finally {
+    courierAutoSyncRunning = false;
+  }
+}
+
 const recentMetaMessageIds = new Map<string, number>();
 const recentBotEchoKeys = new Map<string, number>();
+const recentBotMediaEchoIds = new Map<string, number>();
+
+function getEffectiveWhatsappCredentials(): { token: string; phoneId: string; fromEnv: boolean } {
+  const envToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+  const envPhoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  if (envToken && envPhoneId) {
+    return { token: envToken, phoneId: envPhoneId, fromEnv: true };
+  }
+  return {
+    token: (store.metaCloud.whatsappAccessToken || envToken || '').trim(),
+    phoneId: (store.metaCloud.whatsappPhoneNumberId || envPhoneId || '').trim(),
+    fromEnv: Boolean(envToken && envPhoneId),
+  };
+}
 
 function getEffectiveMetaVerifyToken(): string {
   return (process.env.META_VERIFY_TOKEN || store.metaCloud.verifyToken || '').trim();
@@ -770,13 +1020,15 @@ function getEnabledCloudMetaPageNames(): string[] {
 }
 
 function getPublicMetaCloudStatus() {
+  const waCreds = getEffectiveWhatsappCredentials();
   return {
     verifyToken: getEffectiveMetaVerifyToken(),
     verifyTokenFromEnv: Boolean(process.env.META_VERIFY_TOKEN),
     webhookPath: '/api/webhooks/meta',
-    whatsappConfigured: Boolean(
-      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
-    ),
+    whatsappConfigured: Boolean(waCreds.token && waCreds.phoneId),
+    whatsappPhoneNumberId: waCreds.phoneId || null,
+    whatsappTokenLast4: waCreds.token ? waCreds.token.slice(-4) : null,
+    whatsappFromEnv: waCreds.fromEnv,
     envMessengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN),
     lastVerifyAt: store.metaCloud.lastVerifyAt,
     verifyCount: store.metaCloud.verifyCount,
@@ -801,10 +1053,9 @@ function getPublicMetaCloudStatus() {
 
 function getReadiness(): IntegrationReadiness {
   const hasEnabledCloudPage = store.metaCloud.pages.some((p) => p.enabled);
+  const waCreds = getEffectiveWhatsappCredentials();
   return {
-    whatsappConfigured: Boolean(
-      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
-    ),
+    whatsappConfigured: Boolean(waCreds.token && waCreds.phoneId),
     messengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN) || hasEnabledCloudPage,
     verifyTokenConfigured: Boolean(getEffectiveMetaVerifyToken()),
     notificationSecretConfigured: Boolean(process.env.NOTIFICATION_WEBHOOK_SECRET),
@@ -858,6 +1109,196 @@ function getAiClient(): GoogleGenAI {
   return aiClient;
 }
 
+let audioAiClient: GoogleGenAI | null = null;
+function getAudioAiClient(): GoogleGenAI {
+  if (!audioAiClient) {
+    audioAiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        retryOptions: { attempts: 1 },
+      },
+    } as ConstructorParameters<typeof GoogleGenAI>[0]);
+  }
+  return audioAiClient;
+}
+
+function normalizeMediaMimeType(rawMime?: string, fallbackKind?: 'image' | 'audio'): string {
+  const base = String(rawMime || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (!base) {
+    return fallbackKind === 'audio' ? 'audio/ogg' : 'image/jpeg';
+  }
+  if (base === 'audio/oga' || base === 'application/ogg') return 'audio/ogg';
+  if (base === 'audio/mp3') return 'audio/mpeg';
+  if (base === 'audio/x-m4a' || base === 'audio/m4a' || base === 'audio/aac') return 'audio/mp4';
+  if (base === 'audio/x-wav' || base === 'audio/wave') return 'audio/wav';
+  if (base === 'video/webm') return 'audio/webm';
+  if (base === 'image/jpg') return 'image/jpeg';
+  return base;
+}
+
+async function transcribeAudioWithGemini(base64: string, mimeType: string): Promise<string> {
+  if (!process.env.GEMINI_API_KEY?.trim() || !base64) return '';
+  const cleanMime = normalizeMediaMimeType(mimeType, 'audio');
+  try {
+    const res = await getAudioAiClient().interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        { type: 'text', text: 'Transcribe this customer voice message accurately in Bengali/English script.' },
+        { type: 'audio', data: base64, mime_type: cleanMime },
+      ],
+      store: false,
+    });
+    return (res.output_text || '').trim().slice(0, 900);
+  } catch (err) {
+    console.warn('gemini-3.5-transcribe fallback error:', err);
+    return '';
+  }
+}
+
+function isSafeProductImageUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const s = raw.trim();
+  if (!s || s.length > 150_000) return false;
+  if (s.startsWith('/') && !s.startsWith('//')) return true;
+  if (/^https?:\/\/\S+$/i.test(s)) return true;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return true;
+  return false;
+}
+
+function sanitizeProductImageFields(
+  body: Record<string, unknown>,
+  fallback?: { imageUrl?: string; images?: string[] }
+): { imageUrl?: string; images?: string[] } {
+  const hasExplicitImages = Array.isArray(body.images);
+  const hasExplicitImageUrl = body.imageUrl !== undefined;
+  if (!hasExplicitImages && !hasExplicitImageUrl && fallback) {
+    const prevList = getProductImagesList({
+      imageUrl: fallback.imageUrl,
+      images: fallback.images,
+    } as Product);
+    return {
+      imageUrl: prevList[0] || undefined,
+      images: prevList.length > 0 ? prevList : undefined,
+    };
+  }
+  const deduped: string[] = [];
+  if (hasExplicitImages) {
+    for (const item of body.images as unknown[]) {
+      if (isSafeProductImageUrl(item)) {
+        const trimmed = item.trim();
+        if (!deduped.includes(trimmed)) deduped.push(trimmed);
+      }
+      if (deduped.length >= 4) break;
+    }
+  }
+  if (hasExplicitImageUrl && isSafeProductImageUrl(body.imageUrl)) {
+    const main = body.imageUrl.trim();
+    if (!deduped.includes(main)) {
+      deduped.unshift(main);
+    }
+  }
+  const finalList = deduped.slice(0, 4);
+  return {
+    imageUrl: finalList[0] || undefined,
+    images: finalList.length > 0 ? finalList : undefined,
+  };
+}
+
+function getProductImagesList(product?: Pick<Product, 'imageUrl' | 'images'> | null): string[] {
+  if (!product) return [];
+  const out: string[] = [];
+  if (typeof product.imageUrl === 'string' && isSafeProductImageUrl(product.imageUrl)) {
+    out.push(product.imageUrl.trim());
+  }
+  if (Array.isArray(product.images)) {
+    for (const u of product.images) {
+      if (isSafeProductImageUrl(u)) {
+        const s = u.trim();
+        if (!out.includes(s)) out.push(s);
+      }
+      if (out.length >= 4) break;
+    }
+  }
+  return out.slice(0, 4);
+}
+
+interface ReplyImageItem {
+  productId: string;
+  productName: string;
+  url: string;
+}
+
+function resolveReplyImages(params: {
+  productIds?: Array<string | null | undefined>;
+  products: Product[];
+  intent?: string;
+  customerMessage?: string;
+  mediaSummary?: string | null;
+}): ReplyImageItem[] {
+  const { productIds = [], products, intent = '', customerMessage = '', mediaSummary = '' } = params;
+  const combinedQuery = `${customerMessage} ${mediaSummary || ''}`.trim();
+  const explicitPhotoAsk =
+    /(ছবি|পিক|পিকচার|ফটো|ইমেজ|pic|pics|picture|photo|photos|image|images|দেখান|দেখি|দেখতে\s*চাই)/i.test(
+      combinedQuery
+    );
+  const nonProductIntents = [
+    'অর্ডার ক্যানসেল অনুরোধ',
+    'অর্ডার ট্র্যাকিং',
+    'অভিবাদন',
+    'পেমেন্ট তথ্য',
+    'যোগাযোগ তথ্য',
+    'MOQ নীতিমালা',
+    'ডেলিভারি তথ্য',
+  ];
+  if (
+    !explicitPhotoAsk &&
+    nonProductIntents.some((prefix) => intent.startsWith(prefix))
+  ) {
+    return [];
+  }
+
+  const matchedProducts: Product[] = [];
+  const seenProdIds = new Set<string>();
+  for (const pid of productIds) {
+    if (!pid || seenProdIds.has(pid)) continue;
+    const found = products.find((p) => p.id === pid);
+    if (found) {
+      seenProdIds.add(found.id);
+      matchedProducts.push(found);
+    }
+  }
+
+  // If no explicit product IDs were passed yet on a product/photo query, check customer text
+  if (matchedProducts.length === 0 && combinedQuery) {
+    const direct = findBestMatchingProduct(combinedQuery, products, 6);
+    if (direct && !seenProdIds.has(direct.product.id)) {
+      seenProdIds.add(direct.product.id);
+      matchedProducts.push(direct.product);
+    }
+  }
+
+  const items: ReplyImageItem[] = [];
+  const seenUrls = new Set<string>();
+  for (const prod of matchedProducts.slice(0, 4)) {
+    for (const url of getProductImagesList(prod)) {
+      if (seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      items.push({
+        productId: prod.id,
+        productName: prod.name,
+        url,
+      });
+      if (items.length >= 4) return items;
+    }
+  }
+  return items;
+}
+
 interface GeneratedOrderDraft {
   action?: 'none' | 'create' | 'modify' | 'add_item' | 'cancel_request' | null;
   shouldCreateOrder: boolean;
@@ -874,6 +1315,9 @@ interface GeneratedReplyResult {
   reply: string;
   matchedProductId: string | null;
   matchedProductName: string | null;
+  matchedProductIds?: string[];
+  mediaSummary?: string | null;
+  replyImages?: ReplyImageItem[];
   intent: string;
   escalationCategory?: 'none' | EscalationCategory | null;
   orderDraft?: GeneratedOrderDraft | null;
@@ -1042,6 +1486,7 @@ function normalizeProductList(products: Product[]): string {
         varInfo,
         `  অবস্থা: ${stockText}`,
         `  তথ্য: ${p.variants || 'উল্লেখ নেই'}`,
+        `  ছবি: ${getProductImagesList(p).length > 0 ? `${getProductImagesList(p).length}টি যুক্ত আছে` : 'নেই'}`,
         `  বিবরণ: ${p.shortDescription}`,
       ].filter(Boolean).join('\n');
     })
@@ -1537,6 +1982,7 @@ function createOrderRecord(params: {
   items?: OrderItem[];
   deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
   deliveryChargeOverride?: number;
+  courierDeliveryType?: 'home' | 'point';
   discount?: number;
   customerProblem?: string;
   notes?: string;
@@ -1606,6 +2052,7 @@ function createOrderRecord(params: {
     items,
     deliveryArea,
     deliveryCharge,
+    courierDeliveryType: params.courierDeliveryType,
     discount,
     totalAmount,
     status: 'pending',
@@ -2274,6 +2721,7 @@ function consolidateIntoRecentPendingOrder(
     address?: string;
     deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
     deliveryChargeOverride?: number;
+    courierDeliveryType?: 'home' | 'point';
     discountOverride?: number;
     items: OrderItem[];
     customerMessage: string;
@@ -2398,6 +2846,7 @@ function consolidateIntoRecentPendingOrder(
     unitPrice: summary.unitPrice,
     deliveryArea: nextArea,
     deliveryCharge,
+    courierDeliveryType: params.courierDeliveryType ?? existingOrder.courierDeliveryType,
     discount,
     totalAmount,
     modificationNote: updateNote.slice(0, 260),
@@ -2550,7 +2999,13 @@ async function generateProductReply(
   const customerOrders = getCustomerOrdersList(senderName, convKey);
   const openOrders = customerOrders.filter((o) => o.status === 'pending' || o.status === 'confirmed');
   const latestOpenOrder = openOrders[0] || null;
-  const hasMediaData = Boolean(options?.mediaBase64 && options?.mediaMimeType);
+  const mediaMimeNorm = options?.mediaMimeType
+    ? normalizeMediaMimeType(
+        options.mediaMimeType,
+        options.mediaType === 'voice' ? 'audio' : 'image'
+      )
+    : undefined;
+  const hasMediaData = Boolean(options?.mediaBase64 && mediaMimeNorm);
   const escSource: Escalation['source'] =
     options?.source === 'simulator'
       ? 'simulator'
@@ -2759,6 +3214,10 @@ async function generateProductReply(
       reply,
       matchedProductId: wantedProd?.id ?? null,
       matchedProductName: wantedProd?.name ?? null,
+      matchedProductIds: wantedProd ? [wantedProd.id] : [],
+      replyImages: wantedProd
+        ? resolveReplyImages({ productIds: [wantedProd.id], products, intent: 'ভুল পণ্য সংশোধন', customerMessage })
+        : [],
       intent: 'ভুল পণ্য সংশোধন (সুরক্ষিত)',
     };
   }
@@ -2843,6 +3302,13 @@ async function generateProductReply(
       reply,
       matchedProductId: localProductMatch.product.id,
       matchedProductName: localProductMatch.product.name,
+      matchedProductIds: [localProductMatch.product.id],
+      replyImages: resolveReplyImages({
+        productIds: [localProductMatch.product.id],
+        products,
+        intent: 'আগের অর্ডারে পণ্য যুক্ত',
+        customerMessage,
+      }),
       intent: 'আগের অর্ডারে পণ্য যুক্ত',
       updatedOrder,
     };
@@ -3151,10 +3617,18 @@ async function generateProductReply(
       store.replyStats.localRepliesCount += 1;
       store.replyStats.lastProvider = 'local-moq-guard';
       saveStore();
+      const rejIds = parsedItems.map((it) => it.product.id);
       return {
         reply,
-        matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
-        matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+        matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : parsedItems[0]?.product.id || null,
+        matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : parsedItems[0]?.product.name || null,
+        matchedProductIds: rejIds,
+        replyImages: resolveReplyImages({
+          productIds: rejIds,
+          products,
+          intent: 'MOQ যাচাই (রিজেক্টেড)',
+          customerMessage,
+        }),
         intent: 'MOQ যাচাই (রিজেক্টেড)',
       };
     }
@@ -3294,11 +3768,21 @@ async function generateProductReply(
     store.replyStats.localRepliesCount += 1;
     store.replyStats.lastProvider = 'local-moq-summary';
     saveStore();
+    const matchedIds = parsedItems.map((it) => it.product.id);
+    const moqIntent =
+      validation.reason === 'mixed_10kg_rule_ok' ? '১০ কেজি Mixed Order গ্রহণযোগ্য' : 'MOQ ও মূল্য সামারি';
     return {
       reply,
-      matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
-      matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
-      intent: validation.reason === 'mixed_10kg_rule_ok' ? '১০ কেজি Mixed Order গ্রহণযোগ্য' : 'MOQ ও মূল্য সামারি',
+      matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : parsedItems[0]?.product.id || null,
+      matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : parsedItems[0]?.product.name || null,
+      matchedProductIds: matchedIds,
+      replyImages: resolveReplyImages({
+        productIds: matchedIds,
+        products,
+        intent: moqIntent,
+        customerMessage,
+      }),
+      intent: moqIntent,
     };
   }
 
@@ -3313,22 +3797,14 @@ async function generateProductReply(
     const codeMatch = customerMessage.match(/ORD-\d+/i);
     const targetOrder = codeMatch
       ? customerOrders.find((o) => o.orderCode.toUpperCase() === codeMatch[0].toUpperCase())
-      : customerOrders.find((o) => Boolean(o.trackingCode)) || customerOrders[0];
-    if (targetOrder && targetOrder.trackingCode) {
+      : customerOrders.find((o) => Boolean(o.trackingCode || o.consignmentId)) || customerOrders[0];
+    if (targetOrder && hasCourierTrackingCredentials(store.integrations, targetOrder)) {
       try {
         const live = await fetchCourierTrackingStatus(store.integrations, targetOrder);
         const ordIdx = store.orders.findIndex((o) => o.id === targetOrder.id);
         if (ordIdx >= 0) {
-          store.orders[ordIdx] = {
-            ...store.orders[ordIdx],
-            courierStatus: live.statusText,
-            consignmentId: live.consignmentId || store.orders[ordIdx].consignmentId || '',
-            trackingCode: live.trackingCode || store.orders[ordIdx].trackingCode || '',
-            updatedAt: new Date().toISOString(),
-          };
-          targetOrder.courierStatus = live.statusText;
-          targetOrder.consignmentId = store.orders[ordIdx].consignmentId;
-          targetOrder.trackingCode = store.orders[ordIdx].trackingCode;
+          const applied = applyCourierSyncResultToOrder(ordIdx, live);
+          Object.assign(targetOrder, applied.order);
           saveStore();
         }
       } catch {
@@ -3358,10 +3834,22 @@ async function generateProductReply(
       store.replyStats.localRepliesCount += 1;
       store.replyStats.lastProvider = 'zero-token-local';
       saveStore();
+      const localIds = localHit.matchedProductIds?.length
+        ? localHit.matchedProductIds
+        : localHit.matchedProductId
+          ? [localHit.matchedProductId]
+          : [];
       return {
         reply: localHit.reply,
         matchedProductId: localHit.matchedProductId,
         matchedProductName: localHit.matchedProductName,
+        matchedProductIds: localIds,
+        replyImages: resolveReplyImages({
+          productIds: localIds,
+          products,
+          intent: localHit.intent,
+          customerMessage,
+        }),
         intent: localHit.intent,
       };
     }
@@ -3396,10 +3884,10 @@ async function generateProductReply(
       ? '\nবিশেষ নোট: কাস্টমার একটি ছবি পাঠিয়েছেন, কিন্তু নোটিফিকেশন থেকে ছবিটির পূর্ণ ফাইল দেখা যায়নি। নম্রভাবে জানান যে ছবিটি পেয়েছেন, দ্রুত দেখে উত্তর দেবেন অথবা পণ্যের নাম/প্রশ্ন লিখে দিলে এখনই দাম ও তথ্য জানাতে পারবেন।'
       : options?.mediaType === 'voice' && !options?.mediaBase64
         ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন, কিন্তু নোটিফিকেশন থেকে অডিওটি শোনা যায়নি। নম্রভাবে জানান যে ভয়েসটি পেয়েছেন, শুনে উত্তর দেবেন অথবা সংক্ষেপে লিখে জানালে এখনই তথ্য ও অর্ডার সম্পন্ন করতে পারবেন।'
-        : options?.mediaBase64 && options?.mediaMimeType?.startsWith('image/')
-          ? '\nবিশেষ নোট: কাস্টমার একটি ছবি পাঠিয়েছেন। ছবিটি মনোযোগ দিয়ে দেখুন — যদি এটি কোনো পণ্যের ছবি হয় তবে ক্যাটালগের সাথে মিলিয়ে দাম/স্টক বলুন; পেমেন্ট স্ক্রিনশট হলে ট্রানজেকশন/টাকার পরিমাণ দেখে কনফার্মেশন দিন।'
-          : options?.mediaBase64 && options?.mediaMimeType?.startsWith('audio/')
-            ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। অডিওটি মনোযোগ দিয়ে শুনে তার প্রশ্নের সঠিক ও সংক্ষিপ্ত বাংলা উত্তর দিন।'
+        : hasMediaData && mediaMimeNorm?.startsWith('image/')
+          ? '\nবিশেষ নোট: কাস্টমার একটি ছবি পাঠিয়েছেন। ছবিটি খুব মনোযোগ দিয়ে দেখুন — যদি এটি কোনো পণ্যের ছবি হয় তবে ক্যাটালগের সাথে মিলিয়ে পণ্যের সঠিক ID matchedProductId ও matchedProductIds-এ দিন এবং দাম/বিবরণ বলুন; পেমেন্ট স্ক্রিনশট বা হাতে লেখা ঠিকানা হলে সব তথ্য mediaSummary-তে সংক্ষেপে লিখে দিন এবং orderDraft-এ নাম/ফোন/ঠিকানা বসান।'
+          : hasMediaData && mediaMimeNorm?.startsWith('audio/')
+            ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। অডিওটি মনোযোগ দিয়ে শুনে কাস্টমার কী বলেছেন তা সংক্ষেপে mediaSummary-তে লিখুন (পণ্যের নাম, পরিমাণ, নাম, ফোন বা ঠিকানা থাকলে অবশ্যই উল্লেখ করুন) এবং তার প্রশ্নের সঠিক ও সংক্ষিপ্ত বাংলা উত্তর দিন।'
             : '';
 
   const systemInstruction = `আপনি "${settings.shopName}" এর একজন আন্তরিক, বাস্তব মানুষ সেলস এক্সিকিউটিভ (WhatsApp/Messenger চ্যাট)। প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` (প্রেরক: ${senderName})` : ''}।
@@ -3434,31 +3922,38 @@ ${greetingRule}
 ১৪. ভুল পণ্যের অভিযোগ করলে কখনোই action = "modify" দেবেন না — নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।
 ১৫. কাস্টমার চ্যাটিংয়ের যেকোনো সময় নিজের আসল নাম বললে (অর্ডার না করলেও) অবশ্যই orderDraft.customerName ফিল্ডে সেই নামটি লিখুন।
 ১৬. কোনো কাস্টমারের আগের অর্ডার কনফার্মড বা কুরিয়ারে পাঠানো না হওয়া পর্যন্ত তার সমস্ত নতুন অর্ডার, পণ্য ও তথ্য একই পেন্ডিং অর্ডারের মধ্যেই যুক্ত ও আপডেট করতে হবে। আগের অর্ডার কনফার্ম বা কুরিয়ারে চলে গেলে তবেই পরবর্তী অর্ডার নতুন করে হবে।
-১৭. কাস্টমার আলাদা আলাদা মেসেজে তথ্য দিলে (যেমন আগে প্রোডাক্ট, পরে ঠিকানা, শেষে নাম ও ফোন) আগের দেওয়া তথ্য আবার চাইবেন না — চ্যাট হিস্ট্রি দেখে সর্বশেষ যে প্রোডাক্ট নিয়ে কথা হয়েছে সেটি ধরেই অর্ডার কনফার্ম করুন।`;
+১৭. কাস্টমার আলাদা আলাদা মেসেজে তথ্য দিলে (যেমন আগে প্রোডাক্ট, পরে ঠিকানা, শেষে নাম ও ফোন) আগের দেওয়া তথ্য আবার চাইবেন না — চ্যাট হিস্ট্রি দেখে সর্বশেষ যে প্রোডাক্ট নিয়ে কথা হয়েছে সেটি ধরেই অর্ডার কনফার্ম করুন।
+১৮. ক্যাটালগে যে পণ্যের পাশে "ছবি: ... যুক্ত আছে" লেখা আছে, কাস্টমার সেই পণ্যের নাম বললে বা ছবি দেখতে চাইলে সিস্টেম অটোমেটিক আপনার উত্তরটির সাথে পণ্যের আসল ছবি পাঠাবে — তাই আপনি উত্তরের সাথে স্বাভাবিকভাবে লিখে দিতে পারেন "নিচে ছবি ও বিস্তারিত দেওয়া হলো" (আর অবশ্যই matchedProductId ও matchedProductIds-এ সঠিক ID দিন)।`;
 
   const interactionInput = hasMediaData
-    ? options!.mediaMimeType!.startsWith('image/')
+    ? mediaMimeNorm!.startsWith('image/')
       ? [
           {
             type: 'image' as const,
-            mime_type: options!.mediaMimeType!,
+            mime_type: mediaMimeNorm!,
             data: options!.mediaBase64!,
           },
           {
             type: 'text' as const,
-            text: customerMessage || 'কাস্টমার এই ছবিটি পাঠিয়েছেন। ছবিটি দেখে সঠিক উত্তর দিন।',
+            text:
+              customerMessage && customerMessage !== '[ছবি পাঠানো হয়েছে]'
+                ? `কাস্টমার এই ছবিটি ও মেসেজটি পাঠিয়েছেন: ${customerMessage}`
+                : 'কাস্টমার এই ছবিটি পাঠিয়েছেন। ছবিটি দেখে ক্যাটালগের সাথে মিলিয়ে সঠিক উত্তর দিন এবং ছবিতে যা আছে তা mediaSummary-তে লিখুন।',
           },
         ]
-      : options!.mediaMimeType!.startsWith('audio/')
+      : mediaMimeNorm!.startsWith('audio/')
         ? [
             {
               type: 'audio' as const,
-              mime_type: options!.mediaMimeType!,
+              mime_type: mediaMimeNorm!,
               data: options!.mediaBase64!,
             },
             {
               type: 'text' as const,
-              text: customerMessage || 'কাস্টমারের এই ভয়েস মেসেজটি শুনে সঠিক উত্তর দিন।',
+              text:
+                customerMessage && customerMessage !== '[ভয়েস মেসেজ পাঠানো হয়েছে]'
+                  ? `কাস্টমার এই ভয়েস মেসেজটি ও লেখা পাঠিয়েছেন: ${customerMessage}`
+                  : 'কাস্টমারের এই বাংলা/ইংরেজি ভয়েস মেসেজটি শুনে কাস্টমার কী বলেছেন তা mediaSummary-তে লিখুন এবং সঠিক উত্তর দিন।',
             },
           ]
         : customerMessage
@@ -3469,73 +3964,97 @@ ${greetingRule}
       ? settings.preferredAiOrder
       : ['gemini', 'openrouter', 'groq', 'openai', 'deepseek'];
 
+  // When incoming message contains image or voice, always prioritize Gemini multimodal first!
+  const effectiveProviderOrder: AiProviderId[] = hasMediaData
+    ? ['gemini', ...preferredOrder.filter((p) => p !== 'gemini')]
+    : preferredOrder;
+
   let rawText: string | undefined;
   let usedProvider: string = 'gemini';
   let usedFallback = false;
   let lastErr: unknown;
 
-  for (const provider of preferredOrder) {
+  const geminiResponseFormat = {
+    type: 'text' as const,
+    mime_type: 'application/json',
+    schema: {
+      type: 'object',
+      properties: {
+        reply: {
+          type: 'string',
+          description:
+            'Natural, clean, well-spaced customer reply. Short 1-2 lines for simple queries; numbered list with blank lines between items for product/price lists; clean line-by-line invoice layout for orders. No repeated greeting and no markdown asterisks (**).',
+        },
+        matchedProductId: { type: ['string', 'null'] },
+        matchedProductName: { type: ['string', 'null'] },
+        matchedProductIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'All catalog product IDs relevant to this customer query so their photos can be auto-attached.',
+        },
+        mediaSummary: {
+          type: ['string', 'null'],
+          description:
+            'Concise Bengali summary/transcript of what the customer said in the voice note or showed in the image (product, qty, TrxID, name, phone, address). Null if text-only.',
+        },
+        intent: { type: 'string' },
+        escalationCategory: {
+          type: ['string', 'null'],
+          enum: ['none', 'discount', 'wholesale', 'both', 'cancel_request', null],
+        },
+        orderDraft: {
+          type: ['object', 'null'],
+          properties: {
+            action: {
+              type: ['string', 'null'],
+              enum: ['none', 'create', 'modify', 'add_item', 'cancel_request', null],
+            },
+            shouldCreateOrder: { type: 'boolean' },
+            targetOrderCode: { type: ['string', 'null'] },
+            customerName: { type: ['string', 'null'] },
+            phone: { type: ['string', 'null'] },
+            address: { type: ['string', 'null'] },
+            quantity: { type: ['number', 'null'] },
+            deliveryArea: {
+              type: ['string', 'null'],
+              enum: ['inside_dhaka', 'outside_dhaka', 'unknown', null],
+            },
+            cancelReason: { type: ['string', 'null'] },
+          },
+          required: ['shouldCreateOrder'],
+        },
+      },
+      required: ['reply', 'matchedProductId', 'matchedProductName', 'intent'],
+    },
+  };
+
+  for (const provider of effectiveProviderOrder) {
     if (provider === 'gemini') {
       if (!process.env.GEMINI_API_KEY?.trim()) continue;
-      try {
-        const interaction = await getAiClient().interactions.create({
-          model: 'gemini-3.5-flash-lite',
-          input: interactionInput,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'minimal' },
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                reply: {
-                  type: 'string',
-                  description:
-                    'Natural, clean, well-spaced customer reply. Short 1-2 lines for simple queries; numbered list with blank lines between items for product/price lists; clean line-by-line invoice layout for orders. No repeated greeting and no markdown asterisks (**).',
-                },
-                matchedProductId: { type: ['string', 'null'] },
-                matchedProductName: { type: ['string', 'null'] },
-                intent: { type: 'string' },
-                escalationCategory: {
-                  type: ['string', 'null'],
-                  enum: ['none', 'discount', 'wholesale', 'both', 'cancel_request', null],
-                },
-                orderDraft: {
-                  type: ['object', 'null'],
-                  properties: {
-                    action: {
-                      type: ['string', 'null'],
-                      enum: ['none', 'create', 'modify', 'add_item', 'cancel_request', null],
-                    },
-                    shouldCreateOrder: { type: 'boolean' },
-                    targetOrderCode: { type: ['string', 'null'] },
-                    customerName: { type: ['string', 'null'] },
-                    phone: { type: ['string', 'null'] },
-                    address: { type: ['string', 'null'] },
-                    quantity: { type: ['number', 'null'] },
-                    deliveryArea: {
-                      type: ['string', 'null'],
-                      enum: ['inside_dhaka', 'outside_dhaka', 'unknown', null],
-                    },
-                    cancelReason: { type: ['string', 'null'] },
-                  },
-                  required: ['shouldCreateOrder'],
-                },
-              },
-              required: ['reply', 'matchedProductId', 'matchedProductName', 'intent'],
-            },
-          },
-        });
-        rawText = interaction.output_text?.trim();
-        if (rawText) {
-          usedProvider = 'gemini';
-          break;
+      const geminiAttempts: Array<{ model: string; thinking: 'low' | 'minimal' }> = [
+        { model: 'gemini-4-hydrogen', thinking: 'low' },
+        { model: 'gemini-helium', thinking: 'minimal' },
+      ];
+      for (const attempt of geminiAttempts) {
+        try {
+          const interaction = await getAiClient().interactions.create({
+            model: attempt.model,
+            input: interactionInput,
+            system_instruction: systemInstruction,
+            generation_config: { thinking_level: attempt.thinking },
+            store: false,
+            response_format: geminiResponseFormat,
+          });
+          rawText = interaction.output_text?.trim();
+          if (rawText) {
+            usedProvider = attempt.model;
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
         }
-      } catch (err) {
-        lastErr = err;
       }
+      if (rawText) break;
     } else if (!hasMediaData) {
       try {
         rawText = await callOpenAiCompatibleProvider({
@@ -3554,15 +4073,61 @@ ${greetingRule}
     }
   }
 
+  // Voice Note Fail-Safe: If multimodal Gemini failed OR couldn't hear the voice clip,
+  // run dedicated gemini-3.5-transcribe to extract exact speech and route cleanly through our full catalog/MOQ/order pipeline!
+  if (hasMediaData && mediaMimeNorm?.startsWith('audio/')) {
+    let needsTranscribeFallback = !rawText;
+    if (rawText) {
+      try {
+        const quickParsed = JSON.parse(rawText) as { reply?: string; mediaSummary?: string | null };
+        const qReply = String(quickParsed.reply || '').toLowerCase();
+        if (
+          !quickParsed.mediaSummary &&
+          /(শুনতে\s*পাচ্ছি\s*না|অডিও.*(বোঝা\s*যাচ্ছে\s*না|শোনা\s*যাচ্ছে\s*না|পাঠা|অস্পষ্ট)|voice.*(unclear|not\s*clear|can't\s*hear))/i.test(
+            qReply
+          )
+        ) {
+          needsTranscribeFallback = true;
+        }
+      } catch {
+        // leave needsTranscribeFallback as is
+      }
+    }
+    if (needsTranscribeFallback && options?.mediaBase64) {
+      const transcript = await transcribeAudioWithGemini(options.mediaBase64, mediaMimeNorm);
+      if (transcript) {
+        const textWithNote =
+          customerMessage && !/^\[ভয়েস মেসেজ/i.test(customerMessage)
+            ? `${transcript}\n${customerMessage}`
+            : transcript;
+        const transcribedResult = await generateProductReply(textWithNote, platform, senderName, {
+          ...options,
+          mediaBase64: undefined,
+          mediaMimeType: undefined,
+          mediaType: 'voice',
+        });
+        return {
+          ...transcribedResult,
+          mediaSummary: transcribedResult.mediaSummary || transcript,
+        };
+      }
+    }
+  }
+
   // Final safety net: if ALL AI providers are out of quota/failed, return a clean local catalog reply!
   if (!rawText) {
     console.warn('All AI providers failed, serving local fallback:', lastErr);
-    const fallbackReply = formatSpacedCatalogReply(products, settings);
+    const fallbackReply = hasMediaData && mediaMimeNorm?.startsWith('audio/')
+      ? 'জি ভাইয়া, আপনার ভয়েস মেসেজটি পেয়েছি! দয়া করে প্রোডাক্টের নাম বা প্রশ্নটি ছোট করে লিখে দিলে এখনই সঠিক দাম ও অর্ডার তথ্য জানিয়ে দিচ্ছি।'
+      : hasMediaData && mediaMimeNorm?.startsWith('image/')
+        ? 'জি ভাইয়া, আপনার ছবিটি পেয়েছি! প্রোডাক্টের নাম বা কী জানতে চাচ্ছেন একটু লিখে দিলে এখনই দাম ও বিস্তারিত জানিয়ে দিচ্ছি।'
+        : formatSpacedCatalogReply(products, settings);
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, fallbackReply, {
         displayName: senderName || 'কাস্টমার',
-          profileName: effectiveProfileName,
+        profileName: effectiveProfileName,
         platform,
+        mediaType: options?.mediaType || 'text',
       });
     }
     store.replyStats.fallbackRepliesCount += 1;
@@ -3572,6 +4137,8 @@ ${greetingRule}
       reply: fallbackReply,
       matchedProductId: null,
       matchedProductName: null,
+      matchedProductIds: [],
+      replyImages: [],
       intent: 'জরুরি অটো ব্যাকআপ (০ টোকেন)',
     };
   }
@@ -3597,6 +4164,12 @@ ${greetingRule}
     };
   }
 
+  const mediaSummaryText =
+    typeof parsed.mediaSummary === 'string' && parsed.mediaSummary.trim()
+      ? parsed.mediaSummary.trim().slice(0, 500)
+      : '';
+  const effectiveCustomerText = [customerMessage, mediaSummaryText].filter(Boolean).join(' ').trim();
+
   const matched = parsed.matchedProductId
     ? products.find((p) => p.id === parsed.matchedProductId) ?? null
     : null;
@@ -3615,7 +4188,7 @@ ${greetingRule}
   const customerProfileForAi = convKey ? store.customers[normalizeCustomerKey(convKey)] : undefined;
 
   const historyProdQty = extractLatestProductAndQtyFromHistory(
-    customerMessage,
+    effectiveCustomerText,
     history,
     products,
     draft?.quantity || localMsgQty
@@ -3626,11 +4199,12 @@ ${greetingRule}
       ? findBestMatchingProduct(parsed.matchedProductName, products, 4)?.product ?? null
       : null) ||
     localProductMatch?.product ||
+    (mediaSummaryText ? findBestMatchingProduct(mediaSummaryText, products, 4)?.product ?? null : null) ||
     historyProdQty.product ||
     null;
 
   const verifiedChat = collectVerifiedOrderDetailsFromChat({
-    customerMessage,
+    customerMessage: effectiveCustomerText,
     history,
     explicitChatName,
     draftName: draft?.customerName,
@@ -3889,20 +4463,38 @@ ${greetingRule}
   // Flag bargaining / discount / wholesale requests
   const detectedCategory = mergeEscalationCategories(
     parsed.escalationCategory,
-    detectEscalationCategory(customerMessage)
+    detectEscalationCategory(effectiveCustomerText)
   );
   if (!createdEscalation && detectedCategory && options?.recordMemory !== false) {
     createdEscalation = recordEscalation({
       platform,
       source: escSource,
       senderName: senderName || 'কাস্টমার',
-      phone: phoneVal || profilePhone || extractPhoneFromText(customerMessage),
+      phone: phoneVal || profilePhone || extractPhoneFromText(effectiveCustomerText),
       category: detectedCategory,
-      customerMessage,
+      customerMessage: mediaSummaryText ? `${customerMessage}\n[মিডিয়া: ${mediaSummaryText}]` : customerMessage,
       replyMessage: cleanReply,
-      matchedProductName: matched ? matched.name : parsed.matchedProductName || null,
+      matchedProductName: resolvedMatched ? resolvedMatched.name : parsed.matchedProductName || null,
     });
   }
+
+  const candidateProductIds = Array.from(
+    new Set(
+      [
+        matched?.id,
+        resolvedMatched?.id,
+        ...(Array.isArray(parsed.matchedProductIds) ? parsed.matchedProductIds : []),
+      ].filter((id): id is string => Boolean(id))
+    )
+  );
+  const intentStr = String(parsed.intent || 'সাধারণ প্রশ্ন').trim();
+  const replyImages = resolveReplyImages({
+    productIds: candidateProductIds,
+    products,
+    intent: intentStr,
+    customerMessage,
+    mediaSummary: mediaSummaryText,
+  });
 
   if (convKey && options?.recordMemory !== false) {
     const aiDraftName = cleanProfileNameText(draft?.customerName || '').slice(0, 80);
@@ -3915,7 +4507,10 @@ ${greetingRule}
       aiDraftName.toLowerCase() !== effectiveSenderDisplay.trim().toLowerCase()
         ? aiDraftName
         : '');
-    appendConversationTurn(convKey, customerMessage, cleanReply, {
+    const turnTextForMemory = mediaSummaryText
+      ? `${customerMessage}\n[মিডিয়া থেকে প্রাপ্ত: ${mediaSummaryText}]`
+      : customerMessage;
+    appendConversationTurn(convKey, turnTextForMemory, cleanReply, {
       displayName: senderName || 'কাস্টমার',
       profileName: effectiveProfileName,
       confirmedName: confirmedNameForTurn || undefined,
@@ -3926,11 +4521,15 @@ ${greetingRule}
     });
   }
 
+  const primaryMatched = matched || resolvedMatched;
   return {
     reply: cleanReply,
-    matchedProductId: matched ? matched.id : null,
-    matchedProductName: matched ? matched.name : null,
-    intent: String(parsed.intent || 'সাধারণ প্রশ্ন').trim(),
+    matchedProductId: primaryMatched ? primaryMatched.id : null,
+    matchedProductName: primaryMatched ? primaryMatched.name : null,
+    matchedProductIds: candidateProductIds,
+    mediaSummary: mediaSummaryText || null,
+    replyImages,
+    intent: intentStr,
     escalationCategory: detectedCategory || 'none',
     orderDraft: draft || null,
     createdOrder,
@@ -3947,13 +4546,173 @@ function appendLog(log: ReplyLog): void {
   saveStore();
 }
 
-async function sendWhatsAppReply(toPhone: string, text: string): Promise<{ ok: boolean; error?: string }> {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+const MAX_INCOMING_MEDIA_BYTES = 12 * 1024 * 1024;
+
+function extFromImageMime(mime: string): string {
+  if (mime.includes('png')) return 'png';
+  if (mime.includes('webp')) return 'webp';
+  if (mime.includes('gif')) return 'gif';
+  return 'jpg';
+}
+
+function parseDataUriOrLocalImage(
+  rawUrl: string
+): { kind: 'buffer'; buffer: Buffer; mimeType: string; filename: string } | { kind: 'remote'; remoteUrl: string } | null {
+  const s = (rawUrl || '').trim();
+  if (!s) return null;
+  const dataMatch = s.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i);
+  if (dataMatch) {
+    const mimeType = normalizeMediaMimeType(dataMatch[1], 'image');
+    const buffer = Buffer.from(dataMatch[2], 'base64');
+    return {
+      kind: 'buffer',
+      buffer,
+      mimeType,
+      filename: `product.${extFromImageMime(mimeType)}`,
+    };
+  }
+  if (/^https?:\/\/\S+$/i.test(s)) {
+    return { kind: 'remote', remoteUrl: s };
+  }
+  if (s.startsWith('/') && !s.startsWith('//')) {
+    const rel = s.replace(/^\/+/, '');
+    const candidates = [
+      path.resolve(process.cwd(), 'public', rel),
+      path.resolve(DATA_DIR, rel),
+      path.resolve(process.cwd(), rel),
+    ];
+    for (const filePath of candidates) {
+      if (
+        (filePath.startsWith(path.resolve(process.cwd(), 'public')) ||
+          filePath.startsWith(DATA_DIR) ||
+          filePath.startsWith(path.resolve(process.cwd(), 'uploads'))) &&
+        fs.existsSync(filePath)
+      ) {
+        const buf = fs.readFileSync(filePath);
+        const lower = filePath.toLowerCase();
+        const mimeType = lower.endsWith('.png')
+          ? 'image/png'
+          : lower.endsWith('.webp')
+            ? 'image/webp'
+            : lower.endsWith('.gif')
+              ? 'image/gif'
+              : 'image/jpeg';
+        return {
+          kind: 'buffer',
+          buffer: buf,
+          mimeType,
+          filename: path.basename(filePath),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function downloadRemoteMediaToBase64(
+  url: string,
+  bearerToken?: string,
+  fallbackKind: 'image' | 'audio' = 'image'
+): Promise<{ base64: string; mimeType: string } | null> {
+  if (!/^https:\/\/\S+$/i.test(url || '')) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const headers: Record<string, string> = {};
+    if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+    const resp = await fetch(url, { headers, signal: controller.signal });
+    if (!resp.ok) return null;
+    const lenHeader = Number(resp.headers.get('content-length') || 0);
+    if (lenHeader > MAX_INCOMING_MEDIA_BYTES) return null;
+    const arr = await resp.arrayBuffer();
+    if (arr.byteLength === 0 || arr.byteLength > MAX_INCOMING_MEDIA_BYTES) return null;
+    const rawMime = resp.headers.get('content-type') || '';
+    const mimeType = normalizeMediaMimeType(rawMime, fallbackKind);
+    return {
+      base64: Buffer.from(arr).toString('base64'),
+      mimeType,
+    };
+  } catch (err) {
+    console.warn('Media download failed:', err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function downloadWhatsAppMedia(
+  mediaId: string,
+  token: string,
+  fallbackKind: 'image' | 'audio' = 'image'
+): Promise<{ base64: string; mimeType: string } | null> {
+  if (!mediaId || !token) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const metaResp = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(mediaId)}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      }
+    );
+    if (!metaResp.ok) return null;
+    const meta = (await metaResp.json().catch(() => ({}))) as {
+      url?: string;
+      mime_type?: string;
+    };
+    if (!meta.url) return null;
+    const downloaded = await downloadRemoteMediaToBase64(meta.url, token, fallbackKind);
+    if (!downloaded) return null;
+    return {
+      base64: downloaded.base64,
+      mimeType: meta.mime_type
+        ? normalizeMediaMimeType(meta.mime_type, fallbackKind)
+        : downloaded.mimeType,
+    };
+  } catch (err) {
+    console.warn('WhatsApp media metadata fetch failed:', err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function uploadWhatsappMediaBuffer(
+  phoneId: string,
+  token: string,
+  buffer: Buffer,
+  mimeType: string,
+  filename: string
+): Promise<string | null> {
+  try {
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', mimeType);
+    form.append('file', new Blob([new Uint8Array(buffer)], { type: mimeType }), filename);
+    const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json().catch(() => ({}))) as { id?: string };
+    return data.id ? String(data.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sendWhatsAppReply(
+  toPhone: string,
+  text: string,
+  images?: ReplyImageItem[]
+): Promise<{ ok: boolean; error?: string }> {
+  const { token, phoneId } = getEffectiveWhatsappCredentials();
   if (!token || !phoneId) {
     return { ok: false, error: 'WHATSAPP_ACCESS_TOKEN বা WHATSAPP_PHONE_NUMBER_ID সেট করা নেই।' };
   }
-  const resp = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
+  const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -3969,6 +4728,81 @@ async function sendWhatsAppReply(toPhone: string, text: string): Promise<{ ok: b
   if (!resp.ok) {
     const errText = await resp.text();
     return { ok: false, error: `WhatsApp Graph API error (${resp.status}): ${errText.slice(0, 180)}` };
+  }
+
+  // Send matched product photos automatically
+  for (const img of (images || []).slice(0, 4)) {
+    try {
+      const parsed = parseDataUriOrLocalImage(img.url);
+      if (!parsed) continue;
+      if (parsed.kind === 'remote') {
+        const imgResp = await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              messaging_product: 'whatsapp',
+              to: toPhone,
+              type: 'image',
+              image: { link: parsed.remoteUrl, caption: img.productName },
+            }),
+          }
+        );
+        if (imgResp.ok) continue;
+        // Fallback: download and upload as media ID if remote URL wasn't directly fetchable by Meta
+        const dl = await downloadRemoteMediaToBase64(parsed.remoteUrl, undefined, 'image');
+        if (!dl) continue;
+        const uploadedId = await uploadWhatsappMediaBuffer(
+          phoneId,
+          token,
+          Buffer.from(dl.base64, 'base64'),
+          dl.mimeType,
+          `product.${extFromImageMime(dl.mimeType)}`
+        );
+        if (!uploadedId) continue;
+        await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: toPhone,
+            type: 'image',
+            image: { id: uploadedId, caption: img.productName },
+          }),
+        });
+      } else {
+        const uploadedId = await uploadWhatsappMediaBuffer(
+          phoneId,
+          token,
+          parsed.buffer,
+          parsed.mimeType,
+          parsed.filename
+        );
+        if (!uploadedId) continue;
+        await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: toPhone,
+            type: 'image',
+            image: { id: uploadedId, caption: img.productName },
+          }),
+        });
+      }
+    } catch (err) {
+      console.warn('WhatsApp product photo send failed:', err);
+    }
   }
   return { ok: true };
 }
@@ -4055,7 +4889,8 @@ async function sendMessengerReply(
   recipientId: string,
   text: string,
   overrideToken?: string,
-  pageId?: string
+  pageId?: string,
+  images?: ReplyImageItem[]
 ): Promise<{ ok: boolean; error?: string }> {
   const token = (overrideToken || process.env.MESSENGER_PAGE_ACCESS_TOKEN || '').trim();
   if (!token) {
@@ -4069,6 +4904,7 @@ async function sendMessengerReply(
     : ['https://graph.facebook.com/v21.0/me/messages'];
 
   let lastErr = '';
+  let activeEndpoint = '';
   for (const targetEndpoint of endpoints) {
     const resp = await fetch(targetEndpoint, {
       method: 'POST',
@@ -4083,13 +4919,88 @@ async function sendMessengerReply(
       }),
     });
     if (resp.ok) {
-      return { ok: true };
+      activeEndpoint = targetEndpoint;
+      break;
     }
     const errText = await resp.text();
     lastErr = `Meta Graph API error (${resp.status}): ${errText.slice(0, 220)}`;
     if (resp.status !== 400 && resp.status !== 404) break;
   }
-  return { ok: false, error: lastErr || 'Meta Graph API থেকে রিপ্লাই পাঠানো যায়নি।' };
+
+  if (!activeEndpoint) {
+    return { ok: false, error: lastErr || 'Meta Graph API থেকে রিপ্লাই পাঠানো যায়নি।' };
+  }
+
+  // Auto-send matched product images on Messenger (recording media echo guard so AI doesn't pause!)
+  for (const img of (images || []).slice(0, 4)) {
+    try {
+      const parsed = parseDataUriOrLocalImage(img.url);
+      if (!parsed) continue;
+      recentBotMediaEchoIds.set(recipientId, Date.now());
+      if (parsed.kind === 'remote') {
+        const imgResp = await fetch(activeEndpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            recipient: { id: recipientId },
+            messaging_type: 'RESPONSE',
+            message: {
+              attachment: {
+                type: 'image',
+                payload: { url: parsed.remoteUrl, is_reusable: true },
+              },
+            },
+          }),
+        });
+        if (imgResp.ok) continue;
+        // Fallback: fetch bytes and send multipart filedata
+        const dl = await downloadRemoteMediaToBase64(parsed.remoteUrl, undefined, 'image');
+        if (!dl) continue;
+        const form = new FormData();
+        form.append('recipient', JSON.stringify({ id: recipientId }));
+        form.append('messaging_type', 'RESPONSE');
+        form.append(
+          'message',
+          JSON.stringify({ attachment: { type: 'image', payload: { is_reusable: true } } })
+        );
+        form.append(
+          'filedata',
+          new Blob([new Uint8Array(Buffer.from(dl.base64, 'base64'))], { type: dl.mimeType }),
+          `product.${extFromImageMime(dl.mimeType)}`
+        );
+        await fetch(activeEndpoint, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        });
+      } else {
+        const form = new FormData();
+        form.append('recipient', JSON.stringify({ id: recipientId }));
+        form.append('messaging_type', 'RESPONSE');
+        form.append(
+          'message',
+          JSON.stringify({ attachment: { type: 'image', payload: { is_reusable: true } } })
+        );
+        form.append(
+          'filedata',
+          new Blob([new Uint8Array(parsed.buffer)], { type: parsed.mimeType }),
+          parsed.filename
+        );
+        await fetch(activeEndpoint, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        });
+      }
+    } catch (err) {
+      console.warn('Messenger product photo send failed:', err);
+    }
+  }
+
+  return { ok: true };
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -4333,6 +5244,7 @@ async function startServer() {
       p === '/settings' ||
       p === '/phone-bridge' ||
       p === '/phone-bridge/rotate-token' ||
+      (p.startsWith('/meta-cloud/') && req.method !== 'GET') ||
       p === '/ai/parse-knowledge' ||
       p === '/ai/apply-delivery-policy' ||
       p === '/ai/apply-advanced-options' ||
@@ -5500,6 +6412,8 @@ class BartaNotificationService : NotificationListenerService() {
 
       res.json({
         log: logEntry,
+        replyImages: result.replyImages || [],
+        mediaSummary: result.mediaSummary || null,
         webhookPayload: sampleWebhookPayload,
       });
     } catch (err) {
@@ -5518,6 +6432,30 @@ class BartaNotificationService : NotificationListenerService() {
     store.metaCloud.verifyToken = `barta_${crypto.randomBytes(12).toString('hex')}`;
     saveStore();
     res.json(getPublicMetaCloudStatus());
+  });
+
+  app.post('/api/meta-cloud/whatsapp-connect', (req: Request, res: Response) => {
+    if (req.body?.clear) {
+      store.metaCloud.whatsappPhoneNumberId = '';
+      store.metaCloud.whatsappAccessToken = '';
+      saveStore();
+      res.json({ ok: true, status: getPublicMetaCloudStatus() });
+      return;
+    }
+    const phoneNumberId =
+      typeof req.body?.phoneNumberId === 'string'
+        ? req.body.phoneNumberId.replace(/\D/g, '').trim()
+        : '';
+    const accessToken =
+      typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
+    if (phoneNumberId.length < 6 || accessToken.length < 20) {
+      res.status(400).json({ error: 'সঠিক WhatsApp Phone Number ID ও Permanent Access Token দিন।' });
+      return;
+    }
+    store.metaCloud.whatsappPhoneNumberId = phoneNumberId;
+    store.metaCloud.whatsappAccessToken = accessToken;
+    saveStore();
+    res.json({ ok: true, status: getPublicMetaCloudStatus() });
   });
 
   app.post('/api/meta-cloud/connect-token', async (req: Request, res: Response) => {
@@ -5744,17 +6682,62 @@ class BartaNotificationService : NotificationListenerService() {
       if (nowMs - seenAt > 10 * 60 * 1000) recentMetaMessageIds.delete(mid);
     }
 
-    // Handle WhatsApp Business Cloud API payload
+    // Handle WhatsApp Business Cloud API payload (supports text, interactive, image, voice/audio, document)
     if (body.object === 'whatsapp_business_account' && Array.isArray(body.entry)) {
+      const waCreds = getEffectiveWhatsappCredentials();
       for (const entry of body.entry) {
         const changes = Array.isArray(entry?.changes) ? entry.changes : [];
         for (const change of changes) {
           const messages = Array.isArray(change?.value?.messages) ? change.value.messages : [];
           const contacts = Array.isArray(change?.value?.contacts) ? change.value.contacts : [];
           for (const msg of messages) {
-            if (msg?.type !== 'text' || !msg?.text?.body || !msg?.from) continue;
+            if (!msg?.from) continue;
             const mid = msg?.id ? String(msg.id) : '';
             if (mid && recentMetaMessageIds.has(mid)) continue;
+
+            const msgType = String(msg?.type || '');
+            let textBody = '';
+            let mediaType: 'text' | 'image' | 'voice' = 'text';
+            let mediaIdToDownload = '';
+            let mediaMimeHint = '';
+
+            if (msgType === 'text' && msg?.text?.body) {
+              textBody = String(msg.text.body).slice(0, 1000);
+            } else if (msgType === 'interactive') {
+              textBody = String(
+                msg?.interactive?.button_reply?.title ||
+                  msg?.interactive?.list_reply?.title ||
+                  ''
+              ).slice(0, 1000);
+            } else if (msgType === 'button') {
+              textBody = String(msg?.button?.text || msg?.button?.payload || '').slice(0, 1000);
+            } else if (msgType === 'image' && msg?.image?.id) {
+              mediaType = 'image';
+              mediaIdToDownload = String(msg.image.id);
+              mediaMimeHint = String(msg.image.mime_type || 'image/jpeg');
+              textBody = String(msg.image.caption || '').trim().slice(0, 1000) || '[ছবি পাঠানো হয়েছে]';
+            } else if (msgType === 'audio' && msg?.audio?.id) {
+              mediaType = 'voice';
+              mediaIdToDownload = String(msg.audio.id);
+              mediaMimeHint = String(msg.audio.mime_type || 'audio/ogg');
+              textBody = '[ভয়েস মেসেজ পাঠানো হয়েছে]';
+            } else if (msgType === 'document' && msg?.document?.id) {
+              const docMime = String(msg.document.mime_type || '').toLowerCase();
+              if (docMime.startsWith('image/') || docMime.startsWith('audio/')) {
+                mediaType = docMime.startsWith('audio/') ? 'voice' : 'image';
+                mediaIdToDownload = String(msg.document.id);
+                mediaMimeHint = docMime;
+                textBody =
+                  String(msg.document.caption || '').trim().slice(0, 1000) ||
+                  (mediaType === 'voice' ? '[ভয়েস মেসেজ পাঠানো হয়েছে]' : '[ছবি পাঠানো হয়েছে]');
+              } else {
+                continue;
+              }
+            } else {
+              continue;
+            }
+
+            if (!textBody) continue;
             if (mid) recentMetaMessageIds.set(mid, Date.now());
 
             const senderPhone = normalizeBdPhoneLocal(String(msg.from)) || String(msg.from);
@@ -5763,7 +6746,6 @@ class BartaNotificationService : NotificationListenerService() {
               rawWaProfileName && !isPhoneLikeName(rawWaProfileName) ? rawWaProfileName : '';
             const senderClean = cleanCustomerNameAndPhone(waProfileName || senderPhone, senderPhone, waProfileName);
             const senderName = senderClean.displayName;
-            const textBody = String(msg.text.body).slice(0, 1000);
             const waConvKey = `wa-cloud:${senderPhone}`;
             const pauseState = isCustomerAiPaused(waConvKey, senderName, senderPhone);
             if (pauseState.paused) {
@@ -5772,6 +6754,7 @@ class BartaNotificationService : NotificationListenerService() {
                 profileName: waProfileName || undefined,
                 platform: 'whatsapp',
                 phone: senderPhone,
+                mediaType,
               });
               appendLog({
                 id: `log-${crypto.randomUUID().slice(0, 8)}`,
@@ -5789,8 +6772,23 @@ class BartaNotificationService : NotificationListenerService() {
               });
               continue;
             }
+
             const startedAt = Date.now();
             try {
+              let mediaBase64: string | undefined;
+              let mediaMimeType: string | undefined;
+              if (mediaIdToDownload && waCreds.token) {
+                const dl = await downloadWhatsAppMedia(
+                  mediaIdToDownload,
+                  waCreds.token,
+                  mediaType === 'voice' ? 'audio' : 'image'
+                );
+                if (dl) {
+                  mediaBase64 = dl.base64;
+                  mediaMimeType = dl.mimeType || mediaMimeHint;
+                }
+              }
+
               const generated = await generateProductReply(textBody, 'whatsapp', senderName, {
                 conversationKey: waConvKey,
                 source: 'phone_notification',
@@ -5798,15 +6796,25 @@ class BartaNotificationService : NotificationListenerService() {
                 autoCreateOrder: true,
                 phone: senderPhone,
                 profileName: waProfileName || undefined,
+                mediaBase64,
+                mediaMimeType,
+                mediaType,
               });
-              const sendRes = await sendWhatsAppReply(senderPhone, generated.reply);
+              const sendRes = await sendWhatsAppReply(
+                senderPhone,
+                generated.reply,
+                generated.replyImages
+              );
+              const loggedMessage = generated.mediaSummary
+                ? `${mediaType === 'voice' ? '[ভয়েস]' : '[ছবি]'} ${generated.mediaSummary}`
+                : textBody;
               appendLog({
                 id: `log-${crypto.randomUUID().slice(0, 8)}`,
                 timestamp: new Date().toISOString(),
                 platform: 'whatsapp',
                 source: 'meta_webhook',
                 senderName,
-                customerMessage: textBody,
+                customerMessage: loggedMessage,
                 replyMessage: generated.reply,
                 matchedProductId: generated.matchedProductId,
                 matchedProductName: generated.matchedProductName,
@@ -5839,7 +6847,7 @@ class BartaNotificationService : NotificationListenerService() {
       }
     }
 
-    // Handle Multi-Page Facebook / Meta Business Suite Platform payload (Zero phone unlock needed!)
+    // Handle Multi-Page Facebook / Meta Business Suite Platform payload (text + image + voice attachments!)
     if (body.object === 'page' && Array.isArray(body.entry)) {
       for (const entry of body.entry) {
         const entryPageId = entry?.id ? String(entry.id) : '';
@@ -5868,7 +6876,17 @@ class BartaNotificationService : NotificationListenerService() {
 
         for (const item of events) {
           const event = item.ev as {
-            message?: { is_echo?: boolean; mid?: string; text?: string };
+            message?: {
+              is_echo?: boolean;
+              mid?: string;
+              text?: string;
+              sticker_id?: number;
+              quick_reply?: { payload?: string };
+              attachments?: Array<{
+                type?: string;
+                payload?: { url?: string; sticker_id?: number };
+              }>;
+            };
             sender?: { id?: string };
             recipient?: { id?: string };
           };
@@ -5880,9 +6898,13 @@ class BartaNotificationService : NotificationListenerService() {
             for (const [k, t] of recentBotEchoKeys) {
               if (nowEcho - t > 60_000) recentBotEchoKeys.delete(k);
             }
-            const isBotOwnEcho = Boolean(echoSig && recentBotEchoKeys.has(echoSig));
-            if (isBotOwnEcho) {
-              recentBotEchoKeys.delete(echoSig);
+            for (const [k, t] of recentBotMediaEchoIds) {
+              if (nowEcho - t > 45_000) recentBotMediaEchoIds.delete(k);
+            }
+            const isBotTextEcho = Boolean(echoText && recentBotEchoKeys.has(echoSig));
+            const isBotMediaEcho = Boolean(!echoText && echoRecipientId && recentBotMediaEchoIds.has(echoRecipientId));
+            if (isBotTextEcho || isBotMediaEcho) {
+              if (isBotTextEcho) recentBotEchoKeys.delete(echoSig);
               store.metaCloud.lastWebhookSummary = 'পেইজের ইকো ইভেন্ট এসেছে (বটের নিজের রিপ্লাই)।';
               saveStore();
               continue;
@@ -5914,10 +6936,43 @@ class BartaNotificationService : NotificationListenerService() {
           }
           const mid = event?.message?.mid ? String(event.message.mid) : '';
           if (mid && recentMetaMessageIds.has(mid)) continue;
-          if (mid) recentMetaMessageIds.set(mid, Date.now());
 
           const senderId = event?.sender?.id ? String(event.sender.id) : '';
-          const textBody = event?.message?.text ? String(event.message.text).slice(0, 1000) : '';
+          const rawAttachments = Array.isArray(event?.message?.attachments)
+            ? event.message.attachments
+            : [];
+          const isThumbsUpSticker =
+            !event?.message?.text &&
+            (event?.message?.sticker_id === 369239263222822 ||
+              rawAttachments.every(
+                (a) => a?.payload?.sticker_id === 369239263222822 || a?.type === 'fallback'
+              ));
+
+          const mediaAttachment = rawAttachments.find(
+            (a) =>
+              a?.payload?.url &&
+              (a.type === 'image' || a.type === 'audio' || a.type === 'file') &&
+              a.payload?.sticker_id !== 369239263222822
+          );
+          const detectedMediaType: 'text' | 'image' | 'voice' =
+            mediaAttachment?.type === 'audio'
+              ? 'voice'
+              : mediaAttachment?.type === 'image'
+                ? 'image'
+                : 'text';
+
+          let textBody = String(
+            event?.message?.text || event?.message?.quick_reply?.payload || ''
+          )
+            .trim()
+            .slice(0, 1000);
+          if (!textBody && mediaAttachment && !isThumbsUpSticker) {
+            textBody =
+              detectedMediaType === 'voice'
+                ? '[ভয়েস মেসেজ পাঠানো হয়েছে]'
+                : '[ছবি পাঠানো হয়েছে]';
+          }
+
           if (!senderId || !textBody) {
             if (item.viaStandby) {
               store.metaCloud.lastWebhookSummary = 'Standby ইভেন্ট এসেছে (Meta Business Suite Handover Protocol)।';
@@ -5925,6 +6980,7 @@ class BartaNotificationService : NotificationListenerService() {
             }
             continue;
           }
+          if (mid) recentMetaMessageIds.set(mid, Date.now());
           if (connectedPage && senderId === connectedPage.id) continue;
 
           if (connectedPage) {
@@ -5944,6 +7000,7 @@ class BartaNotificationService : NotificationListenerService() {
             appendCustomerOnlyMessage(pageConvKey, textBody, {
               displayName: customerName,
               platform: 'messenger',
+              mediaType: detectedMediaType,
             });
             appendLog({
               id: `log-${crypto.randomUUID().slice(0, 8)}`,
@@ -5963,18 +7020,36 @@ class BartaNotificationService : NotificationListenerService() {
           }
 
           try {
+            let mediaBase64: string | undefined;
+            let mediaMimeType: string | undefined;
+            if (mediaAttachment?.payload?.url) {
+              const dl = await downloadRemoteMediaToBase64(
+                mediaAttachment.payload.url,
+                undefined,
+                detectedMediaType === 'voice' ? 'audio' : 'image'
+              );
+              if (dl) {
+                mediaBase64 = dl.base64;
+                mediaMimeType = dl.mimeType;
+              }
+            }
+
             const generated = await generateProductReply(textBody, 'messenger', customerName, {
               conversationKey: pageConvKey,
               source: 'phone_notification',
               recordMemory: true,
               autoCreateOrder: true,
+              mediaBase64,
+              mediaMimeType,
+              mediaType: detectedMediaType,
             });
             recentBotEchoKeys.set(`${senderId}|${generated.reply.trim().slice(0, 60)}`, Date.now());
             const sendRes = await sendMessengerReply(
               senderId,
               generated.reply,
               effectivePageToken,
-              connectedPage?.id
+              connectedPage?.id,
+              generated.replyImages
             );
             store.metaCloud.lastWebhookSummary = sendRes.ok
               ? `সর্বশেষ রিপ্লাই পাঠানো হয়েছে: ${customerName}${item.viaStandby ? ' (standby)' : ''}`
@@ -5984,13 +7059,16 @@ class BartaNotificationService : NotificationListenerService() {
               connectedPage.lastError = sendRes.ok ? null : sendRes.error || null;
             }
             saveStore();
+            const loggedMessage = generated.mediaSummary
+              ? `${detectedMediaType === 'voice' ? '[ভয়েস]' : '[ছবি]'} ${generated.mediaSummary}`
+              : textBody;
             appendLog({
               id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: new Date().toISOString(),
               platform: 'messenger',
               source: 'meta_webhook',
               senderName: displaySender,
-              customerMessage: textBody,
+              customerMessage: loggedMessage,
               replyMessage: generated.reply,
               matchedProductId: generated.matchedProductId,
               matchedProductName: generated.matchedProductName,
@@ -6357,6 +7435,7 @@ class BartaNotificationService : NotificationListenerService() {
       res.json({
         reply: generated.reply,
         matchedProductName: generated.matchedProductName,
+        replyImages: generated.replyImages || [],
         intent: generated.intent,
         createdOrderCode: generated.createdOrder?.orderCode ?? null,
         escalationCategory: generated.escalationCategory ?? 'none',
@@ -6381,6 +7460,7 @@ class BartaNotificationService : NotificationListenerService() {
       return;
     }
 
+    const imgFields = sanitizeProductImageFields(b as Record<string, unknown>);
     const newProduct: Product = {
       id: `prod-${crypto.randomUUID().slice(0, 8)}`,
       name: name.slice(0, 120),
@@ -6391,7 +7471,7 @@ class BartaNotificationService : NotificationListenerService() {
       inStock: b.inStock !== undefined ? Boolean(b.inStock) : stock > 0,
       shortDescription: String(b.shortDescription || '').trim().slice(0, 500),
       variants: String(b.variants || '').trim().slice(0, 200),
-      imageUrl: typeof b.imageUrl === 'string' && b.imageUrl.startsWith('/') ? b.imageUrl : undefined,
+      ...imgFields,
     };
 
     store.products.unshift(newProduct);
@@ -6416,6 +7496,7 @@ class BartaNotificationService : NotificationListenerService() {
       return;
     }
 
+    const imgFields = sanitizeProductImageFields(b as Record<string, unknown>, existing);
     const updated: Product = {
       ...existing,
       name: typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : existing.name,
@@ -6429,6 +7510,7 @@ class BartaNotificationService : NotificationListenerService() {
           ? b.shortDescription.trim().slice(0, 500)
           : existing.shortDescription,
       variants: typeof b.variants === 'string' ? b.variants.trim().slice(0, 200) : existing.variants,
+      ...imgFields,
     };
 
     store.products[idx] = updated;
@@ -7277,8 +8359,22 @@ class BartaNotificationService : NotificationListenerService() {
   // 1-click load/reset Fony Bazar complete 14-product catalog & latest Smart MOQ instructions
   app.post('/api/catalog/apply-fony-bazar', (_req: Request, res: Response) => {
     const nowIso = new Date().toISOString();
+    const prevByKey = new Map<string, Product>();
+    for (const old of store.products) {
+      prevByKey.set(old.id, old);
+      prevByKey.set(old.name.trim().toLowerCase(), old);
+    }
     const presetIds = new Set(FONY_BAZAR_PRODUCTS.map((p) => p.id));
-    store.products = FONY_BAZAR_PRODUCTS.map((p) => ({ ...p }));
+    store.products = FONY_BAZAR_PRODUCTS.map((p) => {
+      const prev = prevByKey.get(p.id) || prevByKey.get(p.name.trim().toLowerCase());
+      const preservedImgs = prev ? getProductImagesList(prev) : [];
+      return {
+        ...p,
+        ...(preservedImgs.length > 0
+          ? { imageUrl: preservedImgs[0], images: preservedImgs }
+          : {}),
+      };
+    });
     store.deletedProductIds = (store.deletedProductIds || []).filter((id) => !presetIds.has(id));
     store.settings = {
       ...store.settings,
@@ -7306,10 +8402,10 @@ class BartaNotificationService : NotificationListenerService() {
 
     try {
       const interaction = await getAiClient().interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: 'gemini-4-hydrogen',
         input: rawText.slice(0, 6000),
         system_instruction: `আপনি একটি বাংলা ই-কমার্স সেটআপ অ্যাসিস্ট্যান্ট। দোকানদার তার দোকানের পণ্য, দাম, স্টক, সাইজ/কালার, ডেলিভারি চার্জ, পেমেন্ট এবং কাস্টমারের সাথে আচরণের নিয়ম সাধারণ প্যারাগ্রাফ আকারে লিখে দিয়েছেন। এগুলো থেকে নিখুঁত JSON ডাটা বের করুন। যেসব তথ্য প্যারাগ্রাফে নেই সেগুলো null রাখুন; নিজে থেকে দাম বানাবেন না।`,
-        generation_config: { thinking_level: 'minimal' },
+        generation_config: { thinking_level: 'low' },
         store: false,
         response_format: {
           type: 'text',
@@ -7531,6 +8627,10 @@ class BartaNotificationService : NotificationListenerService() {
 
     const deliveryArea: 'inside_dhaka' | 'outside_dhaka' =
       b.deliveryArea === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka';
+    const courierDeliveryType: 'home' | 'point' | undefined =
+      b.courierDeliveryType === 'point' || b.courierDeliveryType === 'home'
+        ? b.courierDeliveryType
+        : undefined;
     const resolvedItems: OrderItem[] =
       items && items.length > 0
         ? items
@@ -7558,6 +8658,7 @@ class BartaNotificationService : NotificationListenerService() {
         address: address || existingPending.address,
         deliveryArea,
         deliveryChargeOverride,
+        courierDeliveryType,
         discountOverride: discountValue,
         items: resolvedItems,
         customerMessage: String(b.notes || `${resolvedItems.map((i) => i.productName).join(', ')}`),
@@ -7581,6 +8682,7 @@ class BartaNotificationService : NotificationListenerService() {
       items,
       deliveryArea,
       deliveryChargeOverride,
+      courierDeliveryType,
       discount: discountValue ?? 0,
       customerProblem: String(b.customerProblem || ''),
       notes: String(b.notes || ''),
@@ -7704,6 +8806,22 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.consignmentId === 'string' ? b.consignmentId.trim().slice(0, 80) : existing.consignmentId || '',
       courierStatus:
         typeof b.courierStatus === 'string' ? b.courierStatus.trim().slice(0, 140) : existing.courierStatus || '',
+      courierHold:
+        b.courierHold !== undefined
+          ? Boolean(b.courierHold)
+          : status === 'delivered' || status === 'cancelled'
+            ? false
+            : Boolean(existing.courierHold),
+      courierHoldReason:
+        typeof b.courierHoldReason === 'string'
+          ? b.courierHoldReason.trim().slice(0, 300)
+          : b.courierHold === false
+            ? ''
+            : existing.courierHoldReason || '',
+      courierSyncedAt:
+        typeof b.courierSyncedAt === 'string'
+          ? b.courierSyncedAt.trim().slice(0, 60)
+          : existing.courierSyncedAt || '',
       customerProblem:
         typeof b.customerProblem === 'string'
           ? b.customerProblem.trim().slice(0, 500)
@@ -7833,10 +8951,11 @@ class BartaNotificationService : NotificationListenerService() {
           })
           .join('\n');
         const aiRes = await getAiClient().interactions.create({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-4-hydrogen',
           input: `নিচের প্যারাগ্রাফ থেকে অর্ডারের তথ্য নির্ভুলভাবে বের করুন:\n\n${rawText}`,
           system_instruction: `আপনি একজন নির্ভুল অর্ডার ডেটা এক্সট্রাক্টর। ক্যাটালগ থেকে প্রোডাক্ট ম্যাচ করুন এবং বাংলায় JSON দিন:\n${catalogShort}\n\nনিয়ম:\n- ফোন নম্বর অবশ্যই ইংরেজি 11 ডিজিট (01XXXXXXXXX) দিন।\n- ক্যাটালগের সাথে মিললে সঠিক productId এবং প্রতি ইউনিটের (কেজি/লিটার/পিস) দাম unitPrice দিন (কোনো পণ্যের ভেরিয়েন্ট প্যাক দাম থাকলে প্যাকেজ দাম ÷ পরিমাণ দিন)।\n- প্যারাগ্রাফে কোনো ডেলিভারি চার্জ লেখা থাকলে customDeliveryCharge দিন, নাহলে null দিন।`,
-          generation_config: { thinking_level: 'minimal' },
+          generation_config: { thinking_level: 'low' },
+          store: false,
           response_format: {
             type: 'object',
             schema: {
@@ -7973,18 +9092,26 @@ class BartaNotificationService : NotificationListenerService() {
     if (!address || address.length < 5) warnings.push('ঠিকানা অসম্পূর্ণ — যাচাই করে নিন।');
     if (items.length === 0) warnings.push('প্যারাগ্রাফে কোনো ক্যাটালগ প্রোডাক্ট মেলেনি — নিচে থেকে সিলেক্ট বা যোগ করুন।');
 
+    const detectedPointDelivery =
+      /(পয়েন্ট\s*ডেলিভারি|পয়েন্ট\s*ডেলিভারি|পয়েন্ট\s*বুকিং|পাইকারি|হোলসেল|point\s*delivery|wholesale|অফলাইন\s*বুকিং)/i.test(
+        rawText
+      );
+
     res.json({
       customerName: customerName.slice(0, 80),
       phone: normalizePhoneField(phone),
       address: address.slice(0, 260),
       deliveryArea,
+      courierDeliveryType: detectedPointDelivery ? 'point' : 'home',
       deliveryCharge,
       discount: cappedDiscount,
       customDeliveryCharge: customDeliveryCharge !== null,
       deliveryReasonLabel:
         customDeliveryCharge !== null
           ? 'প্যারাগ্রাফ থেকে নির্ধারিত চার্জ'
-          : deliveryCalc.reasonLabel,
+          : detectedPointDelivery
+            ? 'পয়েন্ট / পাইকারি ডেলিভারি শনাক্ত হয়েছে'
+            : deliveryCalc.reasonLabel,
       items,
       subtotal,
       totalAmount,
@@ -8096,6 +9223,7 @@ class BartaNotificationService : NotificationListenerService() {
           deliveryType
         );
         const statusWithMode = `${result.courierStatus} · ${deliveryTypeLabel}`.slice(0, 120);
+        const nowIso = new Date().toISOString();
         const updated: Order = {
           ...order,
           courierName: result.courierName,
@@ -8103,8 +9231,11 @@ class BartaNotificationService : NotificationListenerService() {
           trackingCode: result.trackingCode,
           consignmentId: result.consignmentId || '',
           courierStatus: statusWithMode,
+          courierHold: false,
+          courierHoldReason: '',
+          courierSyncedAt: nowIso,
           status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
         };
         store.orders[idx] = updated;
         succeeded.push({
@@ -8177,6 +9308,7 @@ class BartaNotificationService : NotificationListenerService() {
         deliveryType
       );
       const statusWithMode = `${result.courierStatus} · ${deliveryTypeLabel}`.slice(0, 120);
+      const nowIso = new Date().toISOString();
       const updated: Order = {
         ...order,
         courierName: result.courierName,
@@ -8184,8 +9316,11 @@ class BartaNotificationService : NotificationListenerService() {
         trackingCode: result.trackingCode,
         consignmentId: result.consignmentId || '',
         courierStatus: statusWithMode,
+        courierHold: false,
+        courierHoldReason: '',
+        courierSyncedAt: nowIso,
         status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       };
       store.orders[idx] = updated;
       saveStore();
@@ -8280,7 +9415,8 @@ class BartaNotificationService : NotificationListenerService() {
       lastOrderDate: latest?.createdAt || null,
     };
 
-    const cached = !forceFresh ? fraudCheckCache.get(phone11) : undefined;
+    const prevCached = fraudCheckCache.get(phone11);
+    const cached = !forceFresh ? prevCached : undefined;
     let steadfast: Awaited<ReturnType<typeof fetchSteadfastFraudCheck>>;
     let multi: Awaited<ReturnType<typeof fetchMultiCourierFraudCheck>>;
     if (cached && cached.expiresAt > Date.now()) {
@@ -8291,7 +9427,11 @@ class BartaNotificationService : NotificationListenerService() {
         fetchSteadfastFraudCheck(store.integrations, phone11),
         fetchMultiCourierFraudCheck(store.integrations, phone11),
       ]);
-      steadfast = sfRes;
+      // If Steadfast is temporarily rate-limited, keep any previously fetched valid result instead of showing an error
+      steadfast =
+        sfRes.rateLimited && prevCached?.steadfast?.available
+          ? prevCached.steadfast
+          : sfRes;
       multi = mcRes;
       const sfCacheable = steadfast.available || !steadfast.configured;
       const mcCacheable = multi.available || !multi.configured;
@@ -8301,7 +9441,7 @@ class BartaNotificationService : NotificationListenerService() {
           steadfast,
           multi,
         });
-      } else if (steadfast.available || multi.available) {
+      } else if (steadfast.available || (multi.available && !sfRes.rateLimited)) {
         fraudCheckCache.set(phone11, {
           expiresAt: Date.now() + 15 * 60 * 1000,
           steadfast,
@@ -8317,7 +9457,12 @@ class BartaNotificationService : NotificationListenerService() {
         breakdownMap.set(item.key, { ...item });
       }
     }
-    if (steadfast.available) {
+    const sfHasCounts =
+      steadfast.available && (steadfast.delivered > 0 || steadfast.cancelled > 0 || steadfast.totalParcels > 0);
+    const sfHasScoreOnly =
+      steadfast.available && !sfHasCounts && steadfast.successRate !== null;
+
+    if (sfHasCounts) {
       const existingSf = breakdownMap.get('steadfast');
       if (!existingSf || steadfast.totalParcels >= existingSf.totalParcels) {
         breakdownMap.set('steadfast', {
@@ -8357,7 +9502,12 @@ class BartaNotificationService : NotificationListenerService() {
         ? couriers.reduce((s, c) => s + c.totalParcels, 0)
         : Math.max(extDelivered + extCancelled, multi.available ? multi.totalParcels : steadfast.available ? steadfast.totalParcels : 0);
     const extDecided = extDelivered + extCancelled;
-    const extSuccessRate = extDecided > 0 ? Math.round((extDelivered / extDecided) * 1000) / 10 : null;
+    const extSuccessRate =
+      extDecided > 0
+        ? Math.round((extDelivered / extDecided) * 1000) / 10
+        : sfHasScoreOnly
+          ? steadfast.successRate
+          : null;
     const extCancelRate =
       extSuccessRate !== null ? Math.round(Math.max(0, 100 - extSuccessRate) * 10) / 10 : null;
 
@@ -8365,7 +9515,11 @@ class BartaNotificationService : NotificationListenerService() {
     const totalCancelledAll = extCancelled + cancelled;
     const totalDecidedAll = totalDeliveredAll + totalCancelledAll;
     const combinedSuccessRate =
-      totalDecidedAll > 0 ? Math.round((totalDeliveredAll / totalDecidedAll) * 1000) / 10 : null;
+      totalDecidedAll > 0
+        ? Math.round((totalDeliveredAll / totalDecidedAll) * 1000) / 10
+        : sfHasScoreOnly
+          ? steadfast.successRate
+          : null;
     const combinedCancelRate =
       combinedSuccessRate !== null ? Math.round(Math.max(0, 100 - combinedSuccessRate) * 10) / 10 : null;
 
@@ -8445,28 +9599,31 @@ class BartaNotificationService : NotificationListenerService() {
         seen.add(p11);
         uniquePhones.push(p11);
       }
-      if (uniquePhones.length >= 40) break;
+      if (uniquePhones.length >= 12) break;
     }
     if (uniquePhones.length === 0) {
-      res.json({ results: {} });
+      res.json({ results: {}, rateLimited: false, retryAfterSec: 0 });
       return;
     }
 
     const results: Record<string, Awaited<ReturnType<typeof buildCustomerCourierCheck>>> = {};
-    const concurrency = 4;
-    let cursor = 0;
-    async function worker() {
-      while (cursor < uniquePhones.length) {
-        const idx = cursor++;
-        const phone11 = uniquePhones[idx];
-        results[phone11] = await buildCustomerCourierCheck(phone11, forceFresh);
+    let rateLimited = false;
+    let retryAfterSec = 0;
+
+    // Sequential check avoids triggering HTTP 429 bursts on Steadfast API
+    for (const phone11 of uniquePhones) {
+      const data = await buildCustomerCourierCheck(phone11, forceFresh);
+      results[phone11] = data;
+      if (data.steadfast?.rateLimited) {
+        rateLimited = true;
+        retryAfterSec = Math.max(retryAfterSec, data.steadfast.retryAfterSec || 45);
+        break;
       }
     }
-    await Promise.all(Array.from({ length: Math.min(concurrency, uniquePhones.length) }, () => worker()));
-    res.json({ results });
+    res.json({ results, rateLimited, retryAfterSec });
   });
 
-  // Sync live courier tracking status for a single order
+  // Sync live courier tracking status for a single order (auto-updates Delivered / Cancelled / Hold)
   app.post('/api/orders/:id/sync-tracking', async (req: Request, res: Response) => {
     const idx = store.orders.findIndex((o) => o.id === req.params.id);
     if (idx === -1) {
@@ -8476,40 +9633,136 @@ class BartaNotificationService : NotificationListenerService() {
     const order = store.orders[idx];
     try {
       const live = await fetchCourierTrackingStatus(store.integrations, order);
-      const savedMode: 'home' | 'point' | undefined =
-        order.courierDeliveryType ||
-        (/পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(order.courierStatus || ''))
-          ? 'point'
-          : /হোম ডেলিভারি|home delivery/i.test(String(order.courierStatus || ''))
-            ? 'home'
-            : undefined);
-      const modeSuffix =
-        savedMode === 'point'
-          ? ' · পয়েন্ট ডেলিভারি'
-          : savedMode === 'home'
-            ? ' · হোম ডেলিভারি'
-            : '';
-      const mergedStatus =
-        modeSuffix && !/(পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|হোম ডেলিভারি)/i.test(live.statusText)
-          ? `${live.statusText}${modeSuffix}`.slice(0, 120)
-          : live.statusText;
-      const updated: Order = {
-        ...order,
-        courierDeliveryType: savedMode,
-        courierStatus: mergedStatus,
-        consignmentId: live.consignmentId || order.consignmentId || '',
-        trackingCode: live.trackingCode || order.trackingCode || '',
-        updatedAt: new Date().toISOString(),
-      };
-      store.orders[idx] = updated;
+      const applied = applyCourierSyncResultToOrder(idx, live);
       saveStore();
-      res.json({ ok: true, order: updated, statusText: mergedStatus });
+      res.json({
+        ok: true,
+        order: applied.order,
+        statusText: applied.order.courierStatus || live.statusText,
+        statusChanged: applied.statusChanged,
+        holdEntered: applied.holdEntered,
+      });
     } catch (err) {
       saveStore();
       const msg = err instanceof Error ? err.message : 'ট্র্যাকিং আপডেট আনা যায়নি।';
       res.status(400).json({ error: msg });
     }
   });
+
+  // Sync all active courier orders on demand (available to all dashboard order staff)
+  app.post('/api/orders/sync-all', async (_req: Request, res: Response) => {
+    const summary = await syncActiveCourierOrdersBatch({
+      limit: 60,
+      minStaleMs: 0,
+      force: true,
+    });
+    res.json({
+      ok: true,
+      ...summary,
+      orders: store.orders,
+    });
+  });
+
+  // Real-time authenticated webhook for Steadfast / Pathao / RedX parcel status push updates
+  const handleCourierWebhook = (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const providedToken = String(
+      req.query.token ??
+        req.headers['x-webhook-secret'] ??
+        bearerToken ??
+        ''
+    ).trim();
+    const expectedToken = getEffectiveWebhookToken();
+    if (!expectedToken || !providedToken || !safeCompare(providedToken, expectedToken)) {
+      res.status(401).json({ error: 'টোকেনটি সঠিক নয়।' });
+      return;
+    }
+
+    const eventName = String(body.event || '').trim();
+    if (eventName.toLowerCase() === 'webhook_integration') {
+      res.json({ ok: true, verified: true });
+      return;
+    }
+
+    const consignmentRaw = String(
+      body.consignment_id ?? body.consignmentId ?? ''
+    ).trim();
+    const trackingRaw = String(
+      body.tracking_code ?? body.tracking_id ?? body.trackingCode ?? ''
+    ).trim();
+    const invoiceRaw = String(
+      body.invoice ?? body.merchant_order_id ?? body.merchant_invoice_id ?? body.orderCode ?? ''
+    ).trim();
+
+    let matchIdx = -1;
+    if (consignmentRaw) {
+      matchIdx = store.orders.findIndex((o) => String(o.consignmentId || '').trim() === consignmentRaw);
+    }
+    if (matchIdx === -1 && trackingRaw) {
+      matchIdx = store.orders.findIndex(
+        (o) =>
+          String(o.trackingCode || '').trim() === trackingRaw ||
+          String(o.consignmentId || '').trim() === trackingRaw
+      );
+    }
+    if (matchIdx === -1 && invoiceRaw) {
+      const upperInv = invoiceRaw.toUpperCase();
+      matchIdx = store.orders.findIndex((o) => String(o.orderCode || '').trim().toUpperCase() === upperInv);
+    }
+
+    if (matchIdx === -1) {
+      res.json({ ok: true, matched: false });
+      return;
+    }
+
+    const normalizedEventStatus = eventName.replace(/^order\./i, '').trim();
+    const rawStatus = String(
+      body.delivery_status ??
+        body.order_status ??
+        body.status ??
+        normalizedEventStatus ??
+        ''
+    ).trim();
+    const rawReason = String(
+      body.hold_reason ??
+        body.tracking_message ??
+        body.delivery_note ??
+        body.reason ??
+        body.message_bn ??
+        body.message_en ??
+        body.remarks ??
+        ''
+    ).trim();
+
+    const interpreted = interpretCourierStatus(rawStatus, rawReason);
+    if (!interpreted.statusText && !interpreted.mappedOrderStatus && !interpreted.isHold) {
+      res.json({ ok: true, matched: true, updated: false });
+      return;
+    }
+
+    const applied = applyCourierSyncResultToOrder(matchIdx, {
+      statusText: interpreted.statusText || rawStatus,
+      rawStatus: interpreted.rawStatus,
+      mappedOrderStatus: interpreted.mappedOrderStatus,
+      isHold: interpreted.isHold,
+      holdReason: interpreted.holdReason,
+      consignmentId: consignmentRaw || undefined,
+      trackingCode: trackingRaw || undefined,
+    });
+    saveStore();
+    res.json({
+      ok: true,
+      matched: true,
+      updated: applied.changed,
+      orderCode: applied.order.orderCode,
+      status: applied.order.status,
+      courierHold: Boolean(applied.order.courierHold),
+    });
+  };
+  app.post('/api/webhooks/courier', handleCourierWebhook);
+  app.post('/api/webhooks/steadfast', handleCourierWebhook);
 
   // External Integrations: Courier APIs (Steadfast, Pathao, RedX) & Telegram Bot (Admin only; secrets masked on GET)
   app.get('/api/integrations', (_req: Request, res: Response) => {
@@ -8650,38 +9903,19 @@ class BartaNotificationService : NotificationListenerService() {
   });
 
   app.post('/api/integrations/couriers/sync-all', async (_req: Request, res: Response) => {
-    const targets = store.orders.filter(
-      (o) =>
-        Boolean(o.trackingCode || o.consignmentId) &&
-        o.status !== 'cancelled' &&
-        o.status !== 'delivered'
-    );
-    let updatedCount = 0;
-    const errors: string[] = [];
-    for (const o of targets.slice(0, 30)) {
-      try {
-        const live = await fetchCourierTrackingStatus(store.integrations, o);
-        const idx = store.orders.findIndex((item) => item.id === o.id);
-        if (idx >= 0) {
-          store.orders[idx] = {
-            ...store.orders[idx],
-            courierStatus: live.statusText,
-            consignmentId: live.consignmentId || store.orders[idx].consignmentId || '',
-            trackingCode: live.trackingCode || store.orders[idx].trackingCode || '',
-            updatedAt: new Date().toISOString(),
-          };
-          updatedCount += 1;
-        }
-      } catch (err) {
-        errors.push(`${o.orderCode}: ${err instanceof Error ? err.message : 'এরর'}`);
-      }
-    }
-    saveStore();
+    const summary = await syncActiveCourierOrdersBatch({
+      limit: 60,
+      minStaleMs: 0,
+      force: true,
+    });
     res.json({
       ok: true,
-      totalChecked: targets.length,
-      updatedCount,
-      errors: errors.slice(0, 10),
+      totalChecked: summary.totalChecked,
+      updatedCount: summary.updatedCount,
+      statusChangedCount: summary.statusChangedCount,
+      holdCount: summary.holdCount,
+      errors: summary.errors,
+      orders: store.orders,
       status: getPublicIntegrationsStatus(store.integrations),
     });
   });
@@ -8759,6 +9993,7 @@ class BartaNotificationService : NotificationListenerService() {
       res.status(400).json({ error: 'পণ্যের নাম ও সঠিক মূল্য দিন।' });
       return;
     }
+    const imgFields = sanitizeProductImageFields(b as Record<string, unknown>);
     const created: Product = {
       id: `prod-${crypto.randomUUID().slice(0, 8)}`,
       name: name.slice(0, 120),
@@ -8769,6 +10004,7 @@ class BartaNotificationService : NotificationListenerService() {
       inStock: b.inStock !== undefined ? Boolean(b.inStock) : stock > 0,
       shortDescription: String(b.shortDescription || '').trim().slice(0, 500),
       variants: String(b.variants || '').trim().slice(0, 200),
+      ...imgFields,
     };
     store.products.unshift(created);
     saveStore();
@@ -8784,6 +10020,7 @@ class BartaNotificationService : NotificationListenerService() {
     const b = req.body ?? {};
     const price = b.price !== undefined ? Number(b.price) : existing.price;
     const stock = b.stock !== undefined ? Number(b.stock) : existing.stock;
+    const imgFields = sanitizeProductImageFields(b as Record<string, unknown>, existing);
     const updated: Product = {
       ...existing,
       name: typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 120) : existing.name,
@@ -8791,6 +10028,7 @@ class BartaNotificationService : NotificationListenerService() {
       stock: Math.max(0, Math.round(Number.isNaN(stock) ? existing.stock : stock)),
       inStock: b.inStock !== undefined ? Boolean(b.inStock) : existing.inStock,
       shortDescription: typeof b.shortDescription === 'string' ? b.shortDescription.trim().slice(0, 500) : existing.shortDescription,
+      ...imgFields,
     };
     store.products[idx] = updated;
     saveStore();
@@ -9837,6 +11075,20 @@ class BartaNotificationService : NotificationListenerService() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Barta Auto server running on http://0.0.0.0:${PORT}`);
+
+    // Background automatic courier tracking sync (every 2 minutes when enabled)
+    const runBackgroundCourierSync = () => {
+      if (store.integrations?.couriers?.autoTrackSync === false) return;
+      void syncActiveCourierOrdersBatch({
+        limit: 25,
+        minStaleMs: 110_000,
+        force: false,
+      }).catch((err) => {
+        console.error('Background courier sync failed:', err);
+      });
+    };
+    setTimeout(runBackgroundCourierSync, 15_000).unref();
+    setInterval(runBackgroundCourierSync, 120_000).unref();
   });
 }
 

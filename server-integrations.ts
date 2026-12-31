@@ -278,7 +278,7 @@ async function fetchJsonWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs = 15000
-): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown>; retryAfterMs?: number }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -290,7 +290,20 @@ async function fetchJsonWithTimeout(
     } catch {
       data = { raw: text.slice(0, 400) };
     }
-    return { ok: res.ok, status: res.status, data };
+    const retryAfterHeader = res.headers.get('retry-after');
+    let retryAfterMs: number | undefined;
+    if (retryAfterHeader) {
+      const sec = Number(retryAfterHeader);
+      if (Number.isFinite(sec) && sec > 0) {
+        retryAfterMs = Math.min(120_000, Math.round(sec * 1000));
+      } else {
+        const dt = Date.parse(retryAfterHeader);
+        if (Number.isFinite(dt) && dt > Date.now()) {
+          retryAfterMs = Math.min(120_000, dt - Date.now());
+        }
+      }
+    }
+    return { ok: res.ok, status: res.status, data, retryAfterMs };
   } finally {
     clearTimeout(timer);
   }
@@ -508,10 +521,216 @@ function inferCourierProvider(order: Order, fallback: CourierProviderId): Courie
   return fallback;
 }
 
+function cleanCourierNoteText(raw: unknown): string {
+  const s = String(raw ?? '').trim().replace(/\s+/g, ' ');
+  if (!s) return '';
+  if (
+    /^(ok|success|successful|done|fetched|status\s+fetched\s+successfully|order\s+fetched|null|undefined|n\/a|none)$/i.test(
+      s
+    )
+  ) {
+    return '';
+  }
+  return s.slice(0, 240);
+}
+
+function pickFirstCourierReason(sources: Array<Record<string, unknown> | null | undefined>): string {
+  const keys = [
+    'hold_reason',
+    'tracking_message',
+    'delivery_note',
+    'cancel_reason',
+    'reason',
+    'remarks',
+    'order_status_slug',
+    'message_bn',
+    'message_en',
+    'error_message',
+  ];
+  for (const src of sources) {
+    if (!src || typeof src !== 'object') continue;
+    for (const k of keys) {
+      const cleaned = cleanCourierNoteText(src[k]);
+      if (cleaned) return cleaned;
+    }
+  }
+  return '';
+}
+
+export interface CourierStatusInterpretation {
+  rawStatus: string;
+  statusText: string;
+  mappedOrderStatus: 'delivered' | 'cancelled' | 'shipped' | null;
+  isHold: boolean;
+  holdReason: string;
+}
+
+export function interpretCourierStatus(
+  rawStatusInput: string,
+  explicitReasonInput = ''
+): CourierStatusInterpretation {
+  const raw = String(rawStatusInput || '').trim();
+  const explicitReason = cleanCourierNoteText(explicitReasonInput);
+  if (!raw) {
+    return {
+      rawStatus: '',
+      statusText: '',
+      mappedOrderStatus: null,
+      isHold: false,
+      holdReason: explicitReason,
+    };
+  }
+  const low = raw.toLowerCase().replace(/[\s-]+/g, '_');
+
+  // 1. Delivered / Partial Delivered / Payment settled
+  if (
+    /^(partial_delivered|partial_delivered_approval_pending|partial_delivery)$/i.test(low) ||
+    /আংশিক\s*ডেলিভারি/.test(raw)
+  ) {
+    return {
+      rawStatus: raw,
+      statusText: 'আংশিক ডেলিভারি (Partial Delivered)',
+      mappedOrderStatus: 'delivered',
+      isHold: false,
+      holdReason: explicitReason || 'আংশিক ডেলিভারি হয়েছে — কুরিয়ার প্যানেলে কালেকশন অ্যামাউন্ট যাচাই করুন।',
+    };
+  }
+  if (
+    /^(delivered|delivered_approval_pending|payment_invoice|completed)$/i.test(low) ||
+    /ডেলিভারি\s*সম্পন্ন|ডেলিভার্ড/.test(raw)
+  ) {
+    return {
+      rawStatus: raw,
+      statusText: 'ডেলিভারি সম্পন্ন (Delivered)',
+      mappedOrderStatus: 'delivered',
+      isHold: false,
+      holdReason: '',
+    };
+  }
+
+  // 2. Cancelled / Returned / Pickup Cancelled
+  if (
+    /^(cancelled|canceled|cancelled_approval_pending|canceled_approval_pending|returned|return|return_ongoing|returned_to_merchant|merchant_returned|pickup_cancelled|pickup_canceled|exchange)$/i.test(
+      low
+    ) ||
+    /বাতিল|ক্যানসেল|ক্যান্সেল|রিটার্ন/.test(raw)
+  ) {
+    const isReturn = /return|রিটার্ন/i.test(raw);
+    return {
+      rawStatus: raw,
+      statusText: isReturn ? 'রিটার্ন / ক্যানসেল (Returned)' : 'ক্যানসেলড (Cancelled)',
+      mappedOrderStatus: 'cancelled',
+      isHold: false,
+      holdReason: explicitReason,
+    };
+  }
+
+  // 3. Hold / Stuck / Delivery Failed / Pickup Issue
+  if (
+    /^(hold|on_hold|delivery_hold|hold_at_hub|agent_hold|delivery_failed|pickup_failed|pickup_problem|area_change|return_pending)$/i.test(
+      low
+    ) ||
+    /\b(hold|on_hold|delivery_hold|delivery_failed|pickup_failed)\b/i.test(low) ||
+    /হোল্ড|ব্যর্থ|আটকে|সমস্যা/.test(raw)
+  ) {
+    const isFailed = /failed|ব্যর্থ/i.test(raw);
+    return {
+      rawStatus: raw,
+      statusText: isFailed ? 'ডেলিভারি ব্যর্থ / হোল্ড (Failed/Hold)' : 'হোল্ডে আছে (Hold)',
+      mappedOrderStatus: 'shipped',
+      isHold: true,
+      holdReason:
+        explicitReason ||
+        (isFailed
+          ? 'ডেলিভারি চেষ্টা ব্যর্থ হয়েছে — কাস্টমারের নম্বর খোলা আছে কিনা ও ঠিকানা যাচাই করুন।'
+          : 'কুরিয়ারে পার্সেলটি হোল্ডে আছে — কাস্টমার বা কুরিয়ার হাবে যোগাযোগ করে সমস্যা সমাধান করুন।'),
+    };
+  }
+
+  // 4. Active transit / review / pending pickup
+  if (/^in_review$/i.test(low)) {
+    return {
+      rawStatus: raw,
+      statusText: 'রিভিউতে (In Review)',
+      mappedOrderStatus: 'shipped',
+      isHold: false,
+      holdReason: '',
+    };
+  }
+  if (/^(pending|pickup_pending|ready_for_pickup|pickup_requested)$/i.test(low)) {
+    return {
+      rawStatus: raw,
+      statusText: 'পিকআপ অপেক্ষায় (Pending Pickup)',
+      mappedOrderStatus: 'shipped',
+      isHold: false,
+      holdReason: '',
+    };
+  }
+  if (
+    /^(picked_up|in_transit|transit|at_sorting_hub|at_delivery_hub|out_for_delivery|assigned_for_delivery|sorting|received_at_hub)$/i.test(
+      low
+    ) ||
+    /transit|picked|delivery|Sorting|Hub/i.test(raw)
+  ) {
+    return {
+      rawStatus: raw,
+      statusText: raw,
+      mappedOrderStatus: 'shipped',
+      isHold: false,
+      holdReason: '',
+    };
+  }
+
+  return {
+    rawStatus: raw,
+    statusText: raw,
+    mappedOrderStatus: null,
+    isHold: false,
+    holdReason: explicitReason,
+  };
+}
+
+export interface CourierTrackingSyncResult {
+  statusText: string;
+  rawStatus: string;
+  mappedOrderStatus: 'delivered' | 'cancelled' | 'shipped' | null;
+  isHold: boolean;
+  holdReason: string;
+  provider: CourierProviderId;
+  consignmentId?: string;
+  trackingCode?: string;
+}
+
+export function hasCourierTrackingCredentials(
+  ext: ExternalIntegrationsStore,
+  order: Order
+): boolean {
+  const provider = inferCourierProvider(order, ext.couriers.defaultCourier);
+  if (provider === 'steadfast') {
+    const sf = ext.couriers.steadfast;
+    return Boolean(
+      sf.apiKey.trim() &&
+        sf.secretKey.trim() &&
+        (order.trackingCode?.trim() || order.consignmentId?.trim() || order.orderCode?.trim())
+    );
+  }
+  const hasCode = Boolean((order.trackingCode || order.consignmentId || '').trim());
+  if (!hasCode) return false;
+  if (provider === 'pathao') {
+    const pt = ext.couriers.pathao;
+    return Boolean(pt.clientId.trim() && pt.clientSecret.trim() && pt.username.trim() && pt.password.trim());
+  }
+  if (provider === 'redx') {
+    const rx = ext.couriers.redx;
+    return Boolean(rx.apiToken.trim());
+  }
+  return false;
+}
+
 export async function fetchCourierTrackingStatus(
   ext: ExternalIntegrationsStore,
   order: Order
-): Promise<{ statusText: string; provider: CourierProviderId; consignmentId?: string; trackingCode?: string }> {
+): Promise<CourierTrackingSyncResult> {
   const code = (order.trackingCode || order.consignmentId || '').trim();
   const provider = inferCourierProvider(order, ext.couriers.defaultCourier);
 
@@ -526,6 +745,7 @@ export async function fetchCourierTrackingStatus(
       'Secret-Key': sf.secretKey.trim(),
     };
     let status = '';
+    let reason = '';
     let foundCid = '';
     let foundTrk = '';
 
@@ -554,6 +774,7 @@ export async function fetchCourierTrackingStatus(
         if (invRes.ok) {
           const cons = (invRes.data.consignment || invRes.data) as Record<string, unknown>;
           status = String(invRes.data.delivery_status || cons.delivery_status || cons.status || '').trim();
+          reason = pickFirstCourierReason([cons, invRes.data]);
           foundCid = pickCid(invRes.data, cons);
           foundTrk = String(invRes.data.tracking_code ?? cons.tracking_code ?? '').trim();
         }
@@ -572,6 +793,7 @@ export async function fetchCourierTrackingStatus(
         if (cidRes.ok) {
           const cons = (cidRes.data.consignment || cidRes.data) as Record<string, unknown>;
           status = status || String(cidRes.data.delivery_status || cons.delivery_status || cons.status || '').trim();
+          reason = reason || pickFirstCourierReason([cons, cidRes.data]);
           foundCid = foundCid || pickCid(cidRes.data, cons) || String(order.consignmentId).trim();
           foundTrk = foundTrk || String(cidRes.data.tracking_code ?? cons.tracking_code ?? '').trim();
         }
@@ -589,6 +811,7 @@ export async function fetchCourierTrackingStatus(
       const cons = (res.data.consignment || res.data) as Record<string, unknown>;
       if (res.ok) {
         status = status || String(res.data.delivery_status || cons.delivery_status || res.data.status || '').trim();
+        reason = reason || pickFirstCourierReason([cons, res.data]);
         foundCid = foundCid || pickCid(res.data, cons);
         foundTrk = foundTrk || String(res.data.tracking_code ?? cons.tracking_code ?? '').trim();
       } else if (!status) {
@@ -603,8 +826,13 @@ export async function fetchCourierTrackingStatus(
     }
     sf.lastError = null;
     sf.lastSyncAt = new Date().toISOString();
+    const interpreted = interpretCourierStatus(status || order.courierStatus || 'in_review', reason);
     return {
-      statusText: status || order.courierStatus || 'in_review',
+      statusText: interpreted.statusText || status || order.courierStatus || 'in_review',
+      rawStatus: interpreted.rawStatus,
+      mappedOrderStatus: interpreted.mappedOrderStatus,
+      isHold: interpreted.isHold,
+      holdReason: interpreted.holdReason,
       provider,
       consignmentId: foundCid || undefined,
       trackingCode: foundTrk || undefined,
@@ -628,6 +856,7 @@ export async function fetchCourierTrackingStatus(
     });
     const inner = (res.data.data || {}) as Record<string, unknown>;
     const status = String(inner.order_status || '').trim();
+    const reason = pickFirstCourierReason([inner, res.data]);
     if (!res.ok || !status) {
       const msg = String(res.data.message || `HTTP ${res.status}`);
       pt.lastError = msg.slice(0, 200);
@@ -635,7 +864,15 @@ export async function fetchCourierTrackingStatus(
     }
     pt.lastError = null;
     pt.lastSyncAt = new Date().toISOString();
-    return { statusText: status, provider };
+    const interpreted = interpretCourierStatus(status, reason);
+    return {
+      statusText: interpreted.statusText || status,
+      rawStatus: interpreted.rawStatus,
+      mappedOrderStatus: interpreted.mappedOrderStatus,
+      isHold: interpreted.isHold,
+      holdReason: interpreted.holdReason,
+      provider,
+    };
   }
 
   const rx = ext.couriers.redx;
@@ -649,7 +886,9 @@ export async function fetchCourierTrackingStatus(
   });
   const trackingList = Array.isArray(res.data.tracking) ? (res.data.tracking as Array<Record<string, unknown>>) : [];
   const latest = trackingList.length > 0 ? trackingList[trackingList.length - 1] : null;
-  const status = String(latest?.message_bn || latest?.message_en || res.data.status || '').trim();
+  const rawAction = String(latest?.status || res.data.status || '').trim();
+  const noteMsg = cleanCourierNoteText(latest?.message_bn || latest?.message_en || res.data.reason || '');
+  const status = rawAction || noteMsg;
   if (!res.ok || !status) {
     const msg = String(res.data.message || `HTTP ${res.status}`);
     rx.lastError = msg.slice(0, 200);
@@ -657,7 +896,15 @@ export async function fetchCourierTrackingStatus(
   }
   rx.lastError = null;
   rx.lastSyncAt = new Date().toISOString();
-  return { statusText: status, provider };
+  const interpreted = interpretCourierStatus(status, noteMsg !== status ? noteMsg : '');
+  return {
+    statusText: interpreted.statusText || status,
+    rawStatus: interpreted.rawStatus,
+    mappedOrderStatus: interpreted.mappedOrderStatus,
+    isHold: interpreted.isHold,
+    holdReason: interpreted.holdReason,
+    provider,
+  };
 }
 
 export async function testCourierConnection(
@@ -776,7 +1023,36 @@ export interface SteadfastFraudCheckResult {
   cancelled: number;
   successRate: number | null;
   cancelRate: number | null;
+  returnRatio?: number | null;
+  mode?: 'counts' | 'score';
+  volumeBand?: string;
+  volumeRange?: string;
+  fraudCategories?: string[];
+  rateLimited?: boolean;
+  retryAfterSec?: number;
   message?: string;
+}
+
+const STEADFAST_MIN_GAP_MS = 750;
+let steadfastFraudCooldownUntil = 0;
+let steadfastLastFraudCallAt = 0;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parsePercentNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const cleaned = String(raw).replace(/%/g, '').trim();
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.min(100, Math.round(num * 10) / 10);
+}
+
+export function getSteadfastFraudCooldownSec(): number {
+  const rem = steadfastFraudCooldownUntil - Date.now();
+  return rem > 0 ? Math.ceil(rem / 1000) : 0;
 }
 
 export async function fetchSteadfastFraudCheck(
@@ -811,40 +1087,75 @@ export async function fetchSteadfastFraudCheck(
       message: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর নেই।',
     };
   }
+
+  const cooldownSec = getSteadfastFraudCooldownSec();
+  if (cooldownSec > 0) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      rateLimited: true,
+      retryAfterSec: cooldownSec,
+      message: `Steadfast সাময়িক রেট লিমিটে আছে — ${cooldownSec} সেকেন্ড পর আবার চেষ্টা করুন।`,
+    };
+  }
+
+  // Enforce gentle spacing between requests so Steadfast doesn't return HTTP 429
+  const elapsed = Date.now() - steadfastLastFraudCallAt;
+  if (elapsed < STEADFAST_MIN_GAP_MS) {
+    await sleepMs(STEADFAST_MIN_GAP_MS - elapsed);
+  }
+  steadfastLastFraudCallAt = Date.now();
+
   const base = cleanBaseUrl(sf.baseUrl, 'https://portal.packzy.com/api/v1');
-  try {
-    const res = await fetchJsonWithTimeout(`${base}/fraud_check/${encodeURIComponent(phone)}`, {
-      method: 'GET',
-      headers: {
-        'Api-Key': sf.apiKey.trim(),
-        'Secret-Key': sf.secretKey.trim(),
-        Accept: 'application/json',
-      },
-    });
-    if (!res.ok) {
-      return {
-        configured: true,
-        available: false,
-        phone,
-        totalParcels: 0,
-        delivered: 0,
-        cancelled: 0,
-        successRate: null,
-        cancelRate: null,
-        message: String(res.data?.message || `Steadfast সাড়া দেয়নি (HTTP ${res.status})`).slice(0, 140),
-      };
-    }
+  const headers = {
+    'Api-Key': sf.apiKey.trim(),
+    'Secret-Key': sf.secretKey.trim(),
+    Accept: 'application/json',
+  };
+
+  const makeRateLimitedResult = (retryAfterMs?: number): SteadfastFraudCheckResult => {
+    const waitMs = Math.max(15_000, Math.min(90_000, retryAfterMs ?? 45_000));
+    steadfastFraudCooldownUntil = Date.now() + waitMs;
+    const waitSec = Math.ceil(waitMs / 1000);
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      rateLimited: true,
+      retryAfterSec: waitSec,
+      message: `Steadfast সাময়িক রেট লিমিট (HTTP 429) — ${waitSec} সেকেন্ড পর রিফ্রেশ করুন।`,
+    };
+  };
+
+  const parseSteadfastPayload = (
+    rawData: Record<string, unknown>,
+    preferScoreMode: boolean
+  ): SteadfastFraudCheckResult => {
     const payload =
-      res.data?.data && typeof res.data.data === 'object'
-        ? (res.data.data as Record<string, unknown>)
-        : (res.data as Record<string, unknown>);
+      rawData?.data && typeof rawData.data === 'object'
+        ? (rawData.data as Record<string, unknown>)
+        : rawData;
+
     const delivered = Math.max(
       0,
       Math.round(Number(payload.total_delivered ?? payload.delivered ?? 0) || 0)
     );
     const cancelled = Math.max(
       0,
-      Math.round(Number(payload.total_cancelled ?? payload.total_canceled ?? payload.cancelled ?? 0) || 0)
+      Math.round(
+        Number(payload.total_cancelled ?? payload.total_canceled ?? payload.cancelled ?? 0) || 0
+      )
     );
     const rawTotal = Math.max(
       0,
@@ -852,15 +1163,55 @@ export async function fetchSteadfastFraudCheck(
     );
     const totalParcels = Math.max(rawTotal, delivered + cancelled);
     const decided = delivered + cancelled;
-    const rawRate = Number(payload.delivery_success_rate ?? payload.success_rate);
-    const successRate =
-      Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 100 && decided > 0
-        ? Math.round(rawRate * 10) / 10
-        : decided > 0
-          ? Math.round((delivered / decided) * 1000) / 10
-          : null;
-    const cancelRate =
-      successRate !== null ? Math.round(Math.max(0, 100 - successRate) * 10) / 10 : null;
+
+    const deliveryRatio = parsePercentNumber(
+      payload.delivery_ratio ?? payload.delivery_success_rate ?? payload.success_rate
+    );
+    const cancelRatio = parsePercentNumber(
+      payload.cancellation_ratio ?? payload.cancel_ratio ?? payload.cancel_rate
+    );
+    const returnRatio = parsePercentNumber(payload.return_ratio);
+    const volumeBand = String(payload.volume_band ?? '').trim().slice(0, 40);
+    const volumeRange = String(payload.volume_range ?? '').trim().slice(0, 60);
+    const fraudCategories = Array.isArray(payload.fraud_categories)
+      ? payload.fraud_categories.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 6)
+      : [];
+
+    const hasScoreFields =
+      deliveryRatio !== null ||
+      cancelRatio !== null ||
+      returnRatio !== null ||
+      Boolean(volumeBand) ||
+      Boolean(volumeRange);
+
+    let successRate: number | null = null;
+    let cancelRate: number | null = null;
+    let mode: 'counts' | 'score' = 'counts';
+
+    if (decided > 0) {
+      successRate =
+        deliveryRatio !== null ? deliveryRatio : Math.round((delivered / decided) * 1000) / 10;
+      cancelRate =
+        cancelRatio !== null ? cancelRatio : Math.round(Math.max(0, 100 - successRate) * 10) / 10;
+      mode = 'counts';
+    } else if (hasScoreFields || preferScoreMode) {
+      const noVolume = /^(none|zero|no_data|unknown|n\/a)$/i.test(volumeBand);
+      if (!noVolume || (deliveryRatio !== null && deliveryRatio > 0) || (cancelRatio !== null && cancelRatio > 0)) {
+        if (deliveryRatio !== null) {
+          successRate = deliveryRatio;
+          cancelRate =
+            cancelRatio !== null
+              ? cancelRatio
+              : returnRatio !== null
+                ? returnRatio
+                : Math.round(Math.max(0, 100 - deliveryRatio) * 10) / 10;
+        } else if (cancelRatio !== null) {
+          cancelRate = cancelRatio;
+          successRate = Math.round(Math.max(0, 100 - cancelRatio) * 10) / 10;
+        }
+      }
+      mode = 'score';
+    }
 
     return {
       configured: true,
@@ -871,6 +1222,81 @@ export async function fetchSteadfastFraudCheck(
       cancelled,
       successRate,
       cancelRate,
+      returnRatio,
+      mode,
+      volumeBand: volumeBand || undefined,
+      volumeRange: volumeRange || undefined,
+      fraudCategories: fraudCategories.length > 0 ? fraudCategories : undefined,
+    };
+  };
+
+  try {
+    // 1. Prefer Steadfast's new score endpoint (/fraud_check/score/{phone})
+    const scoreRes = await fetchJsonWithTimeout(
+      `${base}/fraud_check/score/${encodeURIComponent(phone)}`,
+      { method: 'GET', headers }
+    );
+    if (scoreRes.status === 429) {
+      return makeRateLimitedResult(scoreRes.retryAfterMs);
+    }
+    if (scoreRes.ok) {
+      return parseSteadfastPayload(scoreRes.data, true);
+    }
+    if (scoreRes.status === 401 || scoreRes.status === 403) {
+      return {
+        configured: true,
+        available: false,
+        phone,
+        totalParcels: 0,
+        delivered: 0,
+        cancelled: 0,
+        successRate: null,
+        cancelRate: null,
+        message: `Steadfast API কী সঠিক নয় (HTTP ${scoreRes.status})।`,
+      };
+    }
+
+    // 2. Fall back to legacy /fraud_check/{phone} only if /score/ endpoint isn't found
+    if (scoreRes.status === 404 || scoreRes.status === 405) {
+      await sleepMs(400);
+      steadfastLastFraudCallAt = Date.now();
+      const legacyRes = await fetchJsonWithTimeout(
+        `${base}/fraud_check/${encodeURIComponent(phone)}`,
+        { method: 'GET', headers }
+      );
+      if (legacyRes.status === 429) {
+        return makeRateLimitedResult(legacyRes.retryAfterMs);
+      }
+      if (!legacyRes.ok) {
+        return {
+          configured: true,
+          available: false,
+          phone,
+          totalParcels: 0,
+          delivered: 0,
+          cancelled: 0,
+          successRate: null,
+          cancelRate: null,
+          message: String(
+            legacyRes.data?.message || `Steadfast সাড়া দেয়নি (HTTP ${legacyRes.status})`
+          ).slice(0, 140),
+        };
+      }
+      return parseSteadfastPayload(legacyRes.data, false);
+    }
+
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: String(
+        scoreRes.data?.message || `Steadfast সাড়া দেয়নি (HTTP ${scoreRes.status})`
+      ).slice(0, 140),
     };
   } catch (err) {
     return {
@@ -882,7 +1308,8 @@ export async function fetchSteadfastFraudCheck(
       cancelled: 0,
       successRate: null,
       cancelRate: null,
-      message: err instanceof Error ? err.message.slice(0, 140) : 'Steadfast চেক করতে সমস্যা হয়েছে।',
+      message:
+        err instanceof Error ? err.message.slice(0, 140) : 'Steadfast চেক করতে সমস্যা হয়েছে।',
     };
   }
 }

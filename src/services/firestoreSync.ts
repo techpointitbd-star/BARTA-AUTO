@@ -258,6 +258,13 @@ function sanitizeShopDoc(
 
 function sanitizeProduct(ownerId: string, p: Product): { id: string; data: Record<string, unknown> } {
   const id = safeDocId(p.id);
+  const rawImages = Array.isArray(p.images)
+    ? p.images.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((u) => trimStr(u.trim(), 150000))
+    : [];
+  const primaryImage = p.imageUrl ? trimStr(p.imageUrl.trim(), 150000) : rawImages[0] || '';
+  const mergedImages = Array.from(
+    new Set([primaryImage, ...rawImages].filter(Boolean))
+  ).slice(0, 4);
   const data: Record<string, unknown> = {
     ownerId,
     id,
@@ -271,8 +278,11 @@ function sanitizeProduct(ownerId: string, p: Product): { id: string; data: Recor
     variants: trimStr(p.variants, 200),
     updatedAt: serverTimestamp(),
   };
-  if (p.imageUrl) {
-    data.imageUrl = trimStr(p.imageUrl, 500);
+  if (primaryImage) {
+    data.imageUrl = primaryImage;
+  }
+  if (mergedImages.length > 0) {
+    data.images = mergedImages;
   }
   return { id, data };
 }
@@ -299,6 +309,9 @@ function sanitizeOrder(ownerId: string, o: Order): { id: string; data: Record<st
     courierName: trimStr(o.courierName, 80),
     trackingCode: trimStr(o.trackingCode, 80),
     courierStatus: trimStr(o.courierStatus, 120),
+    courierHold: Boolean(o.courierHold),
+    courierHoldReason: trimStr(o.courierHoldReason, 300),
+    ...(o.courierSyncedAt ? { courierSyncedAt: trimStr(o.courierSyncedAt, 60) } : {}),
     customerProblem: trimStr(o.customerProblem, 500),
     cancelRequested: Boolean(o.cancelRequested),
     cancelReason: trimStr(o.cancelReason, 300),
@@ -444,6 +457,7 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         shortDescription: p.shortDescription || '',
         variants: p.variants || '',
         ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}),
+        ...(Array.isArray(p.images) && p.images.length > 0 ? { images: p.images.slice(0, 4) } : {}),
       }))
       .sort((a, b) => {
         const catCmp = String(a.category || '').localeCompare(String(b.category || ''), 'bn');
@@ -501,6 +515,9 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         trackingCode: o.trackingCode || '',
         consignmentId: o.consignmentId || '',
         courierStatus: o.courierStatus || '',
+        ...(o.courierHold !== undefined ? { courierHold: Boolean(o.courierHold) } : {}),
+        ...(o.courierHoldReason ? { courierHoldReason: o.courierHoldReason } : {}),
+        ...(o.courierSyncedAt ? { courierSyncedAt: o.courierSyncedAt } : {}),
         customerProblem: o.customerProblem || '',
         cancelRequested: Boolean(o.cancelRequested),
         cancelReason: o.cancelReason || '',

@@ -5,11 +5,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ImagePlus,
+  Link2,
   Pencil,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
+  Star,
   Tag,
   Trash2,
   Truck,
@@ -53,6 +56,8 @@ interface ProductFormState {
   freeDelivery: boolean;
   inStock: boolean;
   extraNotes: string;
+  images: string[];
+  imageUrlInput: string;
 }
 
 const EMPTY_FORM: ProductFormState = {
@@ -70,7 +75,71 @@ const EMPTY_FORM: ProductFormState = {
   freeDelivery: false,
   inStock: true,
   extraNotes: '',
+  images: [],
+  imageUrlInput: '',
 };
+
+const MAX_PRODUCT_IMAGES = 4;
+
+function getProductImageList(p: Product): string[] {
+  const list = Array.isArray(p.images) ? p.images : [];
+  const merged = [p.imageUrl, ...list]
+    .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+    .map((u) => u.trim());
+  return Array.from(new Set(merged)).slice(0, MAX_PRODUCT_IMAGES);
+}
+
+async function compressProductImageFile(file: File): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('ছবি পড়া যায়নি।'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('সঠিক ছবি ফাইল নির্বাচন করুন।'));
+    image.src = rawDataUrl;
+  });
+
+  const maxDim = 720;
+  let w = img.naturalWidth || img.width || maxDim;
+  let h = img.naturalHeight || img.height || maxDim;
+  if (w > maxDim || h > maxDim) {
+    const ratio = Math.min(maxDim / w, maxDim / h);
+    w = Math.max(1, Math.round(w * ratio));
+    h = Math.max(1, Math.round(h * ratio));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return rawDataUrl.slice(0, 145000);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+
+  let out = canvas.toDataURL('image/jpeg', 0.8);
+  if (out.length > 110000) {
+    out = canvas.toDataURL('image/jpeg', 0.62);
+  }
+  if (out.length > 135000) {
+    const smallCanvas = document.createElement('canvas');
+    smallCanvas.width = Math.max(1, Math.round(w * 0.72));
+    smallCanvas.height = Math.max(1, Math.round(h * 0.72));
+    const sCtx = smallCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#ffffff';
+      sCtx.fillRect(0, 0, smallCanvas.width, smallCanvas.height);
+      sCtx.drawImage(img, 0, 0, smallCanvas.width, smallCanvas.height);
+      out = smallCanvas.toDataURL('image/jpeg', 0.6);
+    }
+  }
+  return out;
+}
 
 const QUICK_VARIANT_PRESETS: Record<'weight' | 'liquid' | 'count', string[]> = {
   weight: ['৫০০ গ্রাম', '১ কেজি', '২ কেজি', '৫ কেজি'],
@@ -558,9 +627,50 @@ export function CatalogView({
       freeDelivery: meta.freeDelivery,
       inStock: product.inStock,
       extraNotes: meta.extraText,
+      images: getProductImageList(product),
+      imageUrlInput: '',
     });
     setError(null);
     setModalOpen(true);
+  }
+
+  async function handleProductPhotoFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setError(null);
+    const remaining = MAX_PRODUCT_IMAGES - form.images.length;
+    if (remaining <= 0) {
+      setError(`সর্বোচ্চ ${MAX_PRODUCT_IMAGES}টি ছবি যোগ করা যাবে।`);
+      return;
+    }
+    const files = Array.from(fileList).slice(0, remaining);
+    try {
+      const compressed = await Promise.all(files.map((f) => compressProductImageFile(f)));
+      setForm((prev) => ({
+        ...prev,
+        images: Array.from(new Set([...prev.images, ...compressed])).slice(0, MAX_PRODUCT_IMAGES),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+    }
+  }
+
+  function handleAddImageUrl() {
+    const raw = form.imageUrlInput.trim();
+    if (!raw) return;
+    if (!/^(https?:\/\/|\/uploads\/)/i.test(raw)) {
+      setError('সঠিক ছবির URL দিন (https://... দিয়ে শুরু)।');
+      return;
+    }
+    if (form.images.length >= MAX_PRODUCT_IMAGES) {
+      setError(`সর্বোচ্চ ${MAX_PRODUCT_IMAGES}টি ছবি যোগ করা যাবে।`);
+      return;
+    }
+    setError(null);
+    setForm((prev) => ({
+      ...prev,
+      images: Array.from(new Set([...prev.images, raw])).slice(0, MAX_PRODUCT_IMAGES),
+      imageUrlInput: '',
+    }));
   }
 
   function addPresetVariant(label: string) {
@@ -594,6 +704,7 @@ export function CatalogView({
 
     setSaving(true);
     try {
+      const cleanImages = form.images.slice(0, MAX_PRODUCT_IMAGES);
       const payload = {
         name: cleanName,
         sku: form.sku.trim(),
@@ -603,6 +714,8 @@ export function CatalogView({
         inStock: form.inStock,
         variants: builtVariantsPreview.slice(0, VARIANT_MAX_CHARS),
         shortDescription: form.shortDescription.trim().slice(0, DESC_MAX_CHARS),
+        imageUrl: cleanImages[0] || '',
+        images: cleanImages,
       };
 
       const url = editingProduct ? `/api/products/${editingProduct.id}` : '/api/products';
@@ -1145,7 +1258,19 @@ export function CatalogView({
                       </td>
                       <td className="py-3.5 px-4 min-w-[270px] max-w-[460px]">
                         <div className="flex items-start gap-3">
-                          <ProductThumbnail src={product.imageUrl} alt={product.name} />
+                          {(() => {
+                            const imgs = getProductImageList(product);
+                            return (
+                              <div className="relative shrink-0">
+                                <ProductThumbnail src={imgs[0]} alt={product.name} />
+                                {imgs.length > 1 && (
+                                  <span className="absolute -bottom-1 -right-1 px-1 py-0.2 rounded bg-slate-900 text-white text-[10px] font-semibold tabular-nums border border-white">
+                                    +{imgs.length - 1}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                           <div className="min-w-0 space-y-1">
                             <p className="font-medium text-slate-900 truncate">{product.name}</p>
                             <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
@@ -1414,6 +1539,112 @@ export function CatalogView({
                   placeholder="প্রোডাক্টের গুণগত মান, স্বাদ, উপকারিতা বা ব্যবহারবিধি সংক্ষেপে লিখুন..."
                   className="w-full p-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
                 />
+              </div>
+
+              {/* Step 4.5: Product Photos (Auto-sent with AI Reply) */}
+              <div className="pt-4 border-t border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900">
+                      প্রোডাক্টের ছবি ({form.images.length}/{MAX_PRODUCT_IMAGES})
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      কাস্টমার পণ্যের নাম বললে বা ছবি দেখতে চাইলে AI উত্তরের সাথে এই ছবিগুলো অটো পাঠিয়ে দেবে।
+                    </p>
+                  </div>
+                  <label className="h-8 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    ছবি আপলোড
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleProductPhotoFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {form.images.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {form.images.map((imgSrc, idx) => (
+                      <div
+                        key={`${idx}-${imgSrc.slice(0, 28)}`}
+                        className="relative group rounded-lg border border-slate-200 bg-slate-50 overflow-hidden aspect-square"
+                      >
+                        <img
+                          src={imgSrc}
+                          alt={`পণ্য ছবি ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        {idx === 0 && (
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-teal-700 text-white text-[10px] font-semibold">
+                            প্রধান
+                          </span>
+                        )}
+                        <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                          {idx > 0 && (
+                            <button
+                              type="button"
+                              title="প্রধান ছবি করুন"
+                              onClick={() => {
+                                const reordered = [imgSrc, ...form.images.filter((_, i) => i !== idx)];
+                                setForm({ ...form, images: reordered });
+                              }}
+                              className="h-6 w-6 rounded bg-slate-900/75 hover:bg-slate-900 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <Star className="h-3 w-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title="ছবি সরান"
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                images: form.images.filter((_, i) => i !== idx),
+                              })
+                            }
+                            className="h-6 w-6 rounded bg-rose-600/85 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Link2 className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="url"
+                      value={form.imageUrlInput}
+                      onChange={(e) => setForm({ ...form, imageUrlInput: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddImageUrl();
+                        }
+                      }}
+                      placeholder="অথবা ছবির HTTPS লিংক পেস্ট করে যোগ করুন..."
+                      className="w-full h-9 pl-8 pr-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!form.imageUrlInput.trim() || form.images.length >= MAX_PRODUCT_IMAGES}
+                    onClick={handleAddImageUrl}
+                    className="h-9 px-3 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    লিংক যোগ
+                  </button>
+                </div>
               </div>
 
               {/* Step 5: Dynamic Variants Builder */}

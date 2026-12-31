@@ -162,8 +162,13 @@ export function parseProductMoqSpec(p: Product, defaultMinKg = 0): ProductMoqSpe
   const safeDefaultMinKg =
     Number.isFinite(defaultMinKg) && defaultMinKg > 0 ? Math.round(defaultMinKg * 1000) / 1000 : 0;
 
+  const firstVarUnit =
+    variations.map((v) => parseVariantQtyUnit(v.label)?.unit).find((u): u is MoqUnit => Boolean(u)) ||
+    null;
+
   if (pricingMode === 'unit') {
-    const unit: MoqUnit = unitModeUnit || moqParsed?.unit || fallbackParsed?.unit || 'pcs';
+    const unit: MoqUnit =
+      unitModeUnit || moqParsed?.unit || fallbackParsed?.unit || firstVarUnit || 'pcs';
     const rawPrice = Math.max(0, Number(p.price) || 0);
     const explicitMoq = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : 0;
     const effectiveMoq = explicitMoq > 0 ? explicitMoq : unit === 'kg' ? safeDefaultMinKg : 0;

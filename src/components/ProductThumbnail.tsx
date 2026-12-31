@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
 
 interface ProductThumbnailProps {
@@ -9,6 +9,10 @@ interface ProductThumbnailProps {
 
 export function ProductThumbnail({ src, alt, className = 'h-11 w-11' }: ProductThumbnailProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (

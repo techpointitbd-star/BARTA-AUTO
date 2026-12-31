@@ -472,7 +472,18 @@ function inferUnitFromProductOrName(
   product?: Product
 ): 'kg' | 'l' | 'pcs' {
   if (it.unit) return it.unit;
-  const text = digitsToEnglish(`${product?.variants || ''} ${product?.name || ''} ${it.productName || ''}`).toLowerCase();
+  const text = digitsToEnglish(
+    `${product?.variants || ''} ${product?.shortDescription || ''} ${product?.name || ''} ${it.productName || ''}`
+  ).toLowerCase();
+  const explicitUnit = text.match(
+    /(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|gm|g|gram|liter|ltr|l|ml|pcs|bottle|packet)/i
+  );
+  if (explicitUnit) {
+    const u = explicitUnit[1];
+    if (/^(লিটার|মিলি|liter|ltr|l|ml)$/.test(u)) return 'l';
+    if (/^(পিস|বোতল|প্যাকেট|pcs|bottle|packet)$/.test(u)) return 'pcs';
+    return 'kg';
+  }
   if (/(লিটার|liter|ltr|মিলি|ml|লিটারভিত্তিক)/i.test(text)) return 'l';
   if (/(কেজি|kg|গ্রাম|gm|gram)/i.test(text)) return 'kg';
   return 'pcs';
@@ -635,3 +646,122 @@ export function formatDeliveryPolicySummaryBn(
   }
   return lines.join('\n');
 }
+
+export const DEFAULT_POINT_MURI_RATE = 8;
+export const DEFAULT_POINT_GENERAL_RATE = 5;
+export const DEFAULT_POINT_MIN_WHOLESALE_KG = 25;
+export const DEFAULT_POINT_MURI_KEYWORDS = 'মুড়ি,মুড়ি,muri,পuffed rice';
+
+export interface PointWholesaleDeliveryResult {
+  totalCharge: number;
+  muriKg: number;
+  muriRatePerKg: number;
+  muriCharge: number;
+  generalKg: number;
+  generalRatePerKg: number;
+  generalCharge: number;
+  totalKg: number;
+  otherUnitCount: number;
+  isSmallOrder: boolean;
+  breakdownParts: string[];
+  breakdownText: string;
+}
+
+export function isMuriDeliveryItem(
+  itemName: string,
+  product?: Product,
+  muriKeywords = DEFAULT_POINT_MURI_KEYWORDS
+): boolean {
+  const hay = `${itemName || ''} ${product?.name || ''} ${product?.category || ''}`.toLowerCase();
+  const tokens = muriKeywords
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (tokens.some((kw) => hay.includes(kw))) return true;
+  return /মুড়ি|মুড়ি|\bmuri\b|পuffed\s*rice/i.test(hay);
+}
+
+export function calculatePointWholesaleDelivery(params: {
+  items: DeliveryLineItemInput[];
+  products: Product[];
+  muriRatePerKg?: number;
+  generalRatePerKg?: number;
+  muriKeywords?: string;
+  minWholesaleKg?: number;
+}): PointWholesaleDeliveryResult {
+  const muriRatePerKg =
+    typeof params.muriRatePerKg === 'number' &&
+    Number.isFinite(params.muriRatePerKg) &&
+    params.muriRatePerKg >= 0
+      ? Math.round(params.muriRatePerKg * 100) / 100
+      : DEFAULT_POINT_MURI_RATE;
+  const generalRatePerKg =
+    typeof params.generalRatePerKg === 'number' &&
+    Number.isFinite(params.generalRatePerKg) &&
+    params.generalRatePerKg >= 0
+      ? Math.round(params.generalRatePerKg * 100) / 100
+      : DEFAULT_POINT_GENERAL_RATE;
+  const minWholesaleKg =
+    typeof params.minWholesaleKg === 'number' && params.minWholesaleKg > 0
+      ? params.minWholesaleKg
+      : DEFAULT_POINT_MIN_WHOLESALE_KG;
+
+  let muriKg = 0;
+  let generalKg = 0;
+  let otherUnitCount = 0;
+
+  for (const it of params.items) {
+    const qty = Math.max(0, Number(it.quantity) || 0);
+    if (qty <= 0) continue;
+    const matched = resolveItemProduct(it, params.products);
+    const unit = inferUnitFromProductOrName(it, matched);
+    if (unit === 'kg') {
+      if (isMuriDeliveryItem(it.productName || '', matched, params.muriKeywords)) {
+        muriKg += qty;
+      } else {
+        generalKg += qty;
+      }
+    } else {
+      otherUnitCount += qty;
+    }
+  }
+
+  muriKg = Math.round(muriKg * 1000) / 1000;
+  generalKg = Math.round(generalKg * 1000) / 1000;
+  const totalKg = Math.round((muriKg + generalKg) * 1000) / 1000;
+  const muriCharge = Math.round(muriKg * muriRatePerKg);
+  const generalCharge = Math.round(generalKg * generalRatePerKg);
+  const totalCharge = muriCharge + generalCharge;
+
+  const breakdownParts: string[] = [];
+  if (muriKg > 0) {
+    breakdownParts.push(`মুড়ি ${muriKg} কেজি × ৳${muriRatePerKg} = ৳${muriCharge}`);
+  }
+  if (generalKg > 0) {
+    breakdownParts.push(`অন্যান্য ${generalKg} কেজি × ৳${generalRatePerKg} = ৳${generalCharge}`);
+  }
+  const breakdownText =
+    breakdownParts.length === 1
+      ? breakdownParts[0]
+      : breakdownParts.length > 1
+        ? `${breakdownParts.join(' + ')} = ৳${totalCharge}`
+        : otherUnitCount > 0
+          ? 'কেজিভিত্তিক পণ্য নেই — কাস্টম চার্জ বসান'
+          : '';
+
+  return {
+    totalCharge,
+    muriKg,
+    muriRatePerKg,
+    muriCharge,
+    generalKg,
+    generalRatePerKg,
+    generalCharge,
+    totalKg,
+    otherUnitCount,
+    isSmallOrder: totalKg > 0 && totalKg < minWholesaleKg,
+    breakdownParts,
+    breakdownText,
+  };
+}
+

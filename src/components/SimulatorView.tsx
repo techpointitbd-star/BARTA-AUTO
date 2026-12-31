@@ -12,7 +12,14 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { PhoneBridgeConfig, Platform, Product, ReplyLog, StoreSettings } from '../types';
+import type {
+  PhoneBridgeConfig,
+  Platform,
+  Product,
+  ReplyImageItem,
+  ReplyLog,
+  StoreSettings,
+} from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 import { apiFetch } from '../utils/api';
 
@@ -34,6 +41,8 @@ interface ChatMessage {
   platform: Platform;
   mediaPreview?: string;
   mediaKind?: 'image' | 'voice';
+  mediaSummary?: string | null;
+  replyImages?: ReplyImageItem[];
 }
 
 const SAMPLE_PROMPTS: { label: string; text: string; platform: Platform }[] = [
@@ -86,6 +95,8 @@ export function SimulatorView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [latestLog, setLatestLog] = useState<ReplyLog | null>(null);
+  const [latestReplyImages, setLatestReplyImages] = useState<ReplyImageItem[]>([]);
+  const [latestMediaSummary, setLatestMediaSummary] = useState<string | null>(null);
   const [latestPayload, setLatestPayload] = useState<Record<string, unknown> | null>(null);
   const [showPayload, setShowPayload] = useState(false);
   const [copiedReply, setCopiedReply] = useState(false);
@@ -228,7 +239,16 @@ export function SimulatorView({
       }
 
       const log = data.log as ReplyLog;
+      const replyImages = Array.isArray(data.replyImages)
+        ? (data.replyImages as ReplyImageItem[])
+        : [];
+      const mediaSummary = typeof data.mediaSummary === 'string' && data.mediaSummary.trim()
+        ? data.mediaSummary.trim()
+        : null;
+
       setLatestLog(log);
+      setLatestReplyImages(replyImages);
+      setLatestMediaSummary(mediaSummary);
       setLatestPayload(data.webhookPayload as Record<string, unknown>);
       onLogAdded(log);
 
@@ -240,6 +260,8 @@ export function SimulatorView({
           text: log.replyMessage,
           time: log.timestamp,
           platform: log.platform,
+          mediaSummary,
+          replyImages,
         },
       ]);
     } catch (err) {
@@ -259,6 +281,8 @@ export function SimulatorView({
   function handleResetChat() {
     setMessages([]);
     setLatestLog(null);
+    setLatestReplyImages([]);
+    setLatestMediaSummary(null);
     setLatestPayload(null);
     setError(null);
     clearMedia();
@@ -441,9 +465,38 @@ export function SimulatorView({
                       />
                     )}
                     {msg.mediaKind === 'voice' && !msg.mediaPreview && (
-                      <p className="text-xs font-medium opacity-80">🎤 ভয়েস মেসেজ সংযুক্ত</p>
+                      <p className="text-xs font-medium opacity-80">ভয়েস মেসেজ সংযুক্ত</p>
+                    )}
+                    {msg.role === 'bot' && msg.mediaSummary && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-black/15 text-[11px] text-teal-50 leading-snug">
+                        মিডিয়া থেকে বোঝা গেছে: {msg.mediaSummary}
+                      </div>
                     )}
                     {msg.text && <span>{msg.text}</span>}
+                    {msg.role === 'bot' && msg.replyImages && msg.replyImages.length > 0 && (
+                      <div className="pt-1.5 space-y-1.5">
+                        <p className="text-[11px] text-teal-100 font-medium">
+                          সাথে পাঠানো পণ্যের ছবি ({msg.replyImages.length}টি)
+                        </p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {msg.replyImages.map((img, idx) => (
+                            <div
+                              key={`${img.productId}-${idx}`}
+                              className="rounded-lg overflow-hidden bg-white/10 border border-white/20"
+                            >
+                              <img
+                                src={img.url}
+                                alt={img.productName}
+                                className="h-28 w-full object-cover bg-white"
+                              />
+                              <p className="px-2 py-1 text-[11px] text-white truncate">
+                                {img.productName}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))
@@ -641,6 +694,14 @@ export function SimulatorView({
                           : 'ফোন নোটিফিকেশন'}
                     </dd>
                   </div>
+                  {latestMediaSummary && (
+                    <div className="py-2.5 flex items-start justify-between gap-4">
+                      <dt className="text-slate-500 shrink-0">মিডিয়া বিশ্লেষণ</dt>
+                      <dd className="text-slate-900 text-right text-xs leading-relaxed">
+                        {latestMediaSummary}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
 
                 <div className="pt-2 border-t border-slate-100">
@@ -682,6 +743,31 @@ export function SimulatorView({
                       নির্দিষ্ট কোনো প্রোডাক্ট নয় — সাধারণ ডেলিভারি বা স্টোর নীতিমালা থেকে উত্তর দেওয়া
                       হয়েছে।
                     </p>
+                  )}
+
+                  {latestReplyImages.length > 0 && (
+                    <div className="mt-4 pt-3 border-t border-slate-100 space-y-2">
+                      <p className="text-xs font-medium text-slate-600">
+                        অটো-পাঠানো ছবিসমূহ ({latestReplyImages.length}টি)
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {latestReplyImages.map((img, idx) => (
+                          <div
+                            key={`${img.productId}-${idx}`}
+                            className="border border-slate-200 rounded-lg overflow-hidden bg-slate-50"
+                          >
+                            <img
+                              src={img.url}
+                              alt={img.productName}
+                              className="h-16 w-full object-cover"
+                            />
+                            <p className="px-1.5 py-1 text-[10px] text-slate-700 truncate">
+                              {img.productName}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
 

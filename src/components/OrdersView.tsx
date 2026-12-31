@@ -57,8 +57,36 @@ import {
   type DateFilterState,
 } from '../utils/dateFilter';
 import { DateFilterBar } from './DateFilterBar';
-import { computeDeliveryCharge } from '../utils/delivery';
+import {
+  DEFAULT_POINT_GENERAL_RATE,
+  DEFAULT_POINT_MURI_RATE,
+  calculatePointWholesaleDelivery,
+  computeDeliveryCharge,
+} from '../utils/delivery';
 import { parseProductMoqSpec, parseVariantQtyUnit } from '../utils/productPricing';
+
+const POINT_MURI_RATE_KEY = 'barta_point_muri_rate';
+const POINT_GENERAL_RATE_KEY = 'barta_point_general_rate';
+const QUICK_DELIVERY_PRESETS = [0, 100, 150, 200];
+
+function readSavedDeliveryRate(key: string, fallback: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null || raw.trim() === '') return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 && n <= 500 ? Math.round(n * 100) / 100 : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveDeliveryRate(key: string, value: number): void {
+  try {
+    window.localStorage.setItem(key, String(Math.max(0, Math.min(500, Math.round(value * 100) / 100))));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface OrdersViewProps {
   orders: Order[];
@@ -77,14 +105,26 @@ const STATUS_META: Record<OrderStatus, { label: string; badgeClass: string }> = 
   cancelled: { label: 'বাতিল', badgeClass: 'bg-red-50 text-red-800 border-red-200' },
 };
 
-const FILTER_OPTIONS: { key: 'all' | OrderStatus; label: string }[] = [
+type OrderFilterKey = 'all' | OrderStatus | 'hold';
+
+const FILTER_OPTIONS: { key: OrderFilterKey; label: string }[] = [
   { key: 'all', label: 'সব' },
   { key: 'pending', label: 'পেন্ডিং' },
   { key: 'confirmed', label: 'কনফার্মড' },
   { key: 'shipped', label: 'কুরিয়ারে' },
+  { key: 'hold', label: 'হোল্ড / সমস্যা' },
   { key: 'delivered', label: 'ডেলিভার্ড' },
   { key: 'cancelled', label: 'বাতিল' },
 ];
+
+function isOrderOnHold(order: Order): boolean {
+  if (order.status === 'delivered' || order.status === 'cancelled') return false;
+  if (order.courierHold) return true;
+  if (order.courierHoldReason && order.courierHoldReason.trim().length > 0) return true;
+  return /\b(hold|on[_\s-]?hold|delivery[_\s-]?hold|delivery[_\s-]?failed|pickup[_\s-]?failed)\b|হোল্ড|ব্যর্থ/i.test(
+    String(order.courierStatus || '')
+  );
+}
 
 const LABEL_BADGE_CLASS: Record<string, string> = {
   'নতুন কাস্টমার': 'bg-sky-50 text-sky-800 border-sky-200',
@@ -99,6 +139,9 @@ interface OrderEditDraft {
   phone: string;
   address: string;
   deliveryArea: 'inside_dhaka' | 'outside_dhaka';
+  deliveryMode: 'home' | 'point' | 'custom';
+  courierDeliveryType: 'home' | 'point';
+  deliveryChargeOverride: string;
   status: OrderStatus;
   customerProblem: string;
   notes: string;
@@ -160,6 +203,13 @@ interface CustomerCourierCheck {
     cancelled: number;
     successRate: number | null;
     cancelRate: number | null;
+    returnRatio?: number | null;
+    mode?: 'counts' | 'score';
+    volumeBand?: string;
+    volumeRange?: string;
+    fraudCategories?: string[];
+    rateLimited?: boolean;
+    retryAfterSec?: number;
     message?: string;
   };
   sources?: {
@@ -175,6 +225,12 @@ interface CustomerCourierCheck {
 const RISK_CACHE_STORAGE_KEY = 'fb_courier_risk_cache_v1';
 const RISK_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
 
+function isTransientSteadfastError(data: CustomerCourierCheck): boolean {
+  if (!data?.steadfast?.configured || data.steadfast.available) return false;
+  if (data.steadfast.rateLimited) return true;
+  return /429|লিমিট|সাড়া দেয়নি|timeout|abort/i.test(String(data.steadfast.message || ''));
+}
+
 function loadRiskCacheFromStorage(): Record<string, CustomerCourierCheck> {
   try {
     const raw = localStorage.getItem(RISK_CACHE_STORAGE_KEY);
@@ -183,7 +239,7 @@ function loadRiskCacheFromStorage(): Record<string, CustomerCourierCheck> {
     const now = Date.now();
     const out: Record<string, CustomerCourierCheck> = {};
     for (const [k, v] of Object.entries(parsed || {})) {
-      if (v && v.expiresAt > now && v.data) {
+      if (v && v.expiresAt > now && v.data && !isTransientSteadfastError(v.data)) {
         out[k] = v.data;
       }
     }
@@ -199,6 +255,7 @@ function saveRiskCacheToStorage(map: Record<string, CustomerCourierCheck>) {
     const payload: Record<string, { expiresAt: number; data: CustomerCourierCheck }> = {};
     const entries = Object.entries(map).slice(-120);
     for (const [k, data] of entries) {
+      if (isTransientSteadfastError(data)) continue;
       const checkedMs = Date.parse(data.checkedAt || '') || now;
       payload[k] = { expiresAt: checkedMs + RISK_CACHE_TTL_MS, data };
     }
@@ -305,6 +362,7 @@ interface ProductAddOption {
   productName: string;
   quantity: number;
   unitPrice: number;
+  unit?: 'kg' | 'l' | 'pcs';
   label: string;
   groupName: string;
 }
@@ -322,18 +380,20 @@ function buildProductAddOptions(products: Product[]): ProductAddOption[] {
       for (let i = 0; i < pricedVars.length; i++) {
         const v = pricedVars[i];
         const parsed = parseVariantQtyUnit(v.label);
-        const qty =
-          parsed && parsed.unit === spec.unit && parsed.qtyBase > 0 ? parsed.qtyBase : 1;
+        const qty = parsed && parsed.qtyBase > 0 ? parsed.qtyBase : 1;
+        const unit = parsed?.unit || spec.unit;
+        const unitLabelBn = unit === 'kg' ? 'কেজি' : unit === 'l' ? 'লিটার' : 'পিস';
         const total = Math.round(v.price!);
         const unitPrice = Math.round((total / qty) * 100) / 100;
         const rateHint =
-          qty !== 1 ? ` (৳${unitPrice}/${spec.unitLabelBn})` : '';
+          qty !== 1 ? ` (৳${unitPrice}/${unitLabelBn})` : '';
         options.push({
           key: `${p.id}::var::${i}`,
           productId: p.id,
           productName: p.name,
           quantity: qty,
           unitPrice,
+          unit,
           label: `${p.name} — ${v.label} · ৳${total}${rateHint}${stockNote}`,
           groupName: p.name,
         });
@@ -350,16 +410,31 @@ function buildProductAddOptions(products: Product[]): ProductAddOption[] {
         productName: p.name,
         quantity: spec.packageQty,
         unitPrice: spec.unitPrice,
+        unit: spec.unit,
         label: `${p.name} — ${spec.packageLabel} · ৳${spec.packagePrice}${rateHint}${stockNote}`,
         groupName: p.name,
       });
     } else {
+      if (spec.moqQty > 1) {
+        const moqTotal = Math.round(spec.moqQty * spec.unitPrice);
+        options.push({
+          key: `${p.id}::moq`,
+          productId: p.id,
+          productName: p.name,
+          quantity: spec.moqQty,
+          unitPrice: spec.unitPrice,
+          unit: spec.unit,
+          label: `${p.name} — ${spec.moqLabel} (মিনিমাম) · ৳${moqTotal} (৳${spec.unitPrice}/${spec.unitLabelBn})${stockNote}`,
+          groupName: p.name,
+        });
+      }
       options.push({
         key: `${p.id}::unit`,
         productId: p.id,
         productName: p.name,
         quantity: 1,
         unitPrice: spec.unitPrice,
+        unit: spec.unit,
         label: `${p.name} — 1 ${spec.unitLabelBn} · ৳${spec.unitPrice}/${spec.unitLabelBn}${stockNote}`,
         groupName: p.name,
       });
@@ -381,7 +456,7 @@ export function OrdersView({
   const shopName = settings?.shopName;
 
   const [subTab, setSubTab] = useState<'orders' | 'customers'>('orders');
-  const [filter, setFilter] = useState<'all' | OrderStatus>('all');
+  const [filter, setFilter] = useState<OrderFilterKey>('all');
   const [dateFilter, setDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [productFilter, setProductFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -389,6 +464,8 @@ export function OrdersView({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [customerDateFilter, setCustomerDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [refreshing, setRefreshing] = useState(false);
+  const [syncingAllCourier, setSyncingAllCourier] = useState(false);
+  const autoCourierSyncDoneRef = useRef(false);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingCourierId, setEditingCourierId] = useState<string | null>(null);
@@ -403,6 +480,11 @@ export function OrdersView({
   const [editDraft, setEditDraft] = useState<OrderEditDraft | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [savedOrderId, setSavedOrderId] = useState<string | null>(null);
+  const [recentBookedOrderId, setRecentBookedOrderId] = useState<string | null>(null);
+  const [courierJumpBanner, setCourierJumpBanner] = useState<{
+    text: string;
+    orderId: string;
+  } | null>(null);
   const [expandedCustomerKey, setExpandedCustomerKey] = useState<string | null>(null);
   const [dispatchProvider, setDispatchProvider] = useState<'steadfast' | 'pathao' | 'redx'>('steadfast');
   const [dispatchDeliveryType, setDispatchDeliveryType] = useState<'home' | 'point'>('home');
@@ -420,6 +502,7 @@ export function OrdersView({
   const [riskFilter, setRiskFilter] = useState<'all' | 'high_risk' | 'caution' | 'safe'>('all');
   const [batchChecking, setBatchChecking] = useState(false);
   const autoCheckAttemptedRef = useRef<Set<string>>(new Set());
+  const rateLimitUntilRef = useRef<number>(0);
 
   // Bulk order actions state
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -429,6 +512,7 @@ export function OrdersView({
   const [bulkSummary, setBulkSummary] = useState<{
     title: string;
     isError?: boolean;
+    canJumpToShipped?: boolean;
     succeeded?: Array<{ orderCode: string; trackingCode: string; consignmentId?: string; courierName: string }>;
     skipped?: Array<{ orderCode: string; reason: string }>;
     failed?: Array<{ orderCode: string; error: string }>;
@@ -454,6 +538,16 @@ export function OrdersView({
   const productAddOptions = buildProductAddOptions(products);
   const [createItems, setCreateItems] = useState<OrderItem[]>([]);
   const [createAddProductId, setCreateAddProductId] = useState<string>('');
+  const [createDeliveryMode, setCreateDeliveryMode] = useState<'home' | 'point'>('home');
+  const [showPointRateEditor, setShowPointRateEditor] = useState(false);
+  const [showCreateNotes, setShowCreateNotes] = useState(false);
+  const [pasteExpanded, setPasteExpanded] = useState(false);
+  const [pointMuriRate, setPointMuriRate] = useState<number>(() =>
+    readSavedDeliveryRate(POINT_MURI_RATE_KEY, DEFAULT_POINT_MURI_RATE)
+  );
+  const [pointGeneralRate, setPointGeneralRate] = useState<number>(() =>
+    readSavedDeliveryRate(POINT_GENERAL_RATE_KEY, DEFAULT_POINT_GENERAL_RATE)
+  );
   const [createDeliveryOverride, setCreateDeliveryOverride] = useState('');
   const [createDiscount, setCreateDiscount] = useState('');
   const [createError, setCreateError] = useState('');
@@ -470,11 +564,72 @@ export function OrdersView({
     }
   }
 
+  async function handleSyncAllCourierOrders(silent = false) {
+    if (syncingAllCourier) return;
+    setSyncingAllCourier(true);
+    try {
+      const res = await apiFetch('/api/orders/sync-all', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (!silent) {
+          setBulkSummary({
+            title: data?.error || 'কুরিয়ার ট্র্যাকিং সিঙ্ক করা যায়নি।',
+            isError: true,
+          });
+        }
+        return;
+      }
+      if (Array.isArray(data.orders)) {
+        onOrdersChange(data.orders as Order[]);
+      }
+      if (!silent) {
+        const checked = Number(data.totalChecked ?? 0);
+        const updated = Number(data.updatedCount ?? 0);
+        const moved = Number(data.statusChangedCount ?? 0);
+        const held = Number(data.holdCount ?? 0);
+        setBulkSummary({
+          title:
+            checked === 0
+              ? 'কুরিয়ারে থাকা বা ট্র্যাকিংযুক্ত কোনো সক্রিয় অর্ডার পাওয়া যায়নি।'
+              : `কুরিয়ার অটো-সিঙ্ক সম্পন্ন: ${checked}টি যাচাই → ${updated}টি আপডেট · স্ট্যাটাস পরিবর্তন ${moved}টি · হোল্ড/সমস্যা ${held}টি`,
+        });
+      }
+    } catch {
+      if (!silent) {
+        setBulkSummary({
+          title: 'কুরিয়ার ট্র্যাকিং সিঙ্ক ব্যর্থ হয়েছে।',
+          isError: true,
+        });
+      }
+    } finally {
+      setSyncingAllCourier(false);
+    }
+  }
+
   useEffect(() => {
     const timer = setInterval(refreshOrders, 8000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (autoCourierSyncDoneRef.current || orders.length === 0) return;
+    const nowMs = Date.now();
+    const hasStaleShipped = orders.some((o) => {
+      if (o.status === 'delivered' || o.status === 'cancelled') return false;
+      const isCourierActive =
+        o.status === 'shipped' || Boolean(o.trackingCode?.trim() || o.consignmentId?.trim());
+      if (!isCourierActive) return false;
+      if (!o.courierSyncedAt) return true;
+      const lastMs = Date.parse(o.courierSyncedAt);
+      return !Number.isFinite(lastMs) || nowMs - lastMs > 120_000;
+    });
+    if (hasStaleShipped) {
+      autoCourierSyncDoneRef.current = true;
+      void handleSyncAllCourierOrders(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orders.length]);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -542,6 +697,7 @@ export function OrdersView({
   }
 
   async function checkPhonesBatch(rawPhones: string[], forceFresh = false) {
+    if (!forceFresh && Date.now() < rateLimitUntilRef.current) return;
     const unique: string[] = [];
     const seen = new Set<string>();
     for (const p of rawPhones) {
@@ -550,7 +706,7 @@ export function OrdersView({
       if (!forceFresh && (customerChecks[key] || autoCheckAttemptedRef.current.has(key))) continue;
       seen.add(key);
       unique.push(key);
-      if (unique.length >= 40) break;
+      if (unique.length >= 10) break;
     }
     if (unique.length === 0) return;
     for (const k of unique) autoCheckAttemptedRef.current.add(k);
@@ -570,6 +726,17 @@ export function OrdersView({
       if (res.ok && data?.results && typeof data.results === 'object') {
         mergeCustomerChecks(data.results as Record<string, CustomerCourierCheck>);
       }
+      if (data?.rateLimited) {
+        const waitSec = Math.max(20, Math.min(120, Number(data.retryAfterSec) || 45));
+        rateLimitUntilRef.current = Date.now() + waitSec * 1000;
+        // Allow retry later for phones that hit temporary rate limit
+        for (const k of unique) {
+          const entry = data?.results?.[k] as CustomerCourierCheck | undefined;
+          if (!entry || isTransientSteadfastError(entry)) {
+            autoCheckAttemptedRef.current.delete(k);
+          }
+        }
+      }
     } catch {
       // leave uncached silently; user can still click refresh
     } finally {
@@ -582,13 +749,13 @@ export function OrdersView({
     }
   }
 
-  // Zero-click auto-load delivery/cancel ratio for visible orders & recent customers
+  // Gentle auto-load delivery/cancel ratio prioritizing active orders (prevents HTTP 429 bursts)
   useEffect(() => {
-    if (orders.length === 0) return;
+    if (orders.length === 0 || Date.now() < rateLimitUntilRef.current) return;
     const seen = new Set<string>();
     const pendingKeys: string[] = [];
     const consider = (raw: string | undefined) => {
-      if (!raw || pendingKeys.length >= 40) return;
+      if (!raw || pendingKeys.length >= 10) return;
       const k = getPhoneCheckKey(raw);
       if (k.length < 10 || seen.has(k)) return;
       seen.add(k);
@@ -600,18 +767,30 @@ export function OrdersView({
       if (searchQuery.trim() && orderMatchesSearch(o, searchQuery)) consider(o.phone);
     }
     for (const o of orders) {
-      if (filter === 'all' || o.status === filter) consider(o.phone);
+      if (o.status === 'pending' || o.status === 'confirmed') consider(o.phone);
     }
     for (const o of orders) {
-      consider(o.phone);
+      if (
+        filter === 'all' ||
+        (filter === 'hold' ? isOrderOnHold(o) : o.status === filter)
+      ) {
+        consider(o.phone);
+      }
     }
     if (pendingKeys.length === 0) return;
     const timer = setTimeout(() => {
       void checkPhonesBatch(pendingKeys, false);
-    }, 250);
+    }, 350);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, filter, searchQuery, dateFilter]);
+
+  function jumpToShippedOrders() {
+    setFilter('shipped');
+    setRiskFilter('all');
+    setCourierJumpBanner(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
   async function handleOrderPatch(orderId: string, patch: Partial<Order>) {
     const res = await apiFetch(`/api/orders/${orderId}`, {
@@ -620,8 +799,19 @@ export function OrdersView({
       body: JSON.stringify(patch),
     });
     if (!res.ok) return;
-    const updated = (await res.json()) as Order;
+    const rawUpdated = (await res.json()) as Order;
+    const updated: Order =
+      patch.status === 'shipped'
+        ? { ...rawUpdated, updatedAt: rawUpdated.updatedAt || new Date().toISOString() }
+        : rawUpdated;
     onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+    if (patch.status === 'shipped') {
+      setRecentBookedOrderId(updated.id);
+      setCourierJumpBanner({
+        text: `${updated.orderCode} কুরিয়ারে সরানো হয়েছে — সবার উপরে রাখা আছে।`,
+        orderId: updated.id,
+      });
+    }
     setSavedOrderId(updated.id);
     setTimeout(() => setSavedOrderId(null), 1800);
   }
@@ -683,24 +873,61 @@ export function OrdersView({
       setEditDraft(null);
       return;
     }
+    const draftItems = getEffectiveOrderItems(order).map((it) => ({ ...it }));
+    const draftArea: 'inside_dhaka' | 'outside_dhaka' =
+      order.deliveryArea === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka';
+    const isPointOrder = order.courierDeliveryType === 'point';
+    const autoHomeCharge = computeDeliveryCharge({
+      items: draftItems,
+      products,
+      deliveryArea: draftArea,
+      settings: {
+        deliveryInsideDhaka: insideCharge,
+        deliveryOutsideDhaka: outsideCharge,
+        knowledgeParagraph: settings?.knowledgeParagraph || '',
+      },
+    }).charge;
+    const autoPointCharge = calculatePointWholesaleDelivery({
+      items: draftItems,
+      products,
+      muriRatePerKg: pointMuriRate,
+      generalRatePerKg: pointGeneralRate,
+    }).totalCharge;
+    const savedCharge = Math.max(0, Math.round(Number(order.deliveryCharge) || 0));
+    const initialMode: 'home' | 'point' | 'custom' = isPointOrder
+      ? 'point'
+      : savedCharge !== autoHomeCharge
+        ? 'custom'
+        : 'home';
+    const initialOverride =
+      initialMode === 'point'
+        ? savedCharge !== autoPointCharge
+          ? String(savedCharge)
+          : ''
+        : initialMode === 'custom'
+          ? String(savedCharge)
+          : '';
     setEditingOrderId(order.id);
     setEditDraft({
       customerName: order.customerName,
       phone: order.phone,
       address: order.address,
-      deliveryArea: order.deliveryArea || 'outside_dhaka',
+      deliveryArea: draftArea,
+      deliveryMode: initialMode,
+      courierDeliveryType: isPointOrder ? 'point' : 'home',
+      deliveryChargeOverride: initialOverride,
       status: order.status,
       customerProblem: order.customerProblem || '',
       notes: order.notes || '',
       discount: Math.max(0, Math.round(Number(order.discount) || 0)),
-      items: getEffectiveOrderItems(order).map((it) => ({ ...it })),
+      items: draftItems,
       selectedProductToAdd: '',
     });
   }
 
-  function handleAddProductToDraft() {
-    if (!editDraft || !editDraft.selectedProductToAdd) return;
-    const option = productAddOptions.find((opt) => opt.key === editDraft.selectedProductToAdd);
+  function handleAddProductToDraftByKey(optionKey: string) {
+    if (!editDraft || !optionKey) return;
+    const option = productAddOptions.find((opt) => opt.key === optionKey);
     if (!option) return;
     const existingIdx = editDraft.items.findIndex(
       (it) =>
@@ -779,6 +1006,35 @@ export function OrdersView({
                 unitPrice: Math.max(0, Math.round((Number(it.unitPrice) || 0) * 100) / 100),
               }))
           : getEffectiveOrderItems(order);
+      const draftHomeCharge = computeDeliveryCharge({
+        items: safeItems,
+        products,
+        deliveryArea: editDraft.deliveryArea,
+        settings: {
+          deliveryInsideDhaka: insideCharge,
+          deliveryOutsideDhaka: outsideCharge,
+          knowledgeParagraph: settings?.knowledgeParagraph || '',
+        },
+      }).charge;
+      const draftPointCharge = calculatePointWholesaleDelivery({
+        items: safeItems,
+        products,
+        muriRatePerKg: pointMuriRate,
+        generalRatePerKg: pointGeneralRate,
+      }).totalCharge;
+      const hasDraftOverride = editDraft.deliveryChargeOverride.trim() !== '';
+      const computedEditDelivery = hasDraftOverride
+        ? Math.max(0, Math.round(Number(editDraft.deliveryChargeOverride) || 0))
+        : editDraft.deliveryMode === 'point'
+          ? draftPointCharge
+          : draftHomeCharge;
+      const editCourierDeliveryType: 'home' | 'point' =
+        editDraft.deliveryMode === 'point'
+          ? 'point'
+          : editDraft.deliveryMode === 'custom'
+            ? editDraft.courierDeliveryType
+            : 'home';
+
       const res = await apiFetch(`/api/orders/${order.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -787,6 +1043,8 @@ export function OrdersView({
           phone: normalizeBdPhoneLocal(editDraft.phone.trim()) || editDraft.phone.trim(),
           address: editDraft.address.trim(),
           deliveryArea: editDraft.deliveryArea,
+          courierDeliveryType: editCourierDeliveryType,
+          deliveryCharge: computedEditDelivery,
           status: editDraft.status,
           customerProblem: editDraft.customerProblem.trim(),
           notes: editDraft.notes.trim(),
@@ -825,8 +1083,19 @@ export function OrdersView({
       }),
     });
     if (!res.ok) return;
-    const updated = (await res.json()) as Order;
+    const rawUpdated = (await res.json()) as Order;
+    const updated: Order =
+      nextStatus === 'shipped'
+        ? { ...rawUpdated, updatedAt: rawUpdated.updatedAt || new Date().toISOString() }
+        : rawUpdated;
     onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+    if (nextStatus === 'shipped') {
+      setRecentBookedOrderId(updated.id);
+      setCourierJumpBanner({
+        text: `${updated.orderCode} কুরিয়ারে সেভ হয়েছে — কুরিয়ার ট্যাবের সবার উপরে রাখা আছে।`,
+        orderId: updated.id,
+      });
+    }
     setEditingCourierId(null);
     setSavedOrderId(updated.id);
     setTimeout(() => setSavedOrderId(null), 2000);
@@ -846,6 +1115,9 @@ export function OrdersView({
           trackingCode: '',
           consignmentId: '',
           courierStatus: '',
+          courierHold: false,
+          courierHoldReason: '',
+          courierSyncedAt: '',
         }),
       });
       if (!res.ok) {
@@ -889,9 +1161,18 @@ export function OrdersView({
         throw new Error(data?.error || 'কুরিয়ারে পাঠাতে সমস্যা হয়েছে।');
       }
       if (data.order) {
-        const updated = data.order as Order;
+        const rawUpdated = data.order as Order;
+        const updated: Order = {
+          ...rawUpdated,
+          updatedAt: rawUpdated.updatedAt || new Date().toISOString(),
+        };
         const typeLabel = dispatchDeliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
         onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+        setRecentBookedOrderId(updated.id);
+        setCourierJumpBanner({
+          text: `${updated.orderCode} সফলভাবে ${updated.courierName} (${typeLabel})-এ বুক হয়েছে — কুরিয়ার ট্যাবের সবার উপরে আছে।`,
+          orderId: updated.id,
+        });
         setCourierDraft({
           courierName: updated.courierName || '',
           trackingCode: updated.trackingCode || '',
@@ -937,7 +1218,15 @@ export function OrdersView({
           courierStatus: updated.courierStatus || '',
         });
         const foundPid = getDisplayParcelId(updated);
-        if (!foundPid) {
+        const statusMovedHint =
+          updated.status === 'delivered'
+            ? ' → ডেলিভার্ড ট্যাবে সরানো হয়েছে'
+            : updated.status === 'cancelled'
+              ? ' → বাতিল ট্যাবে সরানো হয়েছে (স্টক ফেরত)'
+              : isOrderOnHold(updated)
+                ? ` → হোল্ড / সমস্যা (${updated.courierHoldReason || 'বিস্তারিত দেখুন'})`
+                : '';
+        if (!foundPid && !statusMovedHint) {
           setEditingCourierId(updated.id);
           setCourierActionMsg({
             id: order.id,
@@ -947,7 +1236,8 @@ export function OrdersView({
         } else {
           setCourierActionMsg({
             id: order.id,
-            text: `আপডেট হয়েছে! পার্সেল ID: #${foundPid} · স্ট্যাটাস: ${updated.courierStatus}`,
+            text: `${foundPid ? `পার্সেল ID: #${foundPid} · ` : ''}স্ট্যাটাস: ${updated.courierStatus}${statusMovedHint}`,
+            isError: Boolean(updated.courierHold),
           });
         }
       }
@@ -1024,10 +1314,16 @@ export function OrdersView({
       const succeeded = Array.isArray(data.succeeded) ? data.succeeded : [];
       const skipped = Array.isArray(data.skipped) ? data.skipped : [];
       const failed = Array.isArray(data.failed) ? data.failed : [];
+      if (succeeded.length > 0 && Array.isArray(data.orders)) {
+        const firstCode = succeeded[0]?.orderCode;
+        const matched = (data.orders as Order[]).find((o) => o.orderCode === firstCode);
+        if (matched) setRecentBookedOrderId(matched.id);
+      }
       const typeLabel = dispatchDeliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
       setBulkSummary({
         title: `বাল্ক কুরিয়ার (${typeLabel}): সফল ${succeeded.length}টি · স্কিপ ${skipped.length}টি · ব্যর্থ ${failed.length}টি`,
         isError: failed.length > 0 && succeeded.length === 0,
+        canJumpToShipped: succeeded.length > 0,
         succeeded,
         skipped,
         failed,
@@ -1128,6 +1424,10 @@ export function OrdersView({
     setParseDeliveryReason('');
     setCreateItems([]);
     setCreateAddProductId('');
+    setCreateDeliveryMode('home');
+    setShowPointRateEditor(false);
+    setShowCreateNotes(false);
+    setPasteExpanded(false);
     setCreateDeliveryOverride('');
     setCreateDiscount('');
     setCreateError('');
@@ -1154,6 +1454,7 @@ export function OrdersView({
         phone?: string;
         address?: string;
         deliveryArea?: 'inside_dhaka' | 'outside_dhaka' | 'unknown';
+        courierDeliveryType?: 'home' | 'point';
         deliveryCharge?: number;
         discount?: number;
         customDeliveryCharge?: boolean;
@@ -1189,6 +1490,11 @@ export function OrdersView({
           }))
         : [];
       setCreateItems(parsedItems);
+      const isPointDetected = data.courierDeliveryType === 'point';
+      setCreateDeliveryMode(isPointDetected ? 'point' : 'home');
+      if (data.notes && data.notes.trim()) {
+        setShowCreateNotes(true);
+      }
       if (data.customDeliveryCharge && typeof data.deliveryCharge === 'number') {
         setCreateDeliveryOverride(String(Math.max(0, Math.round(data.deliveryCharge))));
       } else {
@@ -1207,9 +1513,9 @@ export function OrdersView({
     }
   }
 
-  function addCatalogItemToCreate() {
-    if (!createAddProductId) return;
-    const option = productAddOptions.find((opt) => opt.key === createAddProductId);
+  function addCatalogItemToCreateByKey(optionKey: string) {
+    if (!optionKey) return;
+    const option = productAddOptions.find((opt) => opt.key === optionKey);
     if (!option) return;
     setCreateItems((prev) => [
       ...prev,
@@ -1250,12 +1556,14 @@ export function OrdersView({
     const chosen = products.find((p) => p.id === form.productId);
     const name = form.productName.trim() || chosen?.name || '';
     if (!name && !chosen) return [];
+    const chosenSpec = chosen ? parseProductMoqSpec(chosen) : null;
+    const fallbackUnitPrice = chosenSpec ? chosenSpec.unitPrice : Math.max(0, Number(chosen?.price) || 0);
     return [
       {
         productId: chosen?.id || null,
         productName: name || 'পণ্য',
         quantity: Math.max(0.05, Number(form.quantity) || 1),
-        unitPrice: Math.max(0, Number(chosen?.price) || 0),
+        unitPrice: fallbackUnitPrice,
       },
     ];
   })();
@@ -1276,10 +1584,20 @@ export function OrdersView({
       knowledgeParagraph: settings?.knowledgeParagraph || '',
     },
   });
+  const createPointCalc = calculatePointWholesaleDelivery({
+    items: effectiveCreateItems,
+    products,
+    muriRatePerKg: pointMuriRate,
+    generalRatePerKg: pointGeneralRate,
+  });
   const hasDeliveryOverride = createDeliveryOverride.trim() !== '';
+  const createAutoDeliveryCharge =
+    createDeliveryMode === 'point' ? createPointCalc.totalCharge : createDeliveryCalc.charge;
   const createDeliveryCharge = hasDeliveryOverride
     ? Math.max(0, Math.round(Number(createDeliveryOverride) || 0))
-    : createDeliveryCalc.charge;
+    : createAutoDeliveryCharge;
+  const createCourierDeliveryType: 'home' | 'point' =
+    createDeliveryMode === 'point' ? 'point' : 'home';
   const createDiscountAmount = Math.min(
     createSubtotal + createDeliveryCharge,
     Math.max(0, Math.round(Number(createDiscount) || 0))
@@ -1311,6 +1629,7 @@ export function OrdersView({
         phone: normalizeBdPhoneLocal(form.phone.trim()) || form.phone.trim(),
         address: form.address.trim(),
         deliveryArea: form.deliveryArea,
+        courierDeliveryType: createCourierDeliveryType,
         customerProblem: form.customerProblem.trim(),
         notes: form.notes.trim(),
       };
@@ -1324,7 +1643,7 @@ export function OrdersView({
         payload.productName = form.productName.trim() || chosenProduct?.name || 'পণ্য';
         payload.quantity = Math.max(0.05, Number(form.quantity) || 1);
       }
-      if (hasDeliveryOverride) {
+      if (hasDeliveryOverride || createDeliveryMode === 'point') {
         payload.deliveryCharge = createDeliveryCharge;
       }
       if (createDiscountAmount > 0) {
@@ -1379,11 +1698,12 @@ export function OrdersView({
     return true;
   });
 
-  const statusCounts: Record<'all' | OrderStatus, number> = {
+  const statusCounts: Record<OrderFilterKey, number> = {
     all: dateFilteredOrders.length,
     pending: dateFilteredOrders.filter((o) => o.status === 'pending').length,
     confirmed: dateFilteredOrders.filter((o) => o.status === 'confirmed').length,
     shipped: dateFilteredOrders.filter((o) => o.status === 'shipped').length,
+    hold: dateFilteredOrders.filter((o) => isOrderOnHold(o)).length,
     delivered: dateFilteredOrders.filter((o) => o.status === 'delivered').length,
     cancelled: dateFilteredOrders.filter((o) => o.status === 'cancelled').length,
   };
@@ -1392,7 +1712,9 @@ export function OrdersView({
   const statusFiltered =
     filter === 'all'
       ? dateFilteredOrders
-      : dateFilteredOrders.filter((o) => o.status === filter);
+      : filter === 'hold'
+        ? dateFilteredOrders.filter((o) => isOrderOnHold(o))
+        : dateFilteredOrders.filter((o) => o.status === filter);
   const riskCounts = {
     high_risk: statusFiltered.filter((o) => customerChecks[getPhoneCheckKey(o.phone || '')]?.riskLevel === 'high_risk').length,
     caution: statusFiltered.filter((o) => customerChecks[getPhoneCheckKey(o.phone || '')]?.riskLevel === 'caution').length,
@@ -1404,9 +1726,25 @@ export function OrdersView({
       : statusFiltered.filter(
           (o) => customerChecks[getPhoneCheckKey(o.phone || '')]?.riskLevel === riskFilter
         );
-  const filtered = trimmedSearch
-    ? riskFiltered.filter((o) => orderMatchesSearch(o, trimmedSearch))
-    : riskFiltered;
+  const sortByUpdated =
+    filter === 'shipped' ||
+    filter === 'hold' ||
+    filter === 'delivered' ||
+    filter === 'cancelled';
+  const getOrderSortTime = (o: Order) => {
+    const raw = sortByUpdated
+      ? o.updatedAt || o.courierSyncedAt || o.createdAt
+      : o.createdAt;
+    const t = raw ? Date.parse(raw) : 0;
+    return Number.isFinite(t) ? t : 0;
+  };
+  const filtered = (
+    trimmedSearch
+      ? riskFiltered.filter((o) => orderMatchesSearch(o, trimmedSearch))
+      : riskFiltered
+  )
+    .slice()
+    .sort((a, b) => getOrderSortTime(b) - getOrderSortTime(a));
   const allSearchMatches = trimmedSearch
     ? orders.filter((o) => orderMatchesSearch(o, trimmedSearch))
     : [];
@@ -1582,11 +1920,23 @@ export function OrdersView({
                   </div>
                 ))
               ) : (
-                <div className="p-2 bg-white/80 border border-slate-200/80 rounded-lg space-y-0.5">
-                  <p className="font-semibold text-slate-800">কুরিয়ার গ্লোবাল হিস্ট্রি</p>
-                  <p className="text-slate-500">
+                <div
+                  className={`p-2 border rounded-lg space-y-0.5 ${
+                    check.steadfast.rateLimited
+                      ? 'bg-amber-50 border-amber-200'
+                      : 'bg-white/80 border-slate-200/80'
+                  }`}
+                >
+                  <p className="font-semibold text-slate-800">
+                    {check.steadfast.available ? 'Steadfast' : 'কুরিয়ার গ্লোবাল হিস্ট্রি'}
+                  </p>
+                  <p className={check.steadfast.rateLimited ? 'text-amber-900' : 'text-slate-500'}>
                     {check.steadfast.available
-                      ? `Steadfast: মোট ${check.steadfast.totalParcels} · সফল ${check.steadfast.delivered} · ক্যানসেল ${check.steadfast.cancelled}`
+                      ? check.steadfast.totalParcels > 0
+                        ? `মোট ${check.steadfast.totalParcels} · সফল ${check.steadfast.delivered} · ক্যানসেল ${check.steadfast.cancelled}`
+                        : check.steadfast.successRate !== null
+                          ? `সফল ${check.steadfast.successRate}% · ক্যানসেল ${check.steadfast.cancelRate ?? 0}%${check.steadfast.volumeRange ? ` · ভলিউম: ${check.steadfast.volumeRange}` : check.steadfast.volumeBand ? ` · ${check.steadfast.volumeBand}` : ''}`
+                          : 'Steadfast-এ পূর্বের কোনো পার্সেল রেকর্ড নেই।'
                       : check.steadfast.message || 'বাহ্যিক কুরিয়ার থেকে কোনো রেকর্ড পাওয়া যায়নি।'}
                   </p>
                 </div>
@@ -1632,23 +1982,23 @@ export function OrdersView({
 
   return (
     <div className="space-y-6">
-      {/* KPI summary */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">মোট অর্ডার</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{dateFilteredOrders.length}</p>
+      {/* Unified KPI Strip */}
+      <section className="bg-white border border-slate-200/90 rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 overflow-hidden">
+        <div className="px-5 py-3.5">
+          <p className="text-[11px] font-medium text-slate-500">মোট অর্ডার</p>
+          <p className="mt-0.5 text-xl font-bold text-slate-900 tabular-nums">{dateFilteredOrders.length}</p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">নতুন / পেন্ডিং</p>
-          <p className="mt-1 text-2xl font-bold text-amber-700 tabular-nums">{pendingCount}</p>
+        <div className="px-5 py-3.5">
+          <p className="text-[11px] font-medium text-slate-500">নতুন / পেন্ডিং</p>
+          <p className="mt-0.5 text-xl font-bold text-amber-700 tabular-nums">{pendingCount}</p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">কনফার্মড / কুরিয়ারে</p>
-          <p className="mt-1 text-2xl font-bold text-teal-700 tabular-nums">{shippedCount}</p>
+        <div className="px-5 py-3.5">
+          <p className="text-[11px] font-medium text-slate-500">কনফার্মড / কুরিয়ারে</p>
+          <p className="mt-0.5 text-xl font-bold text-teal-700 tabular-nums">{shippedCount}</p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs text-slate-500">মোট বিক্রয় মূল্য</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">৳{revenue}</p>
+        <div className="px-5 py-3.5">
+          <p className="text-[11px] font-medium text-slate-500">মোট বিক্রয় মূল্য</p>
+          <p className="mt-0.5 text-xl font-bold text-slate-900 tabular-nums">৳{revenue}</p>
         </div>
       </section>
 
@@ -1657,106 +2007,147 @@ export function OrdersView({
         <button
           type="button"
           onClick={() => setSubTab('orders')}
-          className={`h-9 px-4 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-            subTab === 'orders' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          className={`h-8 px-3.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+            subTab === 'orders' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <ShoppingBag className="h-3.5 w-3.5" />
-          অর্ডার ও কুরিয়ার ({orders.length})
+          অর্ডার ({orders.length})
         </button>
         <button
           type="button"
           onClick={() => setSubTab('customers')}
-          className={`h-9 px-4 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-            subTab === 'customers' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          className={`h-8 px-3.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+            subTab === 'customers' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <Users className="h-3.5 w-3.5" />
-          কাস্টমার হিস্ট্রি ({customers.length})
+          কাস্টমার ({customers.length})
         </button>
       </div>
 
       {subTab === 'orders' ? (
-        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          {/* Instant Search Bar */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="নাম, মোবাইল নম্বর (শেষের ৪ ডিজিটও চলবে), অর্ডার কোড, পার্সেল ID বা ঠিকানা খুঁজুন..."
-                className="w-full h-10 pl-9 pr-20 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors"
-              />
-              {searchQuery ? (
+        <div className="space-y-4">
+          {/* Sticky Search + Status Command Bar (stays pinned beneath top header while scrolling) */}
+          <div className="sticky top-[68px] z-20 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08)] p-3 sm:p-3.5 space-y-2.5">
+            {/* Primary Command Row: Search + Sync + Refresh + New Order */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="নাম, মোবাইল, অর্ডার কোড বা পার্সেল ID খুঁজুন..."
+                  className="w-full h-10 pl-9 pr-14 bg-slate-100/80 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-xl text-xs text-slate-900 placeholder:text-slate-500 focus:outline-none transition-colors"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      searchInputRef.current?.focus();
+                    }}
+                    aria-label="সার্চ ক্লিয়ার করুন"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 px-2 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 bg-white border border-slate-200 rounded absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                    /
+                  </kbd>
+                )}
+              </div>
+              {hiddenSearchMatchesCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    setSearchQuery('');
-                    searchInputRef.current?.focus();
+                    setFilter('all');
+                    setRiskFilter('all');
+                    setDateFilter(DEFAULT_DATE_FILTER);
+                    setProductFilter('all');
                   }}
-                  aria-label="সার্চ ক্লিয়ার করুন"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 px-2 rounded-md bg-slate-200/80 hover:bg-slate-300 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="h-10 px-3 bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-900 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
                 >
-                  <X className="h-3 w-3" />
-                  মুছুন
+                  সব দেখুন ({hiddenSearchMatchesCount})
                 </button>
-              ) : (
-                <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 bg-white border border-slate-200 rounded absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
-                  /
-                </kbd>
               )}
-            </div>
-            {hiddenSearchMatchesCount > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  setFilter('all');
-                  setRiskFilter('all');
-                  setDateFilter(DEFAULT_DATE_FILTER);
-                  setProductFilter('all');
-                }}
-                className="h-10 px-3 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
+                onClick={() => void handleSyncAllCourierOrders(false)}
+                disabled={syncingAllCourier}
+                title="কুরিয়ারে থাকা সব পার্সেলের লাইভ স্ট্যাটাস এনে আপডেট করুন"
+                className="h-10 px-3 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
-                সব অর্ডার থেকে দেখুন ({hiddenSearchMatchesCount}টি)
+                <Truck className={`h-3.5 w-3.5 text-teal-700 ${syncingAllCourier ? 'animate-pulse' : ''}`} />
+                <span>{syncingAllCourier ? 'সিঙ্ক হচ্ছে...' : 'সিঙ্ক'}</span>
               </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {FILTER_OPTIONS.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setFilter(opt.key)}
-                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
-                    filter === opt.key
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums leading-none ${
-                      filter === opt.key
-                        ? 'bg-white/20 text-white'
-                        : 'bg-white text-slate-500 border border-slate-200/80'
-                    }`}
-                  >
-                    {statusCounts[opt.key]}
-                  </span>
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={refreshOrders}
+                disabled={refreshing}
+                title="অর্ডার তালিকা রিফ্রেশ করুন"
+                aria-label="রিফ্রেশ"
+                className="h-10 w-10 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded-xl inline-flex items-center justify-center cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreate((v) => !v)}
+                className={`h-10 px-4 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                  showCreate
+                    ? 'bg-slate-200 hover:bg-slate-300 text-slate-900'
+                    : 'bg-slate-900 hover:bg-slate-800 text-white'
+                }`}
+              >
+                {showCreate ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                {showCreate ? 'বন্ধ করুন' : 'নতুন অর্ডার'}
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Status Tabs + Product Filter */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-1">
+                {FILTER_OPTIONS.map((opt) => {
+                  const isActive = filter === opt.key;
+                  const isHoldTab = opt.key === 'hold';
+                  const holdHasItems = isHoldTab && statusCounts.hold > 0;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setFilter(opt.key)}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                        isActive
+                          ? isHoldTab
+                            ? 'bg-amber-600 text-white shadow-xs'
+                            : 'bg-slate-900 text-white shadow-xs'
+                          : holdHasItems
+                            ? 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      {holdHasItems && !isActive && <AlertTriangle className="h-3 w-3 text-amber-600" />}
+                      <span>{opt.label}</span>
+                      <span
+                        className={`text-[11px] tabular-nums ${
+                          isActive ? 'text-white/80' : holdHasItems ? 'text-amber-700 font-bold' : 'text-slate-400'
+                        }`}
+                      >
+                        {statusCounts[opt.key]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <select
                 value={productFilter}
                 onChange={(e) => setProductFilter(e.target.value)}
-                className="h-9 px-2.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:border-teal-600"
+                className="h-8 px-2.5 bg-slate-100/80 border border-slate-200 rounded-lg text-xs text-slate-700 font-medium focus:outline-none focus:border-teal-600"
               >
                 <option value="all">সব প্রোডাক্ট</option>
                 {products.map((p) => (
@@ -1765,293 +2156,337 @@ export function OrdersView({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                onClick={refreshOrders}
-                disabled={refreshing}
-                className="h-9 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                রিফ্রেশ
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCreate((v) => !v)}
-                className="h-9 px-3.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {showCreate ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                {showCreate ? 'বন্ধ করুন' : 'নতুন অর্ডার'}
-              </button>
             </div>
           </div>
 
-          <DateFilterBar
-            value={dateFilter}
-            onChange={setDateFilter}
-            matchCount={filtered.length}
-            countSuffix="টি অর্ডার"
-            compact
-          />
-
-          {/* Compact Auto-Risk Filter Strip */}
-          {(riskCounts.high_risk > 0 || riskCounts.caution > 0 || riskCounts.safe > 0 || batchChecking) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-slate-500 font-medium inline-flex items-center gap-1 mr-0.5">
-                  <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
-                  রেশিও ফিল্টার:
+          {/* Lightweight Date + Risk Filter Utility Bar (non-sticky so scrolled view stays spacious) */}
+          <div className="bg-white border border-slate-200/80 rounded-xl px-3.5 py-2.5 space-y-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex-1 min-w-[260px]">
+                <DateFilterBar
+                  value={dateFilter}
+                  onChange={setDateFilter}
+                  matchCount={filtered.length}
+                  countSuffix="টি অর্ডার"
+                  compact
+                />
+              </div>
+              {sortByUpdated && filtered.length > 1 && (
+                <span className="text-[11px] font-medium text-blue-800 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-md whitespace-nowrap">
+                  সর্বশেষ বুক/আপডেট সবার উপরে
                 </span>
+              )}
+            </div>
+
+            {/* Compact Auto-Risk Filter Strip */}
+            {(riskCounts.high_risk > 0 || riskCounts.caution > 0 || riskCounts.safe > 0 || batchChecking) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-500 font-medium inline-flex items-center gap-1 mr-0.5">
+                    <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
+                    রেশিও ফিল্টার:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRiskFilter('all')}
+                    className={`h-7 px-2.5 rounded-md font-medium cursor-pointer border ${
+                      riskFilter === 'all'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    সব
+                  </button>
+                  {riskCounts.high_risk > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRiskFilter(riskFilter === 'high_risk' ? 'all' : 'high_risk')}
+                      className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
+                        riskFilter === 'high_risk'
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                      }`}
+                    >
+                      ঝুঁকিপূর্ণ ({riskCounts.high_risk})
+                    </button>
+                  )}
+                  {riskCounts.caution > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRiskFilter(riskFilter === 'caution' ? 'all' : 'caution')}
+                      className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
+                        riskFilter === 'caution'
+                          ? 'bg-amber-500 text-white border-amber-500'
+                          : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                      }`}
+                    >
+                      সতর্কতা ({riskCounts.caution})
+                    </button>
+                  )}
+                  {riskCounts.safe > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRiskFilter(riskFilter === 'safe' ? 'all' : 'safe')}
+                      className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
+                        riskFilter === 'safe'
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                    >
+                      নিরাপদ ({riskCounts.safe})
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={() => setRiskFilter('all')}
-                  className={`h-7 px-2.5 rounded-md font-medium cursor-pointer border ${
-                    riskFilter === 'all'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                  }`}
+                  disabled={batchChecking}
+                  onClick={() =>
+                    void checkPhonesBatch(
+                      statusFiltered.map((o) => o.phone),
+                      true
+                    )
+                  }
+                  className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                 >
-                  সব
+                  <RefreshCw className={`h-3 w-3 ${batchChecking ? 'animate-spin' : ''}`} />
+                  {batchChecking ? 'রেশিও আপডেট হচ্ছে...' : 'সব রেশিও রিফ্রেশ'}
                 </button>
-                {riskCounts.high_risk > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRiskFilter(riskFilter === 'high_risk' ? 'all' : 'high_risk')}
-                    className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
-                      riskFilter === 'high_risk'
-                        ? 'bg-rose-600 text-white border-rose-600'
-                        : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
-                    }`}
-                  >
-                    ঝুঁকিপূর্ণ ({riskCounts.high_risk})
-                  </button>
-                )}
-                {riskCounts.caution > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRiskFilter(riskFilter === 'caution' ? 'all' : 'caution')}
-                    className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
-                      riskFilter === 'caution'
-                        ? 'bg-amber-500 text-white border-amber-500'
-                        : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
-                    }`}
-                  >
-                    সতর্কতা ({riskCounts.caution})
-                  </button>
-                )}
-                {riskCounts.safe > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRiskFilter(riskFilter === 'safe' ? 'all' : 'safe')}
-                    className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
-                      riskFilter === 'safe'
-                        ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    }`}
-                  >
-                    নিরাপদ ({riskCounts.safe})
-                  </button>
-                )}
               </div>
-              <button
-                type="button"
-                disabled={batchChecking}
-                onClick={() =>
-                  void checkPhonesBatch(
-                    statusFiltered.map((o) => o.phone),
-                    true
-                  )
-                }
-                className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`h-3 w-3 ${batchChecking ? 'animate-spin' : ''}`} />
-                {batchChecking ? 'রেশিও আপডেট হচ্ছে...' : 'সব রেশিও রিফ্রেশ'}
-              </button>
+            )}
+          </div>
+
+          {courierJumpBanner && (
+            <div className="bg-slate-900 text-white rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+              <p className="text-xs font-medium inline-flex items-center gap-2">
+                <Truck className="h-4 w-4 text-teal-400 shrink-0" />
+                <span>{courierJumpBanner.text}</span>
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                {filter !== 'shipped' && (
+                  <button
+                    type="button"
+                    onClick={jumpToShippedOrders}
+                    className="h-7 px-3 bg-teal-400 hover:bg-teal-300 text-slate-950 text-xs font-bold rounded-lg cursor-pointer transition-colors"
+                  >
+                    কুরিয়ারে দেখুন
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCourierJumpBanner(null)}
+                  aria-label="বন্ধ করুন"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
 
           {showCreate && (
             <form
               onSubmit={handleCreateSubmit}
-              className="pt-4 border-t border-slate-200 space-y-4 text-sm"
+              className="view-enter rounded-2xl border border-slate-200/90 overflow-hidden bg-white grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_316px]"
             >
-              {/* Paragraph-to-order auto parser */}
-              <div className="bg-teal-50/70 border border-teal-200 rounded-xl p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-900">
-                    <FileText className="h-4 w-4 text-teal-700" />
-                    <span>প্যারাগ্রাফ / মেসেজ পেস্ট করে অটো-অর্ডার</span>
-                    {parseUsedAi && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-teal-200 text-[10px] font-medium text-teal-800">
-                        <Sparkles className="h-3 w-3" />
-                        স্মার্ট এক্সট্রাকশন
-                      </span>
+              {/* Left Column: Clean 3-Step Studio Workspace (hairline dividers, zero nested boxes) */}
+              <div className="p-4 sm:p-5 divide-y divide-slate-100">
+                {/* Compact Smart Paste Strip */}
+                <div className="pb-4 space-y-2">
+                  <div className="flex items-start gap-2">
+                    {pasteExpanded || paragraphText ? (
+                      <textarea
+                        rows={3}
+                        value={paragraphText}
+                        onChange={(e) => setParagraphText(e.target.value)}
+                        placeholder="কাস্টমারের মেসেজ পেস্ট করুন (নাম, ফোন, ঠিকানা, পণ্যসহ)..."
+                        className="flex-1 px-3 py-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={paragraphText}
+                        onFocus={() => setPasteExpanded(true)}
+                        onChange={(e) => setParagraphText(e.target.value)}
+                        placeholder="কাস্টমারের মেসেজ পেস্ট করে ১ ক্লিকে অর্ডার ভরুন..."
+                        className="flex-1 h-9 px-3 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors"
+                      />
                     )}
-                  </div>
-                  {(paragraphText || createItems.length > 0) && (
                     <button
                       type="button"
-                      onClick={resetCreateForm}
-                      className="text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      onClick={() => {
+                        if (!pasteExpanded && !paragraphText.trim()) {
+                          setPasteExpanded(true);
+                          return;
+                        }
+                        void handleParseParagraph();
+                      }}
+                      disabled={parsingParagraph}
+                      className="h-9 px-3.5 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
                     >
-                      ফর্ম ক্লিয়ার করুন
+                      {parsingParagraph ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      {parsingParagraph ? 'পড়ছে...' : 'অটো-ফিল'}
                     </button>
+                    {(paragraphText || createItems.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={resetCreateForm}
+                        title="ফর্ম ক্লিয়ার করুন"
+                        className="h-9 px-2.5 text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
+                      >
+                        ক্লিয়ার
+                      </button>
+                    )}
+                  </div>
+                  {(parseUsedAi || parseDeliveryReason) && !parseError && (
+                    <p className="text-[11px] text-teal-800 flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                      <span>{parseDeliveryReason || 'মেসেজ থেকে তথ্য বসানো হয়েছে।'}</span>
+                    </p>
+                  )}
+                  {parseError && (
+                    <p className="text-xs text-rose-700">{parseError}</p>
+                  )}
+                  {parseWarnings.length > 0 && (
+                    <div className="space-y-0.5 text-[11px] text-amber-800">
+                      {parseWarnings.map((w, i) => (
+                        <p key={i} className="flex items-center gap-1.5">
+                          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
+                          <span>{w}</span>
+                        </p>
+                      ))}
+                    </div>
                   )}
                 </div>
-                <textarea
-                  rows={3}
-                  value={paragraphText}
-                  onChange={(e) => setParagraphText(e.target.value)}
-                  placeholder={`কাস্টমারের মেসেজ এখানে পেস্ট করুন...\nউদাহরণ: নাম: রহিম, ফোন: 01711223344, ঠিকানা: মিরপুর ১০, ঢাকা, কাউনের চাল ৫ কেজি, মধু ১ কেজি`}
-                  className="w-full px-3 py-2 bg-white border border-teal-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] text-teal-800/80">
-                    নাম, ফোন, ঠিকানা ও প্রোডাক্ট আলাদা করে ক্যাটালগ দাম ও ডেলিভারি চার্জসহ নির্ভুল হিসাব করে দেবে।
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleParseParagraph}
-                    disabled={parsingParagraph}
-                    className="h-8 px-3.5 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {parsingParagraph ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5" />
-                    )}
-                    {parsingParagraph ? 'হিসাব করা হচ্ছে...' : 'তথ্য বের করে হিসাব করুন'}
-                  </button>
-                </div>
-                {parseError && (
-                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
-                    {parseError}
-                  </p>
-                )}
-                {parseWarnings.length > 0 && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 space-y-0.5">
-                    {parseWarnings.map((w, i) => (
-                      <p key={i} className="text-[11px] text-amber-900 flex items-center gap-1.5">
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                        <span>{w}</span>
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </div>
 
-              {/* Contact & address fields */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  placeholder="কাস্টমারের নাম"
-                  value={form.customerName}
-                  onChange={(e) => setForm({ ...form, customerName: e.target.value })}
-                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
-                  required={!form.phone.trim()}
-                />
-                <input
-                  type="text"
-                  placeholder="মোবাইল নম্বর"
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
-                />
-                <select
-                  value={form.deliveryArea}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      deliveryArea: e.target.value as 'inside_dhaka' | 'outside_dhaka',
-                    })
-                  }
-                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs bg-white"
-                >
-                  <option value="inside_dhaka">ঢাকার ভেতরে (ডিফল্ট ৳{insideCharge})</option>
-                  <option value="outside_dhaka">ঢাকার বাইরে (ডিফল্ট ৳{outsideCharge})</option>
-                </select>
-                <input
-                  type="text"
-                  placeholder="পূর্ণ ঠিকানা"
-                  value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })}
-                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs sm:col-span-2 lg:col-span-2"
-                />
-                <input
-                  type="text"
-                  placeholder="কাস্টমারের সমস্যা / বিশেষ নোট (ঐচ্ছিক)"
-                  value={form.customerProblem}
-                  onChange={(e) => setForm({ ...form, customerProblem: e.target.value })}
-                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="অর্ডার নোট (ঐচ্ছিক)"
-                  value={form.notes}
-                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                  className="h-9 px-3 border border-slate-200 rounded-lg text-xs sm:col-span-2 lg:col-span-3"
-                />
-              </div>
-
-              {/* Products / Multi-item editor */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-800">
-                    অর্ডারকৃত প্রোডাক্ট ({effectiveCreateItems.length})
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <select
-                      value={createAddProductId}
-                      onChange={(e) => setCreateAddProductId(e.target.value)}
-                      className="h-8 px-2 bg-white border border-slate-200 rounded-lg text-[11px] max-w-[260px]"
-                    >
-                      <option value="">পণ্য ও ওজন/পরিমাণ নির্বাচন করুন...</option>
-                      {productAddOptions.map((opt) => (
-                        <option key={opt.key} value={opt.key}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                {/* Step 01: Customer */}
+                <div className="py-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-slate-900">০১. কাস্টমার</h4>
                     <button
                       type="button"
-                      onClick={addCatalogItemToCreate}
-                      disabled={!createAddProductId}
-                      className="h-8 px-2.5 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-200 text-slate-800 text-[11px] font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      onClick={() => setShowCreateNotes((v) => !v)}
+                      className="text-[11px] font-medium text-slate-500 hover:text-teal-700 cursor-pointer"
                     >
-                      <Plus className="h-3 w-3" />
-                      যোগ করুন
-                    </button>
-                    <button
-                      type="button"
-                      onClick={addCustomItemToCreate}
-                      className="h-8 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-medium rounded-lg cursor-pointer"
-                    >
-                      + কাস্টম পণ্য
+                      {showCreateNotes ? 'নোট লুকান' : '+ নোট যোগ করুন'}
                     </button>
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <input
+                      type="text"
+                      placeholder="নাম"
+                      value={form.customerName}
+                      onChange={(e) => setForm({ ...form, customerName: e.target.value })}
+                      className="sm:col-span-4 h-9 px-3 bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                      required={!form.phone.trim()}
+                    />
+                    <input
+                      type="text"
+                      placeholder="মোবাইল নম্বর"
+                      value={form.phone}
+                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                      className="sm:col-span-3 h-9 px-3 bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 tabular-nums focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      placeholder="পূর্ণ ঠিকানা"
+                      value={form.address}
+                      onChange={(e) => setForm({ ...form, address: e.target.value })}
+                      className="sm:col-span-5 h-9 px-3 bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                  {showCreateNotes && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <input
+                        type="text"
+                        placeholder="কাস্টমারের সমস্যা / বিশেষ অনুরোধ"
+                        value={form.customerProblem}
+                        onChange={(e) => setForm({ ...form, customerProblem: e.target.value })}
+                        className="h-9 px-3 bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-lg text-xs focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        placeholder="অভ্যন্তরীণ নোট"
+                        value={form.notes}
+                        onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                        className="h-9 px-3 bg-slate-50/70 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-lg text-xs focus:outline-none"
+                      />
+                    </div>
+                  )}
                 </div>
 
-                {createItems.length === 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <select
-                      value={form.productId}
-                      onChange={(e) => setForm({ ...form, productId: e.target.value })}
-                      className="h-9 px-3 border border-slate-200 rounded-lg text-xs bg-white sm:col-span-2"
-                    >
-                      <option value="">অন্যান্য পণ্য (পাশে লিখুন)</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (৳{p.price})
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center gap-2">
+                {/* Step 02: Products */}
+                <div className="py-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-slate-900">
+                      ০২. পণ্য
+                      {effectiveCreateItems.length > 0 && (
+                        <span className="ml-1.5 text-slate-400 font-normal tabular-nums">
+                          ({effectiveCreateItems.length})
+                        </span>
+                      )}
+                    </h4>
+                    <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+                      <select
+                        value={createAddProductId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val) addCatalogItemToCreateByKey(val);
+                        }}
+                        className="h-9 px-3 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-lg text-xs font-medium text-slate-800 max-w-[290px] w-full sm:w-auto focus:outline-none"
+                      >
+                        <option value="">+ পণ্য ও ওজন নির্বাচন করুন...</option>
+                        {productAddOptions.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={addCustomItemToCreate}
+                        className="h-9 px-3 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg whitespace-nowrap cursor-pointer"
+                      >
+                        + কাস্টম
+                      </button>
+                    </div>
+                  </div>
+
+                  {createItems.length === 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-0.5">
+                      <select
+                        value={form.productId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          const chosen = products.find((p) => p.id === nextId);
+                          const spec = chosen ? parseProductMoqSpec(chosen) : null;
+                          const defaultQty =
+                            spec?.pricingMode === 'package' && spec.packageQty > 0
+                              ? spec.packageQty
+                              : spec && spec.moqQty > 1
+                                ? spec.moqQty
+                                : 1;
+                          setForm({ ...form, productId: nextId, quantity: defaultQty });
+                        }}
+                        className="sm:col-span-6 h-9 px-3 bg-slate-50/70 border border-slate-200 rounded-lg text-xs text-slate-800"
+                      >
+                        <option value="">অন্যান্য পণ্য (পাশে লিখুন)</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} (৳{p.price})
+                          </option>
+                        ))}
+                      </select>
                       {!form.productId && (
                         <input
                           type="text"
                           placeholder="পণ্যের নাম"
                           value={form.productName}
                           onChange={(e) => setForm({ ...form, productName: e.target.value })}
-                          className="flex-1 h-9 px-2.5 border border-slate-200 rounded-lg text-xs bg-white"
+                          className="sm:col-span-4 h-9 px-3 bg-slate-50/70 border border-slate-200 rounded-lg text-xs"
                         />
                       )}
                       <input
@@ -2061,166 +2496,324 @@ export function OrdersView({
                         max={500}
                         value={form.quantity}
                         onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })}
-                        className="w-24 h-9 px-2 border border-slate-200 rounded-lg text-xs bg-white"
+                        className={`${!form.productId ? 'sm:col-span-2' : 'sm:col-span-3'} h-9 px-3 bg-slate-50/70 border border-slate-200 rounded-lg text-xs font-semibold tabular-nums`}
                         title="পরিমাণ"
                       />
                     </div>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {createItems.map((item, idx) => {
-                      const lineTotal = Math.round(
-                        (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
-                      );
-                      return (
-                        <div
-                          key={`${item.productId || 'custom'}-${idx}`}
-                          className="grid grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2"
-                        >
-                          <input
-                            type="text"
-                            value={item.productName}
-                            onChange={(e) =>
-                              updateCreateItem(idx, { productName: e.target.value })
-                            }
-                            placeholder="পণ্যের নাম"
-                            className="col-span-12 sm:col-span-5 h-8 px-2.5 border border-slate-200 rounded-md text-xs"
-                          />
-                          <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {createItems.map((item, idx) => {
+                        const lineTotal = Math.round(
+                          (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
+                        );
+                        return (
+                          <div
+                            key={`${item.productId || 'custom'}-${idx}`}
+                            className="grid grid-cols-12 gap-2 items-center py-2"
+                          >
                             <input
-                              type="number"
-                              step="any"
-                              min={0.01}
-                              value={item.quantity}
+                              type="text"
+                              value={item.productName}
                               onChange={(e) =>
-                                updateCreateItem(idx, {
-                                  quantity: Number(e.target.value) || 0,
-                                })
+                                updateCreateItem(idx, { productName: e.target.value })
                               }
-                              className="w-full h-8 px-2 border border-slate-200 rounded-md text-xs tabular-nums"
-                              title="পরিমাণ / কেজি"
+                              placeholder="পণ্যের নাম"
+                              className="col-span-12 sm:col-span-5 h-8 px-2.5 bg-transparent hover:bg-slate-50 focus:bg-white border border-transparent focus:border-teal-600 rounded-md text-xs font-medium text-slate-900 focus:outline-none"
                             />
-                            <span className="text-[11px] font-medium text-slate-500 shrink-0">
-                              {getOrderUnitLabelBn(resolveOrderItemUnit(item, products))}
-                            </span>
+                            <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
+                              <input
+                                type="number"
+                                step="any"
+                                min={0.01}
+                                value={item.quantity}
+                                onChange={(e) =>
+                                  updateCreateItem(idx, {
+                                    quantity: Number(e.target.value) || 0,
+                                  })
+                                }
+                                className="w-full h-8 px-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-md text-xs font-semibold tabular-nums focus:outline-none"
+                                title="পরিমাণ / কেজি"
+                              />
+                              <span className="text-[11px] text-slate-500 shrink-0">
+                                {getOrderUnitLabelBn(resolveOrderItemUnit(item, products))}
+                              </span>
+                            </div>
+                            <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
+                              <span className="text-[11px] text-slate-400">৳</span>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={item.unitPrice}
+                                onChange={(e) =>
+                                  updateCreateItem(idx, {
+                                    unitPrice: Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                                className="w-full h-8 px-2 bg-slate-50 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-md text-xs tabular-nums focus:outline-none"
+                                title="একক দাম"
+                              />
+                            </div>
+                            <div className="col-span-3 sm:col-span-2 text-right text-xs font-semibold text-slate-900 tabular-nums">
+                              ৳{lineTotal}
+                            </div>
+                            <div className="col-span-1 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => removeCreateItem(idx)}
+                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                title="বাদ দিন"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <div className="col-span-4 sm:col-span-2 flex items-center gap-1">
-                            <span className="text-[11px] text-slate-400">৳</span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Step 03: Simple 2-Mode Delivery */}
+                <div className="pt-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-slate-900">০৩. ডেলিভারি</h4>
+                    <div
+                      role="group"
+                      aria-label="ডেলিভারির ধরন"
+                      className="inline-flex p-0.5 bg-slate-100 rounded-lg"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateDeliveryMode('home');
+                          setCreateDeliveryOverride('');
+                        }}
+                        className={`h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          createDeliveryMode === 'home'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        হোম ডেলিভারি
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateDeliveryMode('point');
+                          setCreateDeliveryOverride('');
+                        }}
+                        className={`h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          createDeliveryMode === 'point'
+                            ? 'bg-teal-700 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        পয়েন্ট / পাইকারি
+                      </button>
+                    </div>
+                  </div>
+
+                  {createDeliveryMode === 'home' ? (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm({ ...form, deliveryArea: 'inside_dhaka' });
+                          setCreateDeliveryOverride('');
+                        }}
+                        className={`h-8 px-3.5 rounded-lg border font-medium cursor-pointer transition-colors tabular-nums ${
+                          form.deliveryArea === 'inside_dhaka'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        ঢাকার ভেতরে · ৳{insideCharge}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm({ ...form, deliveryArea: 'outside_dhaka' });
+                          setCreateDeliveryOverride('');
+                        }}
+                        className={`h-8 px-3.5 rounded-lg border font-medium cursor-pointer transition-colors tabular-nums ${
+                          form.deliveryArea === 'outside_dhaka'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        ঢাকার বাইরে · ৳{outsideCharge}
+                      </button>
+                      {createDeliveryCalc.reasonLabel && (
+                        <span className="text-[11px] text-slate-500">
+                          {createDeliveryCalc.reasonLabel}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <p className="text-slate-700 tabular-nums">
+                          {createPointCalc.breakdownText
+                            ? createPointCalc.breakdownText
+                            : `মুড়ি ৳${pointMuriRate}/কেজি · অন্যান্য ৳${pointGeneralRate}/কেজি`}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setShowPointRateEditor((v) => !v)}
+                          className="text-[11px] font-medium text-teal-700 hover:underline cursor-pointer shrink-0"
+                        >
+                          {showPointRateEditor ? 'রেট লুকান' : 'রেট বদলান'}
+                        </button>
+                      </div>
+                      {createPointCalc.isSmallOrder && (
+                        <p className="text-[11px] text-amber-800 flex items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                          <span>
+                            কম ওজন ({createPointCalc.totalKg} কেজি) — চাইলে ডানপাশের বিল বক্সে সরাসরি কাস্টম চার্জ বসান।
+                          </span>
+                        </p>
+                      )}
+                      {showPointRateEditor && (
+                        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
+                          <label className="inline-flex items-center gap-1.5 text-slate-700">
+                            <span>মুড়ি</span>
                             <input
                               type="number"
                               min={0}
                               step="any"
-                              value={item.unitPrice}
-                              onChange={(e) =>
-                                updateCreateItem(idx, {
-                                  unitPrice: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="w-full h-8 px-2 border border-slate-200 rounded-md text-xs tabular-nums"
-                              title="একক দাম"
+                              value={pointMuriRate}
+                              onChange={(e) => {
+                                const next = Math.max(0, Number(e.target.value) || 0);
+                                setPointMuriRate(next);
+                                saveDeliveryRate(POINT_MURI_RATE_KEY, next);
+                              }}
+                              className="w-14 h-8 px-2 bg-slate-50 border border-slate-200 rounded-md font-semibold tabular-nums"
                             />
-                          </div>
-                          <div className="col-span-3 sm:col-span-2 text-right text-xs font-semibold text-slate-900 tabular-nums">
-                            ৳{lineTotal}
-                          </div>
-                          <div className="col-span-1 flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => removeCreateItem(idx)}
-                              className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                              title="আইটেম বাদ দিন"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                            <span className="text-slate-500">৳/কেজি</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-slate-700">
+                            <span>চাল / অন্যান্য</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={pointGeneralRate}
+                              onChange={(e) => {
+                                const next = Math.max(0, Number(e.target.value) || 0);
+                                setPointGeneralRate(next);
+                                saveDeliveryRate(POINT_GENERAL_RATE_KEY, next);
+                              }}
+                              className="w-14 h-8 px-2 bg-slate-50 border border-slate-200 rounded-md font-semibold tabular-nums"
+                            />
+                            <span className="text-slate-500">৳/কেজি</span>
+                          </label>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Calculation Summary & Submit */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3.5">
-                <div className="flex flex-wrap items-center gap-4 text-xs">
-                  <div>
-                    <p className="text-[11px] text-slate-500">পণ্যের মোট</p>
-                    <p className="font-semibold text-slate-900 tabular-nums">
-                      ৳{createSubtotal}
-                      {createWeightSummary.summaryText && (
-                        <span className="ml-1.5 text-[11px] font-medium text-teal-700">
-                          ({createWeightSummary.summaryText})
-                        </span>
-                      )}
-                    </p>
+              {/* Right Column: Obsidian Live Receipt (Single Billing Source of Truth) */}
+              <div className="bg-slate-900 text-white p-5 flex flex-col justify-between gap-5">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold text-slate-300">অর্ডার সারাংশ</h4>
+                    {createWeightSummary.summaryText && (
+                      <span className="text-[11px] font-medium text-teal-300 tabular-nums">
+                        {createWeightSummary.summaryText}
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div>
-                      <p className="text-[11px] text-slate-500">
-                        ডেলিভারি চার্জ
-                        {hasDeliveryOverride ? (
-                          <button
-                            type="button"
-                            onClick={() => setCreateDeliveryOverride('')}
-                            className="ml-1.5 text-teal-700 hover:underline cursor-pointer"
-                          >
-                            (অটো করুন)
-                          </button>
-                        ) : (
-                          <span className="ml-1 text-[10px] text-slate-400">
-                            {parseDeliveryReason && createDeliveryCalc.reason === 'default'
-                              ? ''
-                              : createDeliveryCalc.reasonLabel
-                                ? `(${createDeliveryCalc.reasonLabel})`
-                                : ''}
-                          </span>
-                        )}
-                      </p>
-                      <div className="flex items-center gap-1 mt-0.5">
-                        <span className="text-slate-400">৳</span>
+
+                  <div className="space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">পণ্যের মোট</span>
+                      <span className="font-semibold text-white tabular-nums">৳{createSubtotal}</span>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-400">ডেলিভারি</span>
+                          {hasDeliveryOverride && (
+                            <button
+                              type="button"
+                              onClick={() => setCreateDeliveryOverride('')}
+                              className="text-[10px] text-teal-300 hover:underline cursor-pointer"
+                            >
+                              অটো
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className="text-slate-500">৳</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={hasDeliveryOverride ? createDeliveryOverride : createDeliveryCharge}
+                            onChange={(e) => setCreateDeliveryOverride(e.target.value)}
+                            className="w-20 h-8 px-2 bg-slate-800 border border-slate-700 focus:border-teal-400 rounded-lg text-right text-xs font-semibold text-white tabular-nums focus:outline-none"
+                            title="কাস্টম ডেলিভারি চার্জ বসান"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {QUICK_DELIVERY_PRESETS.map((amt) => {
+                          const isActive =
+                            hasDeliveryOverride && Number(createDeliveryOverride) === amt;
+                          return (
+                            <button
+                              key={amt}
+                              type="button"
+                              onClick={() => setCreateDeliveryOverride(String(amt))}
+                              className={`flex-1 h-7 rounded-md text-[10px] font-medium cursor-pointer transition-colors tabular-nums ${
+                                isActive
+                                  ? 'bg-teal-400 text-slate-950 font-semibold'
+                                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                              }`}
+                            >
+                              {amt === 0 ? 'ফ্রি' : `৳${amt}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">ডিসকাউন্ট</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-rose-400">-৳</span>
                         <input
                           type="number"
                           min={0}
                           step="any"
-                          value={hasDeliveryOverride ? createDeliveryOverride : createDeliveryCharge}
-                          onChange={(e) => setCreateDeliveryOverride(e.target.value)}
-                          className="w-20 h-7 px-2 border border-slate-200 rounded-md text-xs font-semibold tabular-nums"
-                          title="ইচ্ছেমতো ডেলিভারি চার্জ পরিবর্তন করুন"
+                          placeholder="0"
+                          value={createDiscount}
+                          onChange={(e) => setCreateDiscount(e.target.value)}
+                          className="w-20 h-8 px-2 bg-slate-800 border border-slate-700 focus:border-rose-400 rounded-lg text-right text-xs font-semibold text-rose-300 placeholder:text-slate-600 tabular-nums focus:outline-none"
                         />
                       </div>
                     </div>
                   </div>
-                  <div>
-                    <p className="text-[11px] text-slate-500">ডিসকাউন্ট (-)</p>
-                    <div className="flex items-center gap-1 mt-0.5">
-                      <span className="text-rose-500 font-semibold">-৳</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        placeholder="0"
-                        value={createDiscount}
-                        onChange={(e) => setCreateDiscount(e.target.value)}
-                        className="w-20 h-7 px-2 border border-rose-200 rounded-md text-xs font-semibold text-rose-700 tabular-nums focus:outline-none focus:border-rose-500"
-                        title="ডিসকাউন্ট / ছাড়ের পরিমাণ (টাকা)"
-                      />
-                    </div>
-                  </div>
-                  <div className="pl-3 border-l border-slate-200">
-                    <p className="text-[11px] text-slate-500">সর্বমোট বিল</p>
-                    <p className="text-base font-bold text-teal-800 tabular-nums">
-                      ৳{createTotalAmount}
-                    </p>
-                  </div>
                 </div>
-                <div className="flex items-center gap-2">
+
+                <div className="pt-4 border-t border-white/10 space-y-3">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-xs text-slate-400">সর্বমোট বিল</span>
+                    <span className="text-2xl font-bold text-white tabular-nums tracking-tight">
+                      ৳{createTotalAmount}
+                    </span>
+                  </div>
                   {createError && (
-                    <p className="text-xs text-red-700">{createError}</p>
+                    <p className="text-[11px] text-rose-300">{createError}</p>
                   )}
                   <button
                     type="submit"
                     disabled={saving}
-                    className="h-9 px-5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-medium rounded-lg cursor-pointer shrink-0"
+                    className="w-full h-11 bg-teal-400 hover:bg-teal-300 disabled:opacity-60 text-slate-950 text-xs font-bold rounded-xl cursor-pointer transition-colors"
                   >
                     {saving ? 'সেভ হচ্ছে...' : 'অর্ডার সেভ করুন'}
                   </button>
@@ -2237,16 +2830,30 @@ export function OrdersView({
                   : 'bg-teal-50 border-teal-200 text-teal-900'
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold">{bulkSummary.title}</p>
-                <button
-                  type="button"
-                  onClick={() => setBulkSummary(null)}
-                  className="text-current/70 hover:text-current cursor-pointer"
-                  aria-label="বন্ধ করুন"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {bulkSummary.canJumpToShipped && filter !== 'shipped' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkSummary(null);
+                        jumpToShippedOrders();
+                      }}
+                      className="h-7 px-2.5 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold rounded-lg cursor-pointer"
+                    >
+                      কুরিয়ারে দেখুন
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setBulkSummary(null)}
+                    className="text-current/70 hover:text-current cursor-pointer"
+                    aria-label="বন্ধ করুন"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               {bulkSummary.succeeded && bulkSummary.succeeded.length > 0 && (
                 <div className="text-[11px] space-y-0.5 text-emerald-900">
@@ -2284,8 +2891,8 @@ export function OrdersView({
 
           {/* Bulk Order Toolbar */}
           {filtered.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-xl px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={filtered.length > 0 && filtered.every((o) => selectedIds.has(o.id))}
@@ -2306,7 +2913,7 @@ export function OrdersView({
                     setSelectedIds(new Set());
                     setConfirmBulkDelete(false);
                   }}
-                  className="text-[11px] text-slate-500 hover:text-slate-900 cursor-pointer"
+                  className="text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
                 >
                   সিলেকশন মুছুন
                 </button>
@@ -2450,7 +3057,7 @@ export function OrdersView({
           )}
 
           {filtered.length === 0 ? (
-            <div className="py-12 text-center space-y-2.5 text-slate-500">
+            <div className="bg-white border border-slate-200/80 rounded-2xl py-12 px-4 text-center space-y-2.5 text-slate-500 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
               {trimmedSearch ? (
                 <>
                   <Search className="h-8 w-8 mx-auto text-slate-300" />
@@ -2492,7 +3099,7 @@ export function OrdersView({
               )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {filtered.map((order) => {
                 const meta = STATUS_META[order.status];
                 const isCourierOpen = editingCourierId === order.id;
@@ -2518,6 +3125,7 @@ export function OrdersView({
                         rate: checked.steadfast.successRate,
                         delivered: checked.steadfast.delivered,
                         total: checked.steadfast.delivered + checked.steadfast.cancelled,
+                        volumeHint: checked.steadfast.volumeRange || checked.steadfast.volumeBand || '',
                         level:
                           checked.steadfast.successRate >= 80 &&
                           !(checked.steadfast.cancelled >= 3 && 100 - checked.steadfast.successRate >= 20)
@@ -2532,6 +3140,7 @@ export function OrdersView({
                           rate: checked.combined.successRate,
                           delivered: checked.combined.totalDelivered,
                           total: checked.combined.totalDecided,
+                          volumeHint: '',
                           level: checked.riskLevel,
                         }
                       : null;
@@ -2574,19 +3183,32 @@ export function OrdersView({
                       )
                     )
                   : 0;
+                const draftPointCalc = isEditOpen
+                  ? calculatePointWholesaleDelivery({
+                      items: editDraft.items,
+                      products,
+                      muriRatePerKg: pointMuriRate,
+                      generalRatePerKg: pointGeneralRate,
+                    })
+                  : null;
+                const draftHomeDelivery = isEditOpen && draftSubtotal > 0
+                  ? computeDeliveryCharge({
+                      items: editDraft.items,
+                      products,
+                      deliveryArea: editDraft.deliveryArea,
+                      settings: {
+                        deliveryInsideDhaka: insideCharge,
+                        deliveryOutsideDhaka: outsideCharge,
+                        knowledgeParagraph: settings?.knowledgeParagraph || '',
+                      },
+                    }).charge
+                  : 0;
                 const draftDelivery = isEditOpen
-                  ? draftSubtotal > 0
-                    ? computeDeliveryCharge({
-                        items: editDraft.items,
-                        products,
-                        deliveryArea: editDraft.deliveryArea,
-                        settings: {
-                          deliveryInsideDhaka: insideCharge,
-                          deliveryOutsideDhaka: outsideCharge,
-                          knowledgeParagraph: settings?.knowledgeParagraph || '',
-                        },
-                      }).charge
-                    : 0
+                  ? editDraft.deliveryChargeOverride.trim() !== ''
+                    ? Math.max(0, Math.round(Number(editDraft.deliveryChargeOverride) || 0))
+                    : editDraft.deliveryMode === 'point'
+                      ? (draftPointCalc?.totalCharge ?? 0)
+                      : draftHomeDelivery
                   : 0;
                 const draftDiscount = isEditOpen
                   ? Math.min(draftSubtotal + draftDelivery, Math.max(0, Math.round(Number(editDraft.discount) || 0)))
@@ -2594,21 +3216,49 @@ export function OrdersView({
                 const draftTotal = Math.max(0, draftSubtotal + draftDelivery - draftDiscount);
 
                 const isSelected = selectedIds.has(order.id);
+                const isRecentBooked = recentBookedOrderId === order.id;
+                const onHold = isOrderOnHold(order);
                 const parcelId = getDisplayParcelId(order);
+
+                const cardAccentClass = onHold
+                  ? 'border-l-amber-500'
+                  : order.status === 'pending'
+                    ? 'border-l-amber-400'
+                    : order.status === 'confirmed'
+                      ? 'border-l-teal-500'
+                      : order.status === 'shipped'
+                        ? 'border-l-blue-500'
+                        : order.status === 'delivered'
+                          ? 'border-l-emerald-500'
+                          : 'border-l-rose-400';
+
+                const cardHeaderTintClass = onHold
+                  ? 'bg-amber-100/85 border-amber-200/90'
+                  : order.status === 'pending'
+                    ? 'bg-amber-50/90 border-amber-200/70'
+                    : order.status === 'confirmed'
+                      ? 'bg-teal-50/85 border-teal-200/75'
+                      : order.status === 'shipped'
+                        ? 'bg-blue-50/85 border-blue-200/75'
+                        : order.status === 'delivered'
+                          ? 'bg-emerald-50/85 border-emerald-200/75'
+                          : 'bg-rose-50/80 border-rose-200/75';
 
                 return (
                   <article
                     key={order.id}
-                    className={`rounded-2xl border p-4 space-y-3 transition-all ${
+                    className={`overflow-hidden rounded-2xl border border-l-4 transition-all ${cardAccentClass} ${
                       isSelected
-                        ? 'bg-teal-50/40 border-teal-300 shadow-xs'
-                        : sfLive?.level === 'high_risk'
-                          ? 'bg-white border-rose-200 hover:border-rose-300 hover:shadow-xs'
-                          : 'bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-xs'
+                        ? 'bg-teal-50/50 border-teal-300 shadow-[0_6px_20px_rgba(13,148,136,0.12)]'
+                        : isRecentBooked
+                          ? 'bg-white border-teal-400 ring-2 ring-teal-500/35 shadow-[0_10px_28px_rgba(13,148,136,0.14)]'
+                          : sfLive?.level === 'high_risk'
+                            ? 'bg-white border-rose-200 shadow-[0_2px_8px_rgba(15,23,42,0.05)] hover:border-rose-300 hover:shadow-[0_10px_24px_rgba(15,23,42,0.09)]'
+                            : 'bg-white border-slate-200/90 shadow-[0_2px_8px_rgba(15,23,42,0.05)] hover:border-slate-300 hover:shadow-[0_10px_24px_rgba(15,23,42,0.09)]'
                     }`}
                   >
-                    {/* Row 1: Meta bar + right-aligned controls */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                    {/* Row 1: Semantic tinted meta header strip + right-aligned controls */}
+                    <div className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b ${cardHeaderTintClass}`}>
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
@@ -2617,7 +3267,7 @@ export function OrdersView({
                           aria-label={`${order.orderCode} সিলেক্ট করুন`}
                           className="h-4 w-4 accent-teal-700 rounded cursor-pointer shrink-0"
                         />
-                        <span className="text-xs font-bold tracking-tight text-slate-900 tabular-nums">
+                        <span className="text-xs font-extrabold tracking-tight text-slate-900 tabular-nums">
                           {order.orderCode}
                         </span>
                         <span
@@ -2625,9 +3275,20 @@ export function OrdersView({
                         >
                           {meta.label}
                         </span>
+                        {isRecentBooked && (
+                          <span className="px-2 py-0.5 text-[10px] font-bold bg-slate-900 text-teal-300 rounded-md">
+                            সদ্য বুক করা
+                          </span>
+                        )}
+                        {onHold && (
+                          <span className="px-2 py-0.5 text-[11px] font-semibold border border-amber-300 bg-amber-100 text-amber-900 rounded-md inline-flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3 text-amber-700" />
+                            হোল্ড / সমস্যা
+                          </span>
+                        )}
                         {formatOrderDateTimeBn(order.createdAt) && (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 tabular-nums">
-                            <Clock className="h-3 w-3 text-slate-400" />
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-600 tabular-nums">
+                            <Clock className="h-3 w-3 text-slate-500" />
                             {formatOrderDateTimeBn(order.createdAt)}
                           </span>
                         )}
@@ -2710,6 +3371,8 @@ export function OrdersView({
                       </div>
                     </div>
 
+                    {/* Card body */}
+                    <div className="p-4 space-y-3">
                     {/* Row 2: Click-to-copy Name + Live Steadfast Ratio Chip + Click-to-copy Phone + Subtle Tags */}
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -2768,7 +3431,12 @@ export function OrdersView({
                                   }`}
                                 />
                                 <span>
-                                  {sfLive.label} {sfLive.rate}% ({sfLive.delivered}/{sfLive.total})
+                                  {sfLive.label} {sfLive.rate}%
+                                  {sfLive.total > 0
+                                    ? ` (${sfLive.delivered}/${sfLive.total})`
+                                    : sfLive.volumeHint
+                                      ? ` (${sfLive.volumeHint})`
+                                      : ''}
                                 </span>
                               </>
                             ) : (
@@ -2836,9 +3504,9 @@ export function OrdersView({
                       <div className="max-w-2xl">{renderCustomerRiskCard(order)}</div>
                     )}
 
-                    {/* Row 4: Sleek structured Items & Total card */}
-                    <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 px-3.5 py-2.5 space-y-2">
-                      <div className="space-y-1 text-xs text-slate-700">
+                    {/* Row 4: High-contrast Items & Obsidian Total callout */}
+                    <div className="rounded-xl overflow-hidden border border-slate-200/90 bg-slate-100/75">
+                      <div className="px-3.5 py-2.5 space-y-1.5 text-xs text-slate-800">
                         {items.map((it, idx) => {
                           const unit = resolveOrderItemUnit(it, products);
                           const qtyLabel = formatOrderItemQty(it.quantity, unit);
@@ -2849,12 +3517,12 @@ export function OrdersView({
                           return (
                             <div key={idx} className="flex items-baseline justify-between gap-3">
                               <span className="min-w-0 truncate">
-                                <span className="text-slate-400 mr-1">•</span>
-                                {it.productName} —{' '}
-                                <span className="font-semibold text-slate-900">{qtyLabel}</span>
+                                <span className="text-slate-400 mr-1.5">•</span>
+                                <span className="font-medium text-slate-800">{it.productName}</span> —{' '}
+                                <span className="font-bold text-slate-950">{qtyLabel}</span>
                               </span>
                               {lineTotal > 0 && (
-                                <span className="text-slate-800 font-medium tabular-nums shrink-0">
+                                <span className="text-slate-900 font-semibold tabular-nums shrink-0">
                                   ৳{lineTotal}
                                 </span>
                               )}
@@ -2864,14 +3532,9 @@ export function OrdersView({
                       </div>
 
                       {(order.totalAmount > 0 || orderWeightSummary.summaryText) && (
-                        <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            {order.totalAmount > 0 && (
-                              <span className="text-sm font-bold text-slate-900">
-                                মোট ৳{order.totalAmount}
-                              </span>
-                            )}
-                            <span className="text-[11px] text-slate-500">
+                        <div className="px-3.5 py-2.5 bg-white border-t border-slate-200/90 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                            <span>
                               {order.deliveryCharge === 0
                                 ? 'ফ্রি ডেলিভারি'
                                 : `ডেলিভারি ৳${order.deliveryCharge}`}
@@ -2882,10 +3545,20 @@ export function OrdersView({
                                   : ''}
                               {(order.discount || 0) > 0 ? ` · ডিসকাউন্ট -৳${order.discount}` : ''}
                             </span>
+                            {order.courierDeliveryType === 'point' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-semibold">
+                                পয়েন্ট / পাইকারি
+                              </span>
+                            )}
+                            {orderWeightSummary.summaryText && (
+                              <span className="px-2 py-0.5 text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200 rounded-md">
+                                ওজন: {orderWeightSummary.summaryText}
+                              </span>
+                            )}
                           </div>
-                          {orderWeightSummary.summaryText && (
-                            <span className="px-2 py-0.5 text-[11px] font-semibold bg-white text-teal-800 border border-teal-200 rounded-md">
-                              ওজন: {orderWeightSummary.summaryText}
+                          {order.totalAmount > 0 && (
+                            <span className="bg-slate-900 text-white px-3.5 py-1.5 rounded-xl text-sm font-extrabold tabular-nums shadow-xs whitespace-nowrap">
+                              মোট ৳{order.totalAmount}
                             </span>
                           )}
                         </div>
@@ -2910,6 +3583,50 @@ export function OrdersView({
                             {order.notes}
                           </p>
                         )}
+                      </div>
+                    )}
+
+                    {isOrderOnHold(order) && (
+                      <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-amber-950 flex items-center gap-1.5">
+                            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+                            কুরিয়ার পার্সেল হোল্ড / ডেলিভারি সমস্যা
+                            {order.courierStatus ? ` · ${order.courierStatus}` : ''}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={syncingOrderId === order.id}
+                              onClick={() => void handleSyncOrderTracking(order)}
+                              className="h-7 px-2.5 rounded-md bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              <RefreshCw className={`h-3 w-3 ${syncingOrderId === order.id ? 'animate-spin' : ''}`} />
+                              {syncingOrderId === order.id ? 'আপডেট হচ্ছে...' : 'স্ট্যাটাস চেক'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOrderPatch(order.id, {
+                                  courierHold: false,
+                                  courierHoldReason: '',
+                                })
+                              }
+                              className="h-7 px-2.5 rounded-md bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-medium cursor-pointer"
+                            >
+                              সমাধান হয়েছে
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-xs text-amber-900 leading-relaxed">
+                          সমস্যা: {order.courierHoldReason || 'কুরিয়ারে পার্সেলটি হোল্ডে আছে — কাস্টমার বা কুরিয়ার হাবে যোগাযোগ করে সমস্যা যাচাই করুন।'}
+                        </p>
+                      </div>
+                    )}
+
+                    {order.status === 'cancelled' && order.courierHoldReason && (
+                      <div className="px-3 py-2 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900">
+                        কুরিয়ার রিটার্ন / ক্যানসেল কারণ: {order.courierHoldReason}
                       </div>
                     )}
 
@@ -3003,18 +3720,31 @@ export function OrdersView({
                       {(order.courierName || order.trackingCode || order.consignmentId || order.courierStatus) && (
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                           {parcelId ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyText(parcelId, `cn-${order.id}`)}
-                              title="ক্লিক করলে পার্সেল ID কপি হবে"
-                              className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-semibold tabular-nums cursor-pointer"
-                            >
-                              <Truck className="h-3.5 w-3.5 text-blue-600" />
-                              <span>{order.courierName || 'কুরিয়ার'} #{parcelId}</span>
-                              {copiedKey === `cn-${order.id}` && (
-                                <Check className="h-3 w-3 text-emerald-600" />
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyText(parcelId, `cn-${order.id}`)}
+                                title="ক্লিক করলে পার্সেল ID কপি হবে"
+                                className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-semibold tabular-nums cursor-pointer"
+                              >
+                                <Truck className="h-3.5 w-3.5 text-blue-600" />
+                                <span>{order.courierName || 'কুরিয়ার'} #{parcelId}</span>
+                                {copiedKey === `cn-${order.id}` && (
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                )}
+                              </button>
+                              {order.status !== 'delivered' && order.status !== 'cancelled' && (
+                                <button
+                                  type="button"
+                                  disabled={syncingOrderId === order.id}
+                                  onClick={() => void handleSyncOrderTracking(order)}
+                                  title="লাইভ কুরিয়ার স্ট্যাটাস আপডেট করুন"
+                                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer disabled:opacity-60"
+                                >
+                                  <RefreshCw className={`h-3 w-3 ${syncingOrderId === order.id ? 'animate-spin' : ''}`} />
+                                </button>
                               )}
-                            </button>
+                            </>
                           ) : (
                             <button
                               type="button"
@@ -3246,30 +3976,19 @@ export function OrdersView({
                               <>
                                 <select
                                   value={editDraft.selectedProductToAdd}
-                                  onChange={(e) =>
-                                    setEditDraft({
-                                      ...editDraft,
-                                      selectedProductToAdd: e.target.value,
-                                    })
-                                  }
-                                  className="flex-1 min-w-[220px] h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-teal-600"
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val) handleAddProductToDraftByKey(val);
+                                  }}
+                                  className="flex-1 min-w-[220px] h-9 px-3 bg-white border border-teal-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-teal-600"
                                 >
-                                  <option value="">পণ্য ও ওজন/পরিমাণ নির্বাচন করুন...</option>
+                                  <option value="">+ পণ্য ও ওজন নির্বাচন করুন (অটো যোগ হবে)...</option>
                                   {productAddOptions.map((opt) => (
                                     <option key={opt.key} value={opt.key}>
                                       {opt.label}
                                     </option>
                                   ))}
                                 </select>
-                                <button
-                                  type="button"
-                                  onClick={handleAddProductToDraft}
-                                  disabled={!editDraft.selectedProductToAdd}
-                                  className="h-9 px-3.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                  পণ্য যোগ করুন
-                                </button>
                               </>
                             )}
                             <button
@@ -3279,6 +3998,124 @@ export function OrdersView({
                             >
                               + কাস্টম পণ্য
                             </button>
+                          </div>
+                        </div>
+
+                        {/* Delivery Mode inside Edit Order */}
+                        <div className="p-2.5 bg-white border border-slate-200 rounded-xl space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              ডেলিভারির ধরন ও চার্জ
+                            </span>
+                            <div className="inline-flex p-0.5 bg-slate-100 rounded-lg text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    deliveryMode: 'home',
+                                    courierDeliveryType: 'home',
+                                    deliveryChargeOverride: '',
+                                  })
+                                }
+                                className={`h-6 px-2.5 rounded-md font-medium cursor-pointer ${
+                                  editDraft.deliveryMode === 'home'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                হোম
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    deliveryMode: 'point',
+                                    courierDeliveryType: 'point',
+                                    deliveryChargeOverride: '',
+                                  })
+                                }
+                                className={`h-6 px-2.5 rounded-md font-medium cursor-pointer ${
+                                  editDraft.deliveryMode === 'point'
+                                    ? 'bg-teal-700 text-white shadow-xs'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                পয়েন্ট / পাইকারি
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    deliveryMode: 'custom',
+                                    deliveryChargeOverride:
+                                      editDraft.deliveryChargeOverride || String(draftDelivery),
+                                  })
+                                }
+                                className={`h-6 px-2.5 rounded-md font-medium cursor-pointer ${
+                                  editDraft.deliveryMode === 'custom'
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                কাস্টম
+                              </button>
+                            </div>
+                          </div>
+                          {editDraft.deliveryMode === 'point' && draftPointCalc?.breakdownText && (
+                            <p className="text-[11px] text-teal-900 bg-teal-50/70 border border-teal-100 rounded-md px-2 py-1 tabular-nums">
+                              হিসাব: {draftPointCalc.breakdownText}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <label className="inline-flex items-center gap-1 font-medium text-slate-700">
+                              <span>ডেলিভারি চার্জ: ৳</span>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={
+                                  editDraft.deliveryChargeOverride !== ''
+                                    ? editDraft.deliveryChargeOverride
+                                    : draftDelivery
+                                }
+                                onChange={(e) =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    deliveryChargeOverride: e.target.value,
+                                  })
+                                }
+                                className="w-20 h-7 px-2 bg-slate-50 border border-slate-200 rounded-md text-xs font-semibold tabular-nums"
+                              />
+                            </label>
+                            {editDraft.deliveryChargeOverride !== '' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditDraft({ ...editDraft, deliveryChargeOverride: '' })
+                                }
+                                className="text-[11px] text-teal-700 hover:underline cursor-pointer"
+                              >
+                                অটো করুন
+                              </button>
+                            )}
+                            {QUICK_DELIVERY_PRESETS.map((amt) => (
+                              <button
+                                key={amt}
+                                type="button"
+                                onClick={() =>
+                                  setEditDraft({
+                                    ...editDraft,
+                                    deliveryChargeOverride: String(amt),
+                                  })
+                                }
+                                className="h-6 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-medium text-slate-700 cursor-pointer tabular-nums"
+                              >
+                                {amt === 0 ? 'ফ্রি' : `৳${amt}`}
+                              </button>
+                            ))}
                           </div>
                         </div>
 
@@ -3415,7 +4252,7 @@ export function OrdersView({
                                   : 'হোম ডেলিভারিতে পাঠান'}
                             </button>
                           </div>
-                          {order.trackingCode && (
+                          {(order.trackingCode || order.consignmentId || order.courierName) && (
                             <button
                               type="button"
                               disabled={syncingOrderId === order.id}
@@ -3429,13 +4266,22 @@ export function OrdersView({
                         </div>
                         {courierActionMsg?.id === order.id && (
                           <div
-                            className={`text-xs p-2 rounded-md border ${
+                            className={`text-xs p-2 rounded-md border flex flex-wrap items-center justify-between gap-2 ${
                               courierActionMsg.isError
                                 ? 'bg-red-50 border-red-200 text-red-800'
                                 : 'bg-teal-50 border-teal-200 text-teal-800'
                             }`}
                           >
-                            {courierActionMsg.text}
+                            <span>{courierActionMsg.text}</span>
+                            {!courierActionMsg.isError && order.status === 'shipped' && filter !== 'shipped' && (
+                              <button
+                                type="button"
+                                onClick={jumpToShippedOrders}
+                                className="h-6 px-2 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold rounded cursor-pointer whitespace-nowrap"
+                              >
+                                কুরিয়ারে দেখুন
+                              </button>
+                            )}
                           </div>
                         )}
                         <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
@@ -3525,12 +4371,13 @@ export function OrdersView({
                         )}
                       </div>
                     )}
+                    </div>
                   </article>
                 );
               })}
             </div>
           )}
-        </section>
+        </div>
       ) : (
         <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="border-b border-slate-200 pb-3">

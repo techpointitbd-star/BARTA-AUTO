@@ -25,6 +25,10 @@ export function MetaCloudCard() {
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showWebhookDetails, setShowWebhookDetails] = useState(false);
+  const [showWaSetup, setShowWaSetup] = useState(false);
+  const [waPhoneId, setWaPhoneId] = useState('');
+  const [waToken, setWaToken] = useState('');
+  const [savingWa, setSavingWa] = useState(false);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const callbackUrl = status ? `${origin}${status.webhookPath}` : `${origin}/api/webhooks/meta`;
@@ -158,6 +162,57 @@ export function MetaCloudCard() {
     }
   }
 
+  async function handleConnectWhatsapp(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanPhoneId = waPhoneId.replace(/\D/g, '').trim();
+    const cleanToken = waToken.trim();
+    if (!cleanPhoneId || !cleanToken || savingWa) return;
+    setSavingWa(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch('/api/meta-cloud/whatsapp-connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phoneNumberId: cleanPhoneId, accessToken: cleanToken }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'WhatsApp Cloud সংযুক্ত করা যায়নি।');
+      }
+      setStatus(data.status as MetaCloudStatusPayload);
+      setWaPhoneId('');
+      setWaToken('');
+      setShowWebhookDetails(true);
+      setNotice('সফল! WhatsApp Business Cloud API সংযুক্ত হয়েছে — এখন ছবি ও ভয়েস নোট অটো-পড়ে পণ্যের ছবিসহ উত্তর যাবে।');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'WhatsApp সংযোগে সমস্যা হয়েছে।');
+    } finally {
+      setSavingWa(false);
+    }
+  }
+
+  async function handleDisconnectWhatsapp() {
+    if (savingWa) return;
+    setSavingWa(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch('/api/meta-cloud/whatsapp-connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clear: true }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.status) {
+        setStatus(data.status as MetaCloudStatusPayload);
+        setNotice('ড্যাশবোর্ড থেকে WhatsApp Cloud সংযোগ সরানো হয়েছে।');
+      }
+    } finally {
+      setSavingWa(false);
+    }
+  }
+
   const activeCloudCount = status?.pages.filter((p) => p.enabled && p.subscribed).length ?? 0;
 
   return (
@@ -172,8 +227,9 @@ export function MetaCloudCard() {
             Meta Business Suite / Facebook পেইজ অটো-কানেক্ট
           </h2>
           <p className="text-xs text-slate-600 leading-relaxed">
-            আপনার ফোনে কোনো অ্যাপ নিজে থেকে খোলা হবে না এবং কোনো Accessibility পারমিশন লাগবে না।
-            শুধু অফিসিয়াল <strong>Meta Access Token</strong> যুক্ত করলেই <strong>ফোন লক বা বন্ধ থাকলেও</strong> ২৪ ঘণ্টা সার্ভার থেকেই নিরাপদ অটো-রিপ্লাই ও অর্ডার তৈরি চলবে।
+            অফিসিয়াল <strong>Meta Access Token</strong> বা <strong>WhatsApp Business Cloud API</strong> যুক্ত করলে
+            <strong> ফোন লক বা বন্ধ থাকলেও</strong> ২৪ ঘণ্টা সার্ভার থেকে অটো-রিপ্লাই চলবে—কাস্টমারের পাঠানো{' '}
+            <strong>ছবি ও বাংলা ভয়েস নোট অটো পড়ে</strong> প্রোডাক্টের ছবিসহ উত্তর ও অর্ডার তৈরি হবে।
           </p>
         </div>
 
@@ -400,6 +456,94 @@ export function MetaCloudCard() {
           </div>
         </div>
       )}
+
+      {/* Collapsible WhatsApp Business Cloud API Connection */}
+      <div className="pt-2 border-t border-slate-100">
+        <button
+          type="button"
+          onClick={() => setShowWaSetup((v) => !v)}
+          className="w-full flex items-center justify-between text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer py-1"
+        >
+          <span className="flex items-center gap-2">
+            <span>WhatsApp Business Cloud API (ছবি, ভয়েস ও ফটো অটো-রিপ্লাই)</span>
+            {status?.whatsappConfigured && (
+              <span className="px-2 py-0.5 text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 rounded-md">
+                সংযুক্ত{status.whatsappPhoneNumberId ? ` · ID ${status.whatsappPhoneNumberId}` : ''}
+                {status.whatsappTokenLast4 ? ` · ****${status.whatsappTokenLast4}` : ''}
+              </span>
+            )}
+          </span>
+          {showWaSetup ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </button>
+
+        {showWaSetup && (
+          <form
+            onSubmit={handleConnectWhatsapp}
+            className="mt-3 p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3 text-xs"
+          >
+            <p className="text-slate-600 leading-relaxed">
+              Meta Developers → <strong>WhatsApp → API Setup</strong> থেকে{' '}
+              <strong>Phone Number ID</strong> এবং <strong>Permanent System User Access Token</strong>{' '}
+              বসালে WhatsApp-এর ছবি ও ভয়েস নোট অটো পড়া এবং পণ্যের ছবি অটো পাঠানো চালু হবে।
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label htmlFor="wa-phone-id" className="block text-[11px] font-medium text-slate-700">
+                  Phone Number ID
+                </label>
+                <input
+                  id="wa-phone-id"
+                  type="text"
+                  inputMode="numeric"
+                  value={waPhoneId}
+                  onChange={(e) => setWaPhoneId(e.target.value)}
+                  placeholder={status?.whatsappPhoneNumberId || 'যেমন: 412345678901234'}
+                  className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="wa-access-token" className="block text-[11px] font-medium text-slate-700">
+                  Permanent Access Token
+                </label>
+                <input
+                  id="wa-access-token"
+                  type="password"
+                  value={waToken}
+                  onChange={(e) => setWaToken(e.target.value)}
+                  placeholder={status?.whatsappTokenLast4 ? `সেভ করা (****${status.whatsappTokenLast4})` : 'EAA...'}
+                  autoComplete="off"
+                  className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500">
+                WhatsApp Webhook-এর জন্য নিচের একই Callback URL ও Verify Token ব্যবহার করুন এবং{' '}
+                <code>messages</code> সাবস্ক্রাইব করুন।
+              </span>
+              <div className="flex items-center gap-2">
+                {status?.whatsappConfigured && !status?.whatsappFromEnv && (
+                  <button
+                    type="button"
+                    disabled={savingWa}
+                    onClick={handleDisconnectWhatsapp}
+                    className="h-8 px-3 bg-white border border-red-200 text-red-700 hover:bg-red-50 rounded-lg text-[11px] font-medium cursor-pointer"
+                  >
+                    সংযোগ সরান
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingWa || !waPhoneId.trim() || !waToken.trim()}
+                  className="h-8 px-3.5 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                >
+                  {savingWa ? 'সংরক্ষণ হচ্ছে...' : 'WhatsApp Cloud সেভ করুন'}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </div>
 
       {/* Collapsible 1-time Meta Webhook Callback & Auto Verify Token */}
       <div className="pt-2 border-t border-slate-100">
