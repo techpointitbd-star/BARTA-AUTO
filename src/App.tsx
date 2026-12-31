@@ -157,7 +157,7 @@ const NAV_ITEMS: {
   {
     key: 'orders',
     label: 'অর্ডার ও হিস্ট্রি',
-    title: 'অর্ডার, কুরিয়ার ও কাস্টমার হিস্ট্রি',
+    title: 'অর্ডার ও কুরিয়ার',
     group: 'operations',
     icon: ShoppingBag,
     minRole: 'staff',
@@ -165,7 +165,7 @@ const NAV_ITEMS: {
   {
     key: 'escalations',
     label: 'দামাদামি ও ক্যানসেল',
-    title: 'ক্যানসেল অনুরোধ, দামাদামি ও হোলসেল ফলো-আপ',
+    title: 'দামাদামি ও হোলসেল',
     group: 'operations',
     icon: Handshake,
     minRole: 'staff',
@@ -173,7 +173,7 @@ const NAV_ITEMS: {
   {
     key: 'crm',
     label: 'কাস্টমার CRM',
-    title: 'কাস্টমার CRM, ফলোআপ ও সার্ভার ব্যাকআপ',
+    title: 'কাস্টমার CRM',
     group: 'operations',
     icon: ContactRound,
     minRole: 'staff',
@@ -181,7 +181,7 @@ const NAV_ITEMS: {
   {
     key: 'reports',
     label: 'রিপোর্ট ও বাকি',
-    title: 'দৈনিক/মাসিক রিপোর্ট, বাকি ডেলিভারি ও কল তালিকা',
+    title: 'রিপোর্ট ও বাকি হিসাব',
     group: 'operations',
     icon: BarChart3,
     minRole: 'staff',
@@ -189,7 +189,7 @@ const NAV_ITEMS: {
   {
     key: 'catalog',
     label: 'প্রোডাক্ট ক্যাটালগ',
-    title: 'প্রোডাক্ট ক্যাটালগ, প্যাকেজ, MOQ ও ভ্যারিয়েশন',
+    title: 'প্রোডাক্ট ক্যাটালগ',
     group: 'catalog',
     icon: Package,
     minRole: 'admin',
@@ -197,7 +197,7 @@ const NAV_ITEMS: {
   {
     key: 'wholesale',
     label: 'পাইকার / হোলসেল',
-    title: 'পাইকারি দাম, মিনিমাম কেজি ও পয়েন্ট ডেলিভারি কুরিয়ার চার্জ',
+    title: 'পাইকার ও হোলসেল',
     group: 'catalog',
     icon: Boxes,
     minRole: 'staff',
@@ -205,7 +205,7 @@ const NAV_ITEMS: {
   {
     key: 'inventory',
     label: 'ইনভেন্টরি ও সাপ্লায়ার',
-    title: 'সহজ স্টক, সাপ্লায়ার বাকি হিসাব, রিটার্ন যাচাই ও লো-স্টক রিমাইন্ডার',
+    title: 'ইনভেন্টরি ও সাপ্লায়ার',
     group: 'catalog',
     icon: Warehouse,
     minRole: 'staff',
@@ -213,7 +213,7 @@ const NAV_ITEMS: {
   {
     key: 'phone',
     label: 'ফোন কানেক্ট',
-    title: 'ফোন নোটিফিকেশন অটো-রিপ্লাই ব্রিজ',
+    title: 'ফোন ও Android অ্যাপ',
     group: 'automation',
     icon: Smartphone,
     minRole: 'admin',
@@ -221,7 +221,7 @@ const NAV_ITEMS: {
   {
     key: 'ai-policy',
     label: 'AI নির্দেশনা ও পলিসি',
-    title: 'AI নির্দেশনা, ডেলিভারি চার্জ ও স্মার্ট টেস্টার',
+    title: 'AI নিয়ম ও অটোমেশন',
     group: 'automation',
     icon: Sparkles,
     minRole: 'admin',
@@ -229,7 +229,7 @@ const NAV_ITEMS: {
   {
     key: 'simulator',
     label: 'রিপ্লাই টেস্টার',
-    title: 'WhatsApp Business ও Meta Business Suite রিপ্লাই টেস্টার',
+    title: 'রিপ্লাই টেস্টার',
     group: 'automation',
     icon: MessageSquareText,
     minRole: 'moderator',
@@ -237,7 +237,7 @@ const NAV_ITEMS: {
   {
     key: 'integrations',
     label: 'কুরিয়ার ও টেলিগ্রাম',
-    title: 'Steadfast, Pathao, RedX API ও টেলিগ্রাম অ্যালার্ট',
+    title: 'কুরিয়ার ও টেলিগ্রাম',
     group: 'automation',
     icon: Truck,
     minRole: 'admin',
@@ -245,7 +245,7 @@ const NAV_ITEMS: {
   {
     key: 'team',
     label: 'টিম ও SaaS',
-    title: 'টিম, SaaS শপ, জিরো-টোকেন FAQ ও AI ব্যাকআপ',
+    title: 'টিম ও SaaS',
     group: 'automation',
     icon: Users,
     minRole: 'admin',
@@ -253,7 +253,7 @@ const NAV_ITEMS: {
   {
     key: 'logs',
     label: 'রিপ্লাই লগ',
-    title: 'অটো-রিপ্লাই ইতিহাস',
+    title: 'অটো-রিপ্লাই লগ',
     group: 'automation',
     icon: History,
     minRole: 'staff',
@@ -261,7 +261,7 @@ const NAV_ITEMS: {
   {
     key: 'setup',
     label: 'দোকানের তথ্য',
-    title: 'দোকানের তথ্য ও রিপ্লাই নীতিমালা',
+    title: 'দোকানের তথ্য',
     group: 'automation',
     icon: BookOpen,
     minRole: 'admin',
@@ -1879,6 +1879,15 @@ export default function App() {
               settings={settings}
               onNavigate={(tab) => handleSelectTab(tab)}
               onOpenCommandPalette={() => setCommandOpen(true)}
+              onSettingsChange={(nextSettings) => {
+                setSettings(nextSettings);
+                writeLocalSettingsBackup(nextSettings);
+                flushSnapshotPatchNow({ settings: nextSettings });
+              }}
+              onPhoneBridgeChange={(nextPb) => {
+                setPhoneBridge(nextPb);
+                flushSnapshotPatchNow({ phoneBridge: nextPb });
+              }}
             />
           ) : activeTab === 'phone' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <PhoneBridgeView

@@ -93,9 +93,9 @@ jobs:
           body: |
             VERSION_CODE:${{ steps.appver.outputs.code }}
             SIGNING_SHA256:${{ steps.ks.outputs.sha256 }}
-            - অ্যাপের ভেতরেই নতুন "ড্যাশবোর্ড" ট্যাবে ওয়েবের সব কন্ট্রোল (কুরিয়ার API, টেলিগ্রাম, প্রোডাক্ট প্যাকেজ/ভ্যারিয়েশন, অর্ডার এডিট ও ট্র্যাকিং, AI নীতিমালা ও মেমরি রিসেট) হুবহু পাওয়া যাবে
-            - WhatsApp Business ব্যাকগ্রাউন্ডে Direct Reply-তে নীরবে কাজ করবে এবং Meta Business Suite পেইজ মেসেজে Accessibility অটো-ওপেন রিপ্লাই চালু থাকবে
-            - Steadfast, Pathao ও RedX কুরিয়ার API সংযোগ ও লাইভ CN ট্র্যাকিং সাপোর্ট যুক্ত হয়েছে
+            - ফিউচারিস্টিক Obsidian ডার্ক UI ও বটম নেভিগেশন ডক
+            - মাস্টার অটোমেশন কন্ট্রোল (AI রিপ্লাই, ফাস্ট FAQ, MOQ, ডিসকাউন্ট হোল্ড)
+            - ১-ক্লিক কুরিয়ার বুকিং (হোম ডেলিভারি ও পয়েন্ট ডেলিভারি)
           files: |
             android-apk/app/build/outputs/apk/debug/barta-auto-latest.apk
             android-apk/app/build/outputs/apk/debug/app-debug.apk

@@ -25,6 +25,7 @@ import type {
   StoreSettings,
   UserRole,
 } from '../types';
+import { apiFetch } from '../utils/api';
 
 export type OverviewTargetTab =
   | 'overview'
@@ -55,6 +56,8 @@ interface CommandOverviewProps {
   settings: StoreSettings;
   onNavigate: (tab: OverviewTargetTab) => void;
   onOpenCommandPalette: () => void;
+  onSettingsChange?: (next: StoreSettings) => void;
+  onPhoneBridgeChange?: (next: PhoneBridgeConfig) => void;
 }
 
 const HERO_IMAGE_PATH = '/src/assets/images/login_obsidian_hero_1798643286243.jpg';
@@ -93,9 +96,60 @@ export function CommandOverview({
   settings,
   onNavigate,
   onOpenCommandPalette,
+  onSettingsChange,
+  onPhoneBridgeChange,
 }: CommandOverviewProps) {
   const [hoveredBar, setHoveredBar] = useState<number | null>(null);
   const [bannerImgFailed, setBannerImgFailed] = useState(false);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+
+  async function toggleSetting(patch: Partial<StoreSettings>, key: string) {
+    if (!onSettingsChange || togglingKey) return;
+    setTogglingKey(key);
+    const optimistic = { ...settings, ...patch };
+    onSettingsChange(optimistic);
+    try {
+      const res = await apiFetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        const saved = (await res.json()) as StoreSettings;
+        onSettingsChange(saved);
+      } else {
+        onSettingsChange(settings);
+      }
+    } catch {
+      onSettingsChange(settings);
+    } finally {
+      setTogglingKey(null);
+    }
+  }
+
+  async function toggleBridge(patch: Partial<PhoneBridgeConfig>, key: string) {
+    if (!onPhoneBridgeChange || togglingKey) return;
+    setTogglingKey(key);
+    const optimistic = { ...phoneBridge, ...patch };
+    onPhoneBridgeChange(optimistic);
+    try {
+      const res = await apiFetch('/api/phone-bridge', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        const saved = (await res.json()) as PhoneBridgeConfig;
+        onPhoneBridgeChange(saved);
+      } else {
+        onPhoneBridgeChange(phoneBridge);
+      }
+    } catch {
+      onPhoneBridgeChange(phoneBridge);
+    } finally {
+      setTogglingKey(null);
+    }
+  }
 
   const todayKey = useMemo(() => toDhakaDateKey(new Date()), []);
   const isAdmin = ROLE_RANK[userRole] >= ROLE_RANK.admin;
@@ -196,10 +250,10 @@ export function CommandOverview({
               <span className="tabular-nums">{products.length} টি পণ্য</span>
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-              {shopName || 'বার্তা অটো'} কমান্ড সেন্টার
+              {shopName || 'বার্তা অটো'}
             </h2>
-            <p className="text-sm text-slate-300 leading-relaxed max-w-xl">
-              আজকের সব অর্ডার, বাকি ডেলিভারি, কাস্টমার ফলো-আপ ও অটোমেশন এক নজরে পরিচালনা করুন।
+            <p className="text-sm text-slate-300 max-w-xl">
+              অর্ডার, কুরিয়ার, CRM ও অটোমেশন — এক ড্যাশবোর্ডে।
             </p>
           </div>
 
@@ -282,6 +336,97 @@ export function CommandOverview({
           </p>
         </button>
       </section>
+
+      {/* 1-Click Automation Control Strip (Admin/Owner) */}
+      {isAdmin && onSettingsChange && onPhoneBridgeChange && (
+        <section className="bg-[#0b1220] border border-slate-800 rounded-2xl p-4 sm:p-5 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+            <h3 className="font-display text-sm font-semibold text-white">
+              অটোমেশন কন্ট্রোল
+            </h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('ai-policy')}
+              className="text-xs font-medium text-teal-300 hover:text-teal-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>সব নিয়ম</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {[
+              {
+                key: 'autoReply',
+                label: 'অটো-রিপ্লাই',
+                on: settings.autoReplyEnabled !== false,
+                action: () =>
+                  void toggleSetting(
+                    { autoReplyEnabled: settings.autoReplyEnabled === false },
+                    'autoReply'
+                  ),
+              },
+              {
+                key: 'zeroToken',
+                label: 'ফাস্ট FAQ',
+                on: settings.zeroTokenEnabled !== false,
+                action: () =>
+                  void toggleSetting(
+                    { zeroTokenEnabled: settings.zeroTokenEnabled === false },
+                    'zeroToken'
+                  ),
+              },
+              {
+                key: 'bridge',
+                label: 'ফোন ব্রিজ',
+                on: phoneBridge.enabled,
+                action: () =>
+                  void toggleBridge({ enabled: !phoneBridge.enabled }, 'bridge'),
+              },
+              {
+                key: 'waBiz',
+                label: 'WA Business',
+                on: phoneBridge.allowWhatsappBusiness,
+                action: () =>
+                  void toggleBridge(
+                    { allowWhatsappBusiness: !phoneBridge.allowWhatsappBusiness },
+                    'waBiz'
+                  ),
+              },
+              {
+                key: 'metaBiz',
+                label: 'Meta Suite',
+                on: phoneBridge.allowMetaBusiness !== false,
+                action: () =>
+                  void toggleBridge(
+                    { allowMetaBusiness: phoneBridge.allowMetaBusiness === false },
+                    'metaBiz'
+                  ),
+              },
+            ].map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                disabled={togglingKey === item.key}
+                onClick={item.action}
+                className={`h-11 px-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  item.on
+                    ? 'bg-teal-500/15 border-teal-400/40 text-teal-100 hover:bg-teal-500/20'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:bg-white/[0.08]'
+                }`}
+              >
+                <span className="truncate">{item.label}</span>
+                <span
+                  className={`text-[10px] font-semibold shrink-0 ${
+                    item.on ? 'text-teal-300' : 'text-slate-500'
+                  }`}
+                >
+                  {item.on ? 'চালু' : 'বন্ধ'}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Main Balanced Grid: 7-Day Revenue Chart + Priority Queue */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">

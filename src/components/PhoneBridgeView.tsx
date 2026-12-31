@@ -226,13 +226,11 @@ export function PhoneBridgeView({
       {isPreviewUrl && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-900"
+          className="flex items-center gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900"
         >
-          <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-amber-600" />
-          <p className="leading-relaxed">
-            আপনি এখন <strong>AI Studio প্রিভিউ লিংকে</strong> আছেন — এই লিংকটি ফোনের APK-তে কাজ
-            করবে না (Google লগইন পেজ দেখাবে)। ফোনে বসানোর আগে অ্যাপটি <strong>Publish</strong> করে
-            সেই আসল পাবলিক লিংকটি খুলে সেখান থেকে Webhook লিংকটি কপি করুন।
+          <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+          <p>
+            প্রিভিউ লিংক ফোনের APK-তে কাজ করবে না — <strong>Publish</strong> করা পাবলিক লিংক থেকে Webhook কপি করুন।
           </p>
         </div>
       )}
@@ -240,62 +238,61 @@ export function PhoneBridgeView({
       {/* One-Tap Ready APK Download & Instant Store Setup */}
       <section className="bg-[#0b1220] text-white border border-slate-800 rounded-2xl p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-teal-200">
+          <div className="space-y-1 max-w-xl">
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-teal-300">
               <Smartphone className="h-4 w-4" />
               <span>
-                রেডি Android অ্যাপ{latestApk?.versionName ? ` · v${latestApk.versionName}` : ''}
+                Android অ্যাপ{latestApk?.versionName ? ` · v${latestApk.versionName}` : ' · v2.0.0'}
               </span>
             </div>
-            <h2 className="text-lg sm:text-xl font-bold">
-              এক ক্লিকে অ্যাপ ডাউনলোড করে অটো-রিপ্লাই চালু করুন
+            <h2 className="font-display text-lg sm:text-xl font-semibold">
+              বার্তা অটো মোবাইল কমান্ড সেন্টার
             </h2>
-            <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed">
-              GitHub বা কোডিংয়ে যাওয়ার কোনো দরকার নেই। এখান থেকেই সর্বশেষ APK ডাউনলোড করুন, ফোনে
-              ইনস্টল করুন এবং নিচের প্রস্তুত লিংকটি বসিয়ে দিলেই সবকিছু অটো-সিঙ্ক হয়ে যাবে।
+            <p className="text-xs sm:text-sm text-slate-300">
+              Obsidian UI, ফুল অটোমেশন ও ১-ক্লিক কুরিয়ার বুকিং।
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <a
               href="/api/app-update/apk"
               download="barta-auto-latest.apk"
-              className="h-11 px-5 bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
+              className="h-10 px-5 bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold rounded-xl inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
             >
               <Download className="h-4 w-4" />
-              অ্যাপ ডাউনলোড করুন (.apk)
+              APK ডাউনলোড
             </a>
             <button
               type="button"
               onClick={() => copyText('hero-url', autoResponderUrl)}
-              className="h-11 px-4 bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              className="h-10 px-4 bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.14] text-white text-xs font-medium rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
               {copiedKey === 'hero-url' ? (
                 <>
                   <Check className="h-4 w-4 text-teal-300" />
-                  লিংক কপি হয়েছে
+                  কপি হয়েছে
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4" />
-                  স্টোরের লিংক কপি
+                  লিংক কপি
                 </>
               )}
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-3 border-t border-white/15">
-          <div className="bg-white/10 rounded-lg p-3 space-y-1">
-            <p className="font-semibold text-teal-200">১. অ্যাপ ইনস্টল করুন</p>
-            <p className="text-slate-200/90">উপরের বাটন থেকে সরাসরি APK ডাউনলোড করে ইনস্টল করুন।</p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-3 border-t border-white/10">
+          <div className="bg-white/[0.05] rounded-xl p-3">
+            <p className="font-semibold text-teal-300">১. ইনস্টল করুন</p>
+            <p className="text-slate-300 mt-0.5">APK ইনস্টল করে অ্যাপ খুলুন।</p>
           </div>
-          <div className="bg-white/10 rounded-lg p-3 space-y-1">
-            <p className="font-semibold text-teal-200">২. অনুমতি ও লিংক দিন</p>
-            <p className="text-slate-200/90">Notification Access চালু করে কপি করা লিংকটি বসিয়ে দিন।</p>
+          <div className="bg-white/[0.05] rounded-xl p-3">
+            <p className="font-semibold text-teal-300">২. অনুমতি ও লিংক</p>
+            <p className="text-slate-300 mt-0.5">Notification ও Webhook চালু করুন।</p>
           </div>
-          <div className="bg-white/10 rounded-lg p-3 space-y-1">
-            <p className="font-semibold text-teal-200">৩. ১০০% অটোমেটিক</p>
-            <p className="text-slate-200/90">অর্ডার, চ্যাট, পণ্য ও অ্যাপ আপডেট — সব নিজে থেকেই চলবে।</p>
+          <div className="bg-white/[0.05] rounded-xl p-3">
+            <p className="font-semibold text-teal-300">৩. স্বয়ংক্রিয় সিঙ্ক</p>
+            <p className="text-slate-300 mt-0.5">অর্ডার, কুরিয়ার ও আপডেট অটো-চলবে।</p>
           </div>
         </div>
       </section>
@@ -303,10 +300,8 @@ export function PhoneBridgeView({
       {/* Optional future cloud setup (collapsed while Meta app is still in review) */}
       <details className="bg-white border border-slate-200 rounded-xl p-5 group">
         <summary className="list-none flex items-center justify-between gap-3 cursor-pointer text-sm font-medium text-slate-700">
-          <span>
-            ঐচ্ছিক (ভবিষ্যতের জন্য): Meta অ্যাপ রিভিউ শেষ হলে ২৪/৭ ক্লাউড API সংযোগ
-          </span>
-          <span className="text-xs text-slate-500 shrink-0 group-open:hidden">খুলতে চাপুন</span>
+          <span>অ্যাডভান্সড · Meta ক্লাউড API</span>
+          <span className="text-xs text-slate-500 shrink-0 group-open:hidden">খুলুন</span>
         </summary>
         <div className="mt-4 pt-4 border-t border-slate-100">
           <MetaCloudCard />
@@ -533,15 +528,12 @@ export function PhoneBridgeView({
 
           {method === 'kotlin' && (
             <div className="space-y-4 text-sm text-slate-700">
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <p className="text-sm font-semibold text-slate-900">
-                  সম্পূর্ণ রেডি Android APK প্রজেক্ট (কোনো কোডিং লাগবে না)
+                  রেডি Android প্রজেক্ট (v2.0.0)
                 </p>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  এখানে কোনো থার্ড-পার্টি অ্যাপ লাগবে না। নিচের ZIP ফাইলে সম্পূর্ণ Android অ্যাপ, বাংলা
-                  সেটিংস স্ক্রিন, <code className="font-mono">NotificationListenerService</code>,
-                  আপনার স্টোরের লাইভ লিংক ও টোকেন এবং Cloud-এ APK বানানোর অটো বিল্ড ফাইল আগে থেকেই
-                  যুক্ত করা আছে।
+                <p className="text-xs text-slate-500">
+                  Obsidian UI, ফুল অটোমেশন ও লাইভ Webhook আগে থেকেই সেট করা।
                 </p>
               </div>
 
@@ -673,7 +665,7 @@ export function PhoneBridgeView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
               <div className="space-y-1">
                 <label htmlFor="allowed-pages-input" className="text-xs font-medium text-slate-700">
-                  Meta Business Suite-এ কোন কোন পেইজে রিপ্লাই যাবে (একাধিক হলে কমা দিন)
+                  অনুমোদিত পেইজ (কমা দিয়ে)
                 </label>
                 <input
                   id="allowed-pages-input"
@@ -683,17 +675,14 @@ export function PhoneBridgeView({
                     setLocalBridge({ ...localBridge, allowedPages: e.target.value })
                   }
                   onBlur={() => updateBridge({ allowedPages: localBridge.allowedPages || '' })}
-                  placeholder="যেমন: আপনার পেইজ ১, পেইজ ২"
+                  placeholder="খালি রাখলে সব পেইজ"
                   className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
-                <p className="text-[11px] text-slate-500">
-                  Meta Business Suite-এ একাধিক পেইজ থাকলে শুধু এখানে লেখা পেইজগুলোতেই অটো-রিপ্লাই যাবে। খালি রাখলে সব পেইজে রিপ্লাই যাবে। WhatsApp Business-এ এই ফিল্টার প্রযোজ্য নয়।
-                </p>
               </div>
 
               <div className="space-y-1">
                 <label htmlFor="ignored-contacts-input" className="text-xs font-medium text-slate-700">
-                  যাদের মেসেজে রিপ্লাই দেবে না (WA Business ও Business Suite)
+                  ব্লক তালিকা (নাম বা নম্বর)
                 </label>
                 <input
                   id="ignored-contacts-input"
@@ -703,12 +692,9 @@ export function PhoneBridgeView({
                     setLocalBridge({ ...localBridge, ignoredContacts: e.target.value })
                   }
                   onBlur={() => updateBridge({ ignoredContacts: localBridge.ignoredContacts || '' })}
-                  placeholder="যেমন: আম্মু, পার্সোনাল, 017..."
+                  placeholder="যেমন: পার্সোনাল, 017..."
                   className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
-                <p className="text-[11px] text-slate-500">
-                  WhatsApp Business ও Meta Business Suite-এ এই নাম বা নম্বরগুলোর মেসেজে অটো-রিপ্লাই যাবে না।
-                </p>
               </div>
             </div>
           </div>

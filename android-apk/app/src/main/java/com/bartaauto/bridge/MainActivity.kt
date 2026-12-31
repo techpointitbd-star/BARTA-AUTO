@@ -86,6 +86,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLastReply: TextView
     private lateinit var tvTestResult: TextView
     private lateinit var etWebhookUrl: EditText
+    private lateinit var swAutoReplyMaster: Switch
+    private lateinit var swZeroTokenFaq: Switch
+    private lateinit var swDiscountHold: Switch
+    private lateinit var swMoqRule: Switch
     private lateinit var swEnabled: Switch
     private lateinit var cbWhatsappBusiness: CheckBox
     private lateinit var cbMetaBusiness: CheckBox
@@ -181,6 +185,10 @@ class MainActivity : AppCompatActivity() {
         tvLastReply = findViewById(R.id.tvLastReply)
         tvTestResult = findViewById(R.id.tvTestResult)
         etWebhookUrl = findViewById(R.id.etWebhookUrl)
+        swAutoReplyMaster = findViewById(R.id.swAutoReplyMaster)
+        swZeroTokenFaq = findViewById(R.id.swZeroTokenFaq)
+        swDiscountHold = findViewById(R.id.swDiscountHold)
+        swMoqRule = findViewById(R.id.swMoqRule)
         swEnabled = findViewById(R.id.swEnabled)
         cbWhatsappBusiness = findViewById(R.id.cbWhatsappBusiness)
         cbMetaBusiness = findViewById(R.id.cbMetaBusiness)
@@ -255,6 +263,18 @@ class MainActivity : AppCompatActivity() {
             ensureWebDashboardLoaded(forceReload = true)
         }
 
+        swAutoReplyMaster.setOnCheckedChangeListener { _, isChecked ->
+            if (!suppressBridgePush) pushAutomationToServer(JSONObject().put("autoReplyEnabled", isChecked))
+        }
+        swZeroTokenFaq.setOnCheckedChangeListener { _, isChecked ->
+            if (!suppressBridgePush) pushAutomationToServer(JSONObject().put("zeroTokenEnabled", isChecked))
+        }
+        swDiscountHold.setOnCheckedChangeListener { _, isChecked ->
+            if (!suppressBridgePush) pushAutomationToServer(JSONObject().put("discountEscalationEnabled", isChecked))
+        }
+        swMoqRule.setOnCheckedChangeListener { _, isChecked ->
+            if (!suppressBridgePush) pushAutomationToServer(JSONObject().put("moqRuleEnabled", isChecked))
+        }
         swEnabled.setOnCheckedChangeListener { _, isChecked ->
             Prefs.setEnabled(this, isChecked)
             if (!suppressBridgePush) pushBridgeToServer(showToast = false)
@@ -275,6 +295,13 @@ class MainActivity : AppCompatActivity() {
             Prefs.setAllowedPages(this, etAllowedPages.text.toString())
             Prefs.setIgnoredContacts(this, etIgnoredContacts.text.toString())
             pushBridgeToServer(showToast = true)
+            pushAutomationToServer(
+                JSONObject()
+                    .put("autoReplyEnabled", swAutoReplyMaster.isChecked)
+                    .put("zeroTokenEnabled", swZeroTokenFaq.isChecked)
+                    .put("discountEscalationEnabled", swDiscountHold.isChecked)
+                    .put("moqRuleEnabled", swMoqRule.isChecked)
+            )
         }
 
         findViewById<Button>(R.id.btnOpenPermission).setOnClickListener {
@@ -414,10 +441,17 @@ class MainActivity : AppCompatActivity() {
         val buttons = listOf(tabControl, tabDashboard, tabOrders, tabEscalations, tabProducts, tabSettings)
         for (i in buttons.indices) {
             val active = i == index
-            buttons[i].backgroundTintList = android.content.res.ColorStateList.valueOf(
-                getColor(if (active) R.color.brand_teal else R.color.bg_canvas)
-            )
-            buttons[i].setTextColor(getColor(if (active) R.color.surface else R.color.text_primary))
+            if (active) {
+                buttons[i].setBackgroundResource(R.drawable.bg_btn_primary)
+                buttons[i].backgroundTintList = null
+                buttons[i].setTextColor(getColor(R.color.text_on_accent))
+                buttons[i].setTypeface(null, android.graphics.Typeface.BOLD)
+            } else {
+                buttons[i].setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                buttons[i].backgroundTintList = null
+                buttons[i].setTextColor(getColor(R.color.text_secondary))
+                buttons[i].setTypeface(null, android.graphics.Typeface.NORMAL)
+            }
         }
     }
 
@@ -688,7 +722,7 @@ class MainActivity : AppCompatActivity() {
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(getColor(R.color.surface))
+                setBackgroundResource(R.drawable.bg_card)
                 setPadding(pad, pad, pad, pad)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1099,43 +1133,81 @@ class MainActivity : AppCompatActivity() {
     ) {
         val dp = resources.displayMetrics.density
         val pad = (16 * dp).toInt()
+        val scroll = ScrollView(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
+            setPadding(pad, pad / 2, pad, pad / 2)
         }
+        scroll.addView(box)
+
+        val lblMode = TextView(this).apply {
+            text = "ডেলিভারি ধরন"
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, (4 * dp).toInt())
+        }
+        val rgDelivery = android.widget.RadioGroup(this).apply {
+            orientation = android.widget.RadioGroup.HORIZONTAL
+        }
+        val rbHome = android.widget.RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "হোম ডেলিভারি"
+            isChecked = !currentStatus.contains("পয়েন্ট") && !currentStatus.lowercase().contains("point")
+        }
+        val rbPoint = android.widget.RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "পয়েন্ট ডেলিভারি"
+            isChecked = currentStatus.contains("পয়েন্ট") || currentStatus.lowercase().contains("point")
+        }
+        rgDelivery.addView(rbHome)
+        rgDelivery.addView(rbPoint)
+
+        val providers = listOf("Steadfast", "Pathao", "RedX")
+        val spProvider = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, providers)
+            val idx = providers.indexOfFirst { it.equals(currentCourier, ignoreCase = true) }
+            if (idx >= 0) setSelection(idx)
+        }
+
         val etCourier = EditText(this).apply {
-            hint = "কুরিয়ারের নাম (Steadfast / Pathao / RedX)"
+            hint = "কুরিয়ার নাম (ম্যানুয়াল সেভ)"
             setText(currentCourier)
         }
         val etTrack = EditText(this).apply {
-            hint = "ট্র্যাকিং কোড / কনসাইনমেন্ট আইডি"
+            hint = "ট্র্যাকিং কোড"
             setText(currentTracking)
         }
         val etCStatus = EditText(this).apply {
-            hint = "স্ট্যাটাস (যেমন: ট্রানজিটে আছে)"
+            hint = "স্ট্যাটাস"
             setText(currentStatus)
         }
+
+        box.addView(lblMode)
+        box.addView(rgDelivery)
+        box.addView(spProvider)
         box.addView(etCourier)
         box.addView(etTrack)
         box.addView(etCStatus)
 
         AlertDialog.Builder(this)
-            .setTitle("$orderCode — কুরিয়ার তথ্য")
-            .setView(box)
+            .setTitle("$orderCode · কুরিয়ার")
+            .setView(scroll)
             .setNegativeButton("বাতিল", null)
-            .setPositiveButton("সেভ করুন") { _, _ ->
+            .setNeutralButton("ম্যানুয়াল সেভ") { _, _ ->
+                val modeLabel = if (rbPoint.isChecked) "পয়েন্ট ডেলিভারি" else "হোম ডেলিভারি"
+                val st = etCStatus.text.toString().trim().ifEmpty { modeLabel }
                 val payload = JSONObject().apply {
                     put("status", "shipped")
                     put("courierName", etCourier.text.toString().trim())
                     put("trackingCode", etTrack.text.toString().trim())
-                    put("courierStatus", etCStatus.text.toString().trim())
+                    put("courierStatus", st)
                 }
                 executor.execute {
                     try {
                         val (resCode, _) = mobileApiRequest("PUT", "/api/mobile/orders/$orderId", payload)
                         runOnUiThread {
                             if (resCode in 200..299) {
-                                Toast.makeText(this@MainActivity, "কুরিয়ার তথ্য সেভ ও ওয়েবসাইটে সিঙ্ক হয়েছে", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this@MainActivity, "কুরিয়ার তথ্য সেভ হয়েছে", Toast.LENGTH_SHORT).show()
                                 loadOrdersFromServer()
                             } else {
                                 Toast.makeText(this@MainActivity, "সেভ হয়নি ($resCode)", Toast.LENGTH_SHORT).show()
@@ -1143,6 +1215,45 @@ class MainActivity : AppCompatActivity() {
                         }
                     } catch (e: Exception) {
                         runOnUiThread { Toast.makeText(this@MainActivity, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            }
+            .setPositiveButton("API-তে পাঠান") { _, _ ->
+                val provider = providers[spProvider.selectedItemPosition].lowercase()
+                val deliveryType = if (rbPoint.isChecked) "point" else "home"
+                val deliveryLabel = if (rbPoint.isChecked) "পয়েন্ট ডেলিভারি" else "হোম ডেলিভারি"
+                val payload = JSONObject().apply {
+                    put("provider", provider)
+                    put("deliveryType", deliveryType)
+                }
+                executor.execute {
+                    try {
+                        val (resCode, body) = mobileApiRequest(
+                            "POST",
+                            "/api/mobile/orders/$orderId/dispatch-courier",
+                            payload
+                        )
+                        runOnUiThread {
+                            if (resCode in 200..299) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "$provider ($deliveryLabel) বুকিং সফল",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                loadOrdersFromServer()
+                            } else {
+                                val errMsg = try {
+                                    JSONObject(body).optString("error", "বুকিং হয়নি ($resCode)")
+                                } catch (_: Exception) {
+                                    "বুকিং হয়নি ($resCode)"
+                                }
+                                Toast.makeText(this@MainActivity, errMsg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            Toast.makeText(this@MainActivity, "ত্রুটি: ${e.message}", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -1224,7 +1335,7 @@ class MainActivity : AppCompatActivity() {
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(getColor(R.color.surface))
+                setBackgroundResource(R.drawable.bg_card)
                 setPadding(pad, pad, pad, pad)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1383,7 +1494,7 @@ class MainActivity : AppCompatActivity() {
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(getColor(R.color.surface))
+                setBackgroundResource(R.drawable.bg_card)
                 setPadding(pad, pad, pad, pad)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1538,6 +1649,36 @@ class MainActivity : AppCompatActivity() {
                         suppressBridgePush = false
                     }
                 }
+            } catch (_: Exception) {
+            }
+            // Sync unified automation switches from server
+            try {
+                val (aCode, aBody) = mobileApiRequest("GET", "/api/mobile/automation")
+                if (aCode in 200..299) {
+                    val aj = JSONObject(aBody)
+                    runOnUiThread {
+                        suppressBridgePush = true
+                        try {
+                            if (aj.has("autoReplyEnabled")) swAutoReplyMaster.isChecked = aj.optBoolean("autoReplyEnabled", true)
+                            if (aj.has("zeroTokenEnabled")) swZeroTokenFaq.isChecked = aj.optBoolean("zeroTokenEnabled", true)
+                            if (aj.has("discountEscalationEnabled")) swDiscountHold.isChecked = aj.optBoolean("discountEscalationEnabled", true)
+                            if (aj.has("moqRuleEnabled")) swMoqRule.isChecked = aj.optBoolean("moqRuleEnabled", true)
+                        } finally {
+                            suppressBridgePush = false
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun pushAutomationToServer(patch: JSONObject) {
+        val raw = Prefs.webhookUrl(this)
+        if (!raw.startsWith("https://")) return
+        executor.execute {
+            try {
+                mobileApiRequest("PUT", "/api/mobile/automation", patch)
             } catch (_: Exception) {
             }
         }

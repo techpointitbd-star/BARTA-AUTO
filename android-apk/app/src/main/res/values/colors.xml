@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_canvas">#F8FAFC</color>
-    <color name="surface">#FFFFFF</color>
-    <color name="border_subtle">#E2E8F0</color>
-    <color name="text_primary">#0F172A</color>
-    <color name="text_secondary">#64748B</color>
-    <color name="brand_teal">#0F766E</color>
-    <color name="brand_teal_soft">#F0FDFA</color>
-    <color name="status_warn">#B45309</color>
-    <color name="status_error">#B91C1C</color>
+    <color name="bg_canvas">#060A12</color>
+    <color name="surface">#0E1626</color>
+    <color name="surface_elevated">#131F35</color>
+    <color name="border_subtle">#1E2D47</color>
+    <color name="text_primary">#F1F5F9</color>
+    <color name="text_secondary">#94A3B8</color>
+    <color name="brand_teal">#14B8A6</color>
+    <color name="brand_teal_dark">#0F766E</color>
+    <color name="brand_teal_soft">#132B2E</color>
+    <color name="text_on_accent">#061214</color>
+    <color name="status_warn">#F59E0B</color>
+    <color name="status_error">#F43F5E</color>
 </resources>

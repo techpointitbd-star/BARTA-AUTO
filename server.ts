@@ -8536,6 +8536,167 @@ class BartaNotificationService : NotificationListenerService() {
 
   app.post('/api/mobile/parse-knowledge', requireMobileToken, handleParseKnowledge);
 
+  // Unified 1-tap automation state for Android app (fully synced with web dashboard)
+  function getMobileAutomationState() {
+    const adv = parseAdvancedAutomationOptions(store.settings.knowledgeParagraph);
+    return {
+      autoReplyEnabled: store.settings.autoReplyEnabled !== false,
+      zeroTokenEnabled: store.settings.zeroTokenEnabled !== false,
+      bridgeEnabled: store.phoneBridge.enabled,
+      allowWhatsappBusiness: store.phoneBridge.allowWhatsappBusiness,
+      allowMetaBusiness: store.phoneBridge.allowMetaBusiness !== false,
+      ignoreGroups: store.phoneBridge.ignoreGroups,
+      discountEscalationEnabled: adv.discountEscalationEnabled,
+      moqRuleEnabled: adv.moqRuleEnabled,
+      defaultCourier: store.integrations.couriers.defaultCourier,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  app.get('/api/mobile/automation', requireMobileToken, (_req: Request, res: Response) => {
+    res.json(getMobileAutomationState());
+  });
+
+  app.put('/api/mobile/automation', requireMobileToken, (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const nextSettings = { ...store.settings };
+    let settingsChanged = false;
+
+    if (b.autoReplyEnabled !== undefined) {
+      nextSettings.autoReplyEnabled = Boolean(b.autoReplyEnabled);
+      settingsChanged = true;
+    }
+    if (b.zeroTokenEnabled !== undefined) {
+      nextSettings.zeroTokenEnabled = Boolean(b.zeroTokenEnabled);
+      settingsChanged = true;
+    }
+    if (b.discountEscalationEnabled !== undefined || b.moqRuleEnabled !== undefined) {
+      const currentAdv = parseAdvancedAutomationOptions(nextSettings.knowledgeParagraph);
+      nextSettings.knowledgeParagraph = upsertAdvancedAutomationOptions(
+        nextSettings.knowledgeParagraph || '',
+        {
+          ...currentAdv,
+          discountEscalationEnabled:
+            b.discountEscalationEnabled !== undefined
+              ? Boolean(b.discountEscalationEnabled)
+              : currentAdv.discountEscalationEnabled,
+          moqRuleEnabled:
+            b.moqRuleEnabled !== undefined
+              ? Boolean(b.moqRuleEnabled)
+              : currentAdv.moqRuleEnabled,
+        }
+      );
+      settingsChanged = true;
+    }
+    if (settingsChanged) {
+      nextSettings.updatedAt = new Date().toISOString();
+      store.settings = nextSettings;
+    }
+
+    const nextBridge = { ...store.phoneBridge };
+    let bridgeChanged = false;
+    if (b.bridgeEnabled !== undefined) {
+      nextBridge.enabled = Boolean(b.bridgeEnabled);
+      bridgeChanged = true;
+    }
+    if (b.allowWhatsappBusiness !== undefined) {
+      nextBridge.allowWhatsappBusiness = Boolean(b.allowWhatsappBusiness);
+      bridgeChanged = true;
+    }
+    if (b.allowMetaBusiness !== undefined) {
+      nextBridge.allowMetaBusiness = Boolean(b.allowMetaBusiness);
+      bridgeChanged = true;
+    }
+    if (b.ignoreGroups !== undefined) {
+      nextBridge.ignoreGroups = Boolean(b.ignoreGroups);
+      bridgeChanged = true;
+    }
+    if (bridgeChanged) {
+      nextBridge.updatedAt = new Date().toISOString();
+      store.phoneBridge = nextBridge;
+    }
+
+    if (typeof b.defaultCourier === 'string') {
+      const p = b.defaultCourier.trim().toLowerCase() as CourierProviderId;
+      if (['steadfast', 'pathao', 'redx'].includes(p)) {
+        store.integrations.couriers.defaultCourier = p;
+      }
+    }
+
+    saveStore();
+    res.json(getMobileAutomationState());
+  });
+
+  // Mobile 1-tap courier booking with Home Delivery / Point Delivery selection
+  app.post(
+    '/api/mobile/orders/:id/dispatch-courier',
+    requireMobileToken,
+    async (req: Request, res: Response) => {
+      const idx = store.orders.findIndex((o) => o.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
+        return;
+      }
+      const order = store.orders[idx];
+      const requested = String(req.body?.provider || '').trim().toLowerCase();
+      const validProviders: CourierProviderId[] = ['steadfast', 'pathao', 'redx'];
+      const provider: CourierProviderId = validProviders.includes(requested as CourierProviderId)
+        ? (requested as CourierProviderId)
+        : store.integrations.couriers.defaultCourier;
+      const rawDeliveryType = String(req.body?.deliveryType || '').trim().toLowerCase();
+      const deliveryType: 'home' | 'point' = rawDeliveryType === 'point' ? 'point' : 'home';
+      const deliveryTypeLabel = deliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
+
+      try {
+        const result = await dispatchOrderViaCourierApi(
+          store.integrations,
+          provider,
+          order,
+          store.products,
+          deliveryType
+        );
+        const statusWithMode = `${result.courierStatus} · ${deliveryTypeLabel}`.slice(0, 120);
+        const updated: Order = {
+          ...order,
+          courierName: result.courierName,
+          courierDeliveryType: deliveryType,
+          trackingCode: result.trackingCode,
+          consignmentId: result.consignmentId || '',
+          courierStatus: statusWithMode,
+          status:
+            order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
+          updatedAt: new Date().toISOString(),
+        };
+        store.orders[idx] = updated;
+        saveStore();
+        if (
+          store.integrations.telegram.enabled &&
+          store.integrations.telegram.notifyOnCourierDispatch &&
+          store.integrations.telegram.botToken &&
+          store.integrations.telegram.chatId
+        ) {
+          const tgMsg = [
+            `🚚 কুরিয়ারে পাঠানো হয়েছে — ${store.settings.shopName}`,
+            `অর্ডার নং: ${updated.orderCode}`,
+            `কাস্টমার: ${updated.customerName} (${updated.phone})`,
+            `কুরিয়ার: ${result.courierName} (${deliveryTypeLabel})`,
+            updated.consignmentId ? `পার্সেল / কনসাইনমেন্ট ID: #${updated.consignmentId}` : '',
+            `স্ট্যাটাস: ${result.courierStatus}`,
+            `COD বিল: ৳${updated.totalAmount}`,
+          ]
+            .filter(Boolean)
+            .join('\n');
+          void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
+        }
+        res.json({ ok: true, order: updated, dispatch: result });
+      } catch (err) {
+        saveStore();
+        const msg = err instanceof Error ? err.message : 'কুরিয়ারে পাঠাতে সমস্যা হয়েছে।';
+        res.status(400).json({ error: msg });
+      }
+    }
+  );
+
   function buildMergedCrmCustomers(): Array<
     CustomerProfile & {
       orderCount: number;
@@ -9137,7 +9298,7 @@ class BartaNotificationService : NotificationListenerService() {
       versionCode: envCode > 0 ? envCode : localVer.versionCode,
       versionName: envName || localVer.versionName,
       tagName: `v${envName || localVer.versionName}`,
-      releaseNotes: 'নতুন আপডেট পাওয়া যাচ্ছে। টাইমআউট সমাধান ও ইন-অ্যাপ আপডেট সিস্টেম যুক্ত হয়েছে।',
+      releaseNotes: 'v2.0.0: Obsidian ডার্ক UI, ফুল অটোমেশন কন্ট্রোল ও হোম/পয়েন্ট কুরিয়ার বুকিং।',
       githubReleaseUrl: fallbackReleaseUrl,
       assetApiUrl: null,
       browserDownloadUrl: validDirectOverride || null,

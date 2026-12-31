@@ -62,32 +62,24 @@ export function PWAInstallButton({ compact = false, variant = 'light' }: PWAInst
             </div>
 
             {isIOS ? (
-              <ol className="text-sm text-slate-600 space-y-2 list-decimal list-inside leading-relaxed">
-                <li>Safari ব্রাউজারের নিচে <strong>Share</strong> বাটনে চাপুন।</li>
-                <li>নিচে স্ক্রল করে <strong>Add to Home Screen</strong> নির্বাচন করুন।</li>
-                <li><strong>Add</strong> চাপলেই ফোনে অ্যাপটি ইনস্টল হয়ে যাবে।</li>
+              <ol className="text-sm text-slate-600 space-y-1.5 list-decimal list-inside">
+                <li><strong>Share</strong> বাটনে চাপুন</li>
+                <li><strong>Add to Home Screen</strong> সিলেক্ট করুন</li>
+                <li><strong>Add</strong> চাপুন</li>
               </ol>
             ) : (
-              <ol className="text-sm text-slate-600 space-y-2 list-decimal list-inside leading-relaxed">
-                <li>পাবলিশ করা লিংকটি ফোনের <strong>Chrome</strong> ব্রাউজারে খুলুন।</li>
-                <li>উপরের ডানদিকের মেনু (⋮) থেকে <strong>Install app</strong> বা <strong>Add to Home screen</strong> চাপুন।</li>
-                <li>হোম স্ক্রিনে আইকন চলে আসবে এবং সরাসরি অ্যাপ হিসেবে চলবে।</li>
+              <ol className="text-sm text-slate-600 space-y-1.5 list-decimal list-inside">
+                <li>Chrome মেনু (⋮) খুলুন</li>
+                <li><strong>Install app</strong> বা <strong>Add to Home screen</strong> চাপুন</li>
               </ol>
             )}
-
-            <p className="text-xs text-slate-500 leading-relaxed border-t border-slate-100 pt-3">
-              মনে রাখবেন: এই ওয়েব অ্যাপ দিয়ে সব প্রোডাক্ট, লগ ও নিয়ম ফোন থেকেই নিয়ন্ত্রণ করতে
-              পারবেন। সরাসরি WhatsApp/Messenger নোটিফিকেশন পড়ে অটো-রিপ্লাই দেওয়ার জন্য{' '}
-              <strong>ফোন কানেক্ট</strong> ট্যাব থেকে আপনার APK বা AutoResponder এককালীন চালু করে
-              নিন।
-            </p>
 
             <button
               type="button"
               onClick={() => setShowGuide(false)}
               className="w-full h-10 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg cursor-pointer"
             >
-              বুঝেছি
+              বন্ধ করুন
             </button>
           </div>
         </div>

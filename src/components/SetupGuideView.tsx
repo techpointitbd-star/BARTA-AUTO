@@ -67,8 +67,8 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
       setForm(data as StoreSettings);
       setSaveMessage(
         data.memoryReset
-          ? 'নতুন নীতিমালা সেভ হয়েছে এবং আগের চ্যাট মেমরি রিসেট করা হয়েছে — এখন থেকে AI শুধুমাত্র এই সর্বশেষ নিয়মটিই অনুসরণ করবে।'
-          : 'দোকানের নীতিমালা সংরক্ষণ হয়েছে — পরবর্তী প্রতিটি রিপ্লাইয়ে এই সর্বশেষ নিয়মটি কার্যকর হবে।'
+          ? 'সেভ হয়েছে · চ্যাট মেমরি রিসেট সম্পন্ন।'
+          : 'দোকানের নীতিমালা সেভ হয়েছে।'
       );
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
@@ -84,7 +84,7 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
     try {
       const res = await apiFetch('/api/ai/reset-memory', { method: 'POST' });
       if (!res.ok) throw new Error('মেমরি রিসেট করা যায়নি।');
-      setSaveMessage('আগের সব চ্যাট মেমরি মুছে ফেলা হয়েছে! AI এখন শুধু সর্বশেষ নীতিমালা মেনে উত্তর দেবে।');
+      setSaveMessage('চ্যাট মেমরি রিসেট হয়েছে।');
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
     } finally {
@@ -99,11 +99,10 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
         <div className="pb-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              দোকানের তথ্য ও রিপ্লাই নীতিমালা
+              দোকানের তথ্য ও নীতিমালা
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              কোনো অফিসিয়াল Meta লিংক ছাড়াই সরাসরি নোটিফিকেশন থেকে যাওয়া প্রতিটি রিপ্লাই এই নিয়ম মেনে
-              তৈরি হবে
+              সব অটো-রিপ্লাই এই নিয়ম মেনে তৈরি হবে।
             </p>
           </div>
           <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
@@ -283,14 +282,11 @@ export function SetupGuideView({ settings, readiness, onSettingsSaved }: SetupGu
       {/* Optional collapsed advanced section so Meta never gets in the way */}
       <details className="bg-white border border-slate-200 rounded-xl p-5 group">
         <summary className="list-none flex items-center justify-between gap-3 cursor-pointer text-sm font-medium text-slate-700">
-          <span>ঐচ্ছিক (অ্যাডভান্সড): ভবিষ্যতে অফিসিয়াল API যুক্ত করতে চাইলে</span>
+          <span>অ্যাডভান্সড · অফিসিয়াল Webhook</span>
           <ChevronDown className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-180" />
         </summary>
         <div className="mt-4 pt-4 border-t border-slate-200 space-y-3 text-xs text-slate-600">
-          <p className="leading-relaxed">
-            আপনার সরাসরি ফোন নোটিফিকেশন সিস্টেমের জন্য এগুলো মোটেও লাগবে না। ভবিষ্যতে কখনো অফিসিয়াল
-            Webhook সংযোগ করতে চাইলে নিচের ঠিকানাটি ব্যবহার করতে পারবেন।
-          </p>
+          <p>ভবিষ্যতে অফিসিয়াল Meta API যুক্ত করলে নিচের Webhook ব্যবহার করুন।</p>
           <div className="flex items-center gap-2">
             <code className="flex-1 min-w-0 truncate px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono text-slate-800">
               {metaWebhookUrl}

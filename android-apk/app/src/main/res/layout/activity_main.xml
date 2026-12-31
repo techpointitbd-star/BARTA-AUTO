@@ -5,7 +5,7 @@
     android:background="@color/bg_canvas"
     android:orientation="vertical">
 
-    <!-- Top Header + Version -->
+    <!-- Futuristic Obsidian Top Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -14,8 +14,8 @@
         android:orientation="horizontal"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
-        android:paddingTop="12dp"
-        android:paddingBottom="10dp">
+        android:paddingTop="14dp"
+        android:paddingBottom="12dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -37,117 +37,30 @@
                 android:layout_height="wrap_content"
                 android:text="@string/default_shop_name"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/tvAppVersion"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@color/bg_canvas"
+            android:background="@drawable/bg_badge_version"
             android:paddingStart="10dp"
             android:paddingEnd="10dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:text="v1.7.0"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
+            android:text="v2.0.0"
+            android:textColor="@color/brand_teal"
+            android:textSize="11sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 6-Tab Bar (includes Full Web Dashboard for 100% Web-to-App Parity) -->
-    <LinearLayout
+    <View
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/surface"
-        android:orientation="horizontal"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="10dp">
+        android:layout_height="1dp"
+        android:background="@color/border_subtle" />
 
-        <Button
-            android:id="@+id/tabControl"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginEnd="2dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/brand_teal"
-            android:padding="0dp"
-            android:text="নিয়ন্ত্রণ"
-            android:textAllCaps="false"
-            android:textColor="@color/surface"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/tabDashboard"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="2dp"
-            android:layout_marginEnd="2dp"
-            android:layout_weight="1.15"
-            android:backgroundTint="@color/bg_canvas"
-            android:padding="0dp"
-            android:text="ড্যাশবোর্ড"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/tabOrders"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="2dp"
-            android:layout_marginEnd="2dp"
-            android:layout_weight="0.9"
-            android:backgroundTint="@color/bg_canvas"
-            android:padding="0dp"
-            android:text="অর্ডার"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/tabEscalations"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="2dp"
-            android:layout_marginEnd="2dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/bg_canvas"
-            android:padding="0dp"
-            android:text="হোলসেল"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/tabProducts"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="2dp"
-            android:layout_marginEnd="2dp"
-            android:layout_weight="0.85"
-            android:backgroundTint="@color/bg_canvas"
-            android:padding="0dp"
-            android:text="পণ্য"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="10sp" />
-
-        <Button
-            android:id="@+id/tabSettings"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="2dp"
-            android:layout_weight="0.9"
-            android:backgroundTint="@color/bg_canvas"
-            android:padding="0dp"
-            android:text="সেটিংস"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="10sp" />
-    </LinearLayout>
-
-    <!-- Full Live Web Dashboard (100% Web-to-App Control Parity) -->
+    <!-- Full Live Web Dashboard -->
     <LinearLayout
         android:id="@+id/sectionWebDashboard"
         android:layout_width="match_parent"
@@ -164,16 +77,16 @@
             android:orientation="horizontal"
             android:paddingStart="10dp"
             android:paddingEnd="10dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp">
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
 
             <Button
                 android:id="@+id/btnWebBack"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:backgroundTint="@color/bg_canvas"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_btn_ghost"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:text="← পিছনে"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
@@ -188,21 +101,22 @@
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="পূর্ণ ওয়েব ড্যাশবোর্ড"
+                android:text="ওয়েব কমান্ড সেন্টার"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnWebReload"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:backgroundTint="@color/brand_teal"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_btn_primary"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
                 android:text="রিফ্রেশ"
                 android:textAllCaps="false"
-                android:textColor="@color/surface"
-                android:textSize="11sp" />
+                android:textColor="@color/text_on_accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <WebView
@@ -212,6 +126,7 @@
             android:layout_weight="1" />
     </LinearLayout>
 
+    <!-- Scrollable Native Content -->
     <ScrollView
         android:id="@+id/scrollNative"
         android:layout_width="match_parent"
@@ -223,15 +138,15 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="14dp">
 
-            <!-- Auto-Update Banner (visible on any tab when update available) -->
+            <!-- Auto-Update Banner -->
             <LinearLayout
                 android:id="@+id/layoutUpdateBanner"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"
-                android:background="@color/brand_teal_soft"
+                android:background="@drawable/bg_hero_obsidian"
                 android:orientation="vertical"
                 android:padding="14dp"
                 android:visibility="gone">
@@ -240,7 +155,7 @@
                     android:id="@+id/tvUpdateTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="নতুন আপডেট পাওয়া গেছে"
+                    android:text="নতুন আপডেট প্রস্তুত"
                     android:textColor="@color/brand_teal"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -250,7 +165,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:textColor="@color/text_primary"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <Button
@@ -258,11 +173,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="10dp"
-                    android:backgroundTint="@color/brand_teal"
-                    android:text="এখনই আপডেট করুন"
+                    android:background="@drawable/bg_btn_primary"
+                    android:text="আপডেট ইনস্টল করুন"
                     android:textAllCaps="false"
-                    android:textColor="@color/surface"
-                    android:textSize="13sp" />
+                    android:textColor="@color/text_on_accent"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvUpdateProgress"
@@ -270,30 +186,32 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     android:visibility="gone" />
             </LinearLayout>
 
-            <!-- SECTION 1: CONTROL -->
+            <!-- SECTION 1: CONTROL & AUTOMATION HUB -->
             <LinearLayout
                 android:id="@+id/sectionControl"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
+                <!-- Obsidian Hero Card: Permissions -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_hero_obsidian"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="নোটিফিকেশন অ্যাক্সেস অবস্থা"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:text="সিস্টেম স্ট্যাটাস"
+                        android:textColor="@color/brand_teal"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvPermissionStatus"
@@ -302,88 +220,132 @@
                         android:layout_marginTop="4dp"
                         android:text="যাচাই করা হচ্ছে..."
                         android:textColor="@color/text_primary"
-                        android:textSize="15sp"
+                        android:textSize="16sp"
                         android:textStyle="bold" />
-
-                    <Button
-                        android:id="@+id/btnOpenPermission"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:layout_marginTop="10dp"
-                        android:backgroundTint="@color/brand_teal"
-                        android:text="নোটিফিকেশন পারমিশন চালু করুন"
-                        android:textAllCaps="false"
-                        android:textColor="@color/surface"
-                        android:textSize="13sp" />
-
-                    <Button
-                        android:id="@+id/btnBatterySettings"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="8dp"
-                        android:backgroundTint="@color/bg_canvas"
-                        android:text="ব্যাটারি অপ্টিমাইজেশন বন্ধ করুন"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginTop="12dp"
-                        android:background="@color/bg_canvas" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Meta Business Suite অটো-ওপেন (Accessibility)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
 
                     <TextView
                         android:id="@+id/tvAccessibilityStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="যাচাই করা হচ্ছে..."
-                        android:textColor="@color/text_primary"
+                        android:text="Meta Suite যাচাই..."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnOpenPermission"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_btn_primary"
+                        android:text="নোটিফিকেশন অনুমতি"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_on_accent"
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
-                    <Button
-                        android:id="@+id/btnOpenAccessibility"
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:backgroundTint="@color/bg_canvas"
-                        android:text="Accessibility চালু করুন (Meta Business Suite)"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnBatterySettings"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_btn_ghost"
+                            android:text="ব্যাটারি সেটিংস"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="11sp" />
+
+                        <Button
+                            android:id="@+id/btnOpenAccessibility"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_btn_ghost"
+                            android:text="Meta Accessibility"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
                 </LinearLayout>
 
+                <!-- Unified Automation Hub (Synced 2-Way with Web) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="অটোমেশন কন্ট্রোল"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Switch
+                        android:id="@+id/swAutoReplyMaster"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="6dp"
+                        android:text="মাস্টার AI অটো-রিপ্লাই"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <Switch
+                        android:id="@+id/swZeroTokenFaq"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="ফাস্ট FAQ অটো-রিপ্লাই"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
 
                     <Switch
                         android:id="@+id/swEnabled"
                         android:layout_width="match_parent"
                         android:layout_height="44dp"
-                        android:text="অটো-রিপ্লাই চালু রাখুন"
+                        android:text="ফোন ব্রিজ চালু"
                         android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:textSize="13sp" />
+
+                    <Switch
+                        android:id="@+id/swDiscountHold"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="ডিসকাউন্ট হোল্ড ও অ্যালার্ট"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <Switch
+                        android:id="@+id/swMoqRule"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:text="স্মার্ট MOQ নিয়ম"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@color/border_subtle" />
 
                     <CheckBox
                         android:id="@+id/cbWhatsappBusiness"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
+                        android:buttonTint="@color/brand_teal"
                         android:text="WhatsApp Business"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
@@ -392,7 +354,8 @@
                         android:id="@+id/cbMetaBusiness"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
-                        android:text="Meta Business Suite (পেইজ মেসেজ)"
+                        android:buttonTint="@color/brand_teal"
+                        android:text="Meta Business Suite"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
 
@@ -400,7 +363,8 @@
                         android:id="@+id/cbIgnoreGroups"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
-                        android:text="গ্রুপ চ্যাটের মেসেজ বাদ দিন"
+                        android:buttonTint="@color/brand_teal"
+                        android:text="গ্রুপ মেসেজ বাদ দিন"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
 
@@ -408,77 +372,83 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Meta Business Suite-এ কোন কোন পেইজে রিপ্লাই যাবে (একাধিক হলে কমা দিন; খালি রাখলে সব পেইজ)"
+                        android:text="অনুমোদিত পেইজ"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <EditText
                         android:id="@+id/etAllowedPages"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="4dp"
-                        android:background="@color/bg_canvas"
-                        android:hint="যেমন: আপনার পেইজ ১, পেইজ ২"
+                        android:background="@drawable/bg_input"
+                        android:hint="খালি রাখলে সব পেইজ"
                         android:inputType="text"
-                        android:padding="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="12sp" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="যাদের মেসেজে রিপ্লাই দেবে না (WhatsApp Business ও Meta Business Suite)"
+                        android:text="ব্লক তালিকা"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <EditText
                         android:id="@+id/etIgnoredContacts"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="4dp"
-                        android:background="@color/bg_canvas"
-                        android:hint="যেমন: আম্মু, পার্সোনাল"
+                        android:background="@drawable/bg_input"
+                        android:hint="যেমন: পার্সোনাল, 017..."
                         android:inputType="text"
-                        android:padding="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="12sp" />
 
                     <Button
                         android:id="@+id/btnSaveFilters"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="10dp"
-                        android:backgroundTint="@color/text_primary"
-                        android:text="পেইজ ও চ্যাট ফিল্টার সেভ করুন"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_btn_primary"
+                        android:text="ফিল্টার ও অটোমেশন সেভ"
                         android:textAllCaps="false"
-                        android:textColor="@color/surface"
-                        android:textSize="12sp" />
+                        android:textColor="@color/text_on_accent"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
+                <!-- Last Auto Reply Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="সর্বশেষ অটো-রিপ্লাই"
+                        android:text="সর্বশেষ রিপ্লাই"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <TextView
                         android:id="@+id/tvLastReply"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="এখনো কোনো নোটিফিকেশনে রিপ্লাই পাঠানো হয়নি।"
+                        android:layout_marginTop="4dp"
+                        android:text="কোনো রিপ্লাই এখনো পাঠানো হয়নি।"
                         android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
+                        android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -493,7 +463,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
@@ -516,12 +486,15 @@
                         <Button
                             android:id="@+id/btnRefreshOrders"
                             android:layout_width="wrap_content"
-                            android:layout_height="38dp"
-                            android:backgroundTint="@color/brand_teal"
+                            android:layout_height="36dp"
+                            android:background="@drawable/bg_btn_primary"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="রিফ্রেশ"
                             android:textAllCaps="false"
-                            android:textColor="@color/surface"
-                            android:textSize="12sp" />
+                            android:textColor="@color/text_on_accent"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <TextView
@@ -529,9 +502,9 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="কাস্টমার চ্যাটে ফোন ও ঠিকানা দিলেই এখানে অটো-অর্ডার তৈরি হবে।"
+                        android:text="অর্ডার তালিকা প্রস্তুত।"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -542,7 +515,7 @@
                     android:orientation="vertical" />
             </LinearLayout>
 
-            <!-- SECTION 2B: ESCALATIONS (BARGAINING & WHOLESALE) -->
+            <!-- SECTION 3: ESCALATIONS -->
             <LinearLayout
                 android:id="@+id/sectionEscalations"
                 android:layout_width="match_parent"
@@ -553,7 +526,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
@@ -576,12 +549,15 @@
                         <Button
                             android:id="@+id/btnRefreshEscalations"
                             android:layout_width="wrap_content"
-                            android:layout_height="38dp"
-                            android:backgroundTint="@color/brand_teal"
+                            android:layout_height="36dp"
+                            android:background="@drawable/bg_btn_primary"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="রিফ্রেশ"
                             android:textAllCaps="false"
-                            android:textColor="@color/surface"
-                            android:textSize="12sp" />
+                            android:textColor="@color/text_on_accent"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <TextView
@@ -589,9 +565,9 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="কাস্টমার দাম কমানো বা হোলসেল চাইলে সেই চ্যাটগুলো এখানে আলাদা করে জমা হবে।"
+                        android:text="কোনো পেন্ডিং অনুরোধ নেই।"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -602,7 +578,7 @@
                     android:orientation="vertical" />
             </LinearLayout>
 
-            <!-- SECTION 3: PRODUCTS -->
+            <!-- SECTION 4: PRODUCTS -->
             <LinearLayout
                 android:id="@+id/sectionProducts"
                 android:layout_width="match_parent"
@@ -614,50 +590,44 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="এক প্যারাগ্রাফে সব পণ্য ও নিয়ম সেটআপ (AI)"
+                        android:text="AI পণ্য ও নিয়ম ইম্পোর্ট"
                         android:textColor="@color/brand_teal"
                         android:textSize="14sp"
                         android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="সব পণ্যের দাম, স্টক, ডেলিভারি ও আচরণের নিয়ম একসাথে লিখে দিন — অ্যাপ ও ওয়েবসাইটে অটো আপডেট হবে।"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
 
                     <EditText
                         android:id="@+id/etKnowledgeParagraph"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:background="@color/bg_canvas"
+                        android:background="@drawable/bg_input"
                         android:gravity="top|start"
-                        android:hint="আপনার দোকানের পণ্যের নাম, দাম, স্টক, ডেলিভারি চার্জ ও কথা বলার নিয়ম একসাথে লিখুন..."
+                        android:hint="পণ্যের নাম, দাম ও নিয়ম লিখুন..."
                         android:inputType="textMultiLine"
                         android:minLines="3"
-                        android:padding="10dp"
+                        android:padding="12dp"
                         android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="12sp" />
 
                     <Button
                         android:id="@+id/btnParseKnowledge"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
+                        android:layout_height="44dp"
                         android:layout_marginTop="8dp"
-                        android:backgroundTint="@color/brand_teal"
-                        android:text="অটোমেটিক সাজিয়ে সেভ করুন"
+                        android:background="@drawable/bg_btn_primary"
+                        android:text="সাজিয়ে সেভ করুন"
                         android:textAllCaps="false"
-                        android:textColor="@color/surface"
-                        android:textSize="12sp" />
+                        android:textColor="@color/text_on_accent"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvKnowledgeStatus"
@@ -665,21 +635,21 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:textColor="@color/brand_teal"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:visibility="gone" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="নতুন পণ্য যোগ করুন"
+                        android:text="নতুন পণ্য"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -687,11 +657,14 @@
                     <EditText
                         android:id="@+id/etNewProdName"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="8dp"
-                        android:background="@color/bg_canvas"
+                        android:background="@drawable/bg_input"
                         android:hint="পণ্যের নাম"
-                        android:padding="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="13sp" />
 
                     <LinearLayout
@@ -703,36 +676,45 @@
                         <EditText
                             android:id="@+id/etNewProdPrice"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="42dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:background="@color/bg_canvas"
-                            android:hint="দাম (টাকা)"
+                            android:background="@drawable/bg_input"
+                            android:hint="দাম (৳)"
                             android:inputType="number"
-                            android:padding="10dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
                             android:textSize="13sp" />
 
                         <EditText
                             android:id="@+id/etNewProdStock"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="42dp"
                             android:layout_marginStart="6dp"
                             android:layout_weight="1"
-                            android:background="@color/bg_canvas"
-                            android:hint="স্টক সংখ্যা"
+                            android:background="@drawable/bg_input"
+                            android:hint="স্টক"
                             android:inputType="number"
-                            android:padding="10dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
                             android:textSize="13sp" />
                     </LinearLayout>
 
                     <EditText
                         android:id="@+id/etNewProdDesc"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="8dp"
-                        android:background="@color/bg_canvas"
-                        android:hint="সংক্ষিপ্ত বিবরণ / কালার / ওয়ারেন্টি"
-                        android:padding="10dp"
+                        android:background="@drawable/bg_input"
+                        android:hint="সংক্ষিপ্ত বিবরণ"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="13sp" />
 
                     <LinearLayout
@@ -747,17 +729,20 @@
                             android:layout_height="44dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:backgroundTint="@color/brand_teal"
-                            android:text="পণ্য যোগ করুন"
+                            android:background="@drawable/bg_btn_primary"
+                            android:text="পণ্য যোগ"
                             android:textAllCaps="false"
-                            android:textColor="@color/surface"
-                            android:textSize="13sp" />
+                            android:textColor="@color/text_on_accent"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
                         <Button
                             android:id="@+id/btnRefreshProducts"
                             android:layout_width="wrap_content"
                             android:layout_height="44dp"
-                            android:backgroundTint="@color/bg_canvas"
+                            android:background="@drawable/bg_btn_ghost"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
                             android:text="রিফ্রেশ"
                             android:textAllCaps="false"
                             android:textColor="@color/text_primary"
@@ -771,7 +756,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     android:visibility="gone" />
 
                 <LinearLayout
@@ -782,7 +767,7 @@
                     android:orientation="vertical" />
             </LinearLayout>
 
-            <!-- SECTION 4: SETTINGS & LINK -->
+            <!-- SECTION 5: SETTINGS & LINK -->
             <LinearLayout
                 android:id="@+id/sectionSettings"
                 android:layout_width="match_parent"
@@ -793,14 +778,14 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="দোকানের তথ্য (সার্ভারের সাথে সিঙ্ক)"
+                        android:text="দোকানের তথ্য"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -808,11 +793,14 @@
                     <EditText
                         android:id="@+id/etShopName"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="8dp"
-                        android:background="@color/bg_canvas"
+                        android:background="@drawable/bg_input"
                         android:hint="দোকানের নাম"
-                        android:padding="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="13sp" />
 
                     <LinearLayout
@@ -824,56 +812,71 @@
                         <EditText
                             android:id="@+id/etDeliveryInside"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="42dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:background="@color/bg_canvas"
-                            android:hint="ঢাকার ভেতরে (৳)"
+                            android:background="@drawable/bg_input"
+                            android:hint="ঢাকা ভেতরে (৳)"
                             android:inputType="number"
-                            android:padding="10dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
                             android:textSize="13sp" />
 
                         <EditText
                             android:id="@+id/etDeliveryOutside"
                             android:layout_width="0dp"
-                            android:layout_height="wrap_content"
+                            android:layout_height="42dp"
                             android:layout_marginStart="6dp"
                             android:layout_weight="1"
-                            android:background="@color/bg_canvas"
-                            android:hint="ঢাকার বাইরে (৳)"
+                            android:background="@drawable/bg_input"
+                            android:hint="ঢাকা বাইরে (৳)"
                             android:inputType="number"
-                            android:padding="10dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
                             android:textSize="13sp" />
                     </LinearLayout>
 
                     <EditText
                         android:id="@+id/etOrderPhone"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="8dp"
-                        android:background="@color/bg_canvas"
-                        android:hint="অর্ডার ফোন নম্বর"
-                        android:padding="10dp"
+                        android:background="@drawable/bg_input"
+                        android:hint="হটলাইন নম্বর"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="13sp" />
 
                     <EditText
                         android:id="@+id/etDeliveryTime"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="8dp"
-                        android:background="@color/bg_canvas"
+                        android:background="@drawable/bg_input"
                         android:hint="ডেলিভারি সময়"
-                        android:padding="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="13sp" />
 
                     <EditText
                         android:id="@+id/etReplyInstruction"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="8dp"
-                        android:background="@color/bg_canvas"
-                        android:hint="রিপ্লাইয়ের বিশেষ নির্দেশনা"
-                        android:padding="10dp"
+                        android:background="@drawable/bg_input"
+                        android:hint="বিশেষ নির্দেশনা"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
                         android:textSize="12sp" />
 
                     <Button
@@ -881,11 +884,12 @@
                         android:layout_width="match_parent"
                         android:layout_height="44dp"
                         android:layout_marginTop="10dp"
-                        android:backgroundTint="@color/brand_teal"
-                        android:text="দোকানের তথ্য সেভ করুন"
+                        android:background="@drawable/bg_btn_primary"
+                        android:text="সেভ করুন"
                         android:textAllCaps="false"
-                        android:textColor="@color/surface"
-                        android:textSize="13sp" />
+                        android:textColor="@color/text_on_accent"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tvSettingsStatus"
@@ -893,7 +897,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:visibility="gone" />
                 </LinearLayout>
 
@@ -901,25 +905,26 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="সংযুক্ত সার্ভার লিংক"
+                        android:text="সার্ভার লিংক"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <EditText
                         android:id="@+id/etWebhookUrl"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="42dp"
                         android:layout_marginTop="6dp"
-                        android:background="@color/bg_canvas"
+                        android:background="@drawable/bg_input"
                         android:inputType="textUri"
-                        android:padding="10dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:textColor="@color/text_primary"
                         android:textSize="11sp" />
 
@@ -935,10 +940,10 @@
                             android:layout_height="44dp"
                             android:layout_marginEnd="6dp"
                             android:layout_weight="1"
-                            android:backgroundTint="@color/text_primary"
-                            android:text="লিংক সেভ করুন"
+                            android:background="@drawable/bg_btn_ghost"
+                            android:text="লিংক সেভ"
                             android:textAllCaps="false"
-                            android:textColor="@color/surface"
+                            android:textColor="@color/text_primary"
                             android:textSize="12sp" />
 
                         <Button
@@ -947,11 +952,12 @@
                             android:layout_height="44dp"
                             android:layout_marginStart="6dp"
                             android:layout_weight="1"
-                            android:backgroundTint="@color/brand_teal"
-                            android:text="কানেকশন টেস্ট"
+                            android:background="@drawable/bg_btn_primary"
+                            android:text="টেস্ট"
                             android:textAllCaps="false"
-                            android:textColor="@color/surface"
-                            android:textSize="12sp" />
+                            android:textColor="@color/text_on_accent"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <TextView
@@ -960,7 +966,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:visibility="gone" />
                 </LinearLayout>
 
@@ -968,7 +974,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:background="@color/surface"
+                    android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
 
@@ -976,8 +982,8 @@
                         android:id="@+id/btnCheckUpdate"
                         android:layout_width="match_parent"
                         android:layout_height="44dp"
-                        android:backgroundTint="@color/bg_canvas"
-                        android:text="নতুন আপডেট চেক করুন"
+                        android:background="@drawable/bg_btn_ghost"
+                        android:text="আপডেট চেক করুন"
                         android:textAllCaps="false"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
@@ -988,11 +994,105 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
+                        android:textSize="11sp"
                         android:visibility="gone" />
                 </LinearLayout>
             </LinearLayout>
 
         </LinearLayout>
     </ScrollView>
+
+    <!-- Futuristic Obsidian Bottom Navigation Dock (Thumb-Zone Ergonomics) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/surface"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_tab_dock"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="3dp">
+
+            <Button
+                android:id="@+id/tabControl"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_primary"
+                android:padding="0dp"
+                android:text="কন্ট্রোল"
+                android:textAllCaps="false"
+                android:textColor="@color/text_on_accent"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/tabDashboard"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:padding="0dp"
+                android:text="ওয়েব"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/tabOrders"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:padding="0dp"
+                android:text="অর্ডার"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/tabEscalations"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:padding="0dp"
+                android:text="হোলসেল"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/tabProducts"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:padding="0dp"
+                android:text="পণ্য"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/tabSettings"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:padding="0dp"
+                android:text="সেটিংস"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>
