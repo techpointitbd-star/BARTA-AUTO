@@ -19,6 +19,13 @@ import {
   Send,
   Pause,
   Play,
+  Copy,
+  Check,
+  PackagePlus,
+  Building2,
+  UserRound,
+  PhoneCall,
+  ArrowRight,
 } from 'lucide-react';
 import type {
   BackupStatusPayload,
@@ -43,17 +50,25 @@ import {
   type DateFilterState,
 } from '../utils/dateFilter';
 import { DateFilterBar } from './DateFilterBar';
+import { CrmQuickOrderModal } from './CrmQuickOrderModal';
 
 interface CrmCustomerRow extends CustomerProfile {
   orderCount: number;
   deliveredCount: number;
   undeliveredCount: number;
+  pointOrderCount?: number;
+  customerSegment?: 'retail' | 'wholesale';
   totalSpent: number;
   lastOrderAt: string | null;
 }
 
 interface CrmViewProps {
   userRole: UserRole;
+  orders?: Order[];
+  products?: Product[];
+  settings?: StoreSettings;
+  onOrderCreated?: (order: Order) => void;
+  onNavigateToOrders?: () => void;
   onCustomersUpdated?: (next: CustomerProfile[]) => void;
   onBackupRestored?: (payload: {
     products: Product[];
@@ -64,17 +79,43 @@ interface CrmViewProps {
   }) => void;
 }
 
+type CrmSegmentTab = 'retail' | 'wholesale' | 'all';
 type CrmFilter = 'all' | 'overdue' | 'today' | 'upcoming' | 'ordered' | 'vip' | 'paused';
 
-const TAG_PRESETS = ['নতুন কাস্টমার', 'রিপিট কাস্টমার', 'VIP', 'হোলসেল', 'ফলোআপ'];
+const TAG_PRESETS = ['নতুন কাস্টমার', 'রিপিট কাস্টমার', 'VIP', 'হোলসেল', 'পাইকার', 'ফলোআপ'];
+
+const CALL_OUTCOME_PRESETS: Array<{ label: string; text: string; followUpDays?: number }> = [
+  { label: 'কল ধরেনি', text: 'কল করা হয়েছিল — ফোন ধরেননি।', followUpDays: 1 },
+  { label: 'পরে কথা বলবে', text: 'কল করা হয়েছে — পরে কথা বলবেন বলেছেন।', followUpDays: 2 },
+  { label: 'দাম জেনেছে', text: 'কল করে দাম ও বিস্তারিত জানানো হয়েছে — সিদ্ধান্ত নেবেন।', followUpDays: 3 },
+  { label: 'এখন লাগবে না', text: 'কল করা হয়েছে — এখন লাগবে না, পরে যোগাযোগ করতে বলেছেন।', followUpDays: 15 },
+];
 
 const TAG_BADGE_STYLE: Record<string, string> = {
   'নতুন কাস্টমার': 'bg-sky-50 text-sky-800 border-sky-200',
   'রিপিট কাস্টমার': 'bg-teal-50 text-teal-800 border-teal-200',
   VIP: 'bg-amber-50 text-amber-900 border-amber-300',
   'হোলসেল': 'bg-purple-50 text-purple-800 border-purple-200',
+  'পাইকার': 'bg-purple-50 text-purple-800 border-purple-200',
   'ফলোআপ': 'bg-rose-50 text-rose-800 border-rose-200',
 };
+
+function isWholesaleCustomer(
+  cust: CrmCustomerRow,
+  ordersByPhone: Map<string, { pointCount: number }>
+): boolean {
+  if (cust.customerSegment === 'wholesale') return true;
+  if ((cust.pointOrderCount || 0) > 0) return true;
+  if (
+    Array.isArray(cust.tags) &&
+    cust.tags.some((t) => /হোলসেল|পাইকার|পয়েন্ট|পয়েন্ট|wholesale|point/i.test(String(t || '')))
+  ) {
+    return true;
+  }
+  const phoneKey = normalizeBdPhoneLocal(cust.phone || '');
+  if (phoneKey && (ordersByPhone.get(phoneKey)?.pointCount || 0) > 0) return true;
+  return false;
+}
 
 function getDhakaTodayKey(): string {
   return new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -111,7 +152,16 @@ const CHANNEL_LABELS: Record<CustomerInteractionLog['channel'], string> = {
   order: 'অর্ডার',
 };
 
-export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmViewProps) {
+export function CrmView({
+  userRole,
+  orders = [],
+  products = [],
+  settings,
+  onOrderCreated,
+  onNavigateToOrders,
+  onCustomersUpdated,
+  onBackupRestored,
+}: CrmViewProps) {
   const todayKey = useMemo(() => getDhakaTodayKey(), []);
   const isAdmin = userRole === 'owner' || userRole === 'admin';
 
@@ -120,10 +170,17 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
   const [pauseBusyKey, setPauseBusyKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [segmentTab, setSegmentTab] = useState<CrmSegmentTab>('retail');
   const [filter, setFilter] = useState<CrmFilter>('all');
   const [dateFilter, setDateFilter] = useState<DateFilterState>(DEFAULT_DATE_FILTER);
   const [dateField, setDateField] = useState<'activity' | 'lastOrder' | 'followUp'>('activity');
-  const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; isError?: boolean; showOrdersLink?: boolean } | null>(null);
+  const [copiedPhoneKey, setCopiedPhoneKey] = useState<string | null>(null);
+  const [segmentBusyKey, setSegmentBusyKey] = useState<string | null>(null);
+  const [orderModalCustomer, setOrderModalCustomer] = useState<{
+    customer: CrmCustomerRow;
+    mode: 'home' | 'point';
+  } | null>(null);
 
   // Add manual customer form
   const [showAdd, setShowAdd] = useState(false);
@@ -135,7 +192,8 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
     followUpDate: '',
     followUpNote: '',
     notes: '',
-    tags: ['নতুন'] as string[],
+    segment: 'retail' as 'retail' | 'wholesale',
+    tags: ['নতুন কাস্টমার'] as string[],
   });
 
   // Expanded customer editor
@@ -228,9 +286,54 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
     setLogText('');
   }
 
+  const ordersByPhone = useMemo(() => {
+    const map = new Map<string, { pointCount: number }>();
+    for (const o of orders) {
+      const pk = normalizeBdPhoneLocal(o.phone || '');
+      if (!pk) continue;
+      const isPoint =
+        o.courierDeliveryType === 'point' ||
+        /পয়েন্ট|পয়েন্ট|point delivery|পাইকার|হোলসেল|wholesale/i.test(
+          `${o.courierStatus || ''} ${o.notes || ''}`
+        );
+      if (isPoint) {
+        const cur = map.get(pk) || { pointCount: 0 };
+        cur.pointCount += 1;
+        map.set(pk, cur);
+      }
+    }
+    return map;
+  }, [orders]);
+
+  const segmentCounts = useMemo(() => {
+    let retail = 0;
+    let wholesale = 0;
+    let retailSpent = 0;
+    let wholesaleSpent = 0;
+    for (const c of rows) {
+      if (isWholesaleCustomer(c, ordersByPhone)) {
+        wholesale += 1;
+        wholesaleSpent += c.totalSpent || 0;
+      } else {
+        retail += 1;
+        retailSpent += c.totalSpent || 0;
+      }
+    }
+    return {
+      all: rows.length,
+      retail,
+      wholesale,
+      retailSpent,
+      wholesaleSpent,
+    };
+  }, [rows, ordersByPhone]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((c) => {
+      const wholesale = isWholesaleCustomer(c, ordersByPhone);
+      if (segmentTab === 'retail' && wholesale) return false;
+      if (segmentTab === 'wholesale' && !wholesale) return false;
       if (filter === 'overdue' && !(c.followUpDate && c.followUpDate < todayKey)) return false;
       if (filter === 'today' && !(c.followUpDate && c.followUpDate === todayKey)) return false;
       if (filter === 'upcoming' && !(c.followUpDate && c.followUpDate > todayKey)) return false;
@@ -273,7 +376,126 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
         (c.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [rows, search, filter, todayKey, dateFilter, dateField]);
+  }, [rows, search, segmentTab, filter, todayKey, dateFilter, dateField, ordersByPhone]);
+
+  async function handleCopyPhone(phone: string, key: string) {
+    if (!phone) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(phone);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = phone;
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedPhoneKey(key);
+      setTimeout(() => setCopiedPhoneKey((prev) => (prev === key ? null : prev)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  async function handleQuickSegmentSwitch(cust: CrmCustomerRow, target: 'retail' | 'wholesale') {
+    setSegmentBusyKey(cust.key);
+    setNotice(null);
+    const baseTags = (Array.isArray(cust.tags) ? cust.tags : []).filter(
+      (t) => !/হোলসেল|পাইকার|পয়েন্ট|পয়েন্ট|wholesale|point/i.test(String(t || ''))
+    );
+    const nextTags = target === 'wholesale' ? [...baseTags, 'হোলসেল'] : baseTags;
+    try {
+      const res = await apiFetch(`/api/crm/customers/${encodeURIComponent(cust.key)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: cust.displayName,
+          phone: cust.phone,
+          address: cust.address,
+          followUpDate: cust.followUpDate || '',
+          followUpNote: cust.followUpNote || '',
+          notes: cust.notes || '',
+          tags: nextTags,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'ক্যাটাগরি পরিবর্তন হয়নি।');
+      setNotice({
+        text:
+          target === 'wholesale'
+            ? `"${cust.displayName}"-কে পাইকার / পয়েন্ট তালিকায় সরানো হয়েছে।`
+            : `"${cust.displayName}"-কে নরমাল কাস্টমার তালিকায় সরানো হয়েছে।`,
+      });
+      await loadCrm();
+    } catch (err) {
+      setNotice({
+        text: err instanceof Error ? err.message : 'ক্যাটাগরি পরিবর্তন ব্যর্থ।',
+        isError: true,
+      });
+    } finally {
+      setSegmentBusyKey(null);
+    }
+  }
+
+  async function handleQuickCallOutcome(
+    cust: CrmCustomerRow,
+    outcome: { label: string; text: string; followUpDays?: number }
+  ) {
+    setLoggingKey(cust.key);
+    setNotice(null);
+    try {
+      await apiFetch(`/api/crm/customers/${encodeURIComponent(cust.key)}/log`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel: 'call',
+          text: outcome.text,
+          displayName: cust.displayName,
+          phone: cust.phone,
+          address: cust.address,
+        }),
+      });
+      if (outcome.followUpDays) {
+        const nextDate = addDaysFromToday(outcome.followUpDays);
+        await apiFetch(`/api/crm/customers/${encodeURIComponent(cust.key)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            displayName: cust.displayName,
+            phone: cust.phone,
+            address: cust.address,
+            followUpDate: nextDate,
+            followUpNote: outcome.label,
+            notes: cust.notes || '',
+            tags: Array.isArray(cust.tags) ? cust.tags : [],
+          }),
+        });
+        if (editDraft && expandedKey === cust.key) {
+          setEditDraft({
+            ...editDraft,
+            followUpDate: nextDate,
+            followUpNote: outcome.label,
+          });
+        }
+      }
+      setNotice({
+        text: outcome.followUpDays
+          ? `কল লগ সেভ হয়েছে — ${outcome.label} (${outcome.followUpDays} দিন পর ফলোআপ সেট)।`
+          : `কল লগ সেভ হয়েছে — ${outcome.label}।`,
+      });
+      await loadCrm();
+    } catch (err) {
+      setNotice({
+        text: err instanceof Error ? err.message : 'কল লগ সেভ করতে ব্যর্থ।',
+        isError: true,
+      });
+    } finally {
+      setLoggingKey(null);
+    }
+  }
 
   async function handleAddCustomer(e: React.FormEvent) {
     e.preventDefault();
@@ -281,16 +503,29 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
     setAddBusy(true);
     setNotice(null);
     try {
+      const cleanedTags = newCust.tags.filter(
+        (t) => !/হোলসেল|পাইকার/i.test(t)
+      );
+      const finalTags =
+        newCust.segment === 'wholesale'
+          ? [...cleanedTags, 'হোলসেল']
+          : cleanedTags;
       const res = await apiFetch('/api/crm/customers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...newCust,
+          displayName: newCust.displayName,
           phone: normalizeBdPhoneLocal(newCust.phone) || newCust.phone.trim(),
+          address: newCust.address,
+          followUpDate: newCust.followUpDate,
+          followUpNote: newCust.followUpNote,
+          notes: newCust.notes,
+          tags: finalTags,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'কাস্টমার যোগ করা যায়নি।');
+      const addedSegment = newCust.segment;
       setShowAdd(false);
       setNewCust({
         displayName: '',
@@ -299,9 +534,16 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
         followUpDate: '',
         followUpNote: '',
         notes: '',
-        tags: ['নতুন'],
+        segment: segmentTab === 'wholesale' ? 'wholesale' : 'retail',
+        tags: ['নতুন কাস্টমার'],
       });
-      setNotice({ text: 'নতুন কাস্টমার CRM-এ সফলভাবে সংরক্ষিত হয়েছে।' });
+      setSegmentTab(addedSegment);
+      setNotice({
+        text:
+          addedSegment === 'wholesale'
+            ? 'নতুন পাইকার / পয়েন্ট কাস্টমার CRM-এ সংরক্ষিত হয়েছে।'
+            : 'নতুন নরমাল কাস্টমার CRM-এ সংরক্ষিত হয়েছে।',
+      });
       await loadCrm();
       await loadBackupStatus();
     } catch (err) {
@@ -583,7 +825,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
     <div className="space-y-6">
       {notice && (
         <div
-          className={`flex items-start justify-between gap-2 p-3.5 rounded-xl border text-xs ${
+          className={`flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-xl border text-xs ${
             notice.isError
               ? 'bg-red-50 border-red-200 text-red-800'
               : 'bg-teal-50 border-teal-200 text-teal-900'
@@ -597,52 +839,45 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
             )}
             {notice.text}
           </span>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-current/70 hover:text-current cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {notice.showOrdersLink && onNavigateToOrders && (
+              <button
+                type="button"
+                onClick={onNavigateToOrders}
+                className="h-7 px-2.5 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                অর্ডার পেজে দেখুন
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-current/70 hover:text-current cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
-      {/* CRM Summary Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-[11px] text-slate-500">মোট কাস্টমার</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{summary.total}</p>
-        </div>
-        <div className="bg-white border border-rose-200 rounded-xl p-4">
-          <p className="text-[11px] text-rose-700">ওভারডিউ ফলোআপ</p>
-          <p className="mt-1 text-2xl font-bold text-rose-700 tabular-nums">{summary.overdue}</p>
-        </div>
-        <div className="bg-white border border-teal-200 rounded-xl p-4">
-          <p className="text-[11px] text-teal-800">আজ ফলোআপ</p>
-          <p className="mt-1 text-2xl font-bold text-teal-700 tabular-nums">{summary.dueToday}</p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-[11px] text-slate-500">আসন্ন ফলোআপ</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{summary.upcoming}</p>
-        </div>
-      </section>
-
-      {/* Customer CRM Main Card */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm sm:text-base font-semibold text-slate-900">
-              কাস্টমার CRM ও ফলোআপ তালিকা
+      {/* Futuristic Obsidian CRM Hub & Segment Tabs */}
+      <section className="bg-slate-900 text-white rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-base sm:text-lg font-semibold flex items-center gap-2">
+              <PhoneCall className="h-5 w-5 text-teal-400" />
+              কাস্টমার CRM ও কল-টু-অর্ডার হাব
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              সকল চ্যাট ও অর্ডারকৃত কাস্টমারের একীভূত ডাটাবেস — নির্দিষ্ট দিন পর ফলোআপ এবং নিয়মিত কথোপকথনের লগ সার্ভারে স্থায়ীভাবে সেভ থাকে।
+            <p className="text-xs text-slate-300">
+              নরমাল ও পাইকার/পয়েন্ট কাস্টমার আলাদা করে ম্যানেজ করুন — কল দিয়ে সরাসরি এখান থেকেই অর্ডার করুন বা ফলোআপ সেট করুন।
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void loadCrm()}
-              className="h-9 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3 bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               রিফ্রেশ
@@ -650,15 +885,21 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
             <button
               type="button"
               onClick={() => void handleDownloadCrmCsv()}
-              className="h-9 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3 bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              CSV ডাউনলোড
+              CSV
             </button>
             <button
               type="button"
-              onClick={() => setShowAdd((v) => !v)}
-              className="h-9 px-3.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => {
+                setNewCust((prev) => ({
+                  ...prev,
+                  segment: segmentTab === 'wholesale' ? 'wholesale' : 'retail',
+                }));
+                setShowAdd((v) => !v);
+              }}
+              className="h-9 px-3.5 bg-teal-400 hover:bg-teal-300 text-slate-950 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
               {showAdd ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
               {showAdd ? 'বন্ধ করুন' : 'নতুন কাস্টমার'}
@@ -666,13 +907,118 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
           </div>
         </div>
 
+        {/* Segment Tabs (Normal vs Wholesale / Point vs All) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setSegmentTab('retail')}
+            className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+              segmentTab === 'retail'
+                ? 'bg-teal-400/15 border-teal-400/60 text-white'
+                : 'bg-white/[0.04] border-white/[0.09] text-slate-300 hover:bg-white/[0.08]'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <UserRound className={`h-4 w-4 ${segmentTab === 'retail' ? 'text-teal-300' : 'text-slate-400'}`} />
+                <span>নরমাল কাস্টমার</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                হোম ডেলিভারি · মোট ৳{segmentCounts.retailSpent.toLocaleString('en-US')}
+              </p>
+            </div>
+            <span className="text-2xl font-bold tabular-nums text-white shrink-0">
+              {segmentCounts.retail}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSegmentTab('wholesale')}
+            className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+              segmentTab === 'wholesale'
+                ? 'bg-purple-400/20 border-purple-300/60 text-white'
+                : 'bg-white/[0.04] border-white/[0.09] text-slate-300 hover:bg-white/[0.08]'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <Building2 className={`h-4 w-4 ${segmentTab === 'wholesale' ? 'text-purple-300' : 'text-slate-400'}`} />
+                <span>পাইকার / পয়েন্ট ডেলিভারি</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                হোলসেল ও পয়েন্ট · মোট ৳{segmentCounts.wholesaleSpent.toLocaleString('en-US')}
+              </p>
+            </div>
+            <span className="text-2xl font-bold tabular-nums text-white shrink-0">
+              {segmentCounts.wholesale}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSegmentTab('all')}
+            className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+              segmentTab === 'all'
+                ? 'bg-white/[0.14] border-white/40 text-white'
+                : 'bg-white/[0.04] border-white/[0.09] text-slate-300 hover:bg-white/[0.08]'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="text-xs font-semibold">সব কাস্টমার</div>
+              <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                আজ ফলোআপ <strong className="text-teal-300">{summary.dueToday}</strong> · ওভারডিউ{' '}
+                <strong className="text-rose-300">{summary.overdue}</strong> · আসন্ন{' '}
+                <strong className="text-slate-200">{summary.upcoming}</strong>
+              </p>
+            </div>
+            <span className="text-2xl font-bold tabular-nums text-white shrink-0">
+              {segmentCounts.all}
+            </span>
+          </button>
+        </div>
+
+        <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+          <Phone className="h-3.5 w-3.5 text-teal-400 shrink-0" />
+          মোবাইল থেকে <strong className="text-slate-200">কল</strong> বাটনে ক্লিক করলে সরাসরি আপনার ফোনের সিম ডায়ালার ওপেন হবে; পিসিতে নম্বর কপি বা Link to Windows / Phone Link ব্যবহার করতে পারবেন।
+        </p>
+      </section>
+
+      {/* Customer CRM Main Card */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
         {/* Manual Add Form */}
         {showAdd && (
           <form
             onSubmit={handleAddCustomer}
             className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
           >
-            <p className="text-xs font-semibold text-slate-800">নতুন কাস্টমার যোগ করুন</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-800">নতুন কাস্টমার যোগ করুন</p>
+              <div className="inline-flex p-0.5 rounded-lg bg-slate-200/80 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setNewCust({ ...newCust, segment: 'retail' })}
+                  className={`h-7 px-3 rounded-md font-medium cursor-pointer ${
+                    newCust.segment === 'retail'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  নরমাল (হোম)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewCust({ ...newCust, segment: 'wholesale' })}
+                  className={`h-7 px-3 rounded-md font-medium cursor-pointer ${
+                    newCust.segment === 'wholesale'
+                      ? 'bg-purple-700 text-white shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  পাইকার / পয়েন্ট
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <input
                 type="text"
@@ -697,7 +1043,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
               />
               <input
                 type="text"
-                placeholder="ঠিকানা"
+                placeholder="ঠিকানা / পয়েন্ট ডেলিভারি হাব"
                 value={newCust.address}
                 onChange={(e) => setNewCust({ ...newCust, address: e.target.value })}
                 className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-xs sm:col-span-2"
@@ -712,7 +1058,7 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                {TAG_PRESETS.map((tag) => {
+                {TAG_PRESETS.filter((t) => t !== 'হোলসেল' && t !== 'পাইকার').map((tag) => {
                   const active = newCust.tags.includes(tag);
                   return (
                     <button
@@ -836,10 +1182,11 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
               const waPhone = normalizeBdPhone(displayClean.phone);
               const isOverdue = Boolean(cust.followUpDate && cust.followUpDate < todayKey);
               const isDueToday = Boolean(cust.followUpDate && cust.followUpDate === todayKey);
+              const wholesale = isWholesaleCustomer(cust, ordersByPhone);
 
               return (
                 <div key={cust.key} className="py-3.5 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <button
                       type="button"
                       onClick={() => openCustomer(cust)}
@@ -849,6 +1196,15 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                         <span className="text-sm font-semibold text-slate-900">
                           {displayClean.displayName}
                         </span>
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-bold border rounded ${
+                            wholesale
+                              ? 'bg-purple-50 text-purple-800 border-purple-200'
+                              : 'bg-teal-50 text-teal-800 border-teal-200'
+                          }`}
+                        >
+                          {wholesale ? 'পাইকার / পয়েন্ট' : 'নরমাল (হোম)'}
+                        </span>
                         {displayClean.whatsappProfileName &&
                           displayClean.whatsappProfileName.trim().toLowerCase() !==
                             displayClean.displayName.trim().toLowerCase() && (
@@ -857,20 +1213,44 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                             </span>
                           )}
                         {displayClean.phone && (
-                          <span className="text-xs font-mono text-slate-600 tabular-nums">
+                          <span className="inline-flex items-center gap-1 text-xs font-mono text-slate-700 tabular-nums">
                             {displayClean.phone}
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleCopyPhone(displayClean.phone, cust.key);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.stopPropagation();
+                                  void handleCopyPhone(displayClean.phone, cust.key);
+                                }
+                              }}
+                              title="নম্বর কপি করুন"
+                              className="inline-flex items-center justify-center h-5 w-5 rounded hover:bg-slate-200 text-slate-400 hover:text-slate-700 cursor-pointer"
+                            >
+                              {copiedPhoneKey === cust.key ? (
+                                <Check className="h-3 w-3 text-emerald-600" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </span>
                           </span>
                         )}
-                        {(cust.tags || []).map((t) => (
-                          <span
-                            key={t}
-                            className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded ${
-                              TAG_BADGE_STYLE[t] || 'bg-slate-100 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            {t}
-                          </span>
-                        ))}
+                        {(cust.tags || [])
+                          .filter((t) => t !== 'হোলসেল' && t !== 'পাইকার')
+                          .map((t) => (
+                            <span
+                              key={t}
+                              className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded ${
+                                TAG_BADGE_STYLE[t] || 'bg-slate-100 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {t}
+                            </span>
+                          ))}
                         {cust.followUpDate && (
                           <span
                             className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded inline-flex items-center gap-1 ${
@@ -903,33 +1283,27 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                     </button>
 
                     <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-                      {isRowAiPaused(cust) ? (
-                        <button
-                          type="button"
-                          disabled={pauseBusyKey === cust.key}
-                          onClick={() => void handleToggleAiPause(cust, 'resume')}
-                          className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-                        >
-                          <Play className="h-3 w-3" />
-                          AI চালু
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={pauseBusyKey === cust.key}
-                          onClick={() => void handleToggleAiPause(cust, '2h')}
-                          title="নিজে চ্যাট করার সময় ২ ঘণ্টার জন্য AI থামান"
-                          className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-                        >
-                          <Pause className="h-3 w-3" />
-                          AI বিরতি
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOrderModalCustomer({
+                            customer: cust,
+                            mode: wholesale ? 'point' : 'home',
+                          })
+                        }
+                        className="h-8 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer shadow-xs"
+                      >
+                        <PackagePlus className="h-3.5 w-3.5" />
+                        অর্ডার করুন
+                      </button>
                       {telUrl && (
                         <a
                           href={telUrl}
-                          title="কল করুন"
-                          className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1 text-[11px] font-medium"
+                          onClick={() => {
+                            if (expandedKey !== cust.key) openCustomer(cust);
+                          }}
+                          title="সরাসরি ফোনের সিম থেকে কল করুন"
+                          className="h-8 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white inline-flex items-center gap-1 text-[11px] font-semibold"
                         >
                           <Phone className="h-3.5 w-3.5" />
                           কল
@@ -946,6 +1320,28 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                           <MessageCircle className="h-3.5 w-3.5" />
                           WhatsApp
                         </a>
+                      )}
+                      {isRowAiPaused(cust) ? (
+                        <button
+                          type="button"
+                          disabled={pauseBusyKey === cust.key}
+                          onClick={() => void handleToggleAiPause(cust, 'resume')}
+                          className="h-8 px-2 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          <Play className="h-3 w-3" />
+                          AI চালু
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={pauseBusyKey === cust.key}
+                          onClick={() => void handleToggleAiPause(cust, '2h')}
+                          title="নিজে চ্যাট করার সময় ২ ঘণ্টার জন্য AI থামান"
+                          className="h-8 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          <Pause className="h-3 w-3" />
+                          AI বিরতি
+                        </button>
                       )}
                       <button
                         type="button"
@@ -965,6 +1361,47 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
                   {/* Expanded CRM Editor & Interaction Log */}
                   {expanded && editDraft && (
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-4">
+                      {/* Quick Call Outcome + Segment Switch Bar */}
+                      <div className="p-3 bg-white border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-slate-700 mr-1">
+                            কলের ফলাফল (১-ক্লিকে সেভ):
+                          </span>
+                          {CALL_OUTCOME_PRESETS.map((out) => (
+                            <button
+                              key={out.label}
+                              type="button"
+                              disabled={loggingKey === cust.key}
+                              onClick={() => void handleQuickCallOutcome(cust, out)}
+                              className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                            >
+                              {out.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 text-[11px]">
+                          <button
+                            type="button"
+                            disabled={segmentBusyKey === cust.key}
+                            onClick={() => void handleQuickSegmentSwitch(cust, 'retail')}
+                            className={`h-7 px-2.5 rounded-md font-medium cursor-pointer ${
+                              !wholesale ? 'bg-teal-700 text-white' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            নরমাল (হোম)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={segmentBusyKey === cust.key}
+                            onClick={() => void handleQuickSegmentSwitch(cust, 'wholesale')}
+                            className={`h-7 px-2.5 rounded-md font-medium cursor-pointer ${
+                              wholesale ? 'bg-purple-700 text-white' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            পাইকার / পয়েন্ট
+                          </button>
+                        </div>
+                      </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-[11px] text-slate-500 mb-1">নাম</label>
@@ -1370,6 +1807,24 @@ export function CrmView({ userRole, onCustomersUpdated, onBackupRestored }: CrmV
             </div>
           )}
         </section>
+      )}
+      {orderModalCustomer && (
+        <CrmQuickOrderModal
+          customer={orderModalCustomer.customer}
+          defaultDeliveryMode={orderModalCustomer.mode}
+          products={products}
+          settings={settings}
+          onClose={() => setOrderModalCustomer(null)}
+          onOrderCreated={(created) => {
+            setOrderModalCustomer(null);
+            onOrderCreated?.(created);
+            setNotice({
+              text: `${created.orderCode} অর্ডার সফলভাবে তৈরি হয়েছে (মোট ৳${created.totalAmount}) — কাস্টমারের CRM লগেও যুক্ত হয়েছে।`,
+              showOrdersLink: true,
+            });
+            void loadCrm();
+          }}
+        />
       )}
     </div>
   );

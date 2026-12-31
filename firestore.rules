@@ -198,7 +198,8 @@ service cloud.firestore {
           'ownerId', 'id', 'orderCode', 'createdAt', 'platform', 'source',
           'senderName', 'customerName', 'phone', 'address', 'productId',
           'productName', 'quantity', 'unitPrice', 'items', 'deliveryArea',
-          'deliveryCharge', 'totalAmount', 'status', 'courierName',
+          'deliveryCharge', 'discount', 'advanceAmount', 'paymentType',
+          'paymentMethod', 'codAmount', 'totalAmount', 'status', 'courierName',
           'trackingCode', 'consignmentId', 'courierStatus', 'courierHold',
           'courierHoldReason', 'courierSyncedAt', 'courierBookedAt', 'customerProblem',
           'cancelRequested', 'cancelReason', 'modificationNote', 'notes', 'updatedAt'
@@ -222,6 +223,11 @@ service cloud.firestore {
         isValidOrderItems(data) &&
         (!('deliveryArea' in data) || data.deliveryArea in ['inside_dhaka', 'outside_dhaka']) &&
         isNonNegNumber(data.deliveryCharge) &&
+        (!('discount' in data) || isNonNegNumber(data.discount)) &&
+        (!('advanceAmount' in data) || isNonNegNumber(data.advanceAmount)) &&
+        (!('paymentType' in data) || data.paymentType in ['cod', 'delivery_prepaid', 'product_prepaid', 'full_prepaid', 'partial']) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['cod', 'bkash', 'nagad', 'rocket', 'bank', 'cash']) &&
+        (!('codAmount' in data) || isNonNegNumber(data.codAmount)) &&
         isNonNegNumber(data.totalAmount) &&
         data.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
         isBoundedString(data.courierName, 0, 80) &&
@@ -403,6 +409,7 @@ service cloud.firestore {
             'orderCode', 'platform', 'source', 'senderName', 'customerName',
             'phone', 'address', 'productId', 'productName', 'quantity',
             'unitPrice', 'items', 'deliveryArea', 'deliveryCharge',
+            'discount', 'advanceAmount', 'paymentType', 'paymentMethod', 'codAmount',
             'totalAmount', 'status', 'courierName', 'trackingCode', 'consignmentId',
             'courierStatus', 'courierHold', 'courierHoldReason', 'courierSyncedAt',
             'courierBookedAt', 'customerProblem', 'cancelRequested',

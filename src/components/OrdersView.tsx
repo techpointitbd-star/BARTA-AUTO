@@ -30,10 +30,19 @@ import type {
   CustomerProfile,
   Order,
   OrderItem,
+  OrderPaymentMethod,
+  OrderPaymentType,
   OrderStatus,
   Product,
   StoreSettings,
 } from '../types';
+import {
+  PAYMENT_METHOD_LABELS_BN,
+  computePresetAdvanceAmount,
+  formatDueBreakdownText,
+  inferPaymentType,
+  resolveOrderPaymentBreakdown,
+} from '../utils/payment';
 import {
   buildCourierWhatsAppDispatchText,
   buildCourierWhatsAppDispatchUrl,
@@ -146,6 +155,9 @@ interface OrderEditDraft {
   customerProblem: string;
   notes: string;
   discount: number;
+  paymentType: OrderPaymentType;
+  paymentMethod: OrderPaymentMethod;
+  advanceAmount: number;
   items: OrderItem[];
   selectedProductToAdd: string;
 }
@@ -490,6 +502,13 @@ export function OrdersView({
   const [dispatchProvider, setDispatchProvider] = useState<'steadfast' | 'pathao' | 'redx'>('steadfast');
   const [dispatchDeliveryType, setDispatchDeliveryType] = useState<'home' | 'point'>('home');
   const [dispatchingOrderId, setDispatchingOrderId] = useState<string | null>(null);
+  const [savingDispatchPaymentId, setSavingDispatchPaymentId] = useState<string | null>(null);
+  const [dispatchPaymentDraft, setDispatchPaymentDraft] = useState<{
+    orderId: string;
+    paymentType: OrderPaymentType;
+    paymentMethod: OrderPaymentMethod;
+    advanceAmount: number;
+  } | null>(null);
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
   const [resetConfirmOrderId, setResetConfirmOrderId] = useState<string | null>(null);
   const [resettingCourierId, setResettingCourierId] = useState<string | null>(null);
@@ -551,6 +570,9 @@ export function OrdersView({
   );
   const [createDeliveryOverride, setCreateDeliveryOverride] = useState('');
   const [createDiscount, setCreateDiscount] = useState('');
+  const [createPaymentType, setCreatePaymentType] = useState<OrderPaymentType>('cod');
+  const [createPaymentMethod, setCreatePaymentMethod] = useState<OrderPaymentMethod>('bkash');
+  const [createAdvanceAmount, setCreateAdvanceAmount] = useState('');
   const [createError, setCreateError] = useState('');
 
   async function refreshOrders() {
@@ -814,6 +836,20 @@ export function OrdersView({
       consignmentId: order.consignmentId || '',
       courierStatus: order.courierStatus || '',
     });
+    const initPmt = resolveOrderPaymentBreakdown({
+      totalAmount: order.totalAmount || 0,
+      deliveryCharge: order.deliveryCharge || 0,
+      advanceAmount: order.advanceAmount,
+      paymentType: order.paymentType,
+      paymentMethod: order.paymentMethod,
+      codAmount: order.codAmount,
+    });
+    setDispatchPaymentDraft({
+      orderId: order.id,
+      paymentType: initPmt.paymentType,
+      paymentMethod: initPmt.paymentMethod !== 'cod' ? initPmt.paymentMethod : 'bkash',
+      advanceAmount: initPmt.advanceAmount,
+    });
   }
 
   async function handleCopyText(text: string, key: string) {
@@ -891,6 +927,25 @@ export function OrdersView({
       customerProblem: order.customerProblem || '',
       notes: order.notes || '',
       discount: Math.max(0, Math.round(Number(order.discount) || 0)),
+      ...(() => {
+        const initTotal = Math.max(
+          0,
+          Math.round(Number(order.totalAmount) || 0)
+        );
+        const pmt = resolveOrderPaymentBreakdown({
+          totalAmount: initTotal,
+          deliveryCharge: savedCharge,
+          advanceAmount: order.advanceAmount,
+          paymentType: order.paymentType,
+          paymentMethod: order.paymentMethod,
+          codAmount: order.codAmount,
+        });
+        return {
+          paymentType: pmt.paymentType,
+          paymentMethod: pmt.paymentMethod === 'cod' ? 'bkash' : pmt.paymentMethod,
+          advanceAmount: pmt.advanceAmount,
+        };
+      })(),
       items: draftItems,
       selectedProductToAdd: '',
     });
@@ -1020,6 +1075,27 @@ export function OrdersView({
           customerProblem: editDraft.customerProblem.trim(),
           notes: editDraft.notes.trim(),
           discount: Math.max(0, Math.round(Number(editDraft.discount) || 0)),
+          ...(() => {
+            const sub = safeItems.reduce(
+              (s, it) => s + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0.01, Number(it.quantity) || 1),
+              0
+            );
+            const disc = Math.min(sub + computedEditDelivery, Math.max(0, Math.round(Number(editDraft.discount) || 0)));
+            const tot = Math.max(0, Math.round(sub + computedEditDelivery - disc));
+            const adv =
+              editDraft.paymentType === 'partial'
+                ? Math.min(tot, Math.max(0, Math.round(Number(editDraft.advanceAmount) || 0)))
+                : computePresetAdvanceAmount(editDraft.paymentType, {
+                    totalAmount: tot,
+                    deliveryCharge: computedEditDelivery,
+                    currentAdvance: editDraft.advanceAmount,
+                  });
+            return {
+              paymentType: editDraft.paymentType,
+              paymentMethod: adv > 0 ? editDraft.paymentMethod : 'cod',
+              advanceAmount: adv,
+            };
+          })(),
           items: safeItems,
         }),
       });
@@ -1125,14 +1201,95 @@ export function OrdersView({
     }
   }
 
+  function resolveOrderDispatchPayment(order: Order) {
+    if (dispatchPaymentDraft && dispatchPaymentDraft.orderId === order.id) {
+      const total = Math.max(0, Math.round(order.totalAmount || 0));
+      const adv =
+        dispatchPaymentDraft.paymentType === 'partial'
+          ? Math.min(total, Math.max(0, Math.round(Number(dispatchPaymentDraft.advanceAmount) || 0)))
+          : computePresetAdvanceAmount(dispatchPaymentDraft.paymentType, {
+              totalAmount: total,
+              deliveryCharge: order.deliveryCharge || 0,
+              currentAdvance: dispatchPaymentDraft.advanceAmount,
+            });
+      return resolveOrderPaymentBreakdown({
+        totalAmount: total,
+        deliveryCharge: order.deliveryCharge || 0,
+        advanceAmount: adv,
+        paymentType: dispatchPaymentDraft.paymentType,
+        paymentMethod: adv > 0 ? dispatchPaymentDraft.paymentMethod : 'cod',
+      });
+    }
+    return resolveOrderPaymentBreakdown({
+      totalAmount: order.totalAmount || 0,
+      deliveryCharge: order.deliveryCharge || 0,
+      advanceAmount: order.advanceAmount,
+      paymentType: order.paymentType,
+      paymentMethod: order.paymentMethod,
+      codAmount: order.codAmount,
+    });
+  }
+
+  async function handleSaveDispatchPayment(order: Order) {
+    const pmt = resolveOrderDispatchPayment(order);
+    setSavingDispatchPaymentId(order.id);
+    setCourierActionMsg(null);
+    try {
+      const res = await apiFetch(`/api/orders/${order.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentType: pmt.paymentType,
+          paymentMethod: pmt.paymentMethod,
+          advanceAmount: pmt.advanceAmount,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'পেমেন্ট তথ্য সেভ হয়নি।');
+      }
+      const updated = data as Order;
+      onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+      setDispatchPaymentDraft({
+        orderId: updated.id,
+        paymentType: pmt.paymentType,
+        paymentMethod: pmt.paymentMethod !== 'cod' ? pmt.paymentMethod : 'bkash',
+        advanceAmount: pmt.advanceAmount,
+      });
+      setCourierActionMsg({
+        id: order.id,
+        text: pmt.isFullPrepaid
+          ? `পেমেন্ট সেভ হয়েছে — ফুল প্রিপেইড (অগ্রিম ৳${pmt.advanceAmount})। কুরিয়ারে COD ৳0 এন্ট্রি হবে।`
+          : pmt.advanceAmount > 0
+            ? `পেমেন্ট সেভ হয়েছে — অগ্রিম ৳${pmt.advanceAmount}। কুরিয়ারে বাকি COD ৳${pmt.codAmount} এন্ট্রি হবে।`
+            : `পেমেন্ট সেভ হয়েছে — পুরো টাকা COD ৳${pmt.codAmount} এন্ট্রি হবে।`,
+      });
+    } catch (err) {
+      setCourierActionMsg({
+        id: order.id,
+        text: err instanceof Error ? err.message : 'পেমেন্ট তথ্য সেভ করতে ব্যর্থ।',
+        isError: true,
+      });
+    } finally {
+      setSavingDispatchPaymentId(null);
+    }
+  }
+
   async function handleDispatchToCourierApi(order: Order) {
     setDispatchingOrderId(order.id);
     setCourierActionMsg(null);
+    const pmt = resolveOrderDispatchPayment(order);
     try {
       const res = await apiFetch(`/api/orders/${order.id}/dispatch-courier`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: dispatchProvider, deliveryType: dispatchDeliveryType }),
+        body: JSON.stringify({
+          provider: dispatchProvider,
+          deliveryType: dispatchDeliveryType,
+          paymentType: pmt.paymentType,
+          paymentMethod: pmt.paymentMethod,
+          advanceAmount: pmt.advanceAmount,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -1146,11 +1303,21 @@ export function OrdersView({
           courierBookedAt: rawUpdated.courierBookedAt || nowFallback,
           updatedAt: rawUpdated.updatedAt || nowFallback,
         };
+        const sentCod =
+          typeof data?.dispatch?.codAmountSent === 'number'
+            ? data.dispatch.codAmountSent
+            : typeof updated.codAmount === 'number'
+              ? updated.codAmount
+              : pmt.codAmount;
+        const codTag =
+          sentCod === 0 && (updated.advanceAmount || 0) > 0
+            ? 'কুরিয়ার COD: ৳0 (ফুল প্রিপেইড)'
+            : `কুরিয়ার COD: ৳${sentCod}`;
         const typeLabel = dispatchDeliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
         onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
         setRecentBookedOrderId(updated.id);
         setCourierJumpBanner({
-          text: `${updated.orderCode} সফলভাবে ${updated.courierName} (${typeLabel})-এ বুক হয়েছে — কুরিয়ার ট্যাবের সবার উপরে আছে।`,
+          text: `${updated.orderCode} সফলভাবে ${updated.courierName} (${typeLabel} · ${codTag})-এ বুক হয়েছে — কুরিয়ার ট্যাবের সবার উপরে আছে।`,
           orderId: updated.id,
         });
         setShowManualCourierEditId(null);
@@ -1163,8 +1330,8 @@ export function OrdersView({
         setCourierActionMsg({
           id: order.id,
           text: updated.consignmentId
-            ? `সফলভাবে ${updated.courierName} (${typeLabel})-এ পাঠানো হয়েছে ও অটো সেভ হয়েছে! পার্সেল ID: #${updated.consignmentId}`
-            : `সফলভাবে ${updated.courierName} (${typeLabel})-এ পাঠানো হয়েছে ও অটো সেভ হয়েছে!`,
+            ? `সফলভাবে ${updated.courierName} (${typeLabel})-এ পাঠানো হয়েছে ও অটো সেভ হয়েছে! ${codTag} · পার্সেল ID: #${updated.consignmentId}`
+            : `সফলভাবে ${updated.courierName} (${typeLabel})-এ পাঠানো হয়েছে ও অটো সেভ হয়েছে! ${codTag}`,
         });
       }
     } catch (err) {
@@ -1411,6 +1578,9 @@ export function OrdersView({
     setPasteExpanded(false);
     setCreateDeliveryOverride('');
     setCreateDiscount('');
+    setCreatePaymentType('cod');
+    setCreatePaymentMethod('bkash');
+    setCreateAdvanceAmount('');
     setCreateError('');
   }
 
@@ -1584,6 +1754,15 @@ export function OrdersView({
     Math.max(0, Math.round(Number(createDiscount) || 0))
   );
   const createTotalAmount = Math.max(0, createSubtotal + createDeliveryCharge - createDiscountAmount);
+  const createAdvanceResolved =
+    createPaymentType === 'partial'
+      ? Math.min(createTotalAmount, Math.max(0, Math.round(Number(createAdvanceAmount) || 0)))
+      : computePresetAdvanceAmount(createPaymentType, {
+          totalAmount: createTotalAmount,
+          deliveryCharge: createDeliveryCharge,
+          currentAdvance: Number(createAdvanceAmount) || 0,
+        });
+  const createCourierCod = Math.max(0, createTotalAmount - createAdvanceResolved);
   const createWeightSummary = summarizeOrderWeight(effectiveCreateItems, products);
 
   async function handleCreateSubmit(e: React.FormEvent) {
@@ -1630,6 +1809,9 @@ export function OrdersView({
       if (createDiscountAmount > 0) {
         payload.discount = createDiscountAmount;
       }
+      payload.paymentType = createPaymentType;
+      payload.advanceAmount = createAdvanceResolved;
+      payload.paymentMethod = createAdvanceResolved > 0 ? createPaymentMethod : 'cod';
 
       const res = await apiFetch('/api/orders', {
         method: 'POST',
@@ -2810,6 +2992,108 @@ export function OrdersView({
                       ৳{createTotalAmount}
                     </span>
                   </div>
+
+                  {/* Simple Advance & Remaining Courier Bill */}
+                  {(() => {
+                    const dueInfo = formatDueBreakdownText({
+                      total: createTotalAmount,
+                      delivery: createDeliveryCharge,
+                      advance: createAdvanceResolved,
+                    });
+                    return (
+                      <div className="p-2.5 rounded-xl bg-slate-800/80 border border-slate-700/80 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <label className="text-slate-300 font-medium whitespace-nowrap">অ্যাডভান্স জমা</label>
+                          <div className="flex items-center gap-1">
+                            <span className="text-emerald-300 text-xs">৳</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={createTotalAmount}
+                              placeholder="0"
+                              value={createAdvanceResolved > 0 ? createAdvanceResolved : ''}
+                              onChange={(e) => {
+                                const raw = Math.min(
+                                  createTotalAmount,
+                                  Math.max(0, Math.round(Number(e.target.value) || 0))
+                                );
+                                setCreateAdvanceAmount(raw > 0 ? String(raw) : '0');
+                                setCreatePaymentType(
+                                  inferPaymentType({
+                                    totalAmount: createTotalAmount,
+                                    advanceAmount: raw,
+                                    deliveryCharge: createDeliveryCharge,
+                                  })
+                                );
+                              }}
+                              className="w-24 h-8 px-2 bg-slate-900 border border-slate-600 focus:border-emerald-400 rounded-lg text-right text-xs font-bold text-emerald-300 placeholder:text-slate-500 tabular-nums focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreatePaymentType('full_prepaid');
+                              setCreateAdvanceAmount(String(createTotalAmount));
+                            }}
+                            className={`flex-1 h-7 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                              dueInfo.isFullPaid
+                                ? 'bg-emerald-400 text-slate-950'
+                                : 'bg-slate-900 text-emerald-300 border border-emerald-500/40 hover:bg-slate-700'
+                            }`}
+                          >
+                            ফুল পেমেন্ট (৳0)
+                          </button>
+                          {createAdvanceResolved > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCreatePaymentType('cod');
+                                setCreateAdvanceAmount('0');
+                              }}
+                              className="h-7 px-2 rounded-md bg-slate-900 hover:bg-slate-700 text-slate-300 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                            >
+                              0 করুন
+                            </button>
+                          )}
+                        </div>
+                        {createAdvanceResolved > 0 && (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {(['bkash', 'nagad', 'rocket', 'bank', 'cash'] as OrderPaymentMethod[]).map((m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => setCreatePaymentMethod(m)}
+                                className={`h-6 px-2 rounded text-[10px] font-medium cursor-pointer ${
+                                  createPaymentMethod === m
+                                    ? 'bg-white text-slate-950 font-semibold'
+                                    : 'bg-slate-900 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {PAYMENT_METHOD_LABELS_BN[m]}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold tabular-nums flex items-center justify-between gap-2 ${
+                            dueInfo.isFullPaid
+                              ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
+                              : 'bg-slate-900/90 border border-slate-700 text-amber-200'
+                          }`}
+                        >
+                          <span className="leading-snug">
+                            {dueInfo.isFullPaid ? 'ফুল পেমেন্ট · কুরিয়ারে ৳0' : dueInfo.label}
+                          </span>
+                          <span className="text-xs font-extrabold whitespace-nowrap">
+                            কুরিয়ার ৳{dueInfo.remaining}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {createError && (
                     <p className="text-[11px] text-rose-300">{createError}</p>
                   )}
@@ -3217,6 +3501,16 @@ export function OrdersView({
                   ? Math.min(draftSubtotal + draftDelivery, Math.max(0, Math.round(Number(editDraft.discount) || 0)))
                   : 0;
                 const draftTotal = Math.max(0, draftSubtotal + draftDelivery - draftDiscount);
+                const draftAdvance = isEditOpen
+                  ? editDraft.paymentType === 'partial'
+                    ? Math.min(draftTotal, Math.max(0, Math.round(Number(editDraft.advanceAmount) || 0)))
+                    : computePresetAdvanceAmount(editDraft.paymentType, {
+                        totalAmount: draftTotal,
+                        deliveryCharge: draftDelivery,
+                        currentAdvance: editDraft.advanceAmount,
+                      })
+                  : 0;
+                const draftCourierCod = Math.max(0, draftTotal - draftAdvance);
 
                 const isSelected = selectedIds.has(order.id);
                 const isRecentBooked = recentBookedOrderId === order.id;
@@ -3760,12 +4054,45 @@ export function OrdersView({
                                 </div>
                               </div>
 
-                              {order.totalAmount > 0 && (
-                                <div className="bg-slate-900 text-white rounded-xl px-3.5 py-1.5 flex items-center justify-between tabular-nums">
-                                  <span className="text-[11px] font-medium text-slate-300">মোট বিল</span>
-                                  <span className="text-base font-extrabold text-white">৳{order.totalAmount}</span>
-                                </div>
-                              )}
+                              {order.totalAmount > 0 && (() => {
+                                const cardPmt = resolveOrderPaymentBreakdown({
+                                  totalAmount: order.totalAmount,
+                                  deliveryCharge: order.deliveryCharge,
+                                  advanceAmount: order.advanceAmount,
+                                  paymentType: order.paymentType,
+                                  paymentMethod: order.paymentMethod,
+                                  codAmount: order.codAmount,
+                                });
+                                return (
+                                    <div className="bg-slate-900 text-white rounded-xl px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[11px] font-medium text-slate-300">মোট বিল</span>
+                                        {cardPmt.advanceAmount > 0 && (
+                                          <>
+                                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 text-[10px] font-semibold">
+                                              অ্যাডভান্স ৳{cardPmt.advanceAmount}
+                                              {cardPmt.paymentMethod !== 'cod'
+                                                ? ` · ${PAYMENT_METHOD_LABELS_BN[cardPmt.paymentMethod]}`
+                                                : ''}
+                                            </span>
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                                cardPmt.isFullPrepaid
+                                                  ? 'bg-emerald-400 text-slate-950 border-emerald-300'
+                                                  : 'bg-amber-400/20 text-amber-200 border-amber-400/35'
+                                              }`}
+                                            >
+                                              {cardPmt.isFullPrepaid
+                                                ? 'ফুল পেমেন্ট · কুরিয়ার ৳0'
+                                                : `বাকি ৳${cardPmt.codAmount}`}
+                                            </span>
+                                          </>
+                                        )}
+                                      </div>
+                                      <span className="text-base font-extrabold text-white">৳{order.totalAmount}</span>
+                                    </div>
+                                );
+                              })()}
                             </div>
                           );
                         })()}
@@ -4235,6 +4562,111 @@ export function OrdersView({
                           />
                         </div>
 
+                        {/* Simple Advance & Remaining Courier Bill inside Full Edit */}
+                        {(() => {
+                          const editDue = formatDueBreakdownText({
+                            total: draftTotal,
+                            delivery: draftDelivery,
+                            advance: draftAdvance,
+                          });
+                          return (
+                            <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <label className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                                    <span>অ্যাডভান্স জমা</span>
+                                    <span className="text-emerald-700">৳</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={draftTotal}
+                                      placeholder="0"
+                                      value={draftAdvance > 0 ? draftAdvance : ''}
+                                      onChange={(e) => {
+                                        const raw = Math.min(
+                                          draftTotal,
+                                          Math.max(0, Math.round(Number(e.target.value) || 0))
+                                        );
+                                        setEditDraft({
+                                          ...editDraft,
+                                          paymentType: inferPaymentType({
+                                            totalAmount: draftTotal,
+                                            advanceAmount: raw,
+                                            deliveryCharge: draftDelivery,
+                                          }),
+                                          advanceAmount: raw,
+                                        });
+                                      }}
+                                      className="w-24 h-8 px-2 bg-emerald-50 border border-emerald-300 rounded-md text-xs font-bold text-emerald-900 placeholder:text-slate-400 tabular-nums"
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditDraft({
+                                        ...editDraft,
+                                        paymentType: 'full_prepaid',
+                                        advanceAmount: draftTotal,
+                                      })
+                                    }
+                                    className={`h-8 px-3 rounded-md text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                                      editDue.isFullPaid
+                                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                                        : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    ফুল পেমেন্ট (৳0)
+                                  </button>
+                                  {draftAdvance > 0 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditDraft({
+                                            ...editDraft,
+                                            paymentType: 'cod',
+                                            advanceAmount: 0,
+                                          })
+                                        }
+                                        className="h-8 px-2.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
+                                      >
+                                        0 করুন
+                                      </button>
+                                      <select
+                                        value={editDraft.paymentMethod}
+                                        onChange={(e) =>
+                                          setEditDraft({
+                                            ...editDraft,
+                                            paymentMethod: e.target.value as OrderPaymentMethod,
+                                          })
+                                        }
+                                        className="h-8 px-2 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium"
+                                      >
+                                        {(['bkash', 'nagad', 'rocket', 'bank', 'cash'] as OrderPaymentMethod[]).map((m) => (
+                                          <option key={m} value={m}>
+                                            {PAYMENT_METHOD_LABELS_BN[m]}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </>
+                                  )}
+                                </div>
+                                <span
+                                  className={`font-bold tabular-nums px-2.5 py-1 rounded-md border ${
+                                    editDue.isFullPaid
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                                  }`}
+                                >
+                                  {editDue.isFullPaid
+                                    ? 'ফুল পেমেন্ট · কুরিয়ারে ৳0'
+                                    : `${editDue.label} (কুরিয়ারে যাবে)`}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
                           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 tabular-nums">
                             {draftWeightSummary.summaryText && (
@@ -4320,6 +4752,163 @@ export function OrdersView({
                             সতর্কতা: এই কাস্টমারের ক্যানসেল রেশিও অনেক বেশি! ডেলিভারি চার্জ অগ্রিম নিয়ে পাঠানোর আগে যাচাই করুন।
                           </div>
                         )}
+                        {/* Simple Advance & Remaining Courier Entry Strip */}
+                        {(() => {
+                          const dispPmt = resolveOrderDispatchPayment(order);
+                          const dispDraftMethod =
+                            dispatchPaymentDraft && dispatchPaymentDraft.orderId === order.id
+                              ? dispatchPaymentDraft.paymentMethod
+                              : dispPmt.paymentMethod !== 'cod'
+                                ? dispPmt.paymentMethod
+                                : 'bkash';
+                          const dispDue = formatDueBreakdownText({
+                            total: order.totalAmount || 0,
+                            delivery: order.deliveryCharge || 0,
+                            advance: dispPmt.advanceAmount,
+                          });
+                          const savedAdv = resolveOrderPaymentBreakdown({
+                            totalAmount: order.totalAmount || 0,
+                            deliveryCharge: order.deliveryCharge || 0,
+                            advanceAmount: order.advanceAmount,
+                            paymentType: order.paymentType,
+                            paymentMethod: order.paymentMethod,
+                            codAmount: order.codAmount,
+                          });
+                          const isDirty =
+                            dispPmt.advanceAmount !== savedAdv.advanceAmount ||
+                            dispPmt.paymentMethod !== savedAdv.paymentMethod;
+                          return (
+                            <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <label className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                                    <span>অ্যাডভান্স জমা</span>
+                                    <span className="text-emerald-700">৳</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={order.totalAmount || 0}
+                                      placeholder="0"
+                                      value={dispPmt.advanceAmount > 0 ? dispPmt.advanceAmount : ''}
+                                      onChange={(e) => {
+                                        const total = Math.max(0, Math.round(order.totalAmount || 0));
+                                        const raw = Math.min(
+                                          total,
+                                          Math.max(0, Math.round(Number(e.target.value) || 0))
+                                        );
+                                        setDispatchPaymentDraft({
+                                          orderId: order.id,
+                                          paymentType: inferPaymentType({
+                                            totalAmount: total,
+                                            advanceAmount: raw,
+                                            deliveryCharge: order.deliveryCharge || 0,
+                                          }),
+                                          paymentMethod: dispDraftMethod,
+                                          advanceAmount: raw,
+                                        });
+                                      }}
+                                      className="w-24 h-8 px-2 bg-emerald-50 border border-emerald-300 rounded-md text-xs font-bold text-emerald-900 placeholder:text-slate-400 tabular-nums"
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDispatchPaymentDraft({
+                                        orderId: order.id,
+                                        paymentType: 'full_prepaid',
+                                        paymentMethod: dispDraftMethod,
+                                        advanceAmount: Math.max(0, Math.round(order.totalAmount || 0)),
+                                      })
+                                    }
+                                    className={`h-8 px-3 rounded-md text-xs font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                                      dispDue.isFullPaid
+                                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                                        : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    ফুল পেমেন্ট (৳0)
+                                  </button>
+                                  {dispPmt.advanceAmount > 0 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setDispatchPaymentDraft({
+                                            orderId: order.id,
+                                            paymentType: 'cod',
+                                            paymentMethod: dispDraftMethod,
+                                            advanceAmount: 0,
+                                          })
+                                        }
+                                        className="h-8 px-2.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
+                                      >
+                                        0 করুন
+                                      </button>
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        {(['bkash', 'nagad', 'rocket', 'bank', 'cash'] as OrderPaymentMethod[]).map((m) => (
+                                          <button
+                                            key={m}
+                                            type="button"
+                                            onClick={() =>
+                                              setDispatchPaymentDraft({
+                                                orderId: order.id,
+                                                paymentType: dispPmt.paymentType,
+                                                paymentMethod: m,
+                                                advanceAmount: dispPmt.advanceAmount,
+                                              })
+                                            }
+                                            className={`h-7 px-2 rounded text-[11px] font-medium border cursor-pointer ${
+                                              dispDraftMethod === m
+                                                ? 'bg-slate-900 border-slate-900 text-white font-semibold'
+                                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                                            }`}
+                                          >
+                                            {PAYMENT_METHOD_LABELS_BN[m]}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </>
+                                  )}
+                                  {isDirty && (
+                                    <button
+                                      type="button"
+                                      disabled={savingDispatchPaymentId === order.id}
+                                      onClick={() => void handleSaveDispatchPayment(order)}
+                                      className="h-8 px-3 rounded-md bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                                    >
+                                      {savingDispatchPaymentId === order.id ? 'সেভ হচ্ছে...' : 'সেভ করুন'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div
+                                className={`px-3 py-2 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 tabular-nums ${
+                                  dispDue.isFullPaid
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                    : 'bg-amber-50/80 border-amber-200 text-amber-950'
+                                }`}
+                              >
+                                <span className="font-medium">
+                                  {dispDue.isFullPaid
+                                    ? `মোট ৳${order.totalAmount || 0} (পুরো টাকা পেইড) · কাস্টমারের থেকে কোনো টাকা নিতে হবে না`
+                                    : `মোট ৳${order.totalAmount || 0} (পণ্য ৳${dispDue.productTotal} + ডেলিভারি ৳${order.deliveryCharge || 0})${
+                                        dispPmt.advanceAmount > 0
+                                          ? ` − অ্যাডভান্স ৳${dispPmt.advanceAmount} (${PAYMENT_METHOD_LABELS_BN[dispDraftMethod]}) → ${dispDue.label}`
+                                          : ''
+                                      }`}
+                                </span>
+                                <span className="text-sm font-extrabold whitespace-nowrap">
+                                  কুরিয়ারে যাবে: ৳{dispDue.remaining}
+                                </span>
+                              </div>
+                              {hasSavedCourier && isDirty && (
+                                <p className="text-[11px] text-amber-800">
+                                  এই অর্ডারটি আগেই কুরিয়ারে বুক হয়েছে — এখানে সেভ করলে হিসাব ঠিক থাকবে, তবে কুরিয়ার পোর্টালেও টাকা আপডেট করে নিন।
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-semibold text-slate-800">এক ক্লিকে কুরিয়ার API:</span>
@@ -4372,8 +4961,8 @@ export function OrdersView({
                               {dispatchingOrderId === order.id
                                 ? 'পাঠানো ও সেভ হচ্ছে...'
                                 : dispatchDeliveryType === 'point'
-                                  ? 'পয়েন্ট ডেলিভারিতে পাঠান'
-                                  : 'হোম ডেলিভারিতে পাঠান'}
+                                  ? `পয়েন্ট ডেলিভারিতে পাঠান (COD ৳${resolveOrderDispatchPayment(order).codAmount})`
+                                  : `হোম ডেলিভারিতে পাঠান (COD ৳${resolveOrderDispatchPayment(order).codAmount})`}
                             </button>
                           </div>
                           {hasSavedCourier && (
@@ -4418,6 +5007,29 @@ export function OrdersView({
                               {order.courierName && (
                                 <span className="font-bold text-slate-900">{order.courierName}</span>
                               )}
+                              {(() => {
+                                const savedPmt = resolveOrderPaymentBreakdown({
+                                  totalAmount: order.totalAmount || 0,
+                                  deliveryCharge: order.deliveryCharge || 0,
+                                  advanceAmount: order.advanceAmount,
+                                  paymentType: order.paymentType,
+                                  paymentMethod: order.paymentMethod,
+                                  codAmount: order.codAmount,
+                                });
+                                return (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold border tabular-nums ${
+                                      savedPmt.codAmount === 0 && (order.totalAmount || 0) > 0
+                                        ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                                        : 'bg-white border-amber-200 text-amber-900'
+                                    }`}
+                                  >
+                                    {savedPmt.codAmount === 0 && (order.totalAmount || 0) > 0
+                                      ? 'COD ৳0 (ফুল পেইড)'
+                                      : `COD ৳${savedPmt.codAmount}`}
+                                  </span>
+                                );
+                              })()}
                               {savedDeliveryLabel && (
                                 <span
                                   className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${

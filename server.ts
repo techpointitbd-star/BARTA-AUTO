@@ -81,6 +81,11 @@ import {
   normalizeProfitLossConfig,
 } from './src/utils/profitLoss';
 import {
+  resolveOrderPaymentBreakdown,
+  sanitizePaymentMethod,
+  sanitizePaymentType,
+} from './src/utils/payment';
+import {
   DEFAULT_INVENTORY_CONFIG,
   MAX_INVENTORY_MOVEMENTS,
   MAX_INVENTORY_PAYMENTS,
@@ -1984,6 +1989,9 @@ function createOrderRecord(params: {
   deliveryChargeOverride?: number;
   courierDeliveryType?: 'home' | 'point';
   discount?: number;
+  advanceAmount?: number;
+  paymentType?: import('./src/types').OrderPaymentType;
+  paymentMethod?: import('./src/types').OrderPaymentMethod;
   customerProblem?: string;
   notes?: string;
 }): Order {
@@ -2030,6 +2038,13 @@ function createOrderRecord(params: {
       ? Math.min(summary.subtotal + deliveryCharge, Math.round(params.discount))
       : 0;
   const totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
+  const payment = resolveOrderPaymentBreakdown({
+    totalAmount,
+    deliveryCharge,
+    advanceAmount: params.advanceAmount,
+    paymentType: params.paymentType,
+    paymentMethod: params.paymentMethod,
+  });
 
   const orderCode = allocateUniqueOrderCode();
   const cleanName = cleanParsedCustomerName(params.customerName || params.senderName) || (params.customerName || params.senderName).trim().slice(0, 80);
@@ -2054,6 +2069,10 @@ function createOrderRecord(params: {
     deliveryCharge,
     courierDeliveryType: params.courierDeliveryType,
     discount,
+    advanceAmount: payment.advanceAmount,
+    paymentType: payment.paymentType,
+    paymentMethod: payment.paymentMethod,
+    codAmount: payment.codAmount,
     totalAmount,
     status: 'pending',
     courierName: '',
@@ -5830,6 +5849,16 @@ async function startServer() {
               consignmentId: winner.consignmentId || loser.consignmentId || '',
               courierStatus: winner.courierStatus || loser.courierStatus || '',
               courierBookedAt: winner.courierBookedAt || loser.courierBookedAt || '',
+              advanceAmount:
+                typeof winner.advanceAmount === 'number' && winner.advanceAmount > 0
+                  ? winner.advanceAmount
+                  : loser.advanceAmount ?? 0,
+              paymentType: winner.paymentType || loser.paymentType || 'cod',
+              paymentMethod: winner.paymentMethod || loser.paymentMethod || 'cod',
+              codAmount:
+                typeof winner.codAmount === 'number'
+                  ? winner.codAmount
+                  : loser.codAmount,
             });
           }
         }
@@ -8685,6 +8714,16 @@ class BartaNotificationService : NotificationListenerService() {
       deliveryChargeOverride,
       courierDeliveryType,
       discount: discountValue ?? 0,
+      advanceAmount:
+        b.advanceAmount !== undefined &&
+        b.advanceAmount !== null &&
+        b.advanceAmount !== '' &&
+        Number.isFinite(Number(b.advanceAmount)) &&
+        Number(b.advanceAmount) >= 0
+          ? Math.round(Number(b.advanceAmount))
+          : undefined,
+      paymentType: sanitizePaymentType(b.paymentType),
+      paymentMethod: sanitizePaymentMethod(b.paymentMethod),
       customerProblem: String(b.customerProblem || ''),
       notes: String(b.notes || ''),
     });
@@ -8792,6 +8831,36 @@ class BartaNotificationService : NotificationListenerService() {
       deliveryArea: nextArea,
       deliveryCharge,
       discount,
+      ...(() => {
+        const hasAdvInput =
+          b.advanceAmount !== undefined &&
+          b.advanceAmount !== null &&
+          b.advanceAmount !== '' &&
+          Number.isFinite(Number(b.advanceAmount)) &&
+          Number(b.advanceAmount) >= 0;
+        const explicitType = sanitizePaymentType(b.paymentType);
+        const isPresetSwitch =
+          !hasAdvInput &&
+          explicitType !== undefined &&
+          explicitType !== 'partial';
+        const pmt = resolveOrderPaymentBreakdown({
+          totalAmount,
+          deliveryCharge,
+          advanceAmount: hasAdvInput
+            ? Math.round(Number(b.advanceAmount))
+            : isPresetSwitch
+              ? undefined
+              : existing.advanceAmount,
+          paymentType: explicitType || existing.paymentType,
+          paymentMethod: sanitizePaymentMethod(b.paymentMethod) || existing.paymentMethod,
+        });
+        return {
+          advanceAmount: pmt.advanceAmount,
+          paymentType: pmt.paymentType,
+          paymentMethod: pmt.paymentMethod,
+          codAmount: pmt.codAmount,
+        };
+      })(),
       totalAmount,
       courierName:
         typeof b.courierName === 'string' ? b.courierName.trim().slice(0, 80) : existing.courierName || '',
@@ -9229,6 +9298,8 @@ class BartaNotificationService : NotificationListenerService() {
       consignmentId: string;
       courierName: string;
       deliveryType: 'home' | 'point';
+      codAmountSent: number;
+      advanceAmount: number;
     }> = [];
     const skipped: Array<{ orderCode: string; reason: string }> = [];
     const failed: Array<{ orderCode: string; error: string }> = [];
@@ -9262,6 +9333,9 @@ class BartaNotificationService : NotificationListenerService() {
         const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
         const updated: Order = {
           ...order,
+          codAmount: result.codAmountSent,
+          advanceAmount: result.advanceAmount,
+          paymentType: result.paymentType,
           courierName: result.courierName,
           courierDeliveryType: deliveryType,
           trackingCode: result.trackingCode,
@@ -9281,6 +9355,8 @@ class BartaNotificationService : NotificationListenerService() {
           consignmentId: result.consignmentId || '',
           courierName: result.courierName,
           deliveryType,
+          codAmountSent: result.codAmountSent,
+          advanceAmount: result.advanceAmount,
         });
       } catch (err) {
         failed.push({
@@ -9301,11 +9377,15 @@ class BartaNotificationService : NotificationListenerService() {
       const summaryMsg = [
         `🚚 বাল্ক কুরিয়ার ডিসপ্যাচ (${deliveryTypeLabel}) — ${store.settings.shopName}`,
         `সফল: ${succeeded.length}টি | স্কিপ: ${skipped.length}টি | ব্যর্থ: ${failed.length}টি`,
-        ...succeeded.slice(0, 12).map((s) =>
-          s.consignmentId
-            ? `• ${s.orderCode} → পার্সেল ID: #${s.consignmentId} (${s.courierName})`
-            : `• ${s.orderCode} (${s.courierName})`
-        ),
+        ...succeeded.slice(0, 12).map((s) => {
+          const codTag =
+            s.codAmountSent === 0 && s.advanceAmount > 0
+              ? 'COD ৳0 (ফুল পেইড)'
+              : `COD ৳${s.codAmountSent}`;
+          return s.consignmentId
+            ? `• ${s.orderCode} → #${s.consignmentId} (${s.courierName} · ${codTag})`
+            : `• ${s.orderCode} (${s.courierName} · ${codTag})`;
+        }),
       ].join('\n');
       void sendTelegramAlert(store.integrations, summaryMsg).then(() => saveStore());
     }
@@ -9336,11 +9416,44 @@ class BartaNotificationService : NotificationListenerService() {
     const deliveryType: 'home' | 'point' = rawDeliveryType === 'point' ? 'point' : 'home';
     const deliveryTypeLabel = deliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
 
+    const rawBody = (req.body || {}) as Record<string, unknown>;
+    const hasAdvInput =
+      rawBody.advanceAmount !== undefined &&
+      rawBody.advanceAmount !== null &&
+      rawBody.advanceAmount !== '' &&
+      Number.isFinite(Number(rawBody.advanceAmount)) &&
+      Number(rawBody.advanceAmount) >= 0;
+    const explicitType = sanitizePaymentType(rawBody.paymentType);
+    const explicitMethod = sanitizePaymentMethod(rawBody.paymentMethod);
+    const isPresetSwitch =
+      !hasAdvInput &&
+      explicitType !== undefined &&
+      explicitType !== 'partial';
+    const paymentForDispatch = resolveOrderPaymentBreakdown({
+      totalAmount: order.totalAmount || 0,
+      deliveryCharge: order.deliveryCharge || 0,
+      advanceAmount: hasAdvInput
+        ? Math.round(Number(rawBody.advanceAmount))
+        : isPresetSwitch
+          ? undefined
+          : order.advanceAmount,
+      paymentType: explicitType || order.paymentType,
+      paymentMethod: explicitMethod || order.paymentMethod,
+      codAmount: hasAdvInput || explicitType ? undefined : order.codAmount,
+    });
+    const orderForDispatch: Order = {
+      ...order,
+      advanceAmount: paymentForDispatch.advanceAmount,
+      paymentType: paymentForDispatch.paymentType,
+      paymentMethod: paymentForDispatch.paymentMethod,
+      codAmount: paymentForDispatch.codAmount,
+    };
+
     try {
       const result = await dispatchOrderViaCourierApi(
         store.integrations,
         provider,
-        order,
+        orderForDispatch,
         store.products,
         deliveryType
       );
@@ -9352,7 +9465,7 @@ class BartaNotificationService : NotificationListenerService() {
       }, 0);
       const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
       const updated: Order = {
-        ...order,
+        ...orderForDispatch,
         courierName: result.courierName,
         courierDeliveryType: deliveryType,
         trackingCode: result.trackingCode,
@@ -9373,6 +9486,12 @@ class BartaNotificationService : NotificationListenerService() {
         store.integrations.telegram.botToken &&
         store.integrations.telegram.chatId
       ) {
+        const codLine =
+          result.codAmountSent === 0 && result.advanceAmount > 0
+            ? `COD বিল: ৳0 (ফুল প্রিপেইড · অগ্রিম ৳${result.advanceAmount})`
+            : result.advanceAmount > 0
+              ? `COD বিল: ৳${result.codAmountSent} (মোট ৳${updated.totalAmount} · অগ্রিম ৳${result.advanceAmount})`
+              : `COD বিল: ৳${result.codAmountSent}`;
         const tgMsg = [
           `🚚 কুরিয়ারে পাঠানো হয়েছে — ${store.settings.shopName}`,
           `অর্ডার নং: ${updated.orderCode}`,
@@ -9380,7 +9499,7 @@ class BartaNotificationService : NotificationListenerService() {
           `কুরিয়ার: ${result.courierName} (${deliveryTypeLabel})`,
           updated.consignmentId ? `পার্সেল / কনসাইনমেন্ট ID: #${updated.consignmentId}` : '',
           `স্ট্যাটাস: ${result.courierStatus}`,
-          `COD বিল: ৳${updated.totalAmount}`,
+          codLine,
         ]
           .filter(Boolean)
           .join('\n');
@@ -10250,11 +10369,44 @@ class BartaNotificationService : NotificationListenerService() {
       const deliveryType: 'home' | 'point' = rawDeliveryType === 'point' ? 'point' : 'home';
       const deliveryTypeLabel = deliveryType === 'point' ? 'পয়েন্ট ডেলিভারি' : 'হোম ডেলিভারি';
 
+      const rawBody = (req.body || {}) as Record<string, unknown>;
+      const hasAdvInput =
+        rawBody.advanceAmount !== undefined &&
+        rawBody.advanceAmount !== null &&
+        rawBody.advanceAmount !== '' &&
+        Number.isFinite(Number(rawBody.advanceAmount)) &&
+        Number(rawBody.advanceAmount) >= 0;
+      const explicitType = sanitizePaymentType(rawBody.paymentType);
+      const explicitMethod = sanitizePaymentMethod(rawBody.paymentMethod);
+      const isPresetSwitch =
+        !hasAdvInput &&
+        explicitType !== undefined &&
+        explicitType !== 'partial';
+      const paymentForDispatch = resolveOrderPaymentBreakdown({
+        totalAmount: order.totalAmount || 0,
+        deliveryCharge: order.deliveryCharge || 0,
+        advanceAmount: hasAdvInput
+          ? Math.round(Number(rawBody.advanceAmount))
+          : isPresetSwitch
+            ? undefined
+            : order.advanceAmount,
+        paymentType: explicitType || order.paymentType,
+        paymentMethod: explicitMethod || order.paymentMethod,
+        codAmount: hasAdvInput || explicitType ? undefined : order.codAmount,
+      });
+      const orderForDispatch: Order = {
+        ...order,
+        advanceAmount: paymentForDispatch.advanceAmount,
+        paymentType: paymentForDispatch.paymentType,
+        paymentMethod: paymentForDispatch.paymentMethod,
+        codAmount: paymentForDispatch.codAmount,
+      };
+
       try {
         const result = await dispatchOrderViaCourierApi(
           store.integrations,
           provider,
-          order,
+          orderForDispatch,
           store.products,
           deliveryType
         );
@@ -10266,7 +10418,7 @@ class BartaNotificationService : NotificationListenerService() {
         }, 0);
         const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
         const updated: Order = {
-          ...order,
+          ...orderForDispatch,
           courierName: result.courierName,
           courierDeliveryType: deliveryType,
           trackingCode: result.trackingCode,
@@ -10286,6 +10438,12 @@ class BartaNotificationService : NotificationListenerService() {
           store.integrations.telegram.botToken &&
           store.integrations.telegram.chatId
         ) {
+          const codLine =
+            result.codAmountSent === 0 && result.advanceAmount > 0
+              ? `COD বিল: ৳0 (ফুল প্রিপেইড · অগ্রিম ৳${result.advanceAmount})`
+              : result.advanceAmount > 0
+                ? `COD বিল: ৳${result.codAmountSent} (মোট ৳${updated.totalAmount} · অগ্রিম ৳${result.advanceAmount})`
+                : `COD বিল: ৳${result.codAmountSent}`;
           const tgMsg = [
             `🚚 কুরিয়ারে পাঠানো হয়েছে — ${store.settings.shopName}`,
             `অর্ডার নং: ${updated.orderCode}`,
@@ -10293,7 +10451,7 @@ class BartaNotificationService : NotificationListenerService() {
             `কুরিয়ার: ${result.courierName} (${deliveryTypeLabel})`,
             updated.consignmentId ? `পার্সেল / কনসাইনমেন্ট ID: #${updated.consignmentId}` : '',
             `স্ট্যাটাস: ${result.courierStatus}`,
-            `COD বিল: ৳${updated.totalAmount}`,
+            codLine,
           ]
             .filter(Boolean)
             .join('\n');
@@ -10313,6 +10471,8 @@ class BartaNotificationService : NotificationListenerService() {
       orderCount: number;
       deliveredCount: number;
       undeliveredCount: number;
+      pointOrderCount: number;
+      customerSegment: 'retail' | 'wholesale';
       totalSpent: number;
       lastOrderAt: string | null;
     }
@@ -10323,10 +10483,16 @@ class BartaNotificationService : NotificationListenerService() {
         orderCount: number;
         deliveredCount: number;
         undeliveredCount: number;
+        pointOrderCount: number;
+        customerSegment: 'retail' | 'wholesale';
         totalSpent: number;
         lastOrderAt: string | null;
       }
     >();
+
+    const isWholesaleTag = (tags?: string[]) =>
+      Array.isArray(tags) &&
+      tags.some((t) => /হোলসেল|পাইকার|পয়েন্ট|পয়েন্ট|wholesale|point/i.test(String(t || '')));
 
     let healedAny = false;
     for (const c of Object.values(store.customers)) {
@@ -10337,10 +10503,11 @@ class BartaNotificationService : NotificationListenerService() {
       }
       const p = sanitized.profile;
       const cleanPhone = normalizeBdPhoneLocal(p.phone || '') || (p.phone || '').trim();
+      const tags = Array.isArray(p.tags) ? p.tags : [];
       map.set(p.key, {
         ...p,
         phone: cleanPhone,
-        tags: Array.isArray(p.tags) ? p.tags : [],
+        tags,
         notes: p.notes || '',
         followUpDate: p.followUpDate || '',
         followUpNote: p.followUpNote || '',
@@ -10349,6 +10516,8 @@ class BartaNotificationService : NotificationListenerService() {
         orderCount: 0,
         deliveredCount: 0,
         undeliveredCount: 0,
+        pointOrderCount: 0,
+        customerSegment: isWholesaleTag(tags) ? 'wholesale' : 'retail',
         totalSpent: 0,
         lastOrderAt: null,
       });
@@ -10393,6 +10562,8 @@ class BartaNotificationService : NotificationListenerService() {
           orderCount: 0,
           deliveredCount: 0,
           undeliveredCount: 0,
+          pointOrderCount: 0,
+          customerSegment: 'retail',
           totalSpent: 0,
           lastOrderAt: null,
         });
@@ -10410,6 +10581,15 @@ class BartaNotificationService : NotificationListenerService() {
         entry.displayName = entryClean.displayName;
       }
       entry.orderCount += 1;
+      const isPointOrder =
+        o.courierDeliveryType === 'point' ||
+        /পয়েন্ট|পয়েন্ট|point delivery|পাইকার|হোলসেল|wholesale/i.test(
+          `${o.courierStatus || ''} ${o.notes || ''}`
+        );
+      if (isPointOrder) {
+        entry.pointOrderCount += 1;
+        entry.customerSegment = 'wholesale';
+      }
       if (o.status === 'delivered') entry.deliveredCount += 1;
       if (o.status === 'pending' || o.status === 'confirmed' || o.status === 'shipped') {
         entry.undeliveredCount += 1;

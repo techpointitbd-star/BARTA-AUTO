@@ -28,6 +28,11 @@ import type {
   WorkspaceStatus,
   WorkspaceSummary,
 } from '../types';
+import {
+  resolveOrderPaymentBreakdown,
+  sanitizePaymentMethod,
+  sanitizePaymentType,
+} from '../utils/payment';
 
 export interface ShopSnapshot {
   products: Product[];
@@ -304,6 +309,23 @@ function sanitizeOrder(ownerId: string, o: Order): { id: string; data: Record<st
     quantity: Math.round(nonNeg(o.quantity, 999)),
     unitPrice: Math.round(nonNeg(o.unitPrice)),
     deliveryCharge: Math.round(nonNeg(o.deliveryCharge)),
+    discount: Math.round(nonNeg(o.discount)),
+    ...(() => {
+      const pmt = resolveOrderPaymentBreakdown({
+        totalAmount: Math.round(nonNeg(o.totalAmount)),
+        deliveryCharge: Math.round(nonNeg(o.deliveryCharge)),
+        advanceAmount: o.advanceAmount,
+        paymentType: o.paymentType,
+        paymentMethod: o.paymentMethod,
+        codAmount: o.codAmount,
+      });
+      return {
+        advanceAmount: pmt.advanceAmount,
+        paymentType: pmt.paymentType,
+        paymentMethod: pmt.paymentMethod,
+        codAmount: pmt.codAmount,
+      };
+    })(),
     totalAmount: Math.round(nonNeg(o.totalAmount)),
     status: safeOrderStatus(o.status),
     courierName: trimStr(o.courierName, 80),
@@ -506,6 +528,22 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
           return sub > 0 && tot >= 0 && diff >= 1 ? diff : 0;
         })(),
         totalAmount: Number(o.totalAmount) || 0,
+        ...(() => {
+          const pmt = resolveOrderPaymentBreakdown({
+            totalAmount: Number(o.totalAmount) || 0,
+            deliveryCharge: Number(o.deliveryCharge) || 0,
+            advanceAmount: typeof o.advanceAmount === 'number' ? o.advanceAmount : undefined,
+            paymentType: sanitizePaymentType(o.paymentType),
+            paymentMethod: sanitizePaymentMethod(o.paymentMethod),
+            codAmount: typeof o.codAmount === 'number' ? o.codAmount : undefined,
+          });
+          return {
+            advanceAmount: pmt.advanceAmount,
+            paymentType: pmt.paymentType,
+            paymentMethod: pmt.paymentMethod,
+            codAmount: pmt.codAmount,
+          };
+        })(),
         status: safeOrderStatus(o.status),
         courierName: o.courierName || '',
         courierDeliveryType: /পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(o.courierStatus || ''))

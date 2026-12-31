@@ -172,6 +172,21 @@ export interface MetaCloudStatusPayload {
 
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
 
+export type OrderPaymentType =
+  | 'cod'
+  | 'delivery_prepaid'
+  | 'product_prepaid'
+  | 'full_prepaid'
+  | 'partial';
+
+export type OrderPaymentMethod =
+  | 'cod'
+  | 'bkash'
+  | 'nagad'
+  | 'rocket'
+  | 'bank'
+  | 'cash';
+
 export interface OrderItem {
   productId: string | null;
   productName: string;
@@ -198,6 +213,10 @@ export interface Order {
   deliveryArea?: 'inside_dhaka' | 'outside_dhaka';
   deliveryCharge: number;
   discount?: number;
+  advanceAmount?: number;
+  paymentType?: OrderPaymentType;
+  paymentMethod?: OrderPaymentMethod;
+  codAmount?: number;
   totalAmount: number;
   status: OrderStatus;
   courierName?: string;
@@ -588,9 +607,12 @@ export interface ProfitLossOrderOverride {
   orderId: string;
   actualTotal?: number;
   courierCost?: number;
+  returnCharge?: number;
   extraCost?: number;
   deliveryMode?: 'home' | 'point';
   channel?: 'retail' | 'wholesale';
+  advanceAmount?: number;
+  advanceRefunded?: boolean;
 }
 
 export interface ProfitLossCourierRules {

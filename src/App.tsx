@@ -1970,6 +1970,18 @@ export default function App() {
           ) : activeTab === 'crm' ? (
             <CrmView
               userRole={userRole}
+              orders={orders}
+              products={products}
+              settings={settings}
+              onOrderCreated={(created) => {
+                setOrders((prev) => {
+                  const exists = prev.some((o) => o.id === created.id);
+                  return exists
+                    ? prev.map((o) => (o.id === created.id ? created : o))
+                    : [created, ...prev];
+                });
+              }}
+              onNavigateToOrders={() => setActiveTab('orders')}
               onCustomersUpdated={(nextCustomers) => {
                 setCustomers(nextCustomers);
               }}

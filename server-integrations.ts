@@ -4,10 +4,12 @@ import type {
   FraudCheckerConfigPublic,
   IntegrationsStatusPayload,
   Order,
+  OrderPaymentType,
   Product,
   TelegramConfigPublic,
 } from './src/types';
 import { buildCourierProductOnlyNote, normalizeBdPhoneLocal } from './src/utils/contact';
+import { resolveOrderPaymentBreakdown } from './src/utils/payment';
 
 export interface CourierStoreConfig {
   steadfast: {
@@ -346,6 +348,9 @@ export interface CourierDispatchResult {
   courierStatus: string;
   consignmentId: string;
   deliveryType: CourierDeliveryMode;
+  codAmountSent: number;
+  advanceAmount: number;
+  paymentType: OrderPaymentType;
 }
 
 export async function dispatchOrderViaCourierApi(
@@ -368,7 +373,15 @@ export async function dispatchOrderViaCourierApi(
   const baseProductNote = buildCourierProductOnlyNote(order, products) || `${order.productName} ${order.quantity} kg`;
   const productOnlyNote =
     mode === 'point' ? `${baseProductNote} | Point Delivery` : baseProductNote;
-  const codAmount = Math.max(0, Math.round(order.totalAmount || 0));
+  const payment = resolveOrderPaymentBreakdown({
+    totalAmount: order.totalAmount || 0,
+    deliveryCharge: order.deliveryCharge || 0,
+    advanceAmount: order.advanceAmount,
+    paymentType: order.paymentType,
+    paymentMethod: order.paymentMethod,
+    codAmount: order.codAmount,
+  });
+  const codAmount = payment.codAmount;
 
   if (provider === 'steadfast') {
     const sf = ext.couriers.steadfast;
@@ -413,6 +426,9 @@ export async function dispatchOrderViaCourierApi(
       consignmentId,
       courierStatus: String(consignment.status || 'in_review'),
       deliveryType: mode,
+      codAmountSent: codAmount,
+      advanceAmount: payment.advanceAmount,
+      paymentType: payment.paymentType,
     };
   }
 
@@ -464,6 +480,9 @@ export async function dispatchOrderViaCourierApi(
       consignmentId,
       courierStatus: String(inner.order_status || 'Pending'),
       deliveryType: mode,
+      codAmountSent: codAmount,
+      advanceAmount: payment.advanceAmount,
+      paymentType: payment.paymentType,
     };
   }
 
@@ -492,7 +511,8 @@ export async function dispatchOrderViaCourierApi(
         mode === 'point'
           ? `Point Delivery / Hub Pickup - ${baseProductNote}`.slice(0, 250)
           : baseProductNote.slice(0, 250),
-      value: codAmount,
+      // Keep declared parcel value at total bill when full prepaid so insurance/API validation stays accurate
+      value: Math.max(0, Math.round(order.totalAmount || codAmount)),
       pickup_store_id: rx.storeId ? Number(rx.storeId) || undefined : undefined,
     }),
   });
@@ -510,6 +530,9 @@ export async function dispatchOrderViaCourierApi(
     consignmentId: trackingId,
     courierStatus: 'pickup-pending',
     deliveryType: mode,
+    codAmountSent: codAmount,
+    advanceAmount: payment.advanceAmount,
+    paymentType: payment.paymentType,
   };
 }
 

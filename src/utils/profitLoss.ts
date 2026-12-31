@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { getEffectiveOrderItems, resolveOrderItemUnit, summarizeOrderWeight, type OrderUnitKind } from './contact';
 import { isDateInFilter, type DateFilterState } from './dateFilter';
+import { resolveOrderPaymentBreakdown } from './payment';
 
 export const DEFAULT_MURI_KEYWORDS = 'মুড়ি,মুড়ি,muri,পuffed rice';
 
@@ -128,15 +129,32 @@ export function normalizeProfitLossConfig(raw: unknown): ProfitLossConfig {
       if (!o || typeof o !== 'object') continue;
       const at = clampOptionalNonNeg(o.actualTotal);
       const cc = clampOptionalNonNeg(o.courierCost);
+      const rc = clampOptionalNonNeg(o.returnCharge);
       const ec = clampOptionalNonNeg(o.extraCost);
+      const adv = clampOptionalNonNeg(o.advanceAmount);
+      const advRef = typeof o.advanceRefunded === 'boolean' ? o.advanceRefunded : undefined;
       const deliveryMode = o.deliveryMode === 'point' || o.deliveryMode === 'home' ? o.deliveryMode : undefined;
       const channel = o.channel === 'wholesale' || o.channel === 'retail' ? o.channel : undefined;
-      if (at === undefined && cc === undefined && ec === undefined && !deliveryMode && !channel) continue;
+      if (
+        at === undefined &&
+        cc === undefined &&
+        rc === undefined &&
+        ec === undefined &&
+        adv === undefined &&
+        advRef === undefined &&
+        !deliveryMode &&
+        !channel
+      ) {
+        continue;
+      }
       orderOverrides[String(oid).slice(0, 128)] = {
         orderId: String(oid).slice(0, 128),
         ...(at !== undefined ? { actualTotal: Math.round(at) } : {}),
         ...(cc !== undefined ? { courierCost: Math.round(cc) } : {}),
+        ...(rc !== undefined ? { returnCharge: Math.round(rc) } : {}),
         ...(ec !== undefined ? { extraCost: Math.round(ec) } : {}),
+        ...(adv !== undefined ? { advanceAmount: Math.round(adv) } : {}),
+        ...(advRef !== undefined ? { advanceRefunded: advRef } : {}),
         ...(deliveryMode ? { deliveryMode } : {}),
         ...(channel ? { channel } : {}),
       };
@@ -579,9 +597,25 @@ export interface ComputedOrderPnL {
   productRevenue: number;
   revenue: number;
   revenueOverridden: boolean;
+  /** True when an old order has totalAmount===0 despite having priced items (likely zeroed for courier COD) */
+  isZeroCodSuspect: boolean;
+  /** True invoice total before advance deduction */
+  invoiceTotal: number;
+  /** Advance/prepaid cash already collected outside courier COD */
+  advanceAmount: number;
+  advanceOverridden: boolean;
+  advanceRefunded: boolean;
+  /** Amount retained on a returned order (offsets courier loss) */
+  advanceRetainedOnReturn: number;
+  /** Exact amount courier collects (COD). Zero for full prepaid! */
+  codAmount: number;
+  isFullPrepaid: boolean;
+  paymentType: import('../types').OrderPaymentType;
+  paymentMethod: import('../types').OrderPaymentMethod;
   productCost: number;
   courierCost: number;
   courierOverridden: boolean;
+  returnCharge: number;
   extraCost: number;
   extraOverridden: boolean;
   codCharge: number;
@@ -603,6 +637,11 @@ export interface ComputedDailyPnL {
   productRevenue: number;
   discountTotal: number;
   deliveryCollected: number;
+  advanceReceived: number;
+  codCollected: number;
+  codInTransit: number;
+  codCharge: number;
+  returnCharge: number;
   cogs: number;
   autoCourierCost: number;
   courierCost: number;
@@ -661,6 +700,21 @@ export interface ProfitLossReport {
     totalDeliveryCollected: number;
     totalDiscounts: number;
     totalNetCourierGap: number;
+    totalAdvanceReceived: number;
+    totalAdvanceRetainedOnReturn: number;
+    totalAdvanceRefunded: number;
+    totalCodCollected: number;
+    totalCodInTransit: number;
+    totalCodCharge: number;
+    totalReturnCharge: number;
+    totalCashIn: number;
+    fullPrepaidCount: number;
+    partialAdvanceCount: number;
+    zeroCodSuspectCount: number;
+    realizedRevenue: number;
+    realizedNetProfit: number;
+    inTransitExpectedProfit: number;
+    breakevenOrders: number | null;
     totalCogs: number;
     totalCourierCost: number;
     totalExtraCost: number;
@@ -672,6 +726,8 @@ export interface ProfitLossReport {
     roas: number | null;
     adCostPerOrder: number | null;
     missingCostOrderCount: number;
+    /** Exact arithmetic reconciliation residual (should always be 0) */
+    reconciliationGap: number;
   };
 }
 
@@ -730,6 +786,11 @@ export function computeProfitLossReport(params: {
         productRevenue: 0,
         discountTotal: 0,
         deliveryCollected: 0,
+        advanceReceived: 0,
+        codCollected: 0,
+        codInTransit: 0,
+        codCharge: 0,
+        returnCharge: 0,
         cogs: 0,
         autoCourierCost: 0,
         courierCost: 0,
@@ -785,30 +846,53 @@ export function computeProfitLossReport(params: {
     const deliveryCharged = Math.round(Math.max(0, Number(order.deliveryCharge) || 0));
     const explicitDiscount = Math.round(Math.max(0, Number(order.discount) || 0));
 
-    // Actual total billed/collected from customer:
-    // - For post-courier cancelled/returned orders: default collected cash is ৳0 unless manually overridden
-    // - For delivered/in-transit orders: uses order.totalAmount (supports intentional ৳0 and manual override)
+    // True invoice total (accrual basis — NEVER corrupted by setting courier COD = 0!)
     const hasOrderTotal =
       order.totalAmount !== undefined &&
       order.totalAmount !== null &&
       Number.isFinite(Number(order.totalAmount)) &&
       Number(order.totalAmount) >= 0;
+    const computedInvoiceFallback = Math.max(0, listSubtotal + deliveryCharged - explicitDiscount);
     const revenueOverridden = override?.actualTotal !== undefined;
-    const revenue = Math.round(
-      Math.max(
-        0,
-        revenueOverridden
-          ? override!.actualTotal!
-          : isReturned
-            ? 0
-            : hasOrderTotal
-              ? Number(order.totalAmount)
-              : listSubtotal + deliveryCharged - explicitDiscount
-      )
+    const rawOrderTotal = hasOrderTotal ? Math.round(Number(order.totalAmount)) : computedInvoiceFallback;
+    const invoiceTotal = Math.max(
+      0,
+      Math.round(revenueOverridden ? override!.actualTotal! : rawOrderTotal)
     );
 
-    const deliveryCollected = Math.min(deliveryCharged, revenue);
-    const productRevenue = isReturned ? Math.max(0, revenue - deliveryCollected) : Math.max(0, revenue - deliveryCollected);
+    // Detect legacy orders where merchant previously set totalAmount=0 just to send COD=0 to courier
+    const isZeroCodSuspect =
+      !isReturned &&
+      !revenueOverridden &&
+      invoiceTotal === 0 &&
+      listSubtotal > 0 &&
+      !(order.advanceAmount && order.advanceAmount > 0) &&
+      order.paymentType !== 'full_prepaid';
+
+    // Exact advance / COD payment breakdown (single source of truth)
+    const advanceOverridden = override?.advanceAmount !== undefined;
+    const payment = resolveOrderPaymentBreakdown({
+      totalAmount: invoiceTotal,
+      deliveryCharge: deliveryCharged,
+      advanceAmount: advanceOverridden ? override!.advanceAmount : order.advanceAmount,
+      paymentType: order.paymentType,
+      paymentMethod: order.paymentMethod,
+      codAmount: advanceOverridden ? undefined : order.codAmount,
+    });
+    const advanceRefunded = Boolean(override?.advanceRefunded);
+
+    // On returned parcels after courier dispatch:
+    // - Non-refundable advance (kept to cover courier) offsets courier loss!
+    // - Refunded advance yields ৳0 revenue so full courier + return charge is counted as real loss.
+    const advanceRetainedOnReturn =
+      isReturned && !advanceRefunded ? payment.advanceAmount : 0;
+    const revenue = isReturned ? advanceRetainedOnReturn : invoiceTotal;
+    const deliveryCollected = isReturned
+      ? Math.min(deliveryCharged, advanceRetainedOnReturn)
+      : Math.min(deliveryCharged, revenue);
+    const productRevenue = isReturned
+      ? Math.max(0, advanceRetainedOnReturn - deliveryCollected)
+      : Math.max(0, revenue - deliveryCollected);
     const priceAdjustment = isReturned ? 0 : productRevenue - listSubtotal;
     const discountAmount = isReturned ? 0 : Math.max(0, listSubtotal - productRevenue);
 
@@ -823,11 +907,17 @@ export function computeProfitLossReport(params: {
     const autoCourier = courierCalc.cost;
     const courierOverridden = override?.courierCost !== undefined;
     const courierCost = courierOverridden ? Math.round(override!.courierCost!) : autoCourier;
+    const returnCharge =
+      isReturned && override?.returnCharge !== undefined
+        ? Math.round(override.returnCharge)
+        : 0;
 
-    // COD charge only applies when cash is actually collected
+    // CA-accurate COD charge: applies ONLY on actual cash collected by courier (`codAmount`),
+    // NEVER on prepaid/advance amounts and NEVER on returned orders!
+    const codBaseForFee = isReturned ? 0 : payment.codAmount;
     const codCharge =
-      rules.codChargePercent > 0 && revenue > 0
-        ? Math.round(revenue * (rules.codChargePercent / 100))
+      rules.codChargePercent > 0 && codBaseForFee > 0
+        ? Math.round(codBaseForFee * (rules.codChargePercent / 100))
         : 0;
     const extraOverridden = override?.extraCost !== undefined;
     const baseExtra = extraOverridden ? Math.round(override!.extraCost!) : rules.packagingPerOrder;
@@ -966,7 +1056,7 @@ export function computeProfitLossReport(params: {
     }
 
     const grossProfit = Math.round(productRevenue - productCost);
-    const netProfit = Math.round(revenue - productCost - courierCost - extraCost);
+    const netProfit = Math.round(revenue - productCost - courierCost - returnCharge - extraCost);
     if (isReturned && netProfit < 0) {
       returnLoss += Math.abs(netProfit);
     }
@@ -990,9 +1080,20 @@ export function computeProfitLossReport(params: {
       productRevenue,
       revenue,
       revenueOverridden,
+      isZeroCodSuspect,
+      invoiceTotal,
+      advanceAmount: payment.advanceAmount,
+      advanceOverridden,
+      advanceRefunded,
+      advanceRetainedOnReturn,
+      codAmount: isReturned ? 0 : payment.codAmount,
+      isFullPrepaid: payment.isFullPrepaid,
+      paymentType: payment.paymentType,
+      paymentMethod: payment.paymentMethod,
       productCost: Math.round(productCost),
       courierCost,
       courierOverridden,
+      returnCharge,
       extraCost,
       extraOverridden,
       codCharge,
@@ -1013,6 +1114,16 @@ export function computeProfitLossReport(params: {
     day.productRevenue += productRevenue;
     day.discountTotal += discountAmount;
     day.deliveryCollected += deliveryCollected;
+    if (!isReturned || !advanceRefunded) {
+      day.advanceReceived += payment.advanceAmount;
+    }
+    if (lifecycle === 'courier_delivered') {
+      day.codCollected += payment.codAmount;
+    } else if (lifecycle === 'courier_in_transit') {
+      day.codInTransit += payment.codAmount;
+    }
+    day.codCharge += codCharge;
+    day.returnCharge += returnCharge;
     day.cogs += Math.round(productCost);
     day.autoCourierCost += courierCost;
     day.orderExtraCost += extraCost;
@@ -1034,8 +1145,14 @@ export function computeProfitLossReport(params: {
   let totalDiscounts = 0;
   let totalCogs = 0;
   let totalCourierCost = 0;
+  let totalReturnCharge = 0;
+  let totalCodCharge = 0;
+  let totalAdvanceReceived = 0;
+  let totalCodCollected = 0;
+  let totalCodInTransit = 0;
   let totalExtraCost = 0;
   let totalFbAdCost = 0;
+  let totalDailyOverhead = 0;
   let retailOrders = 0;
   let wholesaleOrders = 0;
 
@@ -1048,7 +1165,9 @@ export function computeProfitLossReport(params: {
       day.courierCost = Math.round(day.autoCourierCost);
       day.courierAdjusted = false;
     }
-    day.totalExpenses = Math.round(day.cogs + day.courierCost + day.orderExtraCost + day.dailyExtraCost + day.fbAdCost);
+    day.totalExpenses = Math.round(
+      day.cogs + day.courierCost + day.returnCharge + day.orderExtraCost + day.dailyExtraCost + day.fbAdCost
+    );
     day.netProfit = Math.round(day.revenue - day.totalExpenses);
     day.marginPct = day.revenue > 0 ? Math.round((day.netProfit / day.revenue) * 1000) / 10 : 0;
 
@@ -1056,9 +1175,15 @@ export function computeProfitLossReport(params: {
     totalProductRevenue += day.productRevenue;
     totalDeliveryCollected += day.deliveryCollected;
     totalDiscounts += day.discountTotal;
+    totalAdvanceReceived += day.advanceReceived;
+    totalCodCollected += day.codCollected;
+    totalCodInTransit += day.codInTransit;
+    totalCodCharge += day.codCharge;
+    totalReturnCharge += day.returnCharge;
     totalCogs += day.cogs;
     totalCourierCost += day.courierCost;
     totalExtraCost += day.orderExtraCost + day.dailyExtraCost;
+    totalDailyOverhead += day.dailyExtraCost;
     totalFbAdCost += day.fbAdCost;
     retailOrders += day.retailCount;
     wholesaleOrders += day.wholesaleCount;
@@ -1098,14 +1223,65 @@ export function computeProfitLossReport(params: {
     });
 
   const totalOrders = orderRows.length;
-  const totalExpenses = Math.round(totalCogs + totalCourierCost + totalExtraCost + totalFbAdCost);
-  const totalNetCourierGap = Math.round(totalDeliveryCollected - totalCourierCost);
+  const totalExpenses = Math.round(
+    totalCogs + totalCourierCost + totalReturnCharge + totalExtraCost + totalFbAdCost
+  );
+  const totalNetCourierGap = Math.round(totalDeliveryCollected - totalCourierCost - totalReturnCharge);
   const grossProfit = Math.round(totalProductRevenue - totalCogs);
   const netProfit = Math.round(totalRevenue - totalExpenses);
   const netMarginPct = totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 1000) / 10 : 0;
   const roas = totalFbAdCost > 0 ? Math.round((totalRevenue / totalFbAdCost) * 100) / 100 : null;
   const adCostPerOrder = totalFbAdCost > 0 && totalOrders > 0 ? Math.round(totalFbAdCost / totalOrders) : null;
   const missingCostOrderCount = orderRows.filter((r) => r.hasMissingCost).length;
+
+  // CA Cashflow & Realized vs Expected Reconciliation
+  let totalAdvanceRetainedOnReturn = 0;
+  let totalAdvanceRefunded = 0;
+  let fullPrepaidCount = 0;
+  let partialAdvanceCount = 0;
+  let zeroCodSuspectCount = 0;
+  let realizedRevenue = 0;
+  let realizedContribution = 0;
+  let inTransitExpectedProfit = 0;
+  let activeContribSum = 0;
+  let activeOrderCount = 0;
+
+  for (const r of orderRows) {
+    if (r.isZeroCodSuspect) zeroCodSuspectCount++;
+    if (!r.isReturned && r.isFullPrepaid) fullPrepaidCount++;
+    else if (!r.isReturned && r.advanceAmount > 0 && !r.isFullPrepaid) partialAdvanceCount++;
+    if (r.isReturned) {
+      if (r.advanceRefunded) totalAdvanceRefunded += r.advanceAmount;
+      else totalAdvanceRetainedOnReturn += r.advanceAmount;
+    }
+    if (r.lifecycle === 'courier_in_transit') {
+      inTransitExpectedProfit += r.netProfit;
+    } else {
+      realizedRevenue += r.revenue;
+      realizedContribution += r.netProfit;
+    }
+    if (!r.isReturned) {
+      activeContribSum += r.netProfit;
+      activeOrderCount++;
+    }
+  }
+
+  const fixedOverhead = Math.round(totalFbAdCost + totalDailyOverhead);
+  const avgProfitPerActiveOrder =
+    activeOrderCount > 0 ? activeContribSum / activeOrderCount : 0;
+  const breakevenOrders =
+    fixedOverhead > 0 && avgProfitPerActiveOrder > 0
+      ? Math.ceil(fixedOverhead / avgProfitPerActiveOrder)
+      : null;
+
+  const courierAdjDelta = Math.round(
+    dailyRows.reduce((s, d) => s + (d.courierCost - d.autoCourierCost), 0)
+  );
+  const realizedNetProfit = Math.round(realizedContribution - fixedOverhead - courierAdjDelta);
+  const totalCashIn = Math.round(totalAdvanceReceived + totalCodCollected);
+  const reconciliationGap = Math.round(
+    totalRevenue - (totalAdvanceReceived + totalCodCollected + totalCodInTransit)
+  );
 
   return {
     orderRows: orderRows.sort((a, b) => b.order.createdAt.localeCompare(a.order.createdAt)),
@@ -1127,6 +1303,21 @@ export function computeProfitLossReport(params: {
       totalDeliveryCollected,
       totalDiscounts,
       totalNetCourierGap,
+      totalAdvanceReceived: Math.round(totalAdvanceReceived),
+      totalAdvanceRetainedOnReturn: Math.round(totalAdvanceRetainedOnReturn),
+      totalAdvanceRefunded: Math.round(totalAdvanceRefunded),
+      totalCodCollected: Math.round(totalCodCollected),
+      totalCodInTransit: Math.round(totalCodInTransit),
+      totalCodCharge: Math.round(totalCodCharge),
+      totalReturnCharge: Math.round(totalReturnCharge),
+      totalCashIn,
+      fullPrepaidCount,
+      partialAdvanceCount,
+      zeroCodSuspectCount,
+      realizedRevenue: Math.round(realizedRevenue),
+      realizedNetProfit,
+      inTransitExpectedProfit: Math.round(inTransitExpectedProfit),
+      breakevenOrders,
       totalCogs,
       totalCourierCost,
       totalExtraCost,
@@ -1138,6 +1329,7 @@ export function computeProfitLossReport(params: {
       roas,
       adCostPerOrder,
       missingCostOrderCount,
+      reconciliationGap,
     },
   };
 }

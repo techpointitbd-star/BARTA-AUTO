@@ -34,7 +34,6 @@ import {
   computeSteadfastHomeRate,
   getDhakaDateKey,
   normalizeProfitLossConfig,
-  type ProfitLossOrderScope,
   type ProfitTier,
 } from '../utils/profitLoss';
 
@@ -103,7 +102,6 @@ export function ProfitLossView({
   });
   const [subTab, setSubTab] = useState<PlSubTab>('daily');
   const [channelFilter, setChannelFilter] = useState<'all' | 'retail' | 'wholesale'>('all');
-  const [orderScope, setOrderScope] = useState<ProfitLossOrderScope>('booked');
 
   // Quick daily entry editor state
   const [entryDate, setEntryDate] = useState(todayKey);
@@ -124,9 +122,9 @@ export function ProfitLossView({
         inventoryConfig,
         config: draft,
         dateFilter,
-        scope: orderScope,
+        scope: 'booked',
       }),
-    [orders, products, wholesaleConfig, inventoryConfig, draft, dateFilter, orderScope]
+    [orders, products, wholesaleConfig, inventoryConfig, draft, dateFilter]
   );
 
   const filteredProducts = useMemo(() => {
@@ -188,7 +186,10 @@ export function ProfitLossView({
     patch: Partial<{
       actualTotal?: number;
       courierCost?: number;
+      returnCharge?: number;
       extraCost?: number;
+      advanceAmount?: number;
+      advanceRefunded?: boolean;
       deliveryMode?: 'home' | 'point';
       channel?: 'retail' | 'wholesale';
     }>
@@ -200,7 +201,10 @@ export function ProfitLossView({
       if (
         merged.actualTotal === undefined &&
         merged.courierCost === undefined &&
+        merged.returnCharge === undefined &&
         merged.extraCost === undefined &&
+        merged.advanceAmount === undefined &&
+        merged.advanceRefunded === undefined &&
         !merged.deliveryMode &&
         !merged.channel
       ) {
@@ -212,6 +216,35 @@ export function ProfitLossView({
     });
     setDirty(true);
     setStatusMsg(null);
+  }
+
+  function fixLegacyZeroBillAsPrepaid(targetOrderIds?: string[]) {
+    const suspects = report.orderRows.filter(
+      (r) => r.isZeroCodSuspect && (!targetOrderIds || targetOrderIds.includes(r.order.id))
+    );
+    if (suspects.length === 0) return;
+    setDraft((prev) => {
+      const nextMap = { ...prev.orderOverrides };
+      for (const r of suspects) {
+        const inferredTotal = Math.max(
+          0,
+          Math.round(r.listSubtotal + Math.max(0, Number(r.order.deliveryCharge) || 0) - Math.max(0, Number(r.order.discount) || 0))
+        );
+        if (inferredTotal <= 0) continue;
+        const existing = nextMap[r.order.id] || { orderId: r.order.id };
+        nextMap[r.order.id] = {
+          ...existing,
+          orderId: r.order.id,
+          actualTotal: inferredTotal,
+          advanceAmount: inferredTotal,
+        };
+      }
+      return { ...prev, orderOverrides: nextMap };
+    });
+    setDirty(true);
+    setStatusMsg(
+      `${suspects.length}টি অর্ডারকে ফুল প্রিপেইড (আসল বিল + অগ্রিম জমা, COD ৳0) হিসেবে ঠিক করা হয়েছে — “সব সেভ করুন” চাপুন।`
+    );
   }
 
   function resetOrderOverride(orderId: string) {
@@ -321,35 +354,11 @@ export function ProfitLossView({
               লাভ-ক্ষতি (Profit & Loss)
             </h2>
             <p className="text-xs text-slate-300">
-              শুধুমাত্র কুরিয়ারে বুক হওয়া অর্ডার (ডেলিভার্ড, পথে থাকা ও কুরিয়ার রিটার্ন লসসহ) — পেন্ডিং ও আনবুকড অর্ডার বাদ
+              সবসময় কুরিয়ার বুকিং, ডেলিভারি ও রিটার্ন অর্ডারের ওপর লাভ-ক্ষতি হিসাব — আনবুকড পেন্ডিং ও ক্যানসেল বাদ
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="inline-flex rounded-lg bg-white/[0.08] p-0.5 border border-white/[0.12] text-[11px]">
-              <button
-                type="button"
-                onClick={() => setOrderScope('booked')}
-                className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
-                  orderScope === 'booked'
-                    ? 'bg-teal-400 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                কুরিয়ার বুকড (মেইন)
-              </button>
-              <button
-                type="button"
-                onClick={() => setOrderScope('delivered_only')}
-                className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
-                  orderScope === 'delivered_only'
-                    ? 'bg-teal-400 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                শুধু ডেলিভার্ড + রিটার্ন
-              </button>
-            </div>
             {dirty && (
               <span className="px-2.5 py-1 rounded-md bg-amber-400/20 text-amber-200 text-[11px] font-medium">
                 সেভ বাকি
@@ -372,11 +381,9 @@ export function ProfitLossView({
           <span>
             ডেলিভার্ড: <strong className="text-emerald-300">{totals.deliveredCount}</strong>
           </span>
-          {orderScope === 'booked' && (
-            <span>
-              কুরিয়ারে / পথে: <strong className="text-sky-300">{totals.inTransitCount}</strong>
-            </span>
-          )}
+          <span>
+            কুরিয়ারে / পথে: <strong className="text-sky-300">{totals.inTransitCount}</strong>
+          </span>
           <span>
             রিটার্ন / ক্যানসেল (বুকড):{' '}
             <strong className={totals.courierReturnedCount > 0 ? 'text-rose-300' : 'text-slate-200'}>
@@ -494,7 +501,86 @@ export function ProfitLossView({
             </div>
           </div>
         )}
+        {/* CA Cashflow & Settlement Reconciliation Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 pt-2 border-t border-white/10 text-[11px] tabular-nums">
+          <div className="rounded-lg px-3 py-2 bg-white/[0.05] border border-white/[0.08]">
+            <p className="text-slate-400">হাতে আসা লাভ (ডেলিভার্ড+রিটার্ন)</p>
+            <p className={`mt-0.5 text-sm font-bold ${totals.realizedNetProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {fmtTk(totals.realizedNetProfit)}
+            </p>
+          </div>
+          <div className="rounded-lg px-3 py-2 bg-white/[0.05] border border-white/[0.08]">
+            <p className="text-slate-400">অগ্রিম / প্রিপেইড জমা</p>
+            <p className="mt-0.5 text-sm font-bold text-emerald-300">
+              {fmtTk(totals.totalAdvanceReceived)}
+            </p>
+            <p className="text-[10px] text-slate-400">
+              {totals.fullPrepaidCount > 0 || totals.partialAdvanceCount > 0
+                ? `${totals.fullPrepaidCount} ফুল · ${totals.partialAdvanceCount} আংশিক`
+                : 'bKash/Nagad/Cash'}
+            </p>
+          </div>
+          <div className="rounded-lg px-3 py-2 bg-white/[0.05] border border-white/[0.08]">
+            <p className="text-slate-400">ডেলিভার্ড COD আদায়</p>
+            <p className="mt-0.5 text-sm font-bold text-white">
+              {fmtTk(totals.totalCodCollected)}
+            </p>
+          </div>
+          <div className="rounded-lg px-3 py-2 bg-white/[0.05] border border-white/[0.08]">
+            <p className="text-slate-400">কুরিয়ারে আটকে থাকা COD</p>
+            <p className="mt-0.5 text-sm font-bold text-sky-300">
+              {fmtTk(totals.totalCodInTransit)}
+            </p>
+            {totals.inTransitExpectedProfit !== 0 && (
+              <p className="text-[10px] text-slate-400">
+                প্রত্যাশিত লাভ: {fmtTk(totals.inTransitExpectedProfit)}
+              </p>
+            )}
+          </div>
+          <div className="rounded-lg px-3 py-2 bg-white/[0.05] border border-white/[0.08]">
+            <p className="text-slate-400">COD চার্জ (শুধু COD-এ)</p>
+            <p className="mt-0.5 text-sm font-bold text-amber-300">
+              {fmtTk(totals.totalCodCharge)}
+            </p>
+            {totals.totalReturnCharge > 0 && (
+              <p className="text-[10px] text-rose-300">
+                রিটার্ন চার্জ: {fmtTk(totals.totalReturnCharge)}
+              </p>
+            )}
+          </div>
+          <div className="rounded-lg px-3 py-2 bg-white/[0.05] border border-white/[0.08]">
+            <p className="text-slate-400">CA হিসাব মিল</p>
+            <p className={`mt-0.5 text-sm font-bold ${totals.reconciliationGap === 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
+              {totals.reconciliationGap === 0 ? '✓ ১০০% মিল (৳0)' : `গ্যাপ: ${fmtTk(totals.reconciliationGap)}`}
+            </p>
+            {totals.breakevenOrders !== null && (
+              <p className="text-[10px] text-slate-400">
+                ব্রেক-ইভেন: ~{totals.breakevenOrders} অর্ডার
+              </p>
+            )}
+          </div>
+        </div>
       </section>
+
+      {/* Legacy ৳0-bill prepaid detector banner */}
+      {totals.zeroCodSuspectCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-950">
+          <span className="inline-flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-sky-700 shrink-0 mt-0.5" />
+            <span>
+              <strong>{totals.zeroCodSuspectCount}টি অর্ডারে</strong> পণ্য আছে কিন্তু মোট বিল ৳০ দেখানো আছে (আগে কুরিয়ার COD ৳০ করার জন্য করা হয়ে থাকতে পারে)।
+              এগুলো ঠিক না করলে আসল লাভ কমে দেখাবে!
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => fixLegacyZeroBillAsPrepaid()}
+            className="h-8 px-3 bg-sky-700 hover:bg-sky-800 text-white font-semibold rounded-lg cursor-pointer whitespace-nowrap"
+          >
+            সবগুলো ফুল প্রিপেইড ঠিক করুন
+          </button>
+        </div>
+      )}
 
       {/* Missing cost gentle notice */}
       {totals.missingCostOrderCount > 0 && (
@@ -874,15 +960,15 @@ export function ProfitLossView({
         </section>
       )}
 
-      {/* TAB 3: PER-ORDER COURIER & PROFIT OVERRIDES */}
+      {/* TAB 3: CA ORDER-LEVEL SETTLEMENT, ADVANCE, COD & RETURN LOSS */}
       {subTab === 'orders' && (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-100">
             <h3 className="text-sm font-semibold text-slate-900">
-              কুরিয়ার-বুকড অর্ডার ও রিটার্ন লস ({report.orderRows.length}টি)
+              কুরিয়ার-বুকড অর্ডার, অগ্রিম/COD ও রিটার্ন লস ({report.orderRows.length}টি)
             </h3>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              পেন্ডিং ও আনবুকড অর্ডার এখানে নেই। কুরিয়ারে যাওয়ার পর ক্যানসেল বা রিটার্ন হলে বিক্রি ৳০ ও পণ্য খরচ ৳০ ধরে কেবল কুরিয়ার ও প্যাকেজিং লস হিসাবে কাটা হয়।
+              ফুল প্রিপেইড অর্ডারে আসল মোট বিল ও অগ্রিম জমা রাখলে কুরিয়ার COD অটো ৳০ হবে এবং COD ফিও ৳০ থাকবে। রিটার্ন হলে অগ্রিম “রাখা হয়েছে” নাকি “ফেরত দেওয়া” ১ ক্লিকে ঠিক করুন।
             </p>
           </div>
 
@@ -896,13 +982,14 @@ export function ProfitLossView({
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
                     <th className="py-2.5 px-3">অর্ডার</th>
-                    <th className="py-2.5 px-3">ধরন</th>
-                    <th className="py-2.5 px-3">ডেলিভারি</th>
-                    <th className="py-2.5 px-3 text-right">আসল মোট বিল (৳)</th>
+                    <th className="py-2.5 px-3">ধরন / মোড</th>
+                    <th className="py-2.5 px-3 text-right">আসল বিল (৳)</th>
+                    <th className="py-2.5 px-3 text-right">অগ্রিম জমা (৳)</th>
+                    <th className="py-2.5 px-3 text-right">কুরিয়ার COD</th>
                     <th className="py-2.5 px-3 text-right">কেনা খরচ</th>
-                    <th className="py-2.5 px-3">কুরিয়ার খরচ (৳)</th>
-                    <th className="py-2.5 px-3">এক্সট্রা (৳)</th>
-                    <th className="py-2.5 px-3 text-right">লাভ</th>
+                    <th className="py-2.5 px-3">কুরিয়ার / রিটার্ন (৳)</th>
+                    <th className="py-2.5 px-3">প্যাক / COD ফি</th>
+                    <th className="py-2.5 px-3 text-right">নিট লাভ</th>
                     <th className="py-2.5 px-2" />
                   </tr>
                 </thead>
@@ -916,7 +1003,9 @@ export function ProfitLossView({
                         className={
                           row.isReturned
                             ? 'bg-rose-50/45 hover:bg-rose-50/70'
-                            : 'hover:bg-slate-50/70'
+                            : row.isZeroCodSuspect
+                              ? 'bg-sky-50/60 hover:bg-sky-50'
+                              : 'hover:bg-slate-50/70'
                         }
                       >
                         <td className="py-2.5 px-3 whitespace-nowrap">
@@ -941,45 +1030,54 @@ export function ProfitLossView({
                           <p className="text-[10px] text-slate-500 mt-0.5">
                             {row.dateKey} · {row.order.customerName}
                           </p>
+                          {row.isZeroCodSuspect && (
+                            <button
+                              type="button"
+                              onClick={() => fixLegacyZeroBillAsPrepaid([row.order.id])}
+                              className="mt-1 px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-800 text-white text-[10px] font-semibold cursor-pointer"
+                            >
+                              ফুল প্রিপেইড ঠিক করুন
+                            </button>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
-                          <select
-                            value={row.channel}
-                            onChange={(e) =>
-                              patchOrderOverride(row.order.id, {
-                                channel: e.target.value as 'retail' | 'wholesale',
-                              })
-                            }
-                            className="h-7.5 px-1.5 text-[11px] bg-white border border-slate-200 rounded-md"
-                          >
-                            <option value="retail">রিটেল</option>
-                            <option value="wholesale">হোলসেল</option>
-                          </select>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <select
-                            value={row.deliveryMode}
-                            onChange={(e) =>
-                              patchOrderOverride(row.order.id, {
-                                deliveryMode: e.target.value as 'home' | 'point',
-                                courierCost: undefined,
-                              })
-                            }
-                            className={`h-7.5 px-1.5 text-[11px] font-medium border rounded-md ${
-                              row.deliveryMode === 'point'
-                                ? 'bg-amber-50 border-amber-300 text-amber-900'
-                                : 'bg-white border-slate-200 text-slate-700'
-                            }`}
-                          >
-                            <option value="home">হোম</option>
-                            <option value="point">পয়েন্ট</option>
-                          </select>
+                          <div className="flex items-center gap-1">
+                            <select
+                              value={row.channel}
+                              onChange={(e) =>
+                                patchOrderOverride(row.order.id, {
+                                  channel: e.target.value as 'retail' | 'wholesale',
+                                })
+                              }
+                              className="h-7 px-1 text-[10px] bg-white border border-slate-200 rounded"
+                            >
+                              <option value="retail">রিটেল</option>
+                              <option value="wholesale">হোলসেল</option>
+                            </select>
+                            <select
+                              value={row.deliveryMode}
+                              onChange={(e) =>
+                                patchOrderOverride(row.order.id, {
+                                  deliveryMode: e.target.value as 'home' | 'point',
+                                  courierCost: undefined,
+                                })
+                              }
+                              className={`h-7 px-1 text-[10px] font-medium border rounded ${
+                                row.deliveryMode === 'point'
+                                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                  : 'bg-white border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <option value="home">হোম</option>
+                              <option value="point">পয়েন্ট</option>
+                            </select>
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           <input
                             type="number"
                             min="0"
-                            value={ov?.actualTotal ?? row.revenue}
+                            value={ov?.actualTotal ?? row.invoiceTotal}
                             onChange={(e) =>
                               patchOrderOverride(row.order.id, {
                                 actualTotal:
@@ -988,43 +1086,113 @@ export function ProfitLossView({
                                     : Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className={`w-24 h-7.5 px-2 text-xs font-semibold text-right rounded-md border ${
+                            className={`w-22 h-7.5 px-2 text-xs font-semibold text-right rounded-md border ${
                               row.revenueOverridden
                                 ? 'bg-teal-50 border-teal-300 text-teal-900'
                                 : 'bg-white border-slate-200 text-slate-900'
                             }`}
                           />
                           <p className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap">
-                            ডেলি. নেওয়া {fmtTk(row.deliveryCollected)}
+                            পণ্য {fmtTk(row.listSubtotal)}
                             {row.discountAmount > 0 && (
-                              <span className="text-amber-700 ml-1">
+                              <span className="text-amber-700">
+                                {' '}
                                 · ছাড় -{fmtTk(row.discountAmount)}
                               </span>
                             )}
                           </p>
                         </td>
-                        <td className="py-2.5 px-3 text-right text-slate-600">
-                          {row.productCost > 0 ? fmtTk(row.productCost) : '—'}
-                        </td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-3 text-right">
                           <input
                             type="number"
                             min="0"
-                            value={ov?.courierCost ?? row.courierCost}
+                            value={ov?.advanceAmount ?? row.advanceAmount}
                             onChange={(e) =>
                               patchOrderOverride(row.order.id, {
-                                courierCost:
+                                advanceAmount:
                                   e.target.value === ''
                                     ? undefined
                                     : Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className={`w-20 h-7.5 px-2 text-xs font-semibold rounded-md border ${
-                              row.courierOverridden
-                                ? 'bg-sky-50 border-sky-300 text-sky-900'
-                                : 'bg-white border-slate-200 text-slate-800'
+                            className={`w-20 h-7.5 px-2 text-xs font-semibold text-right rounded-md border ${
+                              row.advanceAmount > 0
+                                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                : 'bg-white border-slate-200 text-slate-600'
                             }`}
                           />
+                          {row.isReturned && row.advanceAmount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchOrderOverride(row.order.id, {
+                                  advanceRefunded: !row.advanceRefunded,
+                                })
+                              }
+                              className={`mt-1 block ml-auto px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer whitespace-nowrap ${
+                                row.advanceRefunded
+                                  ? 'bg-rose-100 border-rose-300 text-rose-800'
+                                  : 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                              }`}
+                            >
+                              {row.advanceRefunded ? 'ফেরত দেওয়া' : 'রাখা হয়েছে'}
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {row.isReturned ? (
+                            <span className="text-slate-400">৳0</span>
+                          ) : row.isFullPrepaid ? (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                              ৳0 · প্রিপেইড
+                            </span>
+                          ) : (
+                            <span className="font-bold text-slate-900">{fmtTk(row.codAmount)}</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-600 whitespace-nowrap">
+                          {row.productCost > 0 ? fmtTk(row.productCost) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min="0"
+                              value={ov?.courierCost ?? row.courierCost}
+                              onChange={(e) =>
+                                patchOrderOverride(row.order.id, {
+                                  courierCost:
+                                    e.target.value === ''
+                                      ? undefined
+                                      : Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className={`w-16 h-7.5 px-1.5 text-xs font-semibold rounded-md border ${
+                                row.courierOverridden
+                                  ? 'bg-sky-50 border-sky-300 text-sky-900'
+                                  : 'bg-white border-slate-200 text-slate-800'
+                              }`}
+                              title="কুরিয়ার চার্জ"
+                            />
+                            {row.isReturned && (
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="রিটার্ন"
+                                value={ov?.returnCharge ?? ''}
+                                onChange={(e) =>
+                                  patchOrderOverride(row.order.id, {
+                                    returnCharge:
+                                      e.target.value === ''
+                                        ? undefined
+                                        : Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                                className="w-15 h-7.5 px-1.5 text-[11px] font-semibold rounded-md border bg-rose-50 border-rose-300 text-rose-900"
+                                title="অতিরিক্ত রিটার্ন চার্জ (যদি কাটে)"
+                              />
+                            )}
+                          </div>
                           <p className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap">
                             {row.courierOverridden ? 'ম্যানুয়াল এডিট' : row.courierFormula}
                           </p>
@@ -1042,8 +1210,11 @@ export function ProfitLossView({
                                     : Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className="w-16 h-7.5 px-2 text-xs font-semibold bg-white border border-slate-200 rounded-md"
+                            className="w-14 h-7.5 px-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-md"
                           />
+                          <p className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap">
+                            COD ফি: {fmtTk(row.codCharge)}
+                          </p>
                         </td>
                         <td
                           className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
