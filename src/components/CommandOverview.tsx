@@ -32,6 +32,7 @@ export type OverviewTargetTab =
   | 'phone'
   | 'orders'
   | 'reports'
+  | 'profit-loss'
   | 'crm'
   | 'escalations'
   | 'simulator'

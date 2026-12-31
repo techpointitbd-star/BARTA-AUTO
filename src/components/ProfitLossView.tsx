@@ -1,0 +1,1584 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Megaphone,
+  Package,
+  RotateCcw,
+  Save,
+  Settings2,
+  TrendingDown,
+  TrendingUp,
+  Truck,
+} from 'lucide-react';
+import type {
+  InventoryConfig,
+  Order,
+  PointCourierCalcMode,
+  Product,
+  ProfitLossConfig,
+  StoreSettings,
+  WholesaleConfig,
+} from '../types';
+import { apiFetch } from '../utils/api';
+import { formatOrderItemQty } from '../utils/contact';
+import { DEFAULT_DATE_FILTER, type DateFilterState } from '../utils/dateFilter';
+import { DateFilterBar } from './DateFilterBar';
+import {
+  DEFAULT_PROFIT_LOSS_COURIER_RULES,
+  computePointCategoryRate,
+  computePointRatePreview,
+  computeProfitLossReport,
+  computeSteadfastHomeRate,
+  getDhakaDateKey,
+  normalizeProfitLossConfig,
+  type ProfitLossOrderScope,
+  type ProfitTier,
+} from '../utils/profitLoss';
+
+interface ProfitLossViewProps {
+  orders: Order[];
+  products: Product[];
+  wholesaleConfig: WholesaleConfig;
+  inventoryConfig: InventoryConfig;
+  settings: StoreSettings;
+  financeConfig: ProfitLossConfig;
+  onFinanceSaved: (next: ProfitLossConfig) => void;
+}
+
+type PlSubTab = 'daily' | 'products' | 'orders' | 'settings';
+
+const TIER_META: Record<ProfitTier, { label: string; className: string }> = {
+  high: {
+    label: 'খুব ভালো লাভ',
+    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  },
+  good: {
+    label: 'মোটামুটি ভালো লাভ',
+    className: 'bg-teal-50 text-teal-800 border-teal-200',
+  },
+  low: {
+    label: 'কম লাভ',
+    className: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  loss: {
+    label: 'লস',
+    className: 'bg-rose-50 text-rose-800 border-rose-200',
+  },
+  unset: {
+    label: 'খরচ সেট নেই',
+    className: 'bg-slate-100 text-slate-600 border-slate-200',
+  },
+};
+
+function fmtTk(amount: number): string {
+  const n = Math.round(Number(amount) || 0);
+  const abs = Math.abs(n).toLocaleString('en-US');
+  return n < 0 ? `-৳${abs}` : `৳${abs}`;
+}
+
+export function ProfitLossView({
+  orders,
+  products,
+  wholesaleConfig,
+  inventoryConfig,
+  settings,
+  financeConfig,
+  onFinanceSaved,
+}: ProfitLossViewProps) {
+  const todayKey = useMemo(() => getDhakaDateKey(new Date()), []);
+  const [draft, setDraft] = useState<ProfitLossConfig>(() =>
+    normalizeProfitLossConfig(financeConfig)
+  );
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [dateFilter, setDateFilter] = useState<DateFilterState>({
+    ...DEFAULT_DATE_FILTER,
+    preset: 'this_month',
+  });
+  const [subTab, setSubTab] = useState<PlSubTab>('daily');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'retail' | 'wholesale'>('all');
+  const [orderScope, setOrderScope] = useState<ProfitLossOrderScope>('booked');
+
+  // Quick daily entry editor state
+  const [entryDate, setEntryDate] = useState(todayKey);
+  const currentEntry = draft.dailyEntries[entryDate];
+
+  useEffect(() => {
+    if (!dirty) {
+      setDraft(normalizeProfitLossConfig(financeConfig));
+    }
+  }, [financeConfig, dirty]);
+
+  const report = useMemo(
+    () =>
+      computeProfitLossReport({
+        orders,
+        products,
+        wholesaleConfig,
+        inventoryConfig,
+        config: draft,
+        dateFilter,
+        scope: orderScope,
+      }),
+    [orders, products, wholesaleConfig, inventoryConfig, draft, dateFilter, orderScope]
+  );
+
+  const filteredProducts = useMemo(() => {
+    if (channelFilter === 'all') return report.productRows;
+    return report.productRows.filter(
+      (p) => p.channel === channelFilter || p.channel === 'mixed'
+    );
+  }, [report.productRows, channelFilter]);
+
+  const { totals } = report;
+  const isProfitable = totals.netProfit >= 0;
+
+  async function saveConfig(nextDraft: ProfitLossConfig, message?: string) {
+    setSaving(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const payload = normalizeProfitLossConfig({
+        ...nextDraft,
+        updatedAt: new Date().toISOString(),
+      });
+      const res = await apiFetch('/api/finance', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'হিসাব সেভ করা যায়নি।');
+      const saved = normalizeProfitLossConfig(data.financeConfig || payload);
+      setDraft(saved);
+      setDirty(false);
+      onFinanceSaved(saved);
+      setStatusMsg(message || 'লাভ-ক্ষতির সব হিসাব সেভ হয়েছে।');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function patchDailyEntry(
+    date: string,
+    patch: Partial<{ fbAdCost: number; extraCost: number; extraNote: string; courierAdjustment?: number }>
+  ) {
+    setDraft((prev) => {
+      const existing = prev.dailyEntries[date] || { date, fbAdCost: 0, extraCost: 0 };
+      const next = { ...existing, ...patch, date };
+      return {
+        ...prev,
+        dailyEntries: { ...prev.dailyEntries, [date]: next },
+      };
+    });
+    setDirty(true);
+    setStatusMsg(null);
+  }
+
+  function patchOrderOverride(
+    orderId: string,
+    patch: Partial<{
+      actualTotal?: number;
+      courierCost?: number;
+      extraCost?: number;
+      deliveryMode?: 'home' | 'point';
+      channel?: 'retail' | 'wholesale';
+    }>
+  ) {
+    setDraft((prev) => {
+      const existing = prev.orderOverrides[orderId] || { orderId };
+      const merged = { ...existing, ...patch, orderId };
+      const nextMap = { ...prev.orderOverrides };
+      if (
+        merged.actualTotal === undefined &&
+        merged.courierCost === undefined &&
+        merged.extraCost === undefined &&
+        !merged.deliveryMode &&
+        !merged.channel
+      ) {
+        delete nextMap[orderId];
+      } else {
+        nextMap[orderId] = merged;
+      }
+      return { ...prev, orderOverrides: nextMap };
+    });
+    setDirty(true);
+    setStatusMsg(null);
+  }
+
+  function resetOrderOverride(orderId: string) {
+    setDraft((prev) => {
+      if (!prev.orderOverrides[orderId]) return prev;
+      const nextMap = { ...prev.orderOverrides };
+      delete nextMap[orderId];
+      return { ...prev, orderOverrides: nextMap };
+    });
+    setDirty(true);
+  }
+
+  function setProductCostOverride(costKey: string, val: string) {
+    setDraft((prev) => {
+      const nextMap = { ...prev.productCostOverrides };
+      if (val.trim() === '' || Number(val) <= 0) {
+        delete nextMap[costKey];
+      } else {
+        nextMap[costKey] = Math.round(Math.max(0, Number(val)) * 100) / 100;
+      }
+      return { ...prev, productCostOverrides: nextMap };
+    });
+    setDirty(true);
+    setStatusMsg(null);
+  }
+
+  const [simGeneralKg, setSimGeneralKg] = useState(5);
+  const [simMuriKg, setSimMuriKg] = useState(2);
+
+  function applySteadfastAndPointPreset() {
+    setDraft((prev) => ({
+      ...prev,
+      courierRules: {
+        ...prev.courierRules,
+        ...DEFAULT_PROFIT_LOSS_COURIER_RULES,
+        packagingPerOrder: prev.courierRules.packagingPerOrder,
+      },
+    }));
+    setDirty(true);
+    setStatusMsg('Steadfast সর্বশেষ রেট ও পয়েন্ট (অন্য ৳5/কেজি, মুড়ি ৳8/কেজি) বসানো হয়েছে — সেভ করুন।');
+  }
+
+  function syncCourierFromStoreSettings() {
+    setDraft((prev) => ({
+      ...prev,
+      courierRules: {
+        ...prev.courierRules,
+        homeInsideDhaka: Math.round(settings.deliveryInsideDhaka || 75),
+        homeOutsideDhaka: Math.round(settings.deliveryOutsideDhaka || 135),
+      },
+    }));
+    setDirty(true);
+    setStatusMsg('হোম ডেলিভারি রেট স্টোর সেটিংস থেকে নেওয়া হয়েছে — সেভ করুন।');
+  }
+
+  const pointInsidePreview = computePointRatePreview('inside_dhaka', draft.courierRules, simGeneralKg, simMuriKg);
+  const pointOutsidePreview = computePointRatePreview('outside_dhaka', draft.courierRules, simGeneralKg, simMuriKg);
+  const pointCatPreview = computePointCategoryRate(simGeneralKg, simMuriKg, draft.courierRules);
+  const sfInside1Kg = computeSteadfastHomeRate('inside_dhaka', draft.courierRules, 1);
+  const sfSub1Kg = computeSteadfastHomeRate('sub_dhaka', draft.courierRules, 1);
+  const sfOutside1Kg = computeSteadfastHomeRate('outside_dhaka', draft.courierRules, 1);
+  const sfOutside2Kg = computeSteadfastHomeRate('outside_dhaka', draft.courierRules, 2);
+
+  // Stacked breakdown bar proportions
+  const barTotal = Math.max(
+    1,
+    totals.totalCogs +
+      totals.totalCourierCost +
+      totals.totalFbAdCost +
+      totals.totalExtraCost +
+      Math.max(0, totals.netProfit)
+  );
+  const barSegments = [
+    { label: 'কেনা খরচ', val: totals.totalCogs, color: 'bg-slate-600' },
+    { label: 'কুরিয়ার', val: totals.totalCourierCost, color: 'bg-sky-500' },
+    { label: 'FB অ্যাড', val: totals.totalFbAdCost, color: 'bg-violet-500' },
+    { label: 'এক্সট্রা', val: totals.totalExtraCost, color: 'bg-amber-500' },
+    { label: 'নিট লাভ', val: Math.max(0, totals.netProfit), color: 'bg-emerald-500' },
+  ];
+
+  return (
+    <div className="space-y-5">
+      {/* Status / Error Banners */}
+      {errorMsg && (
+        <div className="flex items-start gap-2.5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs sm:text-sm text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+      {statusMsg && (
+        <div className="flex items-start gap-2.5 p-3.5 bg-teal-50 border border-teal-200 rounded-xl text-xs sm:text-sm text-teal-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{statusMsg}</span>
+        </div>
+      )}
+
+      {/* 1. Futuristic Obsidian Hero Header */}
+      <section className="bg-gradient-to-br from-[#060a12] via-[#0e1626] to-teal-950 text-white rounded-2xl p-5 border border-teal-500/25 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-base sm:text-lg font-semibold flex items-center gap-2">
+              {isProfitable ? (
+                <TrendingUp className="h-5 w-5 text-emerald-400" />
+              ) : (
+                <TrendingDown className="h-5 w-5 text-rose-400" />
+              )}
+              লাভ-ক্ষতি (Profit & Loss)
+            </h2>
+            <p className="text-xs text-slate-300">
+              শুধুমাত্র কুরিয়ারে বুক হওয়া অর্ডার (ডেলিভার্ড, পথে থাকা ও কুরিয়ার রিটার্ন লসসহ) — পেন্ডিং ও আনবুকড অর্ডার বাদ
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex rounded-lg bg-white/[0.08] p-0.5 border border-white/[0.12] text-[11px]">
+              <button
+                type="button"
+                onClick={() => setOrderScope('booked')}
+                className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                  orderScope === 'booked'
+                    ? 'bg-teal-400 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                কুরিয়ার বুকড (মেইন)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrderScope('delivered_only')}
+                className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                  orderScope === 'delivered_only'
+                    ? 'bg-teal-400 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                শুধু ডেলিভার্ড + রিটার্ন
+              </button>
+            </div>
+            {dirty && (
+              <span className="px-2.5 py-1 rounded-md bg-amber-400/20 text-amber-200 text-[11px] font-medium">
+                সেভ বাকি
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void saveConfig(draft)}
+              className="h-9 px-4 bg-teal-400 hover:bg-teal-300 disabled:opacity-50 text-slate-950 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="h-4 w-4" />
+              {saving ? 'সেভ হচ্ছে...' : 'সব সেভ করুন'}
+            </button>
+          </div>
+        </div>
+
+        {/* Courier Lifecycle Status Strip */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-300 bg-white/[0.04] border border-white/[0.08] rounded-xl px-3.5 py-2 tabular-nums">
+          <span>
+            ডেলিভার্ড: <strong className="text-emerald-300">{totals.deliveredCount}</strong>
+          </span>
+          {orderScope === 'booked' && (
+            <span>
+              কুরিয়ারে / পথে: <strong className="text-sky-300">{totals.inTransitCount}</strong>
+            </span>
+          )}
+          <span>
+            রিটার্ন / ক্যানসেল (বুকড):{' '}
+            <strong className={totals.courierReturnedCount > 0 ? 'text-rose-300' : 'text-slate-200'}>
+              {totals.courierReturnedCount}
+            </strong>
+            {totals.returnLoss > 0 && (
+              <span className="text-rose-300 ml-1">(-{fmtTk(totals.returnLoss)})</span>
+            )}
+          </span>
+          <span className="text-slate-400">
+            পেন্ডিং / বুক হয়নি (বাদ): <strong className="text-slate-300">{totals.excludedPendingCount}</strong>
+            {totals.excludedCancelledCount > 0 ? ` · আগের ক্যানসেল: ${totals.excludedCancelledCount}` : ''}
+          </span>
+        </div>
+
+        {/* Big Focal Equation Row */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 pt-1">
+          <div
+            className={`col-span-2 lg:col-span-1 rounded-xl p-3.5 border ${
+              isProfitable
+                ? 'bg-emerald-500/15 border-emerald-400/35'
+                : 'bg-rose-500/15 border-rose-400/35'
+            }`}
+          >
+            <p className="text-[11px] text-slate-200">
+              {isProfitable ? 'নিট লাভ' : 'নিট লস'}
+            </p>
+            <p
+              className={`mt-1 text-2xl font-bold tabular-nums tracking-tight ${
+                isProfitable ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {fmtTk(totals.netProfit)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-300 tabular-nums">
+              মার্জিন: {totals.netMarginPct}%
+              {totals.roas !== null ? ` · ROAS ${totals.roas}x` : ''}
+            </p>
+          </div>
+
+          <div className="rounded-xl p-3.5 bg-white/[0.06] border border-white/[0.1]">
+            <p className="text-[11px] text-slate-300">আসল মোট বিক্রি</p>
+            <p className="mt-1 text-xl font-bold text-white tabular-nums">
+              {fmtTk(totals.totalRevenue)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+              {totals.totalDiscounts > 0
+                ? `ডিসকাউন্ট -${fmtTk(totals.totalDiscounts)} বাদে · ${totals.totalOrders} অর্ডার`
+                : `${totals.totalOrders} অর্ডার (${totals.retailOrders} রিটেল · ${totals.wholesaleOrders} হোলসেল)`}
+            </p>
+          </div>
+
+          <div className="rounded-xl p-3.5 bg-white/[0.06] border border-white/[0.1]">
+            <p className="text-[11px] text-slate-300">− পণ্যের কেনা খরচ</p>
+            <p className="mt-1 text-xl font-bold text-slate-100 tabular-nums">
+              {fmtTk(totals.totalCogs)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+              পণ্যে লাভ: {fmtTk(totals.grossProfit)}
+            </p>
+          </div>
+
+          <div className="rounded-xl p-3.5 bg-white/[0.06] border border-white/[0.1]">
+            <p className="text-[11px] text-slate-300">− কুরিয়ার খরচ</p>
+            <p className="mt-1 text-xl font-bold text-sky-300 tabular-nums">
+              {fmtTk(totals.totalCourierCost)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+              নেওয়া {fmtTk(totals.totalDeliveryCollected)} · গ্যাপ{' '}
+              <span className={totals.totalNetCourierGap < 0 ? 'text-rose-300' : 'text-emerald-300'}>
+                {totals.totalNetCourierGap > 0 ? '+' : ''}
+                {fmtTk(totals.totalNetCourierGap)}
+              </span>
+            </p>
+          </div>
+
+          <div className="rounded-xl p-3.5 bg-white/[0.06] border border-white/[0.1]">
+            <p className="text-[11px] text-slate-300">− FB অ্যাড ও এক্সট্রা</p>
+            <p className="mt-1 text-xl font-bold text-violet-300 tabular-nums">
+              {fmtTk(totals.totalFbAdCost + totals.totalExtraCost)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+              অ্যাড {fmtTk(totals.totalFbAdCost)} · এক্সট্রা {fmtTk(totals.totalExtraCost)}
+            </p>
+          </div>
+        </div>
+
+        {/* Stacked Visual Breakdown Bar */}
+        {(totals.totalRevenue > 0 || totals.totalExpenses > 0) && (
+          <div className="space-y-2 pt-1">
+            <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-white/10">
+              {barSegments.map((seg) =>
+                seg.val > 0 ? (
+                  <div
+                    key={seg.label}
+                    className={`${seg.color} h-full transition-all duration-300`}
+                    style={{ width: `${Math.max(1.5, (seg.val / barTotal) * 100)}%` }}
+                    title={`${seg.label}: ${fmtTk(seg.val)}`}
+                  />
+                ) : null
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-300 tabular-nums">
+              {barSegments.map((seg) => (
+                <span key={seg.label} className="inline-flex items-center gap-1.5">
+                  <span className={`h-2 w-2 rounded-full ${seg.color}`} />
+                  {seg.label}: <strong className="text-white">{fmtTk(seg.val)}</strong>
+                </span>
+              ))}
+              {totals.adCostPerOrder !== null && (
+                <span className="ml-auto text-violet-200">
+                  অ্যাড/অর্ডার: {fmtTk(totals.adCostPerOrder)}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Missing cost gentle notice */}
+      {totals.missingCostOrderCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+          <span className="inline-flex items-center gap-1.5">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            {totals.missingCostOrderCount}টি অর্ডারে কিছু পণ্যের কেনা খরচ সেট নেই — “প্রোডাক্ট অনুযায়ী লাভ” ট্যাবে ১ বার বসিয়ে দিলেই হিসাব ১০০% নির্ভুল হবে।
+          </span>
+          <button
+            type="button"
+            onClick={() => setSubTab('products')}
+            className="font-semibold text-amber-900 underline cursor-pointer"
+          >
+            খরচ বসান →
+          </button>
+        </div>
+      )}
+
+      {/* 2. Date Filter Bar */}
+      <section className="bg-white border border-slate-200 rounded-xl p-3.5">
+        <DateFilterBar
+          value={dateFilter}
+          onChange={setDateFilter}
+          matchCount={totals.totalOrders}
+          countSuffix="টি অর্ডার"
+          compact
+        />
+      </section>
+
+      {/* 3. Sub-Tab Switcher */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl w-fit">
+        {(
+          [
+            { key: 'daily', label: 'সারাংশ ও দৈনিক খরচ', icon: BarChart3 },
+            { key: 'products', label: 'প্রোডাক্ট অনুযায়ী লাভ', icon: Package },
+            { key: 'orders', label: 'অর্ডার ও কুরিয়ার', icon: Truck },
+            { key: 'settings', label: 'কুরিয়ার সেটিংস', icon: Settings2 },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setSubTab(tab.key)}
+              className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                active
+                  ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: DAILY SUMMARY & QUICK FB AD / EXTRA EXPENSE ENTRY */}
+      {subTab === 'daily' && (
+        <div className="space-y-5">
+          {/* Quick Daily Expense Entry Card */}
+          <section className="bg-white border border-teal-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Megaphone className="h-4 w-4 text-violet-600" />
+                দৈনিক ফেসবুক অ্যাড, এক্সট্রা ও কুরিয়ার এন্ট্রি
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEntryDate(todayKey)}
+                className="text-[11px] font-medium text-teal-700 hover:underline cursor-pointer"
+              >
+                আজ ({todayKey})
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">তারিখ</label>
+                <input
+                  type="date"
+                  value={entryDate}
+                  onChange={(e) => setEntryDate(e.target.value)}
+                  className="w-full h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-violet-700 mb-1">
+                  ফেসবুক বিজ্ঞাপন খরচ (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="0"
+                  value={currentEntry?.fbAdCost ?? ''}
+                  onChange={(e) =>
+                    patchDailyEntry(entryDate, {
+                      fbAdCost: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-9 px-2.5 text-xs font-bold tabular-nums bg-white border border-violet-200 rounded-lg focus:outline-none focus:border-violet-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-amber-800 mb-1">
+                  এক্সট্রা / অন্যান্য খরচ (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="0"
+                  value={currentEntry?.extraCost ?? ''}
+                  onChange={(e) =>
+                    patchDailyEntry(entryDate, {
+                      extraCost: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-9 px-2.5 text-xs font-bold tabular-nums bg-white border border-amber-200 rounded-lg focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-sky-800 mb-1">
+                  মোট কুরিয়ার বিল (ঐচ্ছিক ওভাররাইড)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="অটো হিসাব"
+                  value={currentEntry?.courierAdjustment ?? ''}
+                  onChange={(e) =>
+                    patchDailyEntry(entryDate, {
+                      courierAdjustment:
+                        e.target.value === ''
+                          ? undefined
+                          : Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full h-9 px-2.5 text-xs font-bold tabular-nums bg-white border border-sky-200 rounded-lg focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveConfig(draft, `${entryDate} তারিখের খরচ সেভ হয়েছে।`)}
+                className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Save className="h-3.5 w-3.5" />
+                খরচ সেভ করুন
+              </button>
+            </div>
+
+            <input
+              type="text"
+              placeholder="এক্সট্রা খরচের সংক্ষিপ্ত কারণ (ঐচ্ছিক — যেমন: পলিথিন/বস্তা/ভ্যান ভাড়া)"
+              value={currentEntry?.extraNote ?? ''}
+              onChange={(e) => patchDailyEntry(entryDate, { extraNote: e.target.value })}
+              className="w-full h-8.5 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-teal-600"
+            />
+          </section>
+
+          {/* Daily Breakdown Table */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">
+                প্রতিদিনের লাভ-ক্ষতির তালিকা ({report.dailyRows.length} দিন)
+              </h3>
+              <span className="text-[11px] text-slate-500">যেকোনো দিনে ক্লিক করে এডিট করুন</span>
+            </div>
+
+            {report.dailyRows.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">
+                নির্বাচিত তারিখে কোনো অর্ডার বা খরচ এন্ট্রি নেই।
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                      <th className="py-2.5 px-3">তারিখ</th>
+                      <th className="py-2.5 px-3">অর্ডার</th>
+                      <th className="py-2.5 px-3 text-right">বিক্রি</th>
+                      <th className="py-2.5 px-3 text-right">কেনা খরচ</th>
+                      <th className="py-2.5 px-3 text-right">কুরিয়ার</th>
+                      <th className="py-2.5 px-3 text-right">FB অ্যাড</th>
+                      <th className="py-2.5 px-3 text-right">এক্সট্রা</th>
+                      <th className="py-2.5 px-3 text-right">নিট লাভ / লস</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums">
+                    {report.dailyRows.map((day) => (
+                      <tr
+                        key={day.date}
+                        onClick={() => setEntryDate(day.date)}
+                        className={`cursor-pointer transition-colors hover:bg-teal-50/40 ${
+                          entryDate === day.date ? 'bg-teal-50/60' : ''
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                          {day.date}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                          {day.orderCount}টি
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-medium text-slate-900">
+                          {fmtTk(day.revenue)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-600">
+                          {fmtTk(day.cogs)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-sky-700">
+                          {fmtTk(day.courierCost)}
+                          {day.courierAdjusted && <span className="ml-0.5 text-[10px]">*</span>}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-violet-700">
+                          {day.fbAdCost > 0 ? fmtTk(day.fbAdCost) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-amber-700">
+                          {day.orderExtraCost + day.dailyExtraCost > 0
+                            ? fmtTk(day.orderExtraCost + day.dailyExtraCost)
+                            : '—'}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
+                            day.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {fmtTk(day.netProfit)}
+                          <span className="ml-1 text-[10px] font-medium opacity-75">
+                            ({day.marginPct}%)
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: PRODUCT PROFITABILITY LEADERBOARD (RETAIL & WHOLESALE) */}
+      {subTab === 'products' && (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                কোন প্রোডাক্টে কত লাভ (রিটেল ও হোলসেল)
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                খরচ অটো ইনভেন্টরি/পাইকারি থেকে আসে; চাইলে যেকোনো পণ্যের কেনা দাম এখানেই বসিয়ে সেভ করুন।
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { k: 'all', label: 'সব' },
+                  { k: 'retail', label: 'রিটেল' },
+                  { k: 'wholesale', label: 'হোলসেল' },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.k}
+                  type="button"
+                  onClick={() => setChannelFilter(c.k)}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer ${
+                    channelFilter === c.k
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredProducts.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500">
+              নির্বাচিত তারিখে কোনো বিক্রি পাওয়া যায়নি।
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                    <th className="py-2.5 px-3">পণ্য</th>
+                    <th className="py-2.5 px-3">চ্যানেল</th>
+                    <th className="py-2.5 px-3">পরিমাণ</th>
+                    <th className="py-2.5 px-3 text-right">গড় আসল দর</th>
+                    <th className="py-2.5 px-3">প্রতি একক কেনা খরচ (৳)</th>
+                    <th className="py-2.5 px-3 text-right">আসল বিক্রি</th>
+                    <th className="py-2.5 px-3 text-right">লাভ / লস</th>
+                    <th className="py-2.5 px-3">অবস্থা</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 tabular-nums">
+                  {filteredProducts.map((p) => {
+                    const tier = TIER_META[p.tier];
+                    const overrideVal = draft.productCostOverrides[p.costKey];
+                    return (
+                      <tr key={p.costKey} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3">
+                          <p className="font-semibold text-slate-900">{p.productName}</p>
+                          <p className="text-[10px] text-slate-400">{p.orderCount}টি অর্ডার</p>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-700">
+                            {p.channel === 'mixed'
+                              ? 'রিটেল + হোলসেল'
+                              : p.channel === 'wholesale'
+                                ? 'হোলসেল'
+                                : 'রিটেল'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-700">
+                          {formatOrderItemQty(p.qtySold, p.unit)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-700">
+                          {fmtTk(p.avgSoldUnitPrice)}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder={p.unitCost > 0 ? String(p.unitCost) : 'খরচ বসান'}
+                            value={overrideVal ?? ''}
+                            onChange={(e) => setProductCostOverride(p.costKey, e.target.value)}
+                            className="w-24 h-8 px-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <p className="font-medium text-slate-900">{fmtTk(p.revenue)}</p>
+                          {p.discountAllocated > 0 && (
+                            <p className="text-[10px] text-amber-700">
+                              ছাড় -{fmtTk(p.discountAllocated)}
+                            </p>
+                          )}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
+                            !p.hasCost
+                              ? 'text-slate-400'
+                              : p.profit >= 0
+                                ? 'text-emerald-700'
+                                : 'text-rose-600'
+                          }`}
+                        >
+                          {p.hasCost ? (
+                            <>
+                              {fmtTk(p.profit)}
+                              <span className="ml-1 text-[10px] font-medium opacity-80">
+                                ({p.marginPct}%)
+                              </span>
+                            </>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-semibold border rounded-md ${tier.className}`}
+                          >
+                            {tier.label}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: PER-ORDER COURIER & PROFIT OVERRIDES */}
+      {subTab === 'orders' && (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-slate-100">
+            <h3 className="text-sm font-semibold text-slate-900">
+              কুরিয়ার-বুকড অর্ডার ও রিটার্ন লস ({report.orderRows.length}টি)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              পেন্ডিং ও আনবুকড অর্ডার এখানে নেই। কুরিয়ারে যাওয়ার পর ক্যানসেল বা রিটার্ন হলে বিক্রি ৳০ ও পণ্য খরচ ৳০ ধরে কেবল কুরিয়ার ও প্যাকেজিং লস হিসাবে কাটা হয়।
+            </p>
+          </div>
+
+          {report.orderRows.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500">
+              নির্বাচিত তারিখে কোনো কুরিয়ার-বুকড অর্ডার নেই।
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                    <th className="py-2.5 px-3">অর্ডার</th>
+                    <th className="py-2.5 px-3">ধরন</th>
+                    <th className="py-2.5 px-3">ডেলিভারি</th>
+                    <th className="py-2.5 px-3 text-right">আসল মোট বিল (৳)</th>
+                    <th className="py-2.5 px-3 text-right">কেনা খরচ</th>
+                    <th className="py-2.5 px-3">কুরিয়ার খরচ (৳)</th>
+                    <th className="py-2.5 px-3">এক্সট্রা (৳)</th>
+                    <th className="py-2.5 px-3 text-right">লাভ</th>
+                    <th className="py-2.5 px-2" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 tabular-nums">
+                  {report.orderRows.map((row) => {
+                    const ov = draft.orderOverrides[row.order.id];
+                    const hasOv = Boolean(ov);
+                    return (
+                      <tr
+                        key={row.order.id}
+                        className={
+                          row.isReturned
+                            ? 'bg-rose-50/45 hover:bg-rose-50/70'
+                            : 'hover:bg-slate-50/70'
+                        }
+                      >
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-slate-900">{row.order.orderCode}</p>
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                                row.lifecycle === 'courier_delivered'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : row.lifecycle === 'courier_returned'
+                                    ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                    : 'bg-sky-50 text-sky-800 border-sky-200'
+                              }`}
+                            >
+                              {row.lifecycle === 'courier_delivered'
+                                ? 'ডেলিভার্ড'
+                                : row.lifecycle === 'courier_returned'
+                                  ? 'রিটার্ন'
+                                  : 'পথে আছে'}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            {row.dateKey} · {row.order.customerName}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <select
+                            value={row.channel}
+                            onChange={(e) =>
+                              patchOrderOverride(row.order.id, {
+                                channel: e.target.value as 'retail' | 'wholesale',
+                              })
+                            }
+                            className="h-7.5 px-1.5 text-[11px] bg-white border border-slate-200 rounded-md"
+                          >
+                            <option value="retail">রিটেল</option>
+                            <option value="wholesale">হোলসেল</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <select
+                            value={row.deliveryMode}
+                            onChange={(e) =>
+                              patchOrderOverride(row.order.id, {
+                                deliveryMode: e.target.value as 'home' | 'point',
+                                courierCost: undefined,
+                              })
+                            }
+                            className={`h-7.5 px-1.5 text-[11px] font-medium border rounded-md ${
+                              row.deliveryMode === 'point'
+                                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <option value="home">হোম</option>
+                            <option value="point">পয়েন্ট</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <input
+                            type="number"
+                            min="0"
+                            value={ov?.actualTotal ?? row.revenue}
+                            onChange={(e) =>
+                              patchOrderOverride(row.order.id, {
+                                actualTotal:
+                                  e.target.value === ''
+                                    ? undefined
+                                    : Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className={`w-24 h-7.5 px-2 text-xs font-semibold text-right rounded-md border ${
+                              row.revenueOverridden
+                                ? 'bg-teal-50 border-teal-300 text-teal-900'
+                                : 'bg-white border-slate-200 text-slate-900'
+                            }`}
+                          />
+                          <p className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap">
+                            ডেলি. নেওয়া {fmtTk(row.deliveryCollected)}
+                            {row.discountAmount > 0 && (
+                              <span className="text-amber-700 ml-1">
+                                · ছাড় -{fmtTk(row.discountAmount)}
+                              </span>
+                            )}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-600">
+                          {row.productCost > 0 ? fmtTk(row.productCost) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="number"
+                            min="0"
+                            value={ov?.courierCost ?? row.courierCost}
+                            onChange={(e) =>
+                              patchOrderOverride(row.order.id, {
+                                courierCost:
+                                  e.target.value === ''
+                                    ? undefined
+                                    : Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className={`w-20 h-7.5 px-2 text-xs font-semibold rounded-md border ${
+                              row.courierOverridden
+                                ? 'bg-sky-50 border-sky-300 text-sky-900'
+                                : 'bg-white border-slate-200 text-slate-800'
+                            }`}
+                          />
+                          <p className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap">
+                            {row.courierOverridden ? 'ম্যানুয়াল এডিট' : row.courierFormula}
+                          </p>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="number"
+                            min="0"
+                            value={ov?.extraCost ?? draft.courierRules.packagingPerOrder}
+                            onChange={(e) =>
+                              patchOrderOverride(row.order.id, {
+                                extraCost:
+                                  e.target.value === ''
+                                    ? undefined
+                                    : Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-16 h-7.5 px-2 text-xs font-semibold bg-white border border-slate-200 rounded-md"
+                          />
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
+                            row.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {fmtTk(row.netProfit)}
+                        </td>
+                        <td className="py-2.5 px-2 text-right">
+                          {hasOv && (
+                            <button
+                              type="button"
+                              onClick={() => resetOrderOverride(row.order.id)}
+                              title="অটো হিসাবে ফিরুন"
+                              className="p-1 text-slate-400 hover:text-slate-800 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 4: STEADFAST HOME & PER-KG POINT COURIER AUTO-CALCULATION SETTINGS */}
+      {subTab === 'settings' && (
+        <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Steadfast হোম ও পয়েন্ট ডেলিভারি অটো-ক্যালকুলেশন
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                হোম ডেলিভারিতে Steadfast-এর সর্বশেষ ওজনভিত্তিক চার্জ এবং পয়েন্ট ডেলিভারিতে মুড়ি (৳{draft.courierRules.pointMuriPerKgRate}/কেজি) ও অন্য পণ্য (৳{draft.courierRules.pointGeneralPerKgRate}/কেজি) অটো হিসাব হবে। সব রেট যেকোনো সময় পরিবর্তন করা যাবে।
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={applySteadfastAndPointPreset}
+                className="h-8 px-3 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold rounded-lg cursor-pointer"
+              >
+                Steadfast + পয়েন্ট (৫৳/৮৳) প্রিসেট
+              </button>
+              <button
+                type="button"
+                onClick={syncCourierFromStoreSettings}
+                className="h-8 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium rounded-lg cursor-pointer"
+              >
+                স্টোর সেটিংস থেকে ১ কেজি নিন
+              </button>
+            </div>
+          </div>
+
+          {/* Section 1: Steadfast Home Delivery (Latest Bangladesh Standard Tariff) */}
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-900">
+                হোম ডেলিভারি — Steadfast ওজন ও জোনভিত্তিক রেট
+              </p>
+              <span className="text-[11px] text-slate-500 tabular-nums">
+                ঢাকা ১কেজি {fmtTk(sfInside1Kg.cost)} · সাব-ঢাকা {fmtTk(sfSub1Kg.cost)} · বাইরে ১কেজি {fmtTk(sfOutside1Kg.cost)} · ২কেজি {fmtTk(sfOutside2Kg.cost)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  ঢাকা ≤০.৫ কেজি (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={draft.courierRules.homeInsideHalfKg}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        homeInsideHalfKg: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-2.5 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  ঢাকা ≤১ কেজি (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={draft.courierRules.homeInsideDhaka}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        homeInsideDhaka: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-2.5 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  সাব-ঢাকা ≤১ কেজি (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={draft.courierRules.homeSubDhaka}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        homeSubDhaka: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-2.5 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  বাইরে ≤০.৫ কেজি (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={draft.courierRules.homeOutsideHalfKg}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        homeOutsideHalfKg: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-2.5 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  বাইরে ≤১ কেজি (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={draft.courierRules.homeOutsideDhaka}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        homeOutsideDhaka: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-2.5 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  অতিরিক্ত প্রতি কেজি (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={draft.courierRules.homeExtraPerKg}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        homeExtraPerKg: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-2.5 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  প্রতি অর্ডারে প্যাকেজিং / এক্সট্রা (৳)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={draft.courierRules.packagingPerOrder}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        packagingPerOrder: Math.max(0, Number(e.target.value) || 0),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-3 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  Steadfast COD চার্জ % (সর্বশেষ ১%)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="15"
+                  step="0.1"
+                  value={draft.courierRules.codChargePercent}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        codChargePercent: Math.max(0, Math.min(15, Number(e.target.value) || 0)),
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9 px-3 text-sm font-bold bg-white border border-slate-200 rounded-lg tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Section 2: Point Delivery (Per-Kg Category Rule: Other ৳5/kg, Muri ৳8/kg) */}
+          <div className="p-4 bg-teal-50/70 border border-teal-200 rounded-xl space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-teal-950 mb-1">
+                  পয়েন্ট ডেলিভারি হিসাবের নিয়ম
+                </label>
+                <select
+                  value={draft.courierRules.pointCalcMode}
+                  onChange={(e) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      courierRules: {
+                        ...prev.courierRules,
+                        pointCalcMode: e.target.value as PointCourierCalcMode,
+                      },
+                    }));
+                    setDirty(true);
+                  }}
+                  className="w-full h-9.5 px-3 text-xs font-semibold bg-white border border-teal-200 rounded-lg"
+                >
+                  <option value="per_kg_category">কেজি হিসাব (মুড়ি / অন্য পণ্য)</option>
+                  <option value="discount_flat">হোম থেকে নির্দিষ্ট টাকা কম</option>
+                  <option value="discount_pct">হোম থেকে % কম</option>
+                  <option value="flat">নির্দিষ্ট ফ্ল্যাট রেট</option>
+                </select>
+              </div>
+
+              {draft.courierRules.pointCalcMode === 'per_kg_category' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-teal-950 mb-1">
+                      মুড়ি বাদে অন্য পণ্য (৳/কেজি)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={draft.courierRules.pointGeneralPerKgRate}
+                      onChange={(e) => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          courierRules: {
+                            ...prev.courierRules,
+                            pointGeneralPerKgRate: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        }));
+                        setDirty(true);
+                      }}
+                      className="w-full h-9.5 px-3 text-sm font-bold bg-white border border-teal-300 rounded-lg tabular-nums text-teal-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-amber-900 mb-1">
+                      মুড়ি (৳/কেজি)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={draft.courierRules.pointMuriPerKgRate}
+                      onChange={(e) => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          courierRules: {
+                            ...prev.courierRules,
+                            pointMuriPerKgRate: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        }));
+                        setDirty(true);
+                      }}
+                      className="w-full h-9.5 px-3 text-sm font-bold bg-white border border-amber-300 rounded-lg tabular-nums text-amber-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-teal-900 mb-1">
+                      মুড়ি চেনার শব্দ (কমা দিয়ে)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.courierRules.muriKeywords}
+                      onChange={(e) => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          courierRules: {
+                            ...prev.courierRules,
+                            muriKeywords: e.target.value,
+                          },
+                        }));
+                        setDirty(true);
+                      }}
+                      placeholder="মুড়ি,মুড়ি,muri"
+                      className="w-full h-9.5 px-3 text-xs bg-white border border-teal-200 rounded-lg"
+                    />
+                  </div>
+                </>
+              )}
+
+              {draft.courierRules.pointCalcMode === 'discount_flat' && (
+                <div>
+                  <label className="block text-xs font-medium text-teal-900 mb-1">
+                    হোম থেকে কত টাকা কম (৳)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={draft.courierRules.pointDiscountFlat}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        courierRules: {
+                          ...prev.courierRules,
+                          pointDiscountFlat: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }));
+                      setDirty(true);
+                    }}
+                    className="w-full h-9.5 px-3 text-sm font-bold bg-white border border-teal-200 rounded-lg tabular-nums"
+                  />
+                </div>
+              )}
+
+              {draft.courierRules.pointCalcMode === 'discount_pct' && (
+                <div>
+                  <label className="block text-xs font-medium text-teal-900 mb-1">
+                    হোম থেকে কত % কম
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="95"
+                    step="1"
+                    value={draft.courierRules.pointDiscountPct}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        courierRules: {
+                          ...prev.courierRules,
+                          pointDiscountPct: Math.max(0, Math.min(95, Number(e.target.value) || 0)),
+                        },
+                      }));
+                      setDirty(true);
+                    }}
+                    className="w-full h-9.5 px-3 text-sm font-bold bg-white border border-teal-200 rounded-lg tabular-nums"
+                  />
+                </div>
+              )}
+
+              {draft.courierRules.pointCalcMode === 'flat' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-teal-900 mb-1">
+                      পয়েন্ট ফ্ল্যাট — ঢাকা (৳)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={draft.courierRules.pointFlatInside}
+                      onChange={(e) => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          courierRules: {
+                            ...prev.courierRules,
+                            pointFlatInside: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        }));
+                        setDirty(true);
+                      }}
+                      className="w-full h-9.5 px-3 text-sm font-bold bg-white border border-teal-200 rounded-lg tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-teal-900 mb-1">
+                      পয়েন্ট ফ্ল্যাট — বাইরে (৳)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={draft.courierRules.pointFlatOutside}
+                      onChange={(e) => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          courierRules: {
+                            ...prev.courierRules,
+                            pointFlatOutside: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        }));
+                        setDirty(true);
+                      }}
+                      className="w-full h-9.5 px-3 text-sm font-bold bg-white border border-teal-200 rounded-lg tabular-nums"
+                    />
+                  </div>
+                </>
+              )}
+
+              {draft.courierRules.pointCalcMode !== 'per_kg_category' && (
+                <div>
+                  <label className="block text-xs font-medium text-teal-900 mb-1">
+                    পয়েন্ট ওজন এক্সট্রা (৳/কেজি, ঐচ্ছিক)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={draft.courierRules.pointPerKgExtra}
+                    onChange={(e) => {
+                      setDraft((prev) => ({
+                        ...prev,
+                        courierRules: {
+                          ...prev.courierRules,
+                          pointPerKgExtra: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }));
+                      setDirty(true);
+                    }}
+                    className="w-full h-9.5 px-3 text-sm font-bold bg-white border border-teal-200 rounded-lg tabular-nums"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Live Futuristic Simulator / Preview */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-teal-200/70 text-xs tabular-nums">
+              {draft.courierRules.pointCalcMode === 'per_kg_category' ? (
+                <div className="flex flex-wrap items-center gap-2.5 text-teal-950">
+                  <span className="font-semibold">লাইভ টেস্ট:</span>
+                  <label className="inline-flex items-center gap-1">
+                    <span>অন্য</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={simGeneralKg}
+                      onChange={(e) => setSimGeneralKg(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-14 h-7 px-1.5 text-center font-bold bg-white border border-teal-300 rounded-md"
+                    />
+                    <span>কেজি</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1">
+                    <span>মুড়ি</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={simMuriKg}
+                      onChange={(e) => setSimMuriKg(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-14 h-7 px-1.5 text-center font-bold bg-white border border-amber-300 rounded-md"
+                    />
+                    <span>কেজি</span>
+                  </label>
+                  <span className="text-teal-700 font-bold">→</span>
+                  <span className="px-2.5 py-1 bg-slate-900 text-emerald-300 font-bold rounded-lg">
+                    {pointCatPreview.formulaText} = {fmtTk(pointCatPreview.cost)}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3 text-teal-950">
+                  <span>
+                    হোম (১কেজি): ঢাকা <strong>{fmtTk(draft.courierRules.homeInsideDhaka)}</strong> · বাইরে{' '}
+                    <strong>{fmtTk(draft.courierRules.homeOutsideDhaka)}</strong>
+                  </span>
+                  <span className="text-teal-700 font-bold">→</span>
+                  <span>
+                    অটো পয়েন্ট: ঢাকা <strong>{fmtTk(pointInsidePreview)}</strong> · বাইরে{' '}
+                    <strong>{fmtTk(pointOutsidePreview)}</strong>
+                  </span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveConfig(draft, 'Steadfast ও পয়েন্ট কুরিয়ার নিয়ম সেভ হয়েছে।')}
+                className="h-9 px-4 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                নিয়ম সেভ করুন
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

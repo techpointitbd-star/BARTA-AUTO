@@ -23,6 +23,7 @@ import {
   Warehouse,
   LayoutDashboard,
   Search,
+  TrendingUp,
 } from 'lucide-react';
 import {
   auth,
@@ -79,10 +80,15 @@ import type {
   UserRole,
   WholesaleConfig,
   InventoryConfig,
+  ProfitLossConfig,
   WorkspaceSummary,
 } from './types';
 import { DEFAULT_WHOLESALE_CONFIG, normalizeWholesaleConfig } from './utils/wholesale';
 import { DEFAULT_INVENTORY_CONFIG, normalizeInventoryConfig } from './utils/inventory';
+import {
+  DEFAULT_PROFIT_LOSS_CONFIG,
+  normalizeProfitLossConfig,
+} from './utils/profitLoss';
 import { PhoneBridgeView } from './components/PhoneBridgeView';
 import { OrdersView } from './components/OrdersView';
 import { EscalationsView } from './components/EscalationsView';
@@ -101,6 +107,7 @@ import { ProductCalculator } from './components/ProductCalculator';
 import { CloudSyncCard } from './components/CloudSyncCard';
 import { WholesaleView } from './components/WholesaleView';
 import { InventoryView } from './components/InventoryView';
+import { ProfitLossView } from './components/ProfitLossView';
 import { LoginScreen } from './components/LoginScreen';
 import { CommandOverview } from './components/CommandOverview';
 import { CommandPalette } from './components/CommandPalette';
@@ -110,6 +117,7 @@ type TabKey =
   | 'phone'
   | 'orders'
   | 'reports'
+  | 'profit-loss'
   | 'crm'
   | 'escalations'
   | 'simulator'
@@ -185,6 +193,14 @@ const NAV_ITEMS: {
     group: 'operations',
     icon: BarChart3,
     minRole: 'staff',
+  },
+  {
+    key: 'profit-loss',
+    label: 'লাভ-ক্ষতি',
+    title: 'লাভ-ক্ষতি (P&L)',
+    group: 'operations',
+    icon: TrendingUp,
+    minRole: 'admin',
   },
   {
     key: 'catalog',
@@ -406,6 +422,9 @@ export default function App() {
   useEffect(() => {
     latestInventoryRef.current = inventoryConfig;
   }, [inventoryConfig]);
+  const [financeConfig, setFinanceConfig] = useState<ProfitLossConfig>(() =>
+    normalizeProfitLossConfig(DEFAULT_PROFIT_LOSS_CONFIG)
+  );
   const [integrationsReloadKey, setIntegrationsReloadKey] = useState(0);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
@@ -706,6 +725,20 @@ export default function App() {
               return prev;
             }
             return incomingInv;
+          });
+        }
+        if (data.financeConfig) {
+          const incomingFinance = normalizeProfitLossConfig(data.financeConfig);
+          setFinanceConfig((prev) => {
+            if (
+              isBackground &&
+              prev.updatedAt &&
+              incomingFinance.updatedAt &&
+              prev.updatedAt > incomingFinance.updatedAt
+            ) {
+              return prev;
+            }
+            return incomingFinance;
           });
         }
         const nextCounter = typeof data.orderCounter === 'number' ? data.orderCounter : 1001;
@@ -1923,6 +1956,16 @@ export default function App() {
               customers={customers}
               shopName={settings.shopName}
               onNavigateTab={(tab) => handleSelectTab(tab)}
+            />
+          ) : activeTab === 'profit-loss' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
+            <ProfitLossView
+              orders={orders}
+              products={products}
+              wholesaleConfig={wholesaleConfig}
+              inventoryConfig={inventoryConfig}
+              settings={settings}
+              financeConfig={financeConfig}
+              onFinanceSaved={(next) => setFinanceConfig(normalizeProfitLossConfig(next))}
             />
           ) : activeTab === 'crm' ? (
             <CrmView

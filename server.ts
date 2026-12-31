@@ -70,6 +70,10 @@ import {
   normalizeWholesaleConfig,
 } from './src/utils/wholesale';
 import {
+  DEFAULT_PROFIT_LOSS_CONFIG,
+  normalizeProfitLossConfig,
+} from './src/utils/profitLoss';
+import {
   DEFAULT_INVENTORY_CONFIG,
   MAX_INVENTORY_MOVEMENTS,
   MAX_INVENTORY_PAYMENTS,
@@ -212,6 +216,7 @@ interface StoreData {
   deletedOrderIds?: string[];
   wholesaleConfig?: import('./src/types').WholesaleConfig;
   inventoryConfig?: import('./src/types').InventoryConfig;
+  financeConfig?: import('./src/types').ProfitLossConfig;
 }
 
 function createDefaultReplyStats(): ReplyStats {
@@ -378,6 +383,7 @@ const DEFAULT_STORE: StoreData = {
   deletedOrderIds: [],
   wholesaleConfig: structuredClone(DEFAULT_WHOLESALE_CONFIG),
   inventoryConfig: structuredClone(DEFAULT_INVENTORY_CONFIG),
+  financeConfig: structuredClone(DEFAULT_PROFIT_LOSS_CONFIG),
 };
 
 function ensureStoreFile(): StoreData {
@@ -488,6 +494,7 @@ function ensureStoreFile(): StoreData {
         : [],
       wholesaleConfig: normalizeWholesaleConfig(parsed.wholesaleConfig),
       inventoryConfig: normalizeInventoryConfig(parsed.inventoryConfig),
+      financeConfig: normalizeProfitLossConfig(parsed.financeConfig),
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -4281,6 +4288,9 @@ function buildBootstrapResponse(
     replyStats: store.replyStats,
     wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
     inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
+    ...(ROLE_RANK[effectiveRole] >= ROLE_RANK.admin
+      ? { financeConfig: normalizeProfitLossConfig(store.financeConfig) }
+      : {}),
   };
 }
 
@@ -4326,6 +4336,7 @@ async function startServer() {
       p === '/ai/debug-moq' ||
       p === '/wholesale' && req.method !== 'GET' ||
       p.startsWith('/inventory') && req.method !== 'GET' ||
+      p.startsWith('/finance') ||
       p.startsWith('/integrations') ||
       (p.startsWith('/products') && req.method !== 'GET')
     ) {
@@ -6713,6 +6724,19 @@ class BartaNotificationService : NotificationListenerService() {
     conversationMemory.clear();
     saveStore();
     res.json({ ok: true, wholesaleConfig: store.wholesaleConfig });
+  });
+
+  // Private Profit & Loss (Owner / Admin only)
+  app.get('/api/finance', (_req: Request, res: Response) => {
+    res.json(normalizeProfitLossConfig(store.financeConfig));
+  });
+
+  app.put('/api/finance', (req: Request, res: Response) => {
+    const normalized = normalizeProfitLossConfig(req.body);
+    normalized.updatedAt = new Date().toISOString();
+    store.financeConfig = normalized;
+    saveStore();
+    res.json({ ok: true, financeConfig: store.financeConfig });
   });
 
   // Simple Inventory, Suppliers, Purchases, Payments & Return Inspection API

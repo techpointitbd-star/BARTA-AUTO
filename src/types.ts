@@ -300,6 +300,7 @@ export interface BootstrapPayload {
   replyStats?: ReplyStats;
   wholesaleConfig?: WholesaleConfig;
   inventoryConfig?: InventoryConfig;
+  financeConfig?: ProfitLossConfig;
 }
 
 export type WholesaleCourierId = 'sundarban' | 'steadfast' | 'point_pickup';
@@ -542,5 +543,56 @@ export interface InventoryConfig {
   returns: InventoryReturnRecord[];
   orderPurchases?: InventoryOrderPurchase[];
   deductedOrderIds: string[];
+  updatedAt?: string;
+}
+
+export type PointCourierCalcMode =
+  | 'per_kg_category'
+  | 'discount_flat'
+  | 'discount_pct'
+  | 'flat';
+
+export interface ProfitLossDailyEntry {
+  date: string;
+  fbAdCost: number;
+  extraCost: number;
+  extraNote?: string;
+  courierAdjustment?: number;
+}
+
+export interface ProfitLossOrderOverride {
+  orderId: string;
+  actualTotal?: number;
+  courierCost?: number;
+  extraCost?: number;
+  deliveryMode?: 'home' | 'point';
+  channel?: 'retail' | 'wholesale';
+}
+
+export interface ProfitLossCourierRules {
+  homeInsideHalfKg: number;
+  homeInsideDhaka: number;
+  homeSubDhaka: number;
+  homeOutsideHalfKg: number;
+  homeOutsideDhaka: number;
+  homeExtraPerKg: number;
+  pointCalcMode: PointCourierCalcMode;
+  pointGeneralPerKgRate: number;
+  pointMuriPerKgRate: number;
+  muriKeywords: string;
+  pointDiscountFlat: number;
+  pointDiscountPct: number;
+  pointFlatInside: number;
+  pointFlatOutside: number;
+  pointPerKgExtra: number;
+  packagingPerOrder: number;
+  codChargePercent: number;
+}
+
+export interface ProfitLossConfig {
+  courierRules: ProfitLossCourierRules;
+  dailyEntries: Record<string, ProfitLossDailyEntry>;
+  orderOverrides: Record<string, ProfitLossOrderOverride>;
+  productCostOverrides: Record<string, number>;
   updatedAt?: string;
 }

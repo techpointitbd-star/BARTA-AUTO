@@ -4141,6 +4141,135 @@ ${rows.join("\n")}
 ${config.headerNote || ""}`;
 }
 
+// src/utils/profitLoss.ts
+var DEFAULT_MURI_KEYWORDS = "\u09AE\u09C1\u09A1\u09BC\u09BF,\u09AE\u09C1\u09DC\u09BF,muri,\u09AAuffed rice";
+var DEFAULT_PROFIT_LOSS_COURIER_RULES = {
+  // Latest Steadfast Courier Bangladesh standard rates (2025–2026)
+  homeInsideHalfKg: 65,
+  homeInsideDhaka: 75,
+  homeSubDhaka: 105,
+  homeOutsideHalfKg: 115,
+  homeOutsideDhaka: 135,
+  homeExtraPerKg: 20,
+  // Point Delivery: category per-kg rates (editable anytime)
+  pointCalcMode: "per_kg_category",
+  pointGeneralPerKgRate: 5,
+  pointMuriPerKgRate: 8,
+  muriKeywords: DEFAULT_MURI_KEYWORDS,
+  // Alternative fallback modes
+  pointDiscountFlat: 15,
+  pointDiscountPct: 20,
+  pointFlatInside: 60,
+  pointFlatOutside: 120,
+  pointPerKgExtra: 0,
+  packagingPerOrder: 0,
+  codChargePercent: 1
+};
+var DEFAULT_PROFIT_LOSS_CONFIG = {
+  courierRules: { ...DEFAULT_PROFIT_LOSS_COURIER_RULES },
+  dailyEntries: {},
+  orderOverrides: {},
+  productCostOverrides: {}
+};
+function clampNonNeg(val, fallback = 0, max = 5e7) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.min(max, Math.round(n * 100) / 100);
+}
+function clampOptionalNonNeg(val, max = 5e7) {
+  if (val === void 0 || val === null || val === "") return void 0;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return void 0;
+  return Math.min(max, Math.round(n * 100) / 100);
+}
+function sanitizeCalcMode(val) {
+  if (val === "per_kg_category" || val === "discount_pct" || val === "flat" || val === "discount_flat") {
+    return val;
+  }
+  return "per_kg_category";
+}
+function normalizeProfitLossConfig(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const r = src.courierRules && typeof src.courierRules === "object" ? src.courierRules : {};
+  const d = DEFAULT_PROFIT_LOSS_COURIER_RULES;
+  const muriKeywordsRaw = typeof r.muriKeywords === "string" && r.muriKeywords.trim() ? r.muriKeywords.trim().slice(0, 200) : d.muriKeywords;
+  const courierRules = {
+    homeInsideHalfKg: Math.round(clampNonNeg(r.homeInsideHalfKg, d.homeInsideHalfKg, 5e4)),
+    homeInsideDhaka: Math.round(clampNonNeg(r.homeInsideDhaka, d.homeInsideDhaka, 5e4)),
+    homeSubDhaka: Math.round(clampNonNeg(r.homeSubDhaka, d.homeSubDhaka, 5e4)),
+    homeOutsideHalfKg: Math.round(clampNonNeg(r.homeOutsideHalfKg, d.homeOutsideHalfKg, 5e4)),
+    homeOutsideDhaka: Math.round(clampNonNeg(r.homeOutsideDhaka, d.homeOutsideDhaka, 5e4)),
+    homeExtraPerKg: Math.round(clampNonNeg(r.homeExtraPerKg, d.homeExtraPerKg, 5e3)),
+    pointCalcMode: sanitizeCalcMode(r.pointCalcMode),
+    pointGeneralPerKgRate: clampNonNeg(r.pointGeneralPerKgRate, d.pointGeneralPerKgRate, 5e3),
+    pointMuriPerKgRate: clampNonNeg(r.pointMuriPerKgRate, d.pointMuriPerKgRate, 5e3),
+    muriKeywords: muriKeywordsRaw,
+    pointDiscountFlat: Math.round(clampNonNeg(r.pointDiscountFlat, d.pointDiscountFlat, 5e4)),
+    pointDiscountPct: Math.min(95, clampNonNeg(r.pointDiscountPct, d.pointDiscountPct, 95)),
+    pointFlatInside: Math.round(clampNonNeg(r.pointFlatInside, d.pointFlatInside, 5e4)),
+    pointFlatOutside: Math.round(clampNonNeg(r.pointFlatOutside, d.pointFlatOutside, 5e4)),
+    pointPerKgExtra: clampNonNeg(r.pointPerKgExtra, d.pointPerKgExtra, 5e3),
+    packagingPerOrder: Math.round(clampNonNeg(r.packagingPerOrder, d.packagingPerOrder, 5e4)),
+    codChargePercent: Math.min(20, clampNonNeg(r.codChargePercent, d.codChargePercent, 20))
+  };
+  const dailyEntries = {};
+  if (src.dailyEntries && typeof src.dailyEntries === "object") {
+    const keys = Object.keys(src.dailyEntries).slice(-400);
+    for (const k of keys) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+      const e = src.dailyEntries[k];
+      if (!e || typeof e !== "object") continue;
+      const courierAdj = clampOptionalNonNeg(e.courierAdjustment);
+      dailyEntries[k] = {
+        date: k,
+        fbAdCost: Math.round(clampNonNeg(e.fbAdCost, 0)),
+        extraCost: Math.round(clampNonNeg(e.extraCost, 0)),
+        ...typeof e.extraNote === "string" && e.extraNote.trim() ? { extraNote: e.extraNote.trim().slice(0, 160) } : {},
+        ...courierAdj !== void 0 ? { courierAdjustment: Math.round(courierAdj) } : {}
+      };
+    }
+  }
+  const orderOverrides = {};
+  if (src.orderOverrides && typeof src.orderOverrides === "object") {
+    const keys = Object.keys(src.orderOverrides).slice(-1e3);
+    for (const oid of keys) {
+      const o = src.orderOverrides[oid];
+      if (!o || typeof o !== "object") continue;
+      const at = clampOptionalNonNeg(o.actualTotal);
+      const cc = clampOptionalNonNeg(o.courierCost);
+      const ec = clampOptionalNonNeg(o.extraCost);
+      const deliveryMode = o.deliveryMode === "point" || o.deliveryMode === "home" ? o.deliveryMode : void 0;
+      const channel = o.channel === "wholesale" || o.channel === "retail" ? o.channel : void 0;
+      if (at === void 0 && cc === void 0 && ec === void 0 && !deliveryMode && !channel) continue;
+      orderOverrides[String(oid).slice(0, 128)] = {
+        orderId: String(oid).slice(0, 128),
+        ...at !== void 0 ? { actualTotal: Math.round(at) } : {},
+        ...cc !== void 0 ? { courierCost: Math.round(cc) } : {},
+        ...ec !== void 0 ? { extraCost: Math.round(ec) } : {},
+        ...deliveryMode ? { deliveryMode } : {},
+        ...channel ? { channel } : {}
+      };
+    }
+  }
+  const productCostOverrides = {};
+  if (src.productCostOverrides && typeof src.productCostOverrides === "object") {
+    const keys = Object.keys(src.productCostOverrides).slice(-500);
+    for (const k of keys) {
+      const val = clampOptionalNonNeg(src.productCostOverrides[k], 1e7);
+      if (val !== void 0 && val > 0) {
+        productCostOverrides[String(k).slice(0, 160)] = val;
+      }
+    }
+  }
+  return {
+    courierRules,
+    dailyEntries,
+    orderOverrides,
+    productCostOverrides,
+    updatedAt: typeof src.updatedAt === "string" ? src.updatedAt.slice(0, 60) : void 0
+  };
+}
+
 // src/utils/inventory.ts
 var DEFAULT_INVENTORY_CONFIG = {
   suppliers: [],
@@ -4834,7 +4963,8 @@ var DEFAULT_STORE = {
   deletedProductIds: [],
   deletedOrderIds: [],
   wholesaleConfig: structuredClone(DEFAULT_WHOLESALE_CONFIG),
-  inventoryConfig: structuredClone(DEFAULT_INVENTORY_CONFIG)
+  inventoryConfig: structuredClone(DEFAULT_INVENTORY_CONFIG),
+  financeConfig: structuredClone(DEFAULT_PROFIT_LOSS_CONFIG)
 };
 function ensureStoreFile() {
   try {
@@ -4917,7 +5047,8 @@ function ensureStoreFile() {
       deletedProductIds: Array.isArray(parsed.deletedProductIds) ? parsed.deletedProductIds.map((x) => String(x || "")).filter(Boolean).slice(-500) : [],
       deletedOrderIds: Array.isArray(parsed.deletedOrderIds) ? parsed.deletedOrderIds.map((x) => String(x || "")).filter(Boolean).slice(-500) : [],
       wholesaleConfig: normalizeWholesaleConfig(parsed.wholesaleConfig),
-      inventoryConfig: normalizeInventoryConfig(parsed.inventoryConfig)
+      inventoryConfig: normalizeInventoryConfig(parsed.inventoryConfig),
+      financeConfig: normalizeProfitLossConfig(parsed.financeConfig)
     };
   } catch (err) {
     console.error("Failed to read store.json, using defaults:", err);
@@ -7824,7 +7955,8 @@ function buildBootstrapResponse(role, viaShopLink = false, authWorkspace) {
     aiProviders: getAiProvidersStatus(),
     replyStats: store.replyStats,
     wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
-    inventoryConfig: normalizeInventoryConfig(store.inventoryConfig)
+    inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
+    ...ROLE_RANK[effectiveRole] >= ROLE_RANK.admin ? { financeConfig: normalizeProfitLossConfig(store.financeConfig) } : {}
   };
 }
 async function startServer() {
@@ -7848,7 +7980,7 @@ async function startServer() {
     } else if (p === "/sync/hydrate" || p === "/integrations/export-for-cloud" || p.startsWith("/backup")) {
       minRole = "admin";
       blockShopLink = true;
-    } else if (p === "/settings" || p === "/phone-bridge" || p === "/phone-bridge/rotate-token" || p === "/ai/parse-knowledge" || p === "/ai/apply-delivery-policy" || p === "/ai/apply-advanced-options" || p === "/ai/reset-memory" || p === "/ai/debug-moq" || p === "/wholesale" && req.method !== "GET" || p.startsWith("/inventory") && req.method !== "GET" || p.startsWith("/integrations") || p.startsWith("/products") && req.method !== "GET") {
+    } else if (p === "/settings" || p === "/phone-bridge" || p === "/phone-bridge/rotate-token" || p === "/ai/parse-knowledge" || p === "/ai/apply-delivery-policy" || p === "/ai/apply-advanced-options" || p === "/ai/reset-memory" || p === "/ai/debug-moq" || p === "/wholesale" && req.method !== "GET" || p.startsWith("/inventory") && req.method !== "GET" || p.startsWith("/finance") || p.startsWith("/integrations") || p.startsWith("/products") && req.method !== "GET") {
       minRole = "admin";
     } else if (p === "/simulate" || p === "/logs" || p === "/orders/bulk-delete" || p.startsWith("/orders") && req.method === "DELETE" || p.startsWith("/escalations") && req.method === "DELETE") {
       minRole = "moderator";
@@ -9707,6 +9839,16 @@ class BartaNotificationService : NotificationListenerService() {
     conversationMemory.clear();
     saveStore();
     res.json({ ok: true, wholesaleConfig: store.wholesaleConfig });
+  });
+  app.get("/api/finance", (_req, res) => {
+    res.json(normalizeProfitLossConfig(store.financeConfig));
+  });
+  app.put("/api/finance", (req, res) => {
+    const normalized = normalizeProfitLossConfig(req.body);
+    normalized.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    store.financeConfig = normalized;
+    saveStore();
+    res.json({ ok: true, financeConfig: store.financeConfig });
   });
   app.get("/api/inventory", (_req, res) => {
     res.json(normalizeInventoryConfig(store.inventoryConfig));
