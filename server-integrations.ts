@@ -1,6 +1,7 @@
 import type {
   CourierProviderId,
   CourierProviderPublic,
+  FraudCheckerConfigPublic,
   IntegrationsStatusPayload,
   Order,
   Product,
@@ -36,6 +37,13 @@ export interface CourierStoreConfig {
     apiToken: string;
     storeId: string;
     lastSyncAt: string | null;
+    lastError: string | null;
+  };
+  fraudChecker?: {
+    enabled: boolean;
+    baseUrl: string;
+    apiKey: string;
+    lastCheckAt: string | null;
     lastError: string | null;
   };
   defaultCourier: CourierProviderId;
@@ -91,6 +99,13 @@ export function createDefaultExternalIntegrations(): ExternalIntegrationsStore {
         lastSyncAt: null,
         lastError: null,
       },
+      fraudChecker: {
+        enabled: false,
+        baseUrl: 'https://api.bdcourier.com/courier-check',
+        apiKey: '',
+        lastCheckAt: null,
+        lastError: null,
+      },
     },
     telegram: {
       enabled: false,
@@ -121,6 +136,10 @@ export function normalizeExternalIntegrations(raw: unknown): ExternalIntegration
       steadfast: { ...def.couriers.steadfast, ...(c.steadfast || {}) },
       pathao: { ...def.couriers.pathao, ...(c.pathao || {}) },
       redx: { ...def.couriers.redx, ...(c.redx || {}) },
+      fraudChecker: {
+        ...def.couriers.fraudChecker!,
+        ...(c.fraudChecker || {}),
+      },
     },
     telegram: { ...def.telegram, ...t },
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : undefined,
@@ -132,11 +151,13 @@ export function hasConfiguredExternalIntegrations(ext?: ExternalIntegrationsStor
   const sf = ext.couriers?.steadfast;
   const pt = ext.couriers?.pathao;
   const rx = ext.couriers?.redx;
+  const fc = ext.couriers?.fraudChecker;
   const tg = ext.telegram;
   return Boolean(
     (sf?.apiKey?.trim() && sf?.secretKey?.trim()) ||
     (pt?.clientId?.trim() && pt?.clientSecret?.trim()) ||
     rx?.apiToken?.trim() ||
+    fc?.apiKey?.trim() ||
     (tg?.botToken?.trim() && tg?.chatId?.trim())
   );
 }
@@ -200,10 +221,21 @@ export function getPublicIntegrationsStatus(ext: ExternalIntegrationsStore): Int
     lastError: tg.lastError,
   };
 
+  const fc = ext.couriers.fraudChecker;
+  const fraudChecker: FraudCheckerConfigPublic = {
+    enabled: Boolean(fc?.enabled),
+    configured: Boolean(fc?.apiKey?.trim()),
+    baseUrl: fc?.baseUrl || 'https://api.bdcourier.com/courier-check',
+    keyLast4: last4(fc?.apiKey),
+    lastCheckAt: fc?.lastCheckAt || null,
+    lastError: fc?.lastError || null,
+  };
+
   return {
     defaultCourier: ext.couriers.defaultCourier,
     autoTrackSync: ext.couriers.autoTrackSync,
     couriers,
+    fraudChecker,
     telegram,
   };
 }
@@ -852,5 +884,271 @@ export async function fetchSteadfastFraudCheck(
       cancelRate: null,
       message: err instanceof Error ? err.message.slice(0, 140) : 'Steadfast চেক করতে সমস্যা হয়েছে।',
     };
+  }
+}
+
+export interface CourierBreakdownItem {
+  key: string;
+  name: string;
+  totalParcels: number;
+  delivered: number;
+  cancelled: number;
+  successRate: number | null;
+  cancelRate: number | null;
+}
+
+export interface MultiCourierFraudCheckResult {
+  configured: boolean;
+  available: boolean;
+  phone: string;
+  totalParcels: number;
+  delivered: number;
+  cancelled: number;
+  successRate: number | null;
+  cancelRate: number | null;
+  couriers: CourierBreakdownItem[];
+  message?: string;
+}
+
+const KNOWN_COURIER_LABELS: Record<string, string> = {
+  pathao: 'Pathao',
+  steadfast: 'Steadfast',
+  redx: 'RedX',
+  paperfly: 'Paperfly',
+  carrybee: 'Carrybee',
+  parceldex: 'Parceldex',
+  ecourier: 'eCourier',
+  sundarban: 'Sundarban',
+};
+
+function parseCourierBreakdownEntry(key: string, raw: unknown): CourierBreakdownItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const lk = key.trim().toLowerCase();
+  if (!lk || lk === 'summary' || lk === 'total' || lk === 'overall' || lk === 'meta' || lk === 'status') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const delivered = Math.max(
+    0,
+    Math.round(
+      Number(obj.success_parcel ?? obj.total_delivered ?? obj.delivered ?? obj.success ?? 0) || 0
+    )
+  );
+  const cancelled = Math.max(
+    0,
+    Math.round(
+      Number(
+        obj.cancelled_parcel ??
+          obj.canceled_parcel ??
+          obj.total_cancelled ??
+          obj.total_canceled ??
+          obj.cancelled ??
+          obj.returned ??
+          obj.cancel ??
+          0
+      ) || 0
+    )
+  );
+  const rawTotal = Math.max(
+    0,
+    Math.round(
+      Number(obj.total_parcel ?? obj.total_parcels ?? obj.orders ?? obj.total_orders ?? obj.total ?? 0) || 0
+    )
+  );
+  const totalParcels = Math.max(rawTotal, delivered + cancelled);
+  const decided = delivered + cancelled;
+  const rawRate = Number(obj.success_ratio ?? obj.delivery_success_rate ?? obj.success_rate);
+  const successRate =
+    Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 100 && decided > 0
+      ? Math.round(rawRate * 10) / 10
+      : decided > 0
+        ? Math.round((delivered / decided) * 1000) / 10
+        : null;
+  const cancelRate =
+    successRate !== null ? Math.round(Math.max(0, 100 - successRate) * 10) / 10 : null;
+  const name =
+    typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name.trim()
+      : KNOWN_COURIER_LABELS[lk] || key.charAt(0).toUpperCase() + key.slice(1);
+  return {
+    key: lk,
+    name,
+    totalParcels,
+    delivered,
+    cancelled,
+    successRate,
+    cancelRate,
+  };
+}
+
+export async function fetchMultiCourierFraudCheck(
+  ext: ExternalIntegrationsStore,
+  rawPhone: string
+): Promise<MultiCourierFraudCheckResult> {
+  const phone = normalizeBdPhoneLocal(rawPhone) || safePhoneForCourier(rawPhone);
+  const fc = ext.couriers.fraudChecker;
+  if (!fc?.apiKey?.trim()) {
+    return {
+      configured: false,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: 'Multi-Courier API কী সেট করা নেই।',
+    };
+  }
+  if (!fc.enabled) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: 'Multi-Courier ফ্রড চেকার বন্ধ আছে — কুরিয়ার API পেজে চালু করুন।',
+    };
+  }
+  if (!phone || phone.length < 10) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর নেই।',
+    };
+  }
+
+  const endpoint = cleanBaseUrl(fc.baseUrl, 'https://api.bdcourier.com/courier-check');
+  try {
+    const res = await fetchJsonWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${fc.apiKey.trim()}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ phone }),
+      },
+      12000
+    );
+
+    if (!res.ok) {
+      const errMsg = String(
+        res.data?.message || res.data?.error || `Multi-Courier API সাড়া দেয়নি (HTTP ${res.status})`
+      ).slice(0, 140);
+      fc.lastError = errMsg;
+      return {
+        configured: true,
+        available: false,
+        phone,
+        totalParcels: 0,
+        delivered: 0,
+        cancelled: 0,
+        successRate: null,
+        cancelRate: null,
+        couriers: [],
+        message: errMsg,
+      };
+    }
+
+    const root =
+      res.data?.data && typeof res.data.data === 'object'
+        ? (res.data.data as Record<string, unknown>)
+        : res.data?.courierData && typeof res.data.courierData === 'object'
+          ? (res.data.courierData as Record<string, unknown>)
+          : (res.data as Record<string, unknown>);
+
+    // Support both flat map ({ pathao: {...}, steadfast: {...} }) and nested courier_breakdown
+    const breakdownSource =
+      root.courier_breakdown && typeof root.courier_breakdown === 'object'
+        ? (root.courier_breakdown as Record<string, unknown>)
+        : root;
+
+    const couriers: CourierBreakdownItem[] = [];
+    for (const [k, v] of Object.entries(breakdownSource)) {
+      const parsed = parseCourierBreakdownEntry(k, v);
+      if (parsed) couriers.push(parsed);
+    }
+
+    let delivered = couriers.reduce((s, c) => s + c.delivered, 0);
+    let cancelled = couriers.reduce((s, c) => s + c.cancelled, 0);
+    let totalParcels = couriers.reduce((s, c) => s + c.totalParcels, 0);
+
+    // Fallback to top-level totals if breakdown map was empty
+    if (couriers.length === 0) {
+      delivered = Math.max(0, Math.round(Number(root.total_delivered ?? root.success_parcel ?? 0) || 0));
+      cancelled = Math.max(0, Math.round(Number(root.total_returned ?? root.total_cancelled ?? root.cancelled_parcel ?? 0) || 0));
+      totalParcels = Math.max(
+        Math.round(Number(root.total_parcels ?? root.total_parcel ?? 0) || 0),
+        delivered + cancelled
+      );
+    }
+
+    const decided = delivered + cancelled;
+    const successRate = decided > 0 ? Math.round((delivered / decided) * 1000) / 10 : null;
+    const cancelRate =
+      successRate !== null ? Math.round(Math.max(0, 100 - successRate) * 10) / 10 : null;
+
+    fc.lastCheckAt = new Date().toISOString();
+    fc.lastError = null;
+
+    return {
+      configured: true,
+      available: true,
+      phone,
+      totalParcels,
+      delivered,
+      cancelled,
+      successRate,
+      cancelRate,
+      couriers,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.slice(0, 140) : 'Multi-Courier চেক ব্যর্থ হয়েছে।';
+    fc.lastError = msg;
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: msg,
+    };
+  }
+}
+
+export async function testMultiCourierFraudChecker(ext: ExternalIntegrationsStore): Promise<string> {
+  const fc = ext.couriers.fraudChecker;
+  if (!fc?.apiKey?.trim()) {
+    throw new Error('প্রথমে Multi-Courier API কী বসিয়ে সেভ করুন।');
+  }
+  const prevEnabled = fc.enabled;
+  fc.enabled = true;
+  try {
+    const res = await fetchMultiCourierFraudCheck(ext, '01700000000');
+    if (!res.available) {
+      throw new Error(res.message || 'Multi-Courier API সংযোগ ব্যর্থ হয়েছে।');
+    }
+    return `Multi-Courier API সংযোগ সফল! (${res.couriers.length > 0 ? res.couriers.map((c) => c.name).join(', ') : 'সকল কুরিয়ার সক্রিয়'})`;
+  } finally {
+    fc.enabled = prevEnabled;
   }
 }

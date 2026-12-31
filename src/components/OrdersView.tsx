@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   ShieldQuestion,
+  MapPin,
 } from 'lucide-react';
 import type {
   CustomerProfile,
@@ -106,17 +107,38 @@ interface OrderEditDraft {
   selectedProductToAdd: string;
 }
 
+interface CourierBreakdownItem {
+  key: string;
+  name: string;
+  totalParcels: number;
+  delivered: number;
+  cancelled: number;
+  successRate: number | null;
+  cancelRate: number | null;
+}
+
 interface CustomerCourierCheck {
   phone: string;
   checkedAt: string;
   riskLevel: 'new' | 'safe' | 'caution' | 'high_risk';
+  advice?: string;
   combined: {
+    totalParcels?: number;
     totalDelivered: number;
     totalCancelled: number;
     totalDecided: number;
     successRate: number | null;
     cancelRate: number | null;
   };
+  allCouriers?: {
+    totalParcels: number;
+    delivered: number;
+    cancelled: number;
+    successRate: number | null;
+    cancelRate: number | null;
+    couriersCount: number;
+  };
+  couriers?: CourierBreakdownItem[];
   shopHistory: {
     totalOrders: number;
     delivered: number;
@@ -140,6 +162,50 @@ interface CustomerCourierCheck {
     cancelRate: number | null;
     message?: string;
   };
+  sources?: {
+    multiCourierConfigured: boolean;
+    multiCourierAvailable: boolean;
+    multiCourierMessage?: string;
+    steadfastConfigured: boolean;
+    steadfastAvailable: boolean;
+    steadfastMessage?: string;
+  };
+}
+
+const RISK_CACHE_STORAGE_KEY = 'fb_courier_risk_cache_v1';
+const RISK_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
+
+function loadRiskCacheFromStorage(): Record<string, CustomerCourierCheck> {
+  try {
+    const raw = localStorage.getItem(RISK_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, { expiresAt: number; data: CustomerCourierCheck }>;
+    const now = Date.now();
+    const out: Record<string, CustomerCourierCheck> = {};
+    for (const [k, v] of Object.entries(parsed || {})) {
+      if (v && v.expiresAt > now && v.data) {
+        out[k] = v.data;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveRiskCacheToStorage(map: Record<string, CustomerCourierCheck>) {
+  try {
+    const now = Date.now();
+    const payload: Record<string, { expiresAt: number; data: CustomerCourierCheck }> = {};
+    const entries = Object.entries(map).slice(-120);
+    for (const [k, data] of entries) {
+      const checkedMs = Date.parse(data.checkedAt || '') || now;
+      payload[k] = { expiresAt: checkedMs + RISK_CACHE_TTL_MS, data };
+    }
+    localStorage.setItem(RISK_CACHE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 const RISK_META: Record<
@@ -345,10 +411,15 @@ export function OrdersView({
   const [resetConfirmOrderId, setResetConfirmOrderId] = useState<string | null>(null);
   const [resettingCourierId, setResettingCourierId] = useState<string | null>(null);
   const [courierActionMsg, setCourierActionMsg] = useState<{ id: string; text: string; isError?: boolean } | null>(null);
-  const [customerChecks, setCustomerChecks] = useState<Record<string, CustomerCourierCheck>>({});
+  const [customerChecks, setCustomerChecks] = useState<Record<string, CustomerCourierCheck>>(() =>
+    loadRiskCacheFromStorage()
+  );
   const [checkingPhones, setCheckingPhones] = useState<Record<string, boolean>>({});
   const [checkErrors, setCheckErrors] = useState<Record<string, string>>({});
   const [openCheckOrderId, setOpenCheckOrderId] = useState<string | null>(null);
+  const [riskFilter, setRiskFilter] = useState<'all' | 'high_risk' | 'caution' | 'safe'>('all');
+  const [batchChecking, setBatchChecking] = useState(false);
+  const autoCheckAttemptedRef = useRef<Set<string>>(new Set());
 
   // Bulk order actions state
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -431,6 +502,15 @@ export function OrdersView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [subTab, searchQuery]);
 
+  function mergeCustomerChecks(updates: Record<string, CustomerCourierCheck>) {
+    if (Object.keys(updates).length === 0) return;
+    setCustomerChecks((prev) => {
+      const next = { ...prev, ...updates };
+      saveRiskCacheToStorage(next);
+      return next;
+    });
+  }
+
   async function checkCustomerCourierRatio(rawPhone: string, forceFresh = false) {
     const phoneKey = getPhoneCheckKey(rawPhone);
     if (!phoneKey || phoneKey.length < 10) return;
@@ -450,7 +530,7 @@ export function OrdersView({
       if (!res.ok) {
         throw new Error(data?.error || 'কাস্টমার রেশিও চেক করা যায়নি।');
       }
-      setCustomerChecks((prev) => ({ ...prev, [phoneKey]: data as CustomerCourierCheck }));
+      mergeCustomerChecks({ [phoneKey]: data as CustomerCourierCheck });
     } catch (err) {
       setCheckErrors((prev) => ({
         ...prev,
@@ -460,6 +540,78 @@ export function OrdersView({
       setCheckingPhones((prev) => ({ ...prev, [phoneKey]: false }));
     }
   }
+
+  async function checkPhonesBatch(rawPhones: string[], forceFresh = false) {
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const p of rawPhones) {
+      const key = getPhoneCheckKey(p);
+      if (key.length < 10 || seen.has(key)) continue;
+      if (!forceFresh && (customerChecks[key] || autoCheckAttemptedRef.current.has(key))) continue;
+      seen.add(key);
+      unique.push(key);
+      if (unique.length >= 40) break;
+    }
+    if (unique.length === 0) return;
+    for (const k of unique) autoCheckAttemptedRef.current.add(k);
+    setBatchChecking(true);
+    setCheckingPhones((prev) => {
+      const next = { ...prev };
+      for (const k of unique) next[k] = true;
+      return next;
+    });
+    try {
+      const res = await apiFetch('/api/courier/customer-check-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phones: unique, refresh: forceFresh }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.results && typeof data.results === 'object') {
+        mergeCustomerChecks(data.results as Record<string, CustomerCourierCheck>);
+      }
+    } catch {
+      // leave uncached silently; user can still click refresh
+    } finally {
+      setBatchChecking(false);
+      setCheckingPhones((prev) => {
+        const next = { ...prev };
+        for (const k of unique) delete next[k];
+        return next;
+      });
+    }
+  }
+
+  // Zero-click auto-load delivery/cancel ratio for visible orders & recent customers
+  useEffect(() => {
+    if (orders.length === 0) return;
+    const seen = new Set<string>();
+    const pendingKeys: string[] = [];
+    const consider = (raw: string | undefined) => {
+      if (!raw || pendingKeys.length >= 40) return;
+      const k = getPhoneCheckKey(raw);
+      if (k.length < 10 || seen.has(k)) return;
+      seen.add(k);
+      if (!customerChecks[k] && !autoCheckAttemptedRef.current.has(k)) {
+        pendingKeys.push(k);
+      }
+    };
+    for (const o of orders) {
+      if (searchQuery.trim() && orderMatchesSearch(o, searchQuery)) consider(o.phone);
+    }
+    for (const o of orders) {
+      if (filter === 'all' || o.status === filter) consider(o.phone);
+    }
+    for (const o of orders) {
+      consider(o.phone);
+    }
+    if (pendingKeys.length === 0) return;
+    const timer = setTimeout(() => {
+      void checkPhonesBatch(pendingKeys, false);
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orders, filter, searchQuery, dateFilter]);
 
   async function handleOrderPatch(orderId: string, patch: Partial<Order>) {
     const res = await apiFetch(`/api/orders/${orderId}`, {
@@ -1241,9 +1393,20 @@ export function OrdersView({
     filter === 'all'
       ? dateFilteredOrders
       : dateFilteredOrders.filter((o) => o.status === filter);
+  const riskCounts = {
+    high_risk: statusFiltered.filter((o) => customerChecks[getPhoneCheckKey(o.phone || '')]?.riskLevel === 'high_risk').length,
+    caution: statusFiltered.filter((o) => customerChecks[getPhoneCheckKey(o.phone || '')]?.riskLevel === 'caution').length,
+    safe: statusFiltered.filter((o) => customerChecks[getPhoneCheckKey(o.phone || '')]?.riskLevel === 'safe').length,
+  };
+  const riskFiltered =
+    riskFilter === 'all'
+      ? statusFiltered
+      : statusFiltered.filter(
+          (o) => customerChecks[getPhoneCheckKey(o.phone || '')]?.riskLevel === riskFilter
+        );
   const filtered = trimmedSearch
-    ? statusFiltered.filter((o) => orderMatchesSearch(o, trimmedSearch))
-    : statusFiltered;
+    ? riskFiltered.filter((o) => orderMatchesSearch(o, trimmedSearch))
+    : riskFiltered;
   const allSearchMatches = trimmedSearch
     ? orders.filter((o) => orderMatchesSearch(o, trimmedSearch))
     : [];
@@ -1288,6 +1451,9 @@ export function OrdersView({
     const risk = check ? RISK_META[check.riskLevel] : null;
     const rate = check?.combined.successRate;
     const cancelRate = check?.combined.cancelRate;
+    const courierList = check?.couriers || [];
+    const multiMissing =
+      check?.sources && !check.sources.multiCourierConfigured;
 
     return (
       <div
@@ -1309,7 +1475,7 @@ export function OrdersView({
               <ShieldQuestion className="h-4 w-4 text-slate-500" />
             )}
             <span className="text-xs font-semibold text-slate-900">
-              কুরিয়ার কাস্টমার রেশিও ({phoneKey})
+              সকল কুরিয়ার রেশিও ({phoneKey})
             </span>
             {risk && (
               <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${risk.badgeClass}`}>
@@ -1336,11 +1502,27 @@ export function OrdersView({
 
         {check && (
           <>
+            {check.advice && (
+              <p
+                className={`text-[11px] font-medium px-2.5 py-1.5 rounded-lg border ${
+                  check.riskLevel === 'high_risk'
+                    ? 'bg-rose-100/80 border-rose-200 text-rose-900'
+                    : check.riskLevel === 'caution'
+                      ? 'bg-amber-100/80 border-amber-200 text-amber-900'
+                      : check.riskLevel === 'safe'
+                        ? 'bg-emerald-100/70 border-emerald-200 text-emerald-900'
+                        : 'bg-white border-slate-200 text-slate-700'
+                }`}
+              >
+                পরামর্শ: {check.advice}
+              </p>
+            )}
+
             {rate !== null && rate !== undefined && (
               <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold tabular-nums">
                   <span className="text-emerald-800">
-                    ডেলিভারি সফল: {rate}% ({check.combined.totalDelivered}টি)
+                    মোট সফল ডেলিভারি: {rate}% ({check.combined.totalDelivered}টি)
                   </span>
                   <span className="text-rose-700">
                     ক্যানসেল / রিটার্ন: {cancelRate ?? 0}% ({check.combined.totalCancelled}টি)
@@ -1361,46 +1543,88 @@ export function OrdersView({
                     />
                   </svg>
                 </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-              <div className="p-2 bg-white/80 border border-slate-200/80 rounded-lg space-y-0.5">
-                <p className="font-semibold text-slate-800">Steadfast গ্লোবাল হিস্ট্রি</p>
-                {check.steadfast.available ? (
-                  <p className="text-slate-700 tabular-nums">
-                    মোট <strong>{check.steadfast.totalParcels}</strong> · ডেলিভার্ড{' '}
-                    <strong className="text-emerald-700">{check.steadfast.delivered}</strong> · ক্যানসেল{' '}
-                    <strong className="text-rose-700">{check.steadfast.cancelled}</strong>
-                    {check.steadfast.successRate !== null ? ` (${check.steadfast.successRate}%)` : ''}
-                  </p>
-                ) : (
-                  <p className="text-slate-500">
-                    {check.steadfast.message || 'Steadfast থেকে তথ্য পাওয়া যায়নি।'}
+                {check.allCouriers && check.allCouriers.totalParcels > 0 && (
+                  <p className="text-[11px] text-slate-600 tabular-nums">
+                    সকল কুরিয়ার মিলে মোট: <strong>{check.allCouriers.totalParcels}টি পার্সেল</strong>{' '}
+                    ({check.allCouriers.delivered} ডেলিভার্ড · {check.allCouriers.cancelled} ক্যানসেল
+                    {check.allCouriers.successRate !== null ? ` · ${check.allCouriers.successRate}% সফল` : ''})
                   </p>
                 )}
               </div>
+            )}
 
-              <div className="p-2 bg-white/80 border border-slate-200/80 rounded-lg space-y-0.5">
-                <p className="font-semibold text-slate-800">আমাদের শপের হিস্ট্রি</p>
+            {/* Per-courier breakdown grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px]">
+              {courierList.length > 0 ? (
+                courierList.map((c) => (
+                  <div key={c.key} className="p-2 bg-white/85 border border-slate-200/80 rounded-lg space-y-0.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-slate-900">{c.name}</span>
+                      {c.successRate !== null && (
+                        <span
+                          className={`font-bold tabular-nums ${
+                            c.successRate >= 80
+                              ? 'text-emerald-700'
+                              : c.successRate >= 55
+                                ? 'text-amber-700'
+                                : 'text-rose-700'
+                          }`}
+                        >
+                          {c.successRate}%
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-600 tabular-nums">
+                      মোট <strong>{c.totalParcels}</strong> · সফল{' '}
+                      <strong className="text-emerald-700">{c.delivered}</strong> · ক্যানসেল{' '}
+                      <strong className="text-rose-700">{c.cancelled}</strong>
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <div className="p-2 bg-white/80 border border-slate-200/80 rounded-lg space-y-0.5">
+                  <p className="font-semibold text-slate-800">কুরিয়ার গ্লোবাল হিস্ট্রি</p>
+                  <p className="text-slate-500">
+                    {check.steadfast.available
+                      ? `Steadfast: মোট ${check.steadfast.totalParcels} · সফল ${check.steadfast.delivered} · ক্যানসেল ${check.steadfast.cancelled}`
+                      : check.steadfast.message || 'বাহ্যিক কুরিয়ার থেকে কোনো রেকর্ড পাওয়া যায়নি।'}
+                  </p>
+                </div>
+              )}
+
+              <div className="p-2 bg-white/85 border border-teal-200/80 rounded-lg space-y-0.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold text-teal-900">আমাদের শপ</span>
+                  {check.shopHistory.successRate !== null && (
+                    <span className="font-bold text-teal-700 tabular-nums">
+                      {check.shopHistory.successRate}%
+                    </span>
+                  )}
+                </div>
                 {check.shopHistory.totalOrders > 0 ? (
                   <p className="text-slate-700 tabular-nums">
-                    মোট <strong>{check.shopHistory.totalOrders}</strong> · ডেলিভার্ড{' '}
+                    মোট <strong>{check.shopHistory.totalOrders}</strong> · সফল{' '}
                     <strong className="text-emerald-700">{check.shopHistory.delivered}</strong> · ক্যানসেল{' '}
                     <strong className="text-rose-700">{check.shopHistory.cancelled}</strong>
                     {check.shopHistory.inTransit > 0 ? ` · পথে ${check.shopHistory.inTransit}` : ''}
                     {check.shopHistory.totalSpent > 0 ? ` · ৳${check.shopHistory.totalSpent}` : ''}
                   </p>
                 ) : (
-                  <p className="text-slate-500">আমাদের শপে এটি প্রথম অর্ডার।</p>
+                  <p className="text-slate-500">আমাদের শপে প্রথম অর্ডার।</p>
                 )}
               </div>
             </div>
+
+            {multiMissing && (
+              <p className="text-[10px] text-slate-500">
+                Steadfast ও শপের ডাটা দেখানো হচ্ছে। Pathao, RedX ও Paperfly সহ সব কুরিয়ার একসাথে দেখতে কুরিয়ার API পেজে Multi-Courier API কী যুক্ত করুন।
+              </p>
+            )}
           </>
         )}
 
         {!check && isLoading && (
-          <p className="text-[11px] text-slate-500">Steadfast ও শপের ডাটা যাচাই করা হচ্ছে...</p>
+          <p className="text-[11px] text-slate-500">সকল কুরিয়ার ও শপের ডাটা যাচাই করা হচ্ছে...</p>
         )}
       </div>
     );
@@ -1490,6 +1714,7 @@ export function OrdersView({
                 type="button"
                 onClick={() => {
                   setFilter('all');
+                  setRiskFilter('all');
                   setDateFilter(DEFAULT_DATE_FILTER);
                   setProductFilter('all');
                 }}
@@ -1567,6 +1792,82 @@ export function OrdersView({
             countSuffix="টি অর্ডার"
             compact
           />
+
+          {/* Compact Auto-Risk Filter Strip */}
+          {(riskCounts.high_risk > 0 || riskCounts.caution > 0 || riskCounts.safe > 0 || batchChecking) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-slate-500 font-medium inline-flex items-center gap-1 mr-0.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-teal-700" />
+                  রেশিও ফিল্টার:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRiskFilter('all')}
+                  className={`h-7 px-2.5 rounded-md font-medium cursor-pointer border ${
+                    riskFilter === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  সব
+                </button>
+                {riskCounts.high_risk > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRiskFilter(riskFilter === 'high_risk' ? 'all' : 'high_risk')}
+                    className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
+                      riskFilter === 'high_risk'
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                    }`}
+                  >
+                    ঝুঁকিপূর্ণ ({riskCounts.high_risk})
+                  </button>
+                )}
+                {riskCounts.caution > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRiskFilter(riskFilter === 'caution' ? 'all' : 'caution')}
+                    className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
+                      riskFilter === 'caution'
+                        ? 'bg-amber-500 text-white border-amber-500'
+                        : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                    }`}
+                  >
+                    সতর্কতা ({riskCounts.caution})
+                  </button>
+                )}
+                {riskCounts.safe > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRiskFilter(riskFilter === 'safe' ? 'all' : 'safe')}
+                    className={`h-7 px-2.5 rounded-md font-semibold cursor-pointer border tabular-nums ${
+                      riskFilter === 'safe'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    নিরাপদ ({riskCounts.safe})
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={batchChecking}
+                onClick={() =>
+                  void checkPhonesBatch(
+                    statusFiltered.map((o) => o.phone),
+                    true
+                  )
+                }
+                className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3 w-3 ${batchChecking ? 'animate-spin' : ''}`} />
+                {batchChecking ? 'রেশিও আপডেট হচ্ছে...' : 'সব রেশিও রিফ্রেশ'}
+              </button>
+            </div>
+          )}
 
           {showCreate && (
             <form
@@ -2162,6 +2463,7 @@ export function OrdersView({
                         type="button"
                         onClick={() => {
                           setFilter('all');
+                          setRiskFilter('all');
                           setDateFilter(DEFAULT_DATE_FILTER);
                           setProductFilter('all');
                         }}
@@ -2190,7 +2492,7 @@ export function OrdersView({
               )}
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="space-y-3">
               {filtered.map((order) => {
                 const meta = STATUS_META[order.status];
                 const isCourierOpen = editingCourierId === order.id;
@@ -2199,6 +2501,64 @@ export function OrdersView({
                 const orderWeightSummary = summarizeOrderWeight(items, products);
                 const telUrl = buildTelUrl(order.phone);
                 const waUrl = buildWhatsAppOrderUrl(order, shopName, products);
+                const orderPhone = normalizeBdPhoneLocal(order.phone || '');
+                const cleanAddress = order.address
+                  ? order.address.replace(/^(?:(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address)\s*[:\-–=]?\s+)+/i, '').trim()
+                  : '';
+
+                const checkKey = getPhoneCheckKey(order.phone || '');
+                const checked = checkKey.length >= 10 ? customerChecks[checkKey] : undefined;
+                const isChecking = checkKey.length >= 10 ? Boolean(checkingPhones[checkKey]) : false;
+
+                // Prioritize Steadfast ratio directly when available (falls back to combined)
+                const sfLive =
+                  checked?.steadfast?.available && checked.steadfast.successRate !== null
+                    ? {
+                        label: 'Steadfast',
+                        rate: checked.steadfast.successRate,
+                        delivered: checked.steadfast.delivered,
+                        total: checked.steadfast.delivered + checked.steadfast.cancelled,
+                        level:
+                          checked.steadfast.successRate >= 80 &&
+                          !(checked.steadfast.cancelled >= 3 && 100 - checked.steadfast.successRate >= 20)
+                            ? ('safe' as const)
+                            : checked.steadfast.successRate >= 55
+                              ? ('caution' as const)
+                              : ('high_risk' as const),
+                      }
+                    : checked?.combined && checked.combined.successRate !== null
+                      ? {
+                          label: 'রেশিও',
+                          rate: checked.combined.successRate,
+                          delivered: checked.combined.totalDelivered,
+                          total: checked.combined.totalDecided,
+                          level: checked.riskLevel,
+                        }
+                      : null;
+
+                const matchedCust = customers.find(
+                  (c) =>
+                    (orderPhone && normalizeBdPhoneLocal(c.phone || '') === orderPhone) ||
+                    (c.displayName || '').trim().toLowerCase() ===
+                      (order.customerName || '').trim().toLowerCase()
+                );
+                const sameCustOrderCount = orders.filter((o) => {
+                  if (o.status === 'cancelled') return false;
+                  const op = normalizeBdPhoneLocal(o.phone || '');
+                  if (orderPhone && op && op === orderPhone) return true;
+                  return (
+                    (o.customerName || '').trim().toLowerCase() ===
+                    (order.customerName || '').trim().toLowerCase()
+                  );
+                }).length;
+                const labels = new Set<string>(
+                  Array.isArray(matchedCust?.tags) ? matchedCust!.tags : []
+                );
+                if (order.status !== 'cancelled' && labels.size === 0) {
+                  labels.add(sameCustOrderCount >= 2 ? 'রিপিট' : 'নতুন');
+                }
+                if (sameCustOrderCount >= 4) labels.add('VIP');
+                const labelList = Array.from(labels).slice(0, 2);
 
                 const draftWeightSummary = isEditOpen
                   ? summarizeOrderWeight(editDraft.items, products)
@@ -2233,381 +2593,65 @@ export function OrdersView({
                   : 0;
                 const draftTotal = Math.max(0, draftSubtotal + draftDelivery - draftDiscount);
 
+                const isSelected = selectedIds.has(order.id);
+                const parcelId = getDisplayParcelId(order);
+
                 return (
-                  <div
+                  <article
                     key={order.id}
-                    className={`py-4 space-y-3 rounded-lg transition-colors ${
-                      selectedIds.has(order.id) ? 'bg-teal-50/40 px-2 -mx-2' : ''
+                    className={`rounded-2xl border p-4 space-y-3 transition-all ${
+                      isSelected
+                        ? 'bg-teal-50/40 border-teal-300 shadow-xs'
+                        : sfLive?.level === 'high_risk'
+                          ? 'bg-white border-rose-200 hover:border-rose-300 hover:shadow-xs'
+                          : 'bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-xs'
                     }`}
                   >
-                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={selectedIds.has(order.id)}
-                            onChange={() => toggleSelectOrder(order.id)}
-                            aria-label={`${order.orderCode} সিলেক্ট করুন`}
-                            className="h-4 w-4 accent-teal-700 rounded cursor-pointer shrink-0"
-                          />
-                          <span className="text-xs font-bold text-slate-900 tabular-nums">
-                            {order.orderCode}
+                    {/* Row 1: Meta bar + right-aligned controls */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectOrder(order.id)}
+                          aria-label={`${order.orderCode} সিলেক্ট করুন`}
+                          className="h-4 w-4 accent-teal-700 rounded cursor-pointer shrink-0"
+                        />
+                        <span className="text-xs font-bold tracking-tight text-slate-900 tabular-nums">
+                          {order.orderCode}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 text-[11px] font-semibold border rounded-md ${meta.badgeClass}`}
+                        >
+                          {meta.label}
+                        </span>
+                        {formatOrderDateTimeBn(order.createdAt) && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 tabular-nums">
+                            <Clock className="h-3 w-3 text-slate-400" />
+                            {formatOrderDateTimeBn(order.createdAt)}
                           </span>
-                          <span
-                            className={`px-2 py-0.5 text-[11px] font-medium border rounded-md ${meta.badgeClass}`}
-                          >
-                            {meta.label}
-                          </span>
-                          {order.cancelRequested && order.status !== 'cancelled' && (
-                            <span className="px-2 py-0.5 text-[11px] font-semibold border border-rose-300 bg-rose-100 text-rose-900 rounded-md inline-flex items-center gap-1">
-                              <AlertTriangle className="h-3 w-3" />
-                              ক্যানসেল অনুরোধ (পেন্ডিং)
-                            </span>
-                          )}
-                          <span className="text-[11px] text-slate-500">
-                            {order.source === 'phone_notification'
-                              ? 'অটো-অর্ডার (ফোন)'
-                              : order.source === 'simulator'
-                                ? 'লাইভ টেস্ট'
-                                : 'ম্যানুয়াল'}
-                          </span>
-                          {formatOrderDateTimeBn(order.createdAt) && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-slate-600 bg-slate-100 rounded-md tabular-nums">
-                              <Clock className="h-3 w-3 text-slate-400" />
-                              {formatOrderDateTimeBn(order.createdAt)}
-                            </span>
-                          )}
-                          {savedOrderId === order.id && (
-                            <span className="text-[11px] text-teal-700 inline-flex items-center gap-0.5">
-                              <Check className="h-3 w-3" /> সেভ হয়েছে
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Customer name, auto-labels, phone & instant Call / WhatsApp buttons */}
-                        {(() => {
-                          const orderPhone = normalizeBdPhoneLocal(order.phone || '');
-                          const matchedCust = customers.find(
-                            (c) =>
-                              (orderPhone && normalizeBdPhoneLocal(c.phone || '') === orderPhone) ||
-                              (c.displayName || '').trim().toLowerCase() ===
-                                (order.customerName || '').trim().toLowerCase()
-                          );
-                          const sameCustOrderCount = orders.filter((o) => {
-                            if (o.status === 'cancelled') return false;
-                            const op = normalizeBdPhoneLocal(o.phone || '');
-                            if (orderPhone && op && op === orderPhone) return true;
-                            return (
-                              (o.customerName || '').trim().toLowerCase() ===
-                              (order.customerName || '').trim().toLowerCase()
-                            );
-                          }).length;
-                          const labels = new Set<string>(
-                            Array.isArray(matchedCust?.tags) ? matchedCust!.tags : []
-                          );
-                          if (order.status !== 'cancelled' && labels.size === 0) {
-                            labels.add(sameCustOrderCount >= 2 ? 'রিপিট কাস্টমার' : 'নতুন কাস্টমার');
-                          }
-                          if (sameCustOrderCount >= 4) labels.add('VIP');
-                          const labelList = Array.from(labels).slice(0, 3);
-                          return (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="text-sm font-semibold text-slate-900">
-                                {order.customerName}
-                                {order.phone ? ` · ${order.phone}` : ''}
-                              </p>
-                              {labelList.map((tag) => (
-                                <span
-                                  key={tag}
-                                  className={`px-1.5 py-0.5 text-[10px] font-semibold border rounded ${
-                                    LABEL_BADGE_CLASS[tag] ||
-                                    'bg-slate-100 text-slate-700 border-slate-200'
-                                  }`}
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                              {order.phone && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleCopyText(orderPhone || order.phone, `ph-${order.id}`)}
-                                  title="মোবাইল নম্বর কপি করুন"
-                                  className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
-                                >
-                                  {copiedKey === `ph-${order.id}` ? (
-                                    <>
-                                      <Check className="h-3 w-3 text-emerald-600" />
-                                      নম্বর কপি হয়েছে
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="h-3 w-3 text-slate-500" />
-                                      নম্বর কপি
-                                    </>
-                                  )}
-                                </button>
-                              )}
-                              {telUrl && (
-                                <a
-                                  href={telUrl}
-                                  title="সরাসরি কল করুন"
-                                  className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1 text-[11px] font-medium"
-                                >
-                                  <Phone className="h-3.5 w-3.5" />
-                                  কল
-                                </a>
-                              )}
-                              {waUrl && (
-                                <a
-                                  href={waUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title="WhatsApp-এ অর্ডারের ডিটেইলস পাঠান"
-                                  className="h-7 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 inline-flex items-center gap-1 text-[11px] font-medium"
-                                >
-                                  <MessageCircle className="h-3.5 w-3.5" />
-                                  WhatsApp
-                                </a>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleCopyText(
-                                    buildOrderInvoiceText(order, shopName, products, { plain: true }),
-                                    `inv-${order.id}`
-                                  )
-                                }
-                                title="সুন্দর ইনভয়েস আকারে অর্ডার ডিটেলস কপি করুন"
-                                className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
-                              >
-                                {copiedKey === `inv-${order.id}` ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                                    কপি হয়েছে
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="h-3.5 w-3.5 text-slate-600" />
-                                    অর্ডার ডিটেলস কপি
-                                  </>
-                                )}
-                              </button>
-                              {orderPhone && orderPhone.length >= 10 && (() => {
-                                const checkKey = getPhoneCheckKey(order.phone);
-                                const checked = customerChecks[checkKey];
-                                const isChecking = Boolean(checkingPhones[checkKey]);
-                                const riskMeta = checked ? RISK_META[checked.riskLevel] : null;
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (openCheckOrderId === order.id) {
-                                        setOpenCheckOrderId(null);
-                                      } else {
-                                        setOpenCheckOrderId(order.id);
-                                        void checkCustomerCourierRatio(order.phone);
-                                      }
-                                    }}
-                                    title="কুরিয়ারে পাঠানোর আগে কাস্টমারের ডেলিভারি/ক্যানসেল রেশিও চেক করুন"
-                                    className={`h-7 px-2 rounded-md border inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer ${
-                                      riskMeta
-                                        ? `${riskMeta.cardClass} ${riskMeta.textClass}`
-                                        : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
-                                    }`}
-                                  >
-                                    {isChecking ? (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    ) : checked?.riskLevel === 'safe' ? (
-                                      <ShieldCheck className="h-3.5 w-3.5" />
-                                    ) : checked?.riskLevel === 'high_risk' || checked?.riskLevel === 'caution' ? (
-                                      <ShieldAlert className="h-3.5 w-3.5" />
-                                    ) : (
-                                      <ShieldQuestion className="h-3.5 w-3.5" />
-                                    )}
-                                    {checked
-                                      ? `${riskMeta!.shortLabel}${
-                                          checked.combined.successRate !== null
-                                            ? ` ${checked.combined.successRate}%`
-                                            : ''
-                                        }`
-                                      : 'রেশিও চেক'}
-                                  </button>
-                                );
-                              })()}
-                            </div>
-                          );
-                        })()}
-
-                        {openCheckOrderId === order.id && !isCourierOpen && (
-                          <div className="pt-1 max-w-xl">{renderCustomerRiskCard(order)}</div>
                         )}
-
-                        {/* Line items list */}
-                        <div className="space-y-0.5 text-xs text-slate-700">
-                          {items.map((it, idx) => {
-                            const unit = resolveOrderItemUnit(it, products);
-                            const qtyLabel = formatOrderItemQty(it.quantity, unit);
-                            const lineTotal = Math.round(
-                              Math.max(0, Number(it.unitPrice) || 0) *
-                                Math.max(0.01, Number(it.quantity) || 0)
-                            );
-                            return (
-                              <p key={idx}>
-                                • {it.productName} — <span className="font-medium text-slate-900">{qtyLabel}</span>
-                                {lineTotal > 0 ? ` (৳${lineTotal})` : ''}
-                              </p>
-                            );
-                          })}
-                          {(order.totalAmount > 0 || orderWeightSummary.summaryText) && (
-                            <p className="font-semibold text-slate-900 pt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
-                              {order.totalAmount > 0 && (
-                                <span>
-                                  মোট: ৳{order.totalAmount}{' '}
-                                  <span className="font-normal text-slate-500">
-                                    ({order.deliveryCharge === 0 ? 'ফ্রি ডেলিভারি' : `ডেলিভারি ৳${order.deliveryCharge}`}
-                                    {order.deliveryArea === 'inside_dhaka'
-                                      ? ' · ঢাকার ভেতরে'
-                                      : order.deliveryArea === 'outside_dhaka'
-                                        ? ' · ঢাকার বাইরে'
-                                        : ''}
-                                    {(order.discount || 0) > 0 ? ` · ডিসকাউন্ট -৳${order.discount}` : ''}
-                                    )
-                                  </span>
-                                </span>
-                              )}
-                              {orderWeightSummary.summaryText && (
-                                <span className="px-1.5 py-0.5 text-[11px] font-medium bg-teal-50 text-teal-800 border border-teal-200 rounded">
-                                  মোট ওজন: {orderWeightSummary.summaryText}
-                                </span>
-                              )}
-                            </p>
-                          )}
-                        </div>
-
-                        {order.address && (
-                          <p className="text-xs text-slate-500">
-                            ঠিকানা: {order.address.replace(/^(?:(?:ডেলিভারি\s*ঠিকানা|ঠিকানা|address)\s*[:\-–=]?\s+)+/i, '')}
-                          </p>
-                        )}
-                        {order.modificationNote && (
-                          <p className="text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded-md px-2.5 py-1.5 inline-block">
-                            পরিমাণ আপডেট: {order.modificationNote}
-                          </p>
-                        )}
+                        <span className="text-[11px] text-slate-400">
+                          · {order.source === 'phone_notification'
+                            ? 'ফোন'
+                            : order.source === 'simulator'
+                              ? 'টেস্ট'
+                              : 'ম্যানুয়াল'}
+                        </span>
                         {order.cancelRequested && order.status !== 'cancelled' && (
-                          <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg space-y-2 max-w-xl">
-                            <p className="text-xs font-medium text-rose-900 flex items-center gap-1.5">
-                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                              কাস্টমার ক্যানসেল অনুরোধ করেছেন (অর্ডার এখনো পেন্ডিং আছে)
-                              {order.cancelReason ? `: "${order.cancelReason}"` : ''}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleOrderPatch(order.id, {
-                                    cancelRequested: false,
-                                    cancelReason: '',
-                                  })
-                                }
-                                className="h-7 px-2.5 rounded-md bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-medium cursor-pointer"
-                              >
-                                অর্ডার বহাল রাখুন
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleOrderPatch(order.id, {
-                                    status: 'cancelled',
-                                    cancelRequested: false,
-                                    cancelReason: '',
-                                  })
-                                }
-                                className="h-7 px-2.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium cursor-pointer"
-                              >
-                                ক্যানসেল নিশ্চিত করুন
-                              </button>
-                            </div>
-                          </div>
+                          <span className="px-2 py-0.5 text-[11px] font-semibold border border-rose-300 bg-rose-50 text-rose-800 rounded-md inline-flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3" />
+                            ক্যানসেল অনুরোধ
+                          </span>
                         )}
-                        {order.customerProblem && (
-                          <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 inline-block">
-                            সমস্যা / নোট: {order.customerProblem}
-                          </p>
+                        {savedOrderId === order.id && (
+                          <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-0.5">
+                            <Check className="h-3 w-3" /> সেভ হয়েছে
+                          </span>
                         )}
-                        {(order.courierName || order.trackingCode || order.consignmentId || order.courierStatus) && (() => {
-                          const parcelId = getDisplayParcelId(order);
-                          return (
-                            <div className="text-xs text-blue-700 font-medium flex flex-wrap items-center gap-2">
-                              <span className="inline-flex items-center gap-1">
-                                <Truck className="h-3.5 w-3.5" />
-                                {order.courierName || 'কুরিয়ার'}
-                              </span>
-                              {parcelId ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleCopyText(parcelId, `cn-${order.id}`)}
-                                  title="পার্সেল / কনসাইনমেন্ট ID কপি করুন"
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-bold tabular-nums cursor-pointer"
-                                >
-                                  পার্সেল ID: #{parcelId}
-                                  {copiedKey === `cn-${order.id}` ? (
-                                    <Check className="h-3 w-3 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="h-3 w-3 text-blue-600" />
-                                  )}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={syncingOrderId === order.id}
-                                  onClick={() => void handleSyncOrderTracking(order)}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
-                                >
-                                  <RefreshCw className={`h-3 w-3 ${syncingOrderId === order.id ? 'animate-spin' : ''}`} />
-                                  {syncingOrderId === order.id ? 'আনা হচ্ছে...' : 'পার্সেল ID আনুন'}
-                                </button>
-                              )}
-                              {order.courierStatus && (
-                                <span className="text-slate-500">· {order.courierStatus}</span>
-                              )}
-                              {resetConfirmOrderId === order.id ? (
-                                <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 text-[11px]">
-                                  <span className="text-rose-800 font-medium">নতুন অর্ডারে ফেরত?</span>
-                                  <button
-                                    type="button"
-                                    disabled={resettingCourierId === order.id}
-                                    onClick={() => void handleResetCourierOrder(order)}
-                                    className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-semibold cursor-pointer disabled:opacity-60"
-                                  >
-                                    {resettingCourierId === order.id ? 'হচ্ছে...' : 'হ্যাঁ'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setResetConfirmOrderId(null)}
-                                    className="px-1.5 py-0.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded text-[10px] cursor-pointer"
-                                  >
-                                    না
-                                  </button>
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setResetConfirmOrderId(order.id)}
-                                  title="ভুল করে কুরিয়ারে চলে গেলে কুরিয়ারের সব তথ্য সরিয়ে নতুন/পেন্ডিং অর্ডারে ফেরত আনুন"
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-medium cursor-pointer"
-                                >
-                                  <RotateCcw className="h-3 w-3" />
-                                  কুরিয়ার বাতিল → নতুন
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()}
-                        {order.notes && <p className="text-[11px] text-slate-400">{order.notes}</p>}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         {order.status === 'cancelled' && (
                           <button
                             type="button"
@@ -2615,13 +2659,17 @@ export function OrdersView({
                             className="h-8 px-2.5 text-xs font-medium border border-amber-300 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
-                            ফিরিয়ে আনুন
+                            ফেরত
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => openFullOrderEditor(order)}
-                          className="h-8 px-2.5 text-xs font-medium border border-teal-200 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 inline-flex items-center gap-1 cursor-pointer"
+                          className={`h-8 px-2.5 text-xs font-medium border rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            isEditOpen
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                           এডিট
@@ -2629,7 +2677,11 @@ export function OrdersView({
                         <button
                           type="button"
                           onClick={() => openCourierEditor(order)}
-                          className="h-8 px-2.5 text-xs font-medium border border-slate-200 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                          className={`h-8 px-2.5 text-xs font-medium border rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            isCourierOpen
+                              ? 'bg-teal-700 text-white border-teal-700'
+                              : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
                         >
                           <Truck className="h-3.5 w-3.5" />
                           কুরিয়ার
@@ -2639,23 +2691,376 @@ export function OrdersView({
                           onChange={(e) =>
                             handleStatusChange(order.id, e.target.value as OrderStatus)
                           }
-                          className="h-8 px-2.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-800 cursor-pointer"
+                          className="h-8 px-2 text-xs border border-slate-200 rounded-lg bg-slate-50 hover:bg-white text-slate-800 cursor-pointer focus:outline-none focus:border-teal-600"
                         >
-                          <option value="pending">নতুন / পেন্ডিং</option>
+                          <option value="pending">পেন্ডিং</option>
                           <option value="confirmed">কনফার্মড</option>
-                          <option value="shipped">কুরিয়ারে / পথে</option>
+                          <option value="shipped">কুরিয়ারে</option>
                           <option value="delivered">ডেলিভার্ড</option>
                           <option value="cancelled">বাতিল</option>
                         </select>
                         <button
                           type="button"
                           onClick={() => handleDelete(order.id)}
-                          className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 border border-slate-200 rounded-lg cursor-pointer"
+                          className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 rounded-lg cursor-pointer transition-colors"
                           aria-label="অর্ডার মুছে ফেলুন"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                    </div>
+
+                    {/* Row 2: Click-to-copy Name + Live Steadfast Ratio Chip + Click-to-copy Phone + Subtle Tags */}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(order.customerName, `name-${order.id}`)}
+                          title="ক্লিক করলে নাম কপি হবে"
+                          className="group inline-flex items-center gap-1.5 text-[15px] font-bold text-slate-900 hover:text-teal-700 rounded-md px-1 -mx-1 hover:bg-teal-50/70 transition-colors cursor-pointer text-left"
+                        >
+                          <span>{order.customerName}</span>
+                          {copiedKey === `name-${order.id}` && (
+                            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded inline-flex items-center gap-0.5">
+                              <Check className="h-2.5 w-2.5" />
+                              কপি হয়েছে
+                            </span>
+                          )}
+                        </button>
+
+                        {/* Inline Steadfast Ratio right next to customer name */}
+                        {orderPhone && orderPhone.length >= 10 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (openCheckOrderId === order.id) {
+                                setOpenCheckOrderId(null);
+                              } else {
+                                setOpenCheckOrderId(order.id);
+                                void checkCustomerCourierRatio(order.phone);
+                              }
+                            }}
+                            title="ক্লিক করলে বিস্তারিত কুরিয়ার রেশিও দেখাবে"
+                            className={`h-6 px-2 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer tabular-nums transition-all ${
+                              sfLive?.level === 'safe'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                : sfLive?.level === 'caution'
+                                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                                  : sfLive?.level === 'high_risk'
+                                    ? 'bg-rose-50 border-rose-300 text-rose-800 hover:bg-rose-100'
+                                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {isChecking && !checked ? (
+                              <>
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                <span>SF...</span>
+                              </>
+                            ) : sfLive ? (
+                              <>
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    sfLive.level === 'safe'
+                                      ? 'bg-emerald-500'
+                                      : sfLive.level === 'caution'
+                                        ? 'bg-amber-500'
+                                        : 'bg-rose-500'
+                                  }`}
+                                />
+                                <span>
+                                  {sfLive.label} {sfLive.rate}% ({sfLive.delivered}/{sfLive.total})
+                                </span>
+                              </>
+                            ) : (
+                              <span>{checked ? 'নতুন কাস্টমার' : 'রেশিও'}</span>
+                            )}
+                          </button>
+                        )}
+
+                        {order.phone && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(orderPhone || order.phone, `ph-${order.id}`)}
+                            title="ক্লিক করলে মোবাইল নম্বর কপি হবে"
+                            className="inline-flex items-center gap-1.5 text-[13px] font-semibold font-mono text-slate-700 hover:text-teal-700 px-1.5 py-0.5 rounded-md bg-slate-50 hover:bg-teal-50/80 border border-slate-200/70 hover:border-teal-200 transition-colors cursor-pointer tabular-nums"
+                          >
+                            <span>{orderPhone || order.phone}</span>
+                            {copiedKey === `ph-${order.id}` && (
+                              <span className="font-sans text-[10px] font-semibold text-emerald-700 inline-flex items-center gap-0.5">
+                                <Check className="h-3 w-3" />
+                                কপি
+                              </span>
+                            )}
+                          </button>
+                        )}
+
+                        <div className="flex items-center gap-1">
+                          {labelList.map((tag) => (
+                            <span
+                              key={tag}
+                              className={`px-1.5 py-0.5 text-[10px] font-medium border rounded-md ${
+                                LABEL_BADGE_CLASS[tag] ||
+                                'bg-slate-50 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Row 3: Click-to-copy Address */}
+                      {cleanAddress && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(cleanAddress, `addr-${order.id}`)}
+                          title="ক্লিক করলে ঠিকানা কপি হবে"
+                          className="group w-full text-left flex items-start gap-1.5 text-xs text-slate-600 hover:text-teal-800 px-1.5 py-1 -mx-1.5 rounded-lg hover:bg-teal-50/60 transition-colors cursor-pointer"
+                        >
+                          <MapPin className="h-3.5 w-3.5 text-slate-400 group-hover:text-teal-600 mt-0.5 shrink-0" />
+                          <span className="leading-relaxed">
+                            {cleanAddress}
+                            {copiedKey === `addr-${order.id}` && (
+                              <span className="ml-2 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 align-middle">
+                                <Check className="h-2.5 w-2.5" />
+                                ঠিকানা কপি হয়েছে
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Expandable full multi-courier risk breakdown */}
+                    {openCheckOrderId === order.id && !isCourierOpen && (
+                      <div className="max-w-2xl">{renderCustomerRiskCard(order)}</div>
+                    )}
+
+                    {/* Row 4: Sleek structured Items & Total card */}
+                    <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 px-3.5 py-2.5 space-y-2">
+                      <div className="space-y-1 text-xs text-slate-700">
+                        {items.map((it, idx) => {
+                          const unit = resolveOrderItemUnit(it, products);
+                          const qtyLabel = formatOrderItemQty(it.quantity, unit);
+                          const lineTotal = Math.round(
+                            Math.max(0, Number(it.unitPrice) || 0) *
+                              Math.max(0.01, Number(it.quantity) || 0)
+                          );
+                          return (
+                            <div key={idx} className="flex items-baseline justify-between gap-3">
+                              <span className="min-w-0 truncate">
+                                <span className="text-slate-400 mr-1">•</span>
+                                {it.productName} —{' '}
+                                <span className="font-semibold text-slate-900">{qtyLabel}</span>
+                              </span>
+                              {lineTotal > 0 && (
+                                <span className="text-slate-800 font-medium tabular-nums shrink-0">
+                                  ৳{lineTotal}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {(order.totalAmount > 0 || orderWeightSummary.summaryText) && (
+                        <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            {order.totalAmount > 0 && (
+                              <span className="text-sm font-bold text-slate-900">
+                                মোট ৳{order.totalAmount}
+                              </span>
+                            )}
+                            <span className="text-[11px] text-slate-500">
+                              {order.deliveryCharge === 0
+                                ? 'ফ্রি ডেলিভারি'
+                                : `ডেলিভারি ৳${order.deliveryCharge}`}
+                              {order.deliveryArea === 'inside_dhaka'
+                                ? ' · ঢাকার ভেতরে'
+                                : order.deliveryArea === 'outside_dhaka'
+                                  ? ' · ঢাকার বাইরে'
+                                  : ''}
+                              {(order.discount || 0) > 0 ? ` · ডিসকাউন্ট -৳${order.discount}` : ''}
+                            </span>
+                          </div>
+                          {orderWeightSummary.summaryText && (
+                            <span className="px-2 py-0.5 text-[11px] font-semibold bg-white text-teal-800 border border-teal-200 rounded-md">
+                              ওজন: {orderWeightSummary.summaryText}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Alerts & Notes */}
+                    {(order.modificationNote || order.customerProblem || order.notes) && (
+                      <div className="flex flex-wrap gap-2 text-[11px]">
+                        {order.modificationNote && (
+                          <p className="text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1">
+                            আপডেট: {order.modificationNote}
+                          </p>
+                        )}
+                        {order.customerProblem && (
+                          <p className="text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                            নোট: {order.customerProblem}
+                          </p>
+                        )}
+                        {order.notes && (
+                          <p className="text-slate-500 bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1">
+                            {order.notes}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {order.cancelRequested && order.status !== 'cancelled' && (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl space-y-2 max-w-xl">
+                        <p className="text-xs font-medium text-rose-900 flex items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          কাস্টমার ক্যানসেল অনুরোধ করেছেন
+                          {order.cancelReason ? `: "${order.cancelReason}"` : ''}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderPatch(order.id, {
+                                cancelRequested: false,
+                                cancelReason: '',
+                              })
+                            }
+                            className="h-7 px-2.5 rounded-md bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-medium cursor-pointer"
+                          >
+                            অর্ডার বহাল রাখুন
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderPatch(order.id, {
+                                status: 'cancelled',
+                                cancelRequested: false,
+                                cancelReason: '',
+                              })
+                            }
+                            className="h-7 px-2.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium cursor-pointer"
+                          >
+                            ক্যানসেল নিশ্চিত করুন
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Row 5: Minimal futuristic action strip + Courier parcel badge */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {telUrl && (
+                          <a
+                            href={telUrl}
+                            title="সরাসরি কল করুন"
+                            className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors"
+                          >
+                            <Phone className="h-3.5 w-3.5" />
+                            কল
+                          </a>
+                        )}
+                        {waUrl && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="WhatsApp-এ অর্ডারের ডিটেইলস পাঠান"
+                            className="h-7 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            WhatsApp
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(
+                              buildOrderInvoiceText(order, shopName, products, { plain: true }),
+                              `inv-${order.id}`
+                            )
+                          }
+                          title="ইনভয়েস ফরম্যাটে অর্ডার ডিটেলস কপি করুন"
+                          className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer transition-colors"
+                        >
+                          {copiedKey === `inv-${order.id}` ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              কপি হয়েছে
+                            </>
+                          ) : (
+                            <>
+                              <FileText className="h-3.5 w-3.5 text-slate-500" />
+                              ইনভয়েস কপি
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {(order.courierName || order.trackingCode || order.consignmentId || order.courierStatus) && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          {parcelId ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyText(parcelId, `cn-${order.id}`)}
+                              title="ক্লিক করলে পার্সেল ID কপি হবে"
+                              className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-semibold tabular-nums cursor-pointer"
+                            >
+                              <Truck className="h-3.5 w-3.5 text-blue-600" />
+                              <span>{order.courierName || 'কুরিয়ার'} #{parcelId}</span>
+                              {copiedKey === `cn-${order.id}` && (
+                                <Check className="h-3 w-3 text-emerald-600" />
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={syncingOrderId === order.id}
+                              onClick={() => void handleSyncOrderTracking(order)}
+                              className="h-7 inline-flex items-center gap-1 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-semibold cursor-pointer disabled:opacity-60"
+                            >
+                              <RefreshCw className={`h-3 w-3 ${syncingOrderId === order.id ? 'animate-spin' : ''}`} />
+                              {syncingOrderId === order.id ? 'আনা হচ্ছে...' : 'পার্সেল ID আনুন'}
+                            </button>
+                          )}
+                          {order.courierStatus && (
+                            <span className="text-slate-500 font-medium">{order.courierStatus}</span>
+                          )}
+                          {resetConfirmOrderId === order.id ? (
+                            <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-lg px-2 py-0.5">
+                              <span className="text-rose-800 font-medium">নতুন?</span>
+                              <button
+                                type="button"
+                                disabled={resettingCourierId === order.id}
+                                onClick={() => void handleResetCourierOrder(order)}
+                                className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-semibold cursor-pointer disabled:opacity-60"
+                              >
+                                {resettingCourierId === order.id ? '...' : 'হ্যাঁ'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setResetConfirmOrderId(null)}
+                                className="px-1.5 py-0.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded text-[10px] cursor-pointer"
+                              >
+                                না
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setResetConfirmOrderId(order.id)}
+                              title="কুরিয়ারের সব মার্ক সরিয়ে নতুন অর্ডারে ফেরত আনুন"
+                              className="h-7 inline-flex items-center gap-1 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-medium cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              রিসেট
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Full Order Editor (customer details + multi-product dropdown + auto delivery/total + problem notes) */}
@@ -2944,6 +3349,16 @@ export function OrdersView({
                     {isCourierOpen && (
                       <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
                         {renderCustomerRiskCard(order)}
+                        {(() => {
+                          const ck = customerChecks[getPhoneCheckKey(order.phone || '')];
+                          if (!ck || ck.riskLevel !== 'high_risk') return null;
+                          return (
+                            <div className="p-2.5 rounded-lg bg-rose-100 border border-rose-300 text-xs text-rose-900 font-semibold flex items-center gap-2">
+                              <AlertTriangle className="h-4 w-4 text-rose-700 shrink-0" />
+                              সতর্কতা: এই কাস্টমারের ক্যানসেল রেশিও অনেক বেশি! ডেলিভারি চার্জ অগ্রিম নিয়ে পাঠানোর আগে যাচাই করুন।
+                            </div>
+                          );
+                        })()}
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-semibold text-slate-800">এক ক্লিকে কুরিয়ার API:</span>
@@ -3110,7 +3525,7 @@ export function OrdersView({
                         )}
                       </div>
                     )}
-                  </div>
+                  </article>
                 );
               })}
             </div>
@@ -3184,10 +3599,33 @@ export function OrdersView({
                         className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 truncate">
-                            {cust.displayName}
-                            {cust.phone ? ` · ${cust.phone}` : ''}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-semibold text-slate-900 truncate">
+                              {cust.displayName}
+                              {cust.phone ? ` · ${cust.phone}` : ''}
+                            </p>
+                            {(() => {
+                              const cKey = getPhoneCheckKey(cust.phone || '');
+                              const cCheck = cKey.length >= 10 ? customerChecks[cKey] : undefined;
+                              if (!cCheck) return null;
+                              const rm = RISK_META[cCheck.riskLevel];
+                              const sfOk = cCheck.steadfast?.available && cCheck.steadfast.successRate !== null;
+                              const label = sfOk ? 'Steadfast' : rm.shortLabel;
+                              const rate = sfOk ? cCheck.steadfast.successRate : cCheck.combined.successRate;
+                              const del = sfOk ? cCheck.steadfast.delivered : cCheck.combined.totalDelivered;
+                              const tot = sfOk
+                                ? cCheck.steadfast.delivered + cCheck.steadfast.cancelled
+                                : cCheck.combined.totalDecided;
+                              return (
+                                <span
+                                  className={`px-2 py-0.5 text-[10px] font-semibold border rounded-full tabular-nums ${rm.cardClass} ${rm.textClass}`}
+                                >
+                                  {label}
+                                  {rate !== null ? ` ${rate}% (${del}/${tot})` : ''}
+                                </span>
+                              );
+                            })()}
+                          </div>
                           <p className="text-xs text-slate-500">
                             {cust.totalMessages} টি মেসেজ · {custOrders.length} টি অর্ডার
                             {cust.address ? ` · ${cust.address}` : ''}

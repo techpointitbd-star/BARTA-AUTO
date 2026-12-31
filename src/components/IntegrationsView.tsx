@@ -69,6 +69,11 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
     storeId: '',
     apiToken: '',
   });
+  const [fraudChecker, setFraudChecker] = useState({
+    enabled: false,
+    baseUrl: 'https://api.bdcourier.com/courier-check',
+    apiKey: '',
+  });
 
   const [telegram, setTelegram] = useState({
     enabled: false,
@@ -82,6 +87,7 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
   const [savingCouriers, setSavingCouriers] = useState(false);
   const [savingTelegram, setSavingTelegram] = useState(false);
   const [testingProvider, setTestingProvider] = useState<CourierProviderId | null>(null);
+  const [testingFraudChecker, setTestingFraudChecker] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
 
@@ -115,6 +121,13 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
         enabled: rx.enabled,
         baseUrl: rx.baseUrl || COURIER_META.redx.defaultUrl,
         storeId: rx.storeId || '',
+      }));
+    }
+    if (data.fraudChecker) {
+      setFraudChecker((prev) => ({
+        ...prev,
+        enabled: data.fraudChecker!.enabled,
+        baseUrl: data.fraudChecker!.baseUrl || 'https://api.bdcourier.com/courier-check',
       }));
     }
     setTelegram((prev) => ({
@@ -161,6 +174,7 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
           steadfast,
           pathao,
           redx,
+          fraudChecker,
         }),
       });
       const data = await res.json();
@@ -170,6 +184,7 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
       setSteadfast((p) => ({ ...p, apiKey: '', secretKey: '' }));
       setPathao((p) => ({ ...p, clientId: '', clientSecret: '', username: '', password: '' }));
       setRedx((p) => ({ ...p, apiToken: '' }));
+      setFraudChecker((p) => ({ ...p, apiKey: '' }));
       const cloudSaved = await onIntegrationsSaved?.();
       setNotice(
         cloudSaved === false
@@ -201,6 +216,25 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
       setError(err instanceof Error ? err.message : 'সংযোগ পরীক্ষা ব্যর্থ হয়েছে।');
     } finally {
       setTestingProvider(null);
+    }
+  }
+
+  async function handleTestFraudChecker() {
+    setTestingFraudChecker(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiFetch('/api/integrations/fraud-checker/test', {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Multi-Courier API পরীক্ষা ব্যর্থ হয়েছে।');
+      if (data.status) applyPayload(data.status as IntegrationsStatusPayload);
+      setNotice(data.message || 'Multi-Courier API সংযোগ সফল হয়েছে!');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Multi-Courier API পরীক্ষা ব্যর্থ হয়েছে।');
+    } finally {
+      setTestingFraudChecker(false);
     }
   }
 
@@ -552,6 +586,74 @@ export function IntegrationsView({ reloadKey = 0, onIntegrationsSaved }: Integra
           </div>
         </section>
       </div>
+
+      {/* Multi-Courier Fraud & Ratio Checker Card */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-teal-700" />
+              সকল কুরিয়ার একসাথে ফ্রড ও রেশিও চেকার (BD Courier / Multi-Courier API)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Steadfast-এর তথ্য এমনিতেই স্বয়ংক্রিয়ভাবে আসে। এখানে BD Courier API কী দিলে <strong>Pathao, Steadfast, RedX, Paperfly ও Carrybee</strong> সব কুরিয়ারের মোট ডেলিভারি/ক্যানসেল রেশিও একসাথে ক্লিক ছাড়াই অর্ডার কার্ডে দেখা যাবে।
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 shrink-0 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fraudChecker.enabled}
+              onChange={(e) => setFraudChecker({ ...fraudChecker, enabled: e.target.checked })}
+              className="h-4 w-4 accent-teal-700 rounded"
+            />
+            <span>চালু</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <input
+            type="text"
+            value={fraudChecker.baseUrl}
+            onChange={(e) => setFraudChecker({ ...fraudChecker, baseUrl: e.target.value })}
+            placeholder="https://api.bdcourier.com/courier-check"
+            className="h-9 px-3 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+          />
+          <input
+            type="password"
+            value={fraudChecker.apiKey}
+            onChange={(e) => setFraudChecker({ ...fraudChecker, apiKey: e.target.value })}
+            placeholder={
+              status?.fraudChecker?.configured
+                ? `API Key সংযুক্ত (••••${status.fraudChecker.keyLast4}) — খালি রাখলে আগেরটি থাকবে`
+                : 'BD Courier / Multi-Courier Bearer API Key'
+            }
+            className="h-9 px-3 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+          />
+        </div>
+
+        {status?.fraudChecker?.lastError && (
+          <p className="text-[11px] text-red-700 bg-red-50 border border-red-100 rounded p-2">
+            {status.fraudChecker.lastError}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span>
+            {status?.fraudChecker?.lastCheckAt
+              ? `সর্বশেষ চেক: ${new Date(status.fraudChecker.lastCheckAt).toLocaleString('bn-BD')}`
+              : 'কী দিয়ে সেভ করার পর টেস্ট করুন।'}
+          </span>
+          <button
+            type="button"
+            onClick={handleTestFraudChecker}
+            disabled={testingFraudChecker}
+            className="h-8 px-3 text-xs font-medium border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Zap className="h-3 w-3 text-teal-700" />
+            {testingFraudChecker ? 'চেক হচ্ছে...' : 'টেস্ট করুন'}
+          </button>
+        </div>
+      </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
         <p className="text-xs text-slate-600 inline-flex items-center gap-1.5">

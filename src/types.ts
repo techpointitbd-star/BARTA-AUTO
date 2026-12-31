@@ -392,10 +392,20 @@ export interface TelegramConfigPublic {
   lastError: string | null;
 }
 
+export interface FraudCheckerConfigPublic {
+  enabled: boolean;
+  configured: boolean;
+  baseUrl: string;
+  keyLast4: string;
+  lastCheckAt: string | null;
+  lastError: string | null;
+}
+
 export interface IntegrationsStatusPayload {
   defaultCourier: CourierProviderId;
   autoTrackSync: boolean;
   couriers: CourierProviderPublic[];
+  fraudChecker?: FraudCheckerConfigPublic;
   telegram: TelegramConfigPublic;
 }
 

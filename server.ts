@@ -42,10 +42,12 @@ import {
   validateMoqOrder,
 } from './server-moq-engine';
 import {
+  type CourierBreakdownItem,
   type ExternalIntegrationsStore,
   createDefaultExternalIntegrations,
   dispatchOrderViaCourierApi,
   fetchCourierTrackingStatus,
+  fetchMultiCourierFraudCheck,
   fetchSteadfastFraudCheck,
   formatTelegramOrderMessage,
   getPublicIntegrationsStatus,
@@ -53,6 +55,7 @@ import {
   normalizeExternalIntegrations,
   sendTelegramAlert,
   testCourierConnection,
+  testMultiCourierFraudChecker,
 } from './server-integrations';
 import {
   cleanCustomerNameAndPhone,
@@ -8213,26 +8216,31 @@ class BartaNotificationService : NotificationListenerService() {
     }
   });
 
-  // Pre-courier customer risk & delivery ratio checker (own shop + Steadfast fraud_check)
+  // Pre-courier customer risk & delivery ratio checker (own shop + Steadfast + optional Multi-Courier aggregator)
   const fraudCheckCache = new Map<
     string,
-    { expiresAt: number; data: Awaited<ReturnType<typeof fetchSteadfastFraudCheck>> }
-  >();
-  app.get('/api/courier/customer-check', async (req: Request, res: Response) => {
-    const rawPhone = String(req.query.phone || '').trim();
-    const digits = rawPhone.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).replace(/\D+/g, '');
-    const phone11 = digits.length >= 11 ? (digits.startsWith('880') ? `0${digits.slice(3)}` : digits.slice(-11)) : digits;
-    if (!phone11 || phone11.length < 10) {
-      res.status(400).json({ error: 'সঠিক মোবাইল নম্বর দিন।' });
-      return;
+    {
+      expiresAt: number;
+      steadfast: Awaited<ReturnType<typeof fetchSteadfastFraudCheck>>;
+      multi: Awaited<ReturnType<typeof fetchMultiCourierFraudCheck>>;
     }
+  >();
 
-    const forceFresh = String(req.query.refresh || '') === '1';
+  function normalizeCheckPhone11(raw: string): string {
+    const digits = String(raw || '')
+      .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+      .replace(/\D+/g, '');
+    if (!digits) return '';
+    return digits.length >= 11
+      ? digits.startsWith('880')
+        ? `0${digits.slice(3)}`
+        : digits.slice(-11)
+      : digits;
+  }
+
+  async function buildCustomerCourierCheck(phone11: string, forceFresh = false) {
     const matching = store.orders.filter((o) => {
-      const op = String(o.phone || '')
-        .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
-        .replace(/\D+/g, '');
-      const op11 = op.length >= 11 ? (op.startsWith('880') ? `0${op.slice(3)}` : op.slice(-11)) : op;
+      const op11 = normalizeCheckPhone11(o.phone || '');
       return op11 && op11 === phone11;
     });
 
@@ -8255,7 +8263,8 @@ class BartaNotificationService : NotificationListenerService() {
     }
     const shopDecided = delivered + cancelled;
     const shopSuccessRate = shopDecided > 0 ? Math.round((delivered / shopDecided) * 1000) / 10 : null;
-    const shopCancelRate = shopSuccessRate !== null ? Math.round(Math.max(0, 100 - shopSuccessRate) * 10) / 10 : null;
+    const shopCancelRate =
+      shopSuccessRate !== null ? Math.round(Math.max(0, 100 - shopSuccessRate) * 10) / 10 : null;
     const latest = [...matching].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
 
     const shopHistory = {
@@ -8273,18 +8282,87 @@ class BartaNotificationService : NotificationListenerService() {
 
     const cached = !forceFresh ? fraudCheckCache.get(phone11) : undefined;
     let steadfast: Awaited<ReturnType<typeof fetchSteadfastFraudCheck>>;
+    let multi: Awaited<ReturnType<typeof fetchMultiCourierFraudCheck>>;
     if (cached && cached.expiresAt > Date.now()) {
-      steadfast = cached.data;
+      steadfast = cached.steadfast;
+      multi = cached.multi;
     } else {
-      steadfast = await fetchSteadfastFraudCheck(store.integrations, phone11);
-      if (steadfast.available || !steadfast.configured) {
-        fraudCheckCache.set(phone11, { expiresAt: Date.now() + 10 * 60 * 1000, data: steadfast });
+      const [sfRes, mcRes] = await Promise.all([
+        fetchSteadfastFraudCheck(store.integrations, phone11),
+        fetchMultiCourierFraudCheck(store.integrations, phone11),
+      ]);
+      steadfast = sfRes;
+      multi = mcRes;
+      const sfCacheable = steadfast.available || !steadfast.configured;
+      const mcCacheable = multi.available || !multi.configured;
+      if (sfCacheable && mcCacheable) {
+        fraudCheckCache.set(phone11, {
+          expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+          steadfast,
+          multi,
+        });
+      } else if (steadfast.available || multi.available) {
+        fraudCheckCache.set(phone11, {
+          expiresAt: Date.now() + 15 * 60 * 1000,
+          steadfast,
+          multi,
+        });
       }
     }
 
-    // Combined risk verdict favoring real courier data when available
-    const totalDeliveredAll = (steadfast.available ? steadfast.delivered : 0) + delivered;
-    const totalCancelledAll = (steadfast.available ? steadfast.cancelled : 0) + cancelled;
+    // Build deduplicated external courier breakdown (never double-count Steadfast)
+    const breakdownMap = new Map<string, CourierBreakdownItem>();
+    if (multi.available) {
+      for (const item of multi.couriers) {
+        breakdownMap.set(item.key, { ...item });
+      }
+    }
+    if (steadfast.available) {
+      const existingSf = breakdownMap.get('steadfast');
+      if (!existingSf || steadfast.totalParcels >= existingSf.totalParcels) {
+        breakdownMap.set('steadfast', {
+          key: 'steadfast',
+          name: 'Steadfast',
+          totalParcels: steadfast.totalParcels,
+          delivered: steadfast.delivered,
+          cancelled: steadfast.cancelled,
+          successRate: steadfast.successRate,
+          cancelRate: steadfast.cancelRate,
+        });
+      }
+    }
+
+    const couriers = Array.from(breakdownMap.values()).sort(
+      (a, b) => b.totalParcels - a.totalParcels
+    );
+
+    const extDelivered =
+      couriers.length > 0
+        ? couriers.reduce((s, c) => s + c.delivered, 0)
+        : multi.available
+          ? multi.delivered
+          : steadfast.available
+            ? steadfast.delivered
+            : 0;
+    const extCancelled =
+      couriers.length > 0
+        ? couriers.reduce((s, c) => s + c.cancelled, 0)
+        : multi.available
+          ? multi.cancelled
+          : steadfast.available
+            ? steadfast.cancelled
+            : 0;
+    const extTotalParcels =
+      couriers.length > 0
+        ? couriers.reduce((s, c) => s + c.totalParcels, 0)
+        : Math.max(extDelivered + extCancelled, multi.available ? multi.totalParcels : steadfast.available ? steadfast.totalParcels : 0);
+    const extDecided = extDelivered + extCancelled;
+    const extSuccessRate = extDecided > 0 ? Math.round((extDelivered / extDecided) * 1000) / 10 : null;
+    const extCancelRate =
+      extSuccessRate !== null ? Math.round(Math.max(0, 100 - extSuccessRate) * 10) / 10 : null;
+
+    const totalDeliveredAll = extDelivered + delivered;
+    const totalCancelledAll = extCancelled + cancelled;
     const totalDecidedAll = totalDeliveredAll + totalCancelledAll;
     const combinedSuccessRate =
       totalDecidedAll > 0 ? Math.round((totalDeliveredAll / totalDecidedAll) * 1000) / 10 : null;
@@ -8292,30 +8370,100 @@ class BartaNotificationService : NotificationListenerService() {
       combinedSuccessRate !== null ? Math.round(Math.max(0, 100 - combinedSuccessRate) * 10) / 10 : null;
 
     let riskLevel: 'new' | 'safe' | 'caution' | 'high_risk' = 'new';
+    let advice = 'নতুন কাস্টমার — পাঠানোর আগে ফোনে কনফার্ম করে নিন।';
     if (combinedSuccessRate === null) {
       riskLevel = 'new';
-    } else if (combinedSuccessRate >= 80 && !(totalCancelledAll >= 3 && combinedCancelRate !== null && combinedCancelRate >= 20)) {
+      advice = 'নতুন কাস্টমার — পূর্বের কুরিয়ার রেকর্ড নেই, কনফার্ম কল করে পাঠাতে পারেন।';
+    } else if (
+      combinedSuccessRate >= 80 &&
+      !(totalCancelledAll >= 3 && combinedCancelRate !== null && combinedCancelRate >= 20)
+    ) {
       riskLevel = 'safe';
+      advice = 'বিশ্বস্ত কাস্টমার — নিরাপদে ক্যাশ অন ডেলিভারিতে পাঠানো যাবে।';
     } else if (combinedSuccessRate >= 55) {
       riskLevel = 'caution';
+      advice = 'ক্যানসেল ইতিহাস আছে — পাঠানোর আগে কল কনফার্ম বা ডেলিভারি চার্জ অগ্রিম নেওয়ার পরামর্শ।';
     } else {
       riskLevel = 'high_risk';
+      advice = 'উচ্চ ঝুঁকিপূর্ণ! ডেলিভারি চার্জ অগ্রিম না নিয়ে ক্যাশ অন ডেলিভারিতে না পাঠানোর পরামর্শ।';
     }
 
-    res.json({
+    return {
       phone: phone11,
       checkedAt: new Date().toISOString(),
       riskLevel,
+      advice,
       combined: {
+        totalParcels: extTotalParcels + matching.length,
         totalDelivered: totalDeliveredAll,
         totalCancelled: totalCancelledAll,
         totalDecided: totalDecidedAll,
         successRate: combinedSuccessRate,
         cancelRate: combinedCancelRate,
       },
+      allCouriers: {
+        totalParcels: extTotalParcels,
+        delivered: extDelivered,
+        cancelled: extCancelled,
+        successRate: extSuccessRate,
+        cancelRate: extCancelRate,
+        couriersCount: couriers.length,
+      },
+      couriers,
       shopHistory,
       steadfast,
-    });
+      sources: {
+        multiCourierConfigured: multi.configured,
+        multiCourierAvailable: multi.available,
+        multiCourierMessage: multi.message || '',
+        steadfastConfigured: steadfast.configured,
+        steadfastAvailable: steadfast.available,
+        steadfastMessage: steadfast.message || '',
+      },
+    };
+  }
+
+  app.get('/api/courier/customer-check', async (req: Request, res: Response) => {
+    const phone11 = normalizeCheckPhone11(String(req.query.phone || '').trim());
+    if (!phone11 || phone11.length < 10) {
+      res.status(400).json({ error: 'সঠিক মোবাইল নম্বর দিন।' });
+      return;
+    }
+    const forceFresh = String(req.query.refresh || '') === '1';
+    const data = await buildCustomerCourierCheck(phone11, forceFresh);
+    res.json(data);
+  });
+
+  app.post('/api/courier/customer-check-batch', async (req: Request, res: Response) => {
+    const rawPhones = Array.isArray(req.body?.phones) ? req.body.phones : [];
+    const forceFresh = Boolean(req.body?.refresh);
+    const uniquePhones: string[] = [];
+    const seen = new Set<string>();
+    for (const p of rawPhones) {
+      const p11 = normalizeCheckPhone11(String(p || ''));
+      if (p11.length >= 10 && !seen.has(p11)) {
+        seen.add(p11);
+        uniquePhones.push(p11);
+      }
+      if (uniquePhones.length >= 40) break;
+    }
+    if (uniquePhones.length === 0) {
+      res.json({ results: {} });
+      return;
+    }
+
+    const results: Record<string, Awaited<ReturnType<typeof buildCustomerCourierCheck>>> = {};
+    const concurrency = 4;
+    let cursor = 0;
+    async function worker() {
+      while (cursor < uniquePhones.length) {
+        const idx = cursor++;
+        const phone11 = uniquePhones[idx];
+        results[phone11] = await buildCustomerCourierCheck(phone11, forceFresh);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, uniquePhones.length) }, () => worker()));
+    res.json({ results });
   });
 
   // Sync live courier tracking status for a single order
@@ -8440,9 +8588,46 @@ class BartaNotificationService : NotificationListenerService() {
       }
     }
 
+    if (b.fraudChecker && typeof b.fraudChecker === 'object') {
+      if (!store.integrations.couriers.fraudChecker) {
+        store.integrations.couriers.fraudChecker = {
+          enabled: false,
+          baseUrl: 'https://api.bdcourier.com/courier-check',
+          apiKey: '',
+          lastCheckAt: null,
+          lastError: null,
+        };
+      }
+      const fc = store.integrations.couriers.fraudChecker;
+      if (b.fraudChecker.enabled !== undefined) fc.enabled = Boolean(b.fraudChecker.enabled);
+      if (typeof b.fraudChecker.baseUrl === 'string' && b.fraudChecker.baseUrl.trim()) {
+        fc.baseUrl = b.fraudChecker.baseUrl.trim().slice(0, 240);
+      }
+      if (typeof b.fraudChecker.apiKey === 'string' && b.fraudChecker.apiKey.trim()) {
+        fc.apiKey = b.fraudChecker.apiKey.trim().slice(0, 400);
+      }
+      fraudCheckCache.clear();
+    }
+
     store.integrations.updatedAt = new Date().toISOString();
     saveStore();
     res.json(getPublicIntegrationsStatus(store.integrations));
+  });
+
+  app.post('/api/integrations/fraud-checker/test', async (_req: Request, res: Response) => {
+    try {
+      const message = await testMultiCourierFraudChecker(store.integrations);
+      fraudCheckCache.clear();
+      saveStore();
+      res.json({ ok: true, message, status: getPublicIntegrationsStatus(store.integrations) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Multi-Courier API পরীক্ষা ব্যর্থ হয়েছে।';
+      if (store.integrations.couriers.fraudChecker) {
+        store.integrations.couriers.fraudChecker.lastError = msg.slice(0, 200);
+      }
+      saveStore();
+      res.status(400).json({ error: msg });
+    }
   });
 
   app.post('/api/integrations/couriers/test', async (req: Request, res: Response) => {
