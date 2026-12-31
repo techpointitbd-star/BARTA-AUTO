@@ -987,11 +987,43 @@ export async function saveWholesaleToFirestore(
       })),
       items: clean.items.map((it) => ({
         productId: it.productId,
+        ...(it.productName ? { productName: it.productName } : {}),
+        ...(it.category ? { category: it.category } : {}),
+        ...(it.subtitle ? { subtitle: it.subtitle } : {}),
         enabled: it.enabled,
         wholesalePrice: it.wholesalePrice,
         minQty: it.minQty,
         unit: it.unit,
         deliveryNote: it.deliveryNote || '',
+        ...(typeof it.costPrice === 'number' && it.costPrice > 0 ? { costPrice: it.costPrice } : {}),
+        ...(typeof it.minProfitPrice === 'number' && it.minProfitPrice > 0
+          ? { minProfitPrice: it.minProfitPrice }
+          : {}),
+        ...(typeof it.minProfitPercent === 'number' && it.minProfitPercent >= 0
+          ? { minProfitPercent: it.minProfitPercent }
+          : {}),
+        ...(Array.isArray(it.packs) && it.packs.length > 0
+          ? {
+              packs: it.packs.map((pk) => ({
+                id: pk.id,
+                label: pk.label,
+                packType: pk.packType,
+                packQty: pk.packQty,
+                unit: pk.unit,
+                sellingPrice: pk.sellingPrice,
+                enabled: pk.enabled !== false,
+                ...(typeof pk.costPrice === 'number' && pk.costPrice > 0
+                  ? { costPrice: pk.costPrice }
+                  : {}),
+                ...(typeof pk.minProfitPrice === 'number' && pk.minProfitPrice > 0
+                  ? { minProfitPrice: pk.minProfitPrice }
+                  : {}),
+                ...(typeof pk.minProfitPercent === 'number' && pk.minProfitPercent >= 0
+                  ? { minProfitPercent: pk.minProfitPercent }
+                  : {}),
+              })),
+            }
+          : {}),
       })),
       updatedAt: serverTimestamp(),
     });

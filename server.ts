@@ -2598,6 +2598,7 @@ async function generateProductReply(
       const liveWholesaleReply = buildWholesaleCatalogReply(store.wholesaleConfig, products, {
         message: customerMessage,
         shopName: settings.shopName,
+        orderPhone: settings.orderPhone,
       });
       if (liveWholesaleReply) {
         const reply =

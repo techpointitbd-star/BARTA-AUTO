@@ -3,6 +3,8 @@ import type {
   WholesaleConfig,
   WholesaleCourierId,
   WholesaleCourierOption,
+  WholesalePackOption,
+  WholesalePackType,
   WholesaleProductRule,
 } from '../types';
 import {
@@ -13,6 +15,16 @@ import {
   parseProductMoqSpec,
   type MoqUnit,
 } from './productPricing';
+
+export const WHOLESALE_PACK_TYPE_LABELS: Record<WholesalePackType, string> = {
+  loose_sack: 'লুজ বস্তা',
+  sack: 'বস্তা',
+  packet: 'প্যাকেট',
+  jar_loose: 'জার (লুজ)',
+  kg: 'কেজি',
+  liter: 'লিটার',
+  pcs: 'পিস',
+};
 
 export const DEFAULT_WHOLESALE_COURIERS: WholesaleCourierOption[] = [
   {
@@ -45,7 +57,7 @@ export const DEFAULT_WHOLESALE_COURIERS: WholesaleCourierOption[] = [
 ];
 
 export const DEFAULT_WHOLESALE_HEADER_NOTE =
-  'পাইকারি/হোলসেল মূল্যে নিতে প্রতিটি পণ্যের নির্ধারিত মিনিমাম পরিমাণ অনুযায়ী অর্ডার করতে হবে। সব ডেলিভারি পয়েন্ট ডেলিভারি — কুরিয়ার অফিসে গিয়ে সংগ্রহ করতে হবে।';
+  'পাইকারি/হোলসেল মূল্যে নিতে নির্ধারিত বস্তা/জার/প্যাকেট অনুযায়ী অর্ডার করতে হবে। সব ডেলিভারি পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ করতে হবে।';
 
 export const DEFAULT_WHOLESALE_CONFIG: WholesaleConfig = {
   enabled: true,
@@ -55,16 +67,76 @@ export const DEFAULT_WHOLESALE_CONFIG: WholesaleConfig = {
 };
 
 const VALID_COURIER_IDS: WholesaleCourierId[] = ['sundarban', 'steadfast', 'point_pickup'];
+const VALID_PACK_TYPES: WholesalePackType[] = [
+  'loose_sack',
+  'sack',
+  'packet',
+  'jar_loose',
+  'kg',
+  'liter',
+  'pcs',
+];
 
 function sanitizeUnit(val: unknown): MoqUnit {
   if (val === 'l' || val === 'pcs' || val === 'kg') return val;
   return 'kg';
 }
 
-function sanitizeNonNeg(val: unknown, fallback = 0, max = 1000000): number {
+function sanitizePackType(val: unknown): WholesalePackType {
+  if (typeof val === 'string' && VALID_PACK_TYPES.includes(val as WholesalePackType)) {
+    return val as WholesalePackType;
+  }
+  return 'loose_sack';
+}
+
+function sanitizeNonNeg(val: unknown, fallback = 0, max = 10000000): number {
   const n = Number(val);
   if (!Number.isFinite(n) || n < 0) return fallback;
   return Math.min(max, Math.round(n * 100) / 100);
+}
+
+function sanitizeOptionalPositive(val: unknown, max = 10000000): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return Math.min(max, Math.round(n * 100) / 100);
+}
+
+function sanitizeOptionalNonNegPct(val: unknown): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.min(94, Math.round(n * 10) / 10);
+}
+
+export function normalizeWholesalePack(raw: unknown, idx = 0): WholesalePackOption | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<WholesalePackOption>;
+  const id = String(p.id || `pack-${idx + 1}`).trim().slice(0, 80) || `pack-${idx + 1}`;
+  const packType = sanitizePackType(p.packType);
+  const unit = sanitizeUnit(p.unit);
+  const packQty = Math.max(0.05, sanitizeNonNeg(p.packQty, 1, 100000));
+  const sellingPrice = sanitizeNonNeg(p.sellingPrice, 0, 10000000);
+  const label =
+    typeof p.label === 'string' && p.label.trim()
+      ? p.label.trim().slice(0, 120)
+      : `${formatQtyDisplay(packQty, unit)} ${WHOLESALE_PACK_TYPE_LABELS[packType]}`;
+  const costPrice = sanitizeOptionalPositive(p.costPrice);
+  const minProfitPrice = sanitizeOptionalPositive(p.minProfitPrice);
+  const minProfitPercent = sanitizeOptionalNonNegPct(p.minProfitPercent);
+
+  return {
+    id,
+    label,
+    packType,
+    packQty,
+    unit,
+    sellingPrice,
+    enabled: p.enabled !== false,
+    ...(costPrice !== undefined ? { costPrice } : {}),
+    ...(minProfitPrice !== undefined ? { minProfitPrice } : {}),
+    ...(minProfitPercent !== undefined ? { minProfitPercent } : {}),
+  };
 }
 
 export function normalizeWholesaleConfig(raw: unknown): WholesaleConfig {
@@ -100,13 +172,56 @@ export function normalizeWholesaleConfig(raw: unknown): WholesaleConfig {
     const pid = String(r.productId || '').trim().slice(0, 128);
     if (!pid || seenIds.has(pid)) continue;
     seenIds.add(pid);
+
+    const packsRaw = Array.isArray(r.packs) ? r.packs : [];
+    const seenPackIds = new Set<string>();
+    const packs: WholesalePackOption[] = [];
+    for (let i = 0; i < packsRaw.length && packs.length < 20; i++) {
+      const pk = normalizeWholesalePack(packsRaw[i], i);
+      if (!pk || seenPackIds.has(pk.id)) continue;
+      seenPackIds.add(pk.id);
+      packs.push(pk);
+    }
+
+    const firstActivePack = packs.find((pk) => pk.enabled !== false && pk.sellingPrice > 0) || packs[0];
+    const unit = firstActivePack ? firstActivePack.unit : sanitizeUnit(r.unit);
+    const wholesalePrice = firstActivePack
+      ? firstActivePack.sellingPrice
+      : sanitizeNonNeg(r.wholesalePrice, 0, 10000000);
+    const minQty = firstActivePack
+      ? firstActivePack.packQty
+      : Math.max(0.1, sanitizeNonNeg(r.minQty, 10, 10000));
+
+    const costPrice = sanitizeOptionalPositive(r.costPrice);
+    const minProfitPrice = sanitizeOptionalPositive(r.minProfitPrice);
+    const minProfitPercent = sanitizeOptionalNonNegPct(r.minProfitPercent);
+    const productName =
+      typeof r.productName === 'string' && r.productName.trim()
+        ? r.productName.trim().slice(0, 160)
+        : undefined;
+    const category =
+      typeof r.category === 'string' && r.category.trim()
+        ? r.category.trim().slice(0, 80)
+        : undefined;
+    const subtitle =
+      typeof r.subtitle === 'string' && r.subtitle.trim()
+        ? r.subtitle.trim().slice(0, 140)
+        : undefined;
+
     items.push({
       productId: pid,
+      ...(productName ? { productName } : {}),
+      ...(category ? { category } : {}),
+      ...(subtitle ? { subtitle } : {}),
       enabled: r.enabled !== false,
-      wholesalePrice: sanitizeNonNeg(r.wholesalePrice, 0, 1000000),
-      minQty: Math.max(0.1, sanitizeNonNeg(r.minQty, 10, 10000)),
-      unit: sanitizeUnit(r.unit),
+      wholesalePrice,
+      minQty,
+      unit,
       deliveryNote: typeof r.deliveryNote === 'string' ? r.deliveryNote.trim().slice(0, 180) : '',
+      ...(packs.length > 0 ? { packs } : {}),
+      ...(costPrice !== undefined ? { costPrice } : {}),
+      ...(minProfitPrice !== undefined ? { minProfitPrice } : {}),
+      ...(minProfitPercent !== undefined ? { minProfitPercent } : {}),
       updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt.slice(0, 60) : undefined,
     });
   }
@@ -115,7 +230,7 @@ export function normalizeWholesaleConfig(raw: unknown): WholesaleConfig {
     enabled: src.enabled !== false,
     headerNote:
       typeof src.headerNote === 'string'
-        ? src.headerNote.trim().slice(0, 600)
+        ? src.headerNote.trim().slice(0, 750)
         : DEFAULT_WHOLESALE_HEADER_NOTE,
     couriers,
     items,
@@ -127,6 +242,110 @@ export function unitLabelBn(unit: MoqUnit): string {
   if (unit === 'l') return 'লিটার';
   if (unit === 'pcs') return 'পিস';
   return 'কেজি';
+}
+
+export function formatBdtInt(amount: number): string {
+  const rounded = Math.round(Number(amount) || 0);
+  return `৳${rounded.toLocaleString('en-US')}`;
+}
+
+export interface WholesaleMarginResult {
+  hasCost: boolean;
+  sellingPrice: number;
+  costPrice: number;
+  profitAmount: number | null;
+  marginPercent: number | null;
+  markupPercent: number | null;
+  breakEvenPrice: number | null;
+  minSafePrice: number | null;
+  minSafeProfit: number | null;
+  roomToDiscount: number | null;
+  unitSellingPrice: number;
+  unitCostPrice: number | null;
+  status: 'unset' | 'healthy' | 'thin' | 'loss';
+}
+
+/**
+ * Computes merchant-private profit, margin %, markup %, break-even cost,
+ * and minimum profitable selling price for a single wholesale lot/pack.
+ * NEVER pass the output of this function to AI prompts or customer replies.
+ */
+export function computeWholesaleMargin(params: {
+  sellingPrice: number;
+  costPrice?: number;
+  minProfitPrice?: number;
+  minProfitPercent?: number;
+  packQty?: number;
+}): WholesaleMarginResult {
+  const sellingPrice = Math.max(0, Number(params.sellingPrice) || 0);
+  const costPrice = Math.max(0, Number(params.costPrice) || 0);
+  const qty = Math.max(0.05, Number(params.packQty) || 1);
+  const hasCost = costPrice > 0;
+  const unitSellingPrice = Math.round((sellingPrice / qty) * 100) / 100;
+  const unitCostPrice = hasCost ? Math.round((costPrice / qty) * 100) / 100 : null;
+
+  if (!hasCost) {
+    const manualFloor =
+      typeof params.minProfitPrice === 'number' && params.minProfitPrice > 0
+        ? Math.round(params.minProfitPrice)
+        : null;
+    return {
+      hasCost: false,
+      sellingPrice,
+      costPrice: 0,
+      profitAmount: null,
+      marginPercent: null,
+      markupPercent: null,
+      breakEvenPrice: null,
+      minSafePrice: manualFloor,
+      minSafeProfit: null,
+      roomToDiscount: manualFloor !== null ? Math.round(sellingPrice - manualFloor) : null,
+      unitSellingPrice,
+      unitCostPrice: null,
+      status: 'unset',
+    };
+  }
+
+  const profitAmount = Math.round(sellingPrice - costPrice);
+  const marginPercent =
+    sellingPrice > 0 ? Math.round(((sellingPrice - costPrice) / sellingPrice) * 1000) / 10 : null;
+  const markupPercent =
+    costPrice > 0 ? Math.round(((sellingPrice - costPrice) / costPrice) * 1000) / 10 : null;
+  const breakEvenPrice = Math.round(costPrice);
+
+  let minSafePrice = breakEvenPrice;
+  if (typeof params.minProfitPrice === 'number' && params.minProfitPrice > 0) {
+    minSafePrice = Math.round(params.minProfitPrice);
+  } else if (
+    typeof params.minProfitPercent === 'number' &&
+    params.minProfitPercent > 0 &&
+    params.minProfitPercent < 95
+  ) {
+    minSafePrice = Math.ceil(costPrice / (1 - params.minProfitPercent / 100));
+  }
+
+  const minSafeProfit = Math.round(minSafePrice - costPrice);
+  const roomToDiscount = Math.round(sellingPrice - minSafePrice);
+
+  let status: WholesaleMarginResult['status'] = 'healthy';
+  if (sellingPrice < costPrice) status = 'loss';
+  else if (sellingPrice < minSafePrice) status = 'thin';
+
+  return {
+    hasCost: true,
+    sellingPrice,
+    costPrice,
+    profitAmount,
+    marginPercent,
+    markupPercent,
+    breakEvenPrice,
+    minSafePrice,
+    minSafeProfit,
+    roomToDiscount,
+    unitSellingPrice,
+    unitCostPrice,
+    status,
+  };
 }
 
 export function computeWholesaleCourierCharge(
@@ -147,18 +366,104 @@ export function formatCourierRateLabel(courier: WholesaleCourierOption): string 
   return courier.baseCharge === 0 ? 'ফ্রি' : `৳${formatNumberBn(courier.baseCharge)} (ফ্ল্যাট)`;
 }
 
+export interface ActiveWholesaleEntry {
+  productId: string;
+  name: string;
+  category: string;
+  subtitle: string;
+  inStock: boolean;
+  retailUnitPrice: number | null;
+  retailUnitLabel: string;
+  rule: WholesaleProductRule;
+  packs: WholesalePackOption[];
+}
+
+/**
+ * Returns active wholesale items (supports both retail-linked AND standalone wholesale entries).
+ */
+export function getActiveWholesaleEntries(
+  config: WholesaleConfig | undefined | null,
+  products: Product[]
+): ActiveWholesaleEntry[] {
+  if (!config || !config.enabled) return [];
+  const pMap = new Map<string, Product>();
+  for (const p of products) pMap.set(p.id, p);
+
+  const out: ActiveWholesaleEntry[] = [];
+  for (const r of config.items || []) {
+    if (!r.enabled) continue;
+    const prod = pMap.get(r.productId);
+    const activePacks = Array.isArray(r.packs)
+      ? r.packs.filter((pk) => pk.enabled !== false && pk.sellingPrice > 0)
+      : [];
+
+    if (activePacks.length === 0 && r.wholesalePrice <= 0) continue;
+
+    const name = (r.productName || prod?.name || '').trim();
+    if (!name) continue;
+
+    const spec = prod ? parseProductMoqSpec(prod) : null;
+    const fallbackPacks: WholesalePackOption[] =
+      activePacks.length > 0
+        ? activePacks
+        : [
+            {
+              id: `legacy-${r.productId}`,
+              label: `${formatQtyDisplay(r.minQty, r.unit)} (মিনিমাম)`,
+              packType: r.unit === 'l' ? 'jar_loose' : 'loose_sack',
+              packQty: r.minQty,
+              unit: r.unit,
+              sellingPrice: Math.round(r.wholesalePrice * r.minQty),
+              enabled: true,
+            },
+          ];
+
+    // Note: if legacy item had per-kg wholesalePrice (no packs array), check carefully:
+    const displayPacks: WholesalePackOption[] =
+      activePacks.length > 0
+        ? activePacks
+        : fallbackPacks.map((pk) => ({
+            ...pk,
+            sellingPrice: r.wholesalePrice,
+          }));
+
+    out.push({
+      productId: r.productId,
+      name,
+      category: (r.category || prod?.category || 'অন্যান্য পণ্য').trim(),
+      subtitle: (r.subtitle || '').trim(),
+      inStock: prod ? prod.inStock : true,
+      retailUnitPrice: spec ? spec.unitPrice : null,
+      retailUnitLabel: spec ? spec.unitLabelBn : unitLabelBn(r.unit),
+      rule: r,
+      packs:
+        activePacks.length > 0
+          ? activePacks
+          : [
+              {
+                ...displayPacks[0],
+                label: `প্রতি ${unitLabelBn(r.unit)} (মিনিমাম ${formatQtyDisplay(r.minQty, r.unit)})`,
+                packQty: 1,
+                sellingPrice: r.wholesalePrice,
+              },
+            ],
+    });
+  }
+  return out;
+}
+
 /**
  * Matches a specific product mentioned inside a customer's wholesale message.
  */
-function matchWholesaleProduct(
+function matchWholesaleEntry(
   message: string,
-  candidates: Array<{ product: Product; rule: WholesaleProductRule }>
-): { product: Product; rule: WholesaleProductRule } | null {
+  candidates: ActiveWholesaleEntry[]
+): ActiveWholesaleEntry | null {
   const norm = normalizeBanglaOrthography(message).trim();
   if (!norm || candidates.length === 0) return null;
 
   const exact = candidates.find((c) => {
-    const pn = normalizeBanglaOrthography(c.product.name).trim();
+    const pn = normalizeBanglaOrthography(c.name).trim();
     return pn.length >= 3 && norm.includes(pn);
   });
   if (exact) return exact;
@@ -178,22 +483,38 @@ function matchWholesaleProduct(
     'খাটি',
     'দেশি',
     'লাল',
-    'চাল',
-    'তেল',
+    'বস্তা',
+    'প্যাকেট',
+    'লুজ',
+    'জার',
     'kg',
     'tk',
     'wholesale',
     'paikari',
   ]);
-  let best: { c: { product: Product; rule: WholesaleProductRule }; score: number } | null = null;
+  let best: { c: ActiveWholesaleEntry; score: number } | null = null;
   for (const c of candidates) {
-    const tokens = normalizeBanglaOrthography(c.product.name)
+    const tokens = normalizeBanglaOrthography(`${c.name} ${c.subtitle}`)
       .split(/[\s\-_|/,()]+/)
       .filter((t) => t.length >= 2 && !stop.has(t));
     let score = 0;
     for (const t of tokens) {
       if (norm.includes(t)) score += t.length >= 3 ? 5 : 3;
     }
+    // Slight bonus if core category word matches uniquely (e.g. "মুড়ি", "চিড়া", "খই", "ঘি", "তেল", "চিনি", "আটা", "ছাতু", "কাউন")
+    if (/(মুড়ি|মুরি)/.test(norm) && /(মুড়ি|মুরি)/.test(c.name)) score += 6;
+    if (/(চিড়া|চিরা)/.test(norm) && /(চিড়া|চিরা)/.test(c.name)) score += 6;
+    if (/খই/.test(norm) && /খই/.test(c.name)) score += 6;
+    if (/ঘি/.test(norm) && /ঘি/.test(c.name)) score += 6;
+    if (/সরিষা|তেল/.test(norm) && /সরিষা|তেল/.test(c.name)) score += 6;
+    if (/চিনি/.test(norm) && /চিনি/.test(c.name)) score += 6;
+    if (/আটা/.test(norm) && /আটা/.test(c.name)) score += 6;
+    if (/ছাতু/.test(norm) && /ছাতু/.test(c.name)) score += 6;
+    if (/কাউন/.test(norm) && /কাউন/.test(c.name)) score += 6;
+    if (/গাঞ্জি/.test(norm) && /গাঞ্জি/.test(c.name)) score += 6;
+    if (/টেপা|বোরো/.test(norm) && /টেপা|বোরো/.test(c.name)) score += 6;
+    if (/আমন/.test(norm) && /আমন/.test(c.name) && /চাল/.test(norm) && /চাল/.test(c.name)) score += 6;
+
     if (score >= 5 && (!best || score > best.score)) {
       best = { c, score };
     }
@@ -201,46 +522,61 @@ function matchWholesaleProduct(
   return best ? best.c : null;
 }
 
-function extractRequestedWholesaleQty(message: string): { qty: number; unit: MoqUnit } | null {
+function extractRequestedWholesaleLot(
+  message: string
+): { qty: number; kind: 'sack' | 'jar' | 'kg' | 'l' | 'pcs' } | null {
   const ascii = bnToAsciiDigits(message || '').toLowerCase();
   const m = ascii.match(
-    /(\d+(?:\.\d+)?)\s*(কেজি|kg|k\.?g\.?|লিটার|liter|ltr|l|পিস|pcs|pc|বস্তা|কার্টন)/i
+    /(\d+(?:\.\d+)?)\s*(বস্তা|জার|কার্টন|কেজি|kg|k\.?g\.?|লিটার|liter|ltr|l|পিস|pcs|pc)/i
   );
   if (!m) return null;
   const qty = Number(m[1]);
   if (!Number.isFinite(qty) || qty <= 0 || qty > 50000) return null;
   const u = m[2];
-  if (/^(লিটার|liter|ltr|l)$/.test(u)) return { qty, unit: 'l' };
-  if (/^(পিস|pcs|pc|বস্তা|কার্টন)$/.test(u)) return { qty, unit: 'pcs' };
-  return { qty, unit: 'kg' };
+  if (/বস্তা/.test(u)) return { qty, kind: 'sack' };
+  if (/জার/.test(u)) return { qty, kind: 'jar' };
+  if (/^(লিটার|liter|ltr|l)$/.test(u)) return { qty, kind: 'l' };
+  if (/^(পিস|pcs|pc|কার্টন)$/.test(u)) return { qty, kind: 'pcs' };
+  return { qty, kind: 'kg' };
 }
 
-export function getActiveWholesaleEntries(
-  config: WholesaleConfig | undefined | null,
-  products: Product[]
-): Array<{ product: Product; rule: WholesaleProductRule }> {
-  if (!config || !config.enabled) return [];
-  const pMap = new Map<string, Product>();
-  for (const p of products) pMap.set(p.id, p);
+function formatPublicPackLine(pack: WholesalePackOption, isSinglePack: boolean): string {
+  const icon = isSinglePack ? '📦' : '*';
+  const perUnit =
+    pack.packQty > 1
+      ? ` (৳${formatNumberBn(Math.round((pack.sellingPrice / pack.packQty) * 100) / 100)}/${unitLabelBn(pack.unit)})`
+      : '';
+  return `${icon} ${pack.label} — ${formatBdtInt(pack.sellingPrice)}${perUnit}`;
+}
 
-  const out: Array<{ product: Product; rule: WholesaleProductRule }> = [];
-  for (const r of config.items || []) {
-    if (!r.enabled || r.wholesalePrice <= 0) continue;
-    const prod = pMap.get(r.productId);
-    if (!prod) continue;
-    out.push({ product: prod, rule: r });
-  }
-  return out;
+function buildPublicContactFooter(shopName?: string, orderPhone?: string): string {
+  const cleanPhone = (orderPhone || '01855663845').replace(/[^\d+]/g, '') || '01855663845';
+  const localPhone = cleanPhone.startsWith('880') ? `0${cleanPhone.slice(3)}` : cleanPhone;
+  const waNum = localPhone.startsWith('01') ? `88${localPhone}` : cleanPhone;
+  const brand = (shopName || 'FONY BAZAR').trim().toUpperCase();
+  return [
+    '━━━━━━━━━━━━━━━━━━',
+    '✨ পাইকারি ক্রেতাদের জন্য বিশেষ সুবিধা',
+    '✅ আকর্ষণীয় পাইকারি মূল্য',
+    '✅ লুজ ও প্যাকেটজাত পণ্য',
+    '✅ মানসম্মত পণ্য সরবরাহের প্রতিশ্রুতি',
+    '━━━━━━━━━━━━━━━━━━',
+    `📞 পাইকারি অর্ডার ও যোগাযোগ: ${localPhone}`,
+    `💬 WhatsApp: https://wa.me/${waNum}`,
+    '',
+    `💜 ${brand}`,
+    'স্বাদে দেশি, গুণে খাঁটি।',
+  ].join('\n');
 }
 
 /**
- * Generates an instant, accurate Bengali wholesale reply pulled directly from the Wholesale Tab config.
- * Returns null if wholesale tab is disabled or has no active priced products.
+ * Generates an instant, strictly PUBLIC Bengali wholesale reply from the Wholesale Tab config.
+ * SECURITY: NEVER includes costPrice, profit, margin %, or minProfitPrice / minProfitPercent.
  */
 export function buildWholesaleCatalogReply(
   config: WholesaleConfig | undefined | null,
   products: Product[],
-  opts?: { message?: string; shopName?: string }
+  opts?: { message?: string; shopName?: string; orderPhone?: string }
 ): string | null {
   if (!config || !config.enabled) return null;
   const entries = getActiveWholesaleEntries(config, products);
@@ -248,95 +584,120 @@ export function buildWholesaleCatalogReply(
 
   const activeCouriers = (config.couriers || []).filter((c) => c.enabled);
   const message = (opts?.message || '').trim();
-  const matched = message ? matchWholesaleProduct(message, entries) : null;
-  const reqQty = message ? extractRequestedWholesaleQty(message) : null;
+  const matched = message ? matchWholesaleEntry(message, entries) : null;
+  const reqLot = message ? extractRequestedWholesaleLot(message) : null;
+  const cleanPhone = (opts?.orderPhone || '01855663845').replace(/[^\d+]/g, '') || '01855663845';
+  const localPhone = cleanPhone.startsWith('880') ? `0${cleanPhone.slice(3)}` : cleanPhone;
+  const waNum = localPhone.startsWith('01') ? `88${localPhone}` : cleanPhone;
 
   const buildCourierLines = (weightForCalc = 0) => {
     if (activeCouriers.length === 0) return '';
     const rows = activeCouriers.map((c) => {
       const rateStr =
         weightForCalc > 0 && c.chargeType === 'per_kg'
-          ? `৳${formatNumberBn(computeWholesaleCourierCharge(c, weightForCalc))} (৳${formatNumberBn(c.perKgCharge)}/কেজি × ${formatNumberBn(weightForCalc)})`
+          ? `${formatBdtInt(computeWholesaleCourierCharge(c, weightForCalc))} (৳${formatNumberBn(c.perKgCharge)}/কেজি × ${formatNumberBn(weightForCalc)})`
           : formatCourierRateLabel(c);
       return `• ${c.label}: ${rateStr}${c.note ? ` — ${c.note}` : ''}`;
     });
-    return `\n\nডেলিভারি চার্জ (সবগুলো পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ):\n${rows.join('\n')}`;
+    return `\n\n🚚 ডেলিভারি (পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ):\n${rows.join('\n')}`;
   };
 
-  // Specific product wholesale quote
+  // Specific product wholesale quote (ONLY public selling prices of loose/sack/packet/jar lots!)
   if (matched) {
-    const { product, rule } = matched;
-    const uBn = unitLabelBn(rule.unit);
-    const minStr = formatQtyDisplay(rule.minQty, rule.unit);
-    const noteLine = rule.deliveryNote?.trim() ? `\nনোট: ${rule.deliveryNote.trim()}` : '';
-    const retailSpec = parseProductMoqSpec(product);
-    const stockLine = product.inStock ? 'স্টকে আছে।' : 'বর্তমানে স্টক শেষ।';
+    const isSingle = matched.packs.length === 1;
+    const stockTag = matched.inStock ? '' : ' [স্টক শেষ]';
+    const subLine = matched.subtitle ? `\n${matched.subtitle}` : '';
+    const noteLine = matched.rule.deliveryNote?.trim()
+      ? `\nনোট: ${matched.rule.deliveryNote.trim()}`
+      : '';
+    const packLines = matched.packs.map((pk) => formatPublicPackLine(pk, isSingle)).join('\n');
 
-    if (reqQty && reqQty.qty > 0) {
-      const qtyForCalc = reqQty.qty;
-      const lineTotal = Math.round(qtyForCalc * rule.wholesalePrice);
-      const meetsMin = qtyForCalc + 1e-9 >= rule.minQty;
-      if (!meetsMin) {
-        return [
-          `ভাইয়া, ${product.name} পাইকারি দরে নিতে হলে কমপক্ষে ${minStr} অর্ডার করতে হবে।`,
-          `পাইকারি দর: ৳${formatNumberBn(rule.wholesalePrice)}/${uBn} (মিনিমাম ${minStr} = ৳${formatNumberBn(Math.round(rule.minQty * rule.wholesalePrice))})${noteLine}`,
-          buildCourierLines(rule.unit === 'kg' ? rule.minQty : 0).trimStart(),
-          'কতটুকু অর্ডার করবেন জানাবেন?',
-        ]
-          .filter(Boolean)
-          .join('\n');
+    let calcSection = '';
+    let calcWeight = 0;
+    if (reqLot && reqLot.qty > 0) {
+      const wantsPacket = /(প্যাকেট|packet|pkt)/i.test(message);
+      const wantsLoose = /(লুজ|loose|বস্তা)/i.test(message) && !wantsPacket;
+      const chosenPack =
+        (wantsPacket
+          ? matched.packs.find((pk) => pk.packType === 'packet')
+          : wantsLoose
+            ? matched.packs.find((pk) => pk.packType === 'loose_sack' || pk.packType === 'jar_loose' || pk.packType === 'sack')
+            : undefined) || matched.packs[0];
+
+      if (reqLot.kind === 'sack' || reqLot.kind === 'jar') {
+        const lotTotal = Math.round(reqLot.qty * chosenPack.sellingPrice);
+        calcWeight = chosenPack.unit === 'kg' ? reqLot.qty * chosenPack.packQty : 0;
+        calcSection = `\n\n🧮 আনুমানিক হিসাব (${formatNumberBn(reqLot.qty)} × ${chosenPack.label}):\n• পণ্যের মোট: ${formatBdtInt(lotTotal)}`;
+      } else if (reqLot.kind === chosenPack.unit) {
+        if (reqLot.qty + 1e-9 >= chosenPack.packQty && chosenPack.packQty > 0) {
+          const unitRate = chosenPack.sellingPrice / chosenPack.packQty;
+          const total = Math.round(reqLot.qty * unitRate);
+          calcWeight = chosenPack.unit === 'kg' ? reqLot.qty : 0;
+          calcSection = `\n\n🧮 আনুমানিক হিসাব (${formatQtyDisplay(reqLot.qty, chosenPack.unit)} — ${chosenPack.label} রেটে):\n• পণ্যের মোট: ${formatBdtInt(total)}`;
+        } else {
+          calcSection = `\n\nℹ️ পাইকারি দরে নিতে সর্বনিম্ন ${chosenPack.label} নিতে হবে (${formatBdtInt(chosenPack.sellingPrice)})।`;
+        }
       }
-      return [
-        `জি ভাইয়া, পাইকারি হিসাব — ${product.name}:`,
-        `• পরিমাণ: ${formatQtyDisplay(qtyForCalc, rule.unit)}`,
-        `• পাইকারি দর: ৳${formatNumberBn(rule.wholesalePrice)}/${uBn}`,
-        `• পণ্যের মোট মূল্য: ৳${formatNumberBn(lineTotal)}${noteLine}${buildCourierLines(rule.unit === 'kg' ? qtyForCalc : 0)}`,
-        '',
-        'পাইকারি অর্ডার কনফার্ম করতে আপনার নাম, ফোন নাম্বার, জেলা ও পছন্দের কুরিয়ার অফিসের নাম পাঠিয়ে দিন।',
-      ].join('\n');
     }
 
     return [
-      `জি ভাইয়া, ${product.name} এর পাইকারি তথ্য:`,
-      `• পাইকারি দাম: ৳${formatNumberBn(rule.wholesalePrice)}/${uBn} (খুচরা ৳${formatNumberBn(retailSpec.unitPrice)}/${retailSpec.unitLabelBn})`,
-      `• সর্বনিম্ন অর্ডার: ${minStr}`,
-      `• অবস্থা: ${stockLine}${noteLine}${buildCourierLines(rule.unit === 'kg' ? rule.minQty : 0)}`,
+      `🔹 *${matched.name}*${stockTag}${subLine}`,
+      packLines + noteLine + calcSection,
+      buildCourierLines(calcWeight || (matched.packs[0].unit === 'kg' ? matched.packs[0].packQty : 0)).trimStart(),
       '',
-      'কতটুকু লাগবে জানালে মোট হিসাব করে দিচ্ছি।',
-    ].join('\n');
+      `📞 পাইকারি অর্ডার: ${localPhone} | WhatsApp: https://wa.me/${waNum}`,
+    ]
+      .filter((s) => s !== undefined && s !== null && s !== '')
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   }
 
-  // Full wholesale catalog list
-  const header =
-    opts?.shopName?.trim()
-      ? `${opts.shopName.trim()} — পাইকারি / হোলসেল মূল্য তালিকা:`
-      : 'আমাদের পাইকারি / হোলসেল মূল্য তালিকা:';
-  const productLines = entries.map(({ product, rule }, idx) => {
-    const uBn = unitLabelBn(rule.unit);
-    const minStr = formatQtyDisplay(rule.minQty, rule.unit);
-    const extra = rule.deliveryNote?.trim() ? ` | ${rule.deliveryNote.trim()}` : '';
-    const stockTag = product.inStock ? '' : ' [স্টক শেষ]';
-    return `${idx + 1}. ${product.name}${stockTag} — ৳${formatNumberBn(rule.wholesalePrice)}/${uBn} (মিনিমাম ${minStr})${extra}`;
-  });
+  // Full categorized wholesale catalog list (matching FONY BAZAR layout)
+  const brandTitle = (opts?.shopName || 'FONY BAZAR').trim().toUpperCase();
+  const grouped = new Map<string, ActiveWholesaleEntry[]>();
+  for (const entry of entries) {
+    const cat = entry.category || 'অন্যান্য পণ্য';
+    if (!grouped.has(cat)) grouped.set(cat, []);
+    grouped.get(cat)!.push(entry);
+  }
 
-  const policyLine = config.headerNote?.trim() ? `\n\n${config.headerNote.trim()}` : '';
+  const categorySections: string[] = [];
+  for (const [catName, list] of grouped.entries()) {
+    const catIcon = /অন্যান্য/.test(catName) ? '🌿' : '🌾';
+    const blocks = list.map((entry) => {
+      const isSingle = entry.packs.length === 1;
+      const stockTag = entry.inStock ? '' : ' [স্টক শেষ]';
+      const lines = [`🔹 ${entry.name}${stockTag}`];
+      if (entry.subtitle) lines.push(entry.subtitle);
+      for (const pk of entry.packs) {
+        lines.push(formatPublicPackLine(pk, isSingle));
+      }
+      if (entry.rule.deliveryNote?.trim()) {
+        lines.push(`(${entry.rule.deliveryNote.trim()})`);
+      }
+      return lines.join('\n');
+    });
+    categorySections.push(`${catIcon} ${catName}\n\n${blocks.join('\n\n')}`);
+  }
 
-  return [
-    header,
+  const headerLines = [
+    brandTitle,
+    '🌾 পাইকারি মূল্য তালিকা',
+    '━━━━━━━━━━━━━━━━━━',
     '',
-    productLines.join('\n'),
-    policyLine,
-    buildCourierLines(0),
-    '',
-    'কোন পণ্য কতটুকু নিতে চান এবং কোন কুরিয়ারে নেবেন জানালে মোট বিল হিসাব করে দিচ্ছি।',
-  ]
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    'স্বাদে দেশি, গুণে খাঁটি।',
+  ].join('\n');
+
+  const body = categorySections.join('\n\n━━━━━━━━━━━━━━━━━━\n');
+  const footer = buildPublicContactFooter(opts?.shopName, opts?.orderPhone);
+
+  return [headerLines, '', body, '', footer].join('\n').trim();
 }
 
 /**
- * Compact verified wholesale context injected into AI prompt when relevant.
+ * Compact verified PUBLIC wholesale context injected into AI prompt.
+ * SECURITY: Physically strips/excludes ALL costPrice, profit, margin %, and minProfitPrice fields.
  */
 export function buildWholesaleContextForAi(
   config: WholesaleConfig | undefined | null,
@@ -344,13 +705,224 @@ export function buildWholesaleContextForAi(
 ): string {
   const entries = getActiveWholesaleEntries(config, products);
   if (!config || entries.length === 0) return '';
-  const rows = entries.map(({ product, rule }, i) => {
-    const uBn = unitLabelBn(rule.unit);
-    return `${i + 1}. ${product.name} | পাইকারি: ৳${rule.wholesalePrice}/${uBn} | মিনিমাম: ${formatQtyDisplay(rule.minQty, rule.unit)}${rule.deliveryNote ? ` | নোট: ${rule.deliveryNote}` : ''}`;
+  const rows = entries.map((e, i) => {
+    const packsStr = e.packs
+      .map((pk) => {
+        const perUnit =
+          pk.packQty > 1
+            ? ` (৳${formatNumberBn(Math.round((pk.sellingPrice / pk.packQty) * 100) / 100)}/${unitLabelBn(pk.unit)})`
+            : '';
+        return `${pk.label} = ${formatBdtInt(pk.sellingPrice)}${perUnit}`;
+      })
+      .join(' | ');
+    const sub = e.subtitle ? ` [${e.subtitle}]` : '';
+    const note = e.rule.deliveryNote ? ` | নোট: ${e.rule.deliveryNote}` : '';
+    return `${i + 1}. ${e.name}${sub} (${e.category}): ${packsStr}${note}`;
   });
   const couriers = (config.couriers || [])
     .filter((c) => c.enabled)
     .map((c) => `${c.label}: ${formatCourierRateLabel(c)} (${c.note})`)
     .join(' | ');
-  return `\n\n[পাইকারি / হোলসেল ট্যাবের চূড়ান্ত তালিকা — পাইকারি প্রশ্নে হুবহু এই দাম ও মিনিমাম ব্যবহার করুন]:\n${rows.join('\n')}\nকুরিয়ার (সবগুলো পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ): ${couriers}\n${config.headerNote || ''}`;
+  return `\n\n[পাইকারি / হোলসেল চূড়ান্ত বিক্রয় মূল্য তালিকা — কঠোর নিয়ম: পাইকারি প্রশ্নে শুধুমাত্র এই লুজ/বস্তা/প্যাকেট/জার বিক্রয় দামগুলোই বলুন। কোনো কেনা দাম, উৎপাদন খরচ, লাভ, বা সর্বনিম্ন দামের কথা কখনো উল্লেখ বা অনুমান করবেন না]:\n${rows.join('\n')}\nকুরিয়ার (সবগুলো পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ): ${couriers}\n${config.headerNote || ''}`;
+}
+
+interface FonyBazarWholesaleSeed {
+  slug: string;
+  matchKeywords: string[];
+  productName: string;
+  category: string;
+  subtitle?: string;
+  packs: Array<{
+    id: string;
+    label: string;
+    packType: WholesalePackType;
+    packQty: number;
+    unit: MoqUnit;
+    sellingPrice: number;
+  }>;
+}
+
+const FONY_BAZAR_WHOLESALE_SEEDS: FonyBazarWholesaleSeed[] = [
+  {
+    slug: 'ws-fony-amon-lal-chal',
+    matchKeywords: ['আমন', 'লাল চাল'],
+    productName: 'আমন লাল চাল',
+    category: 'চাল | RICE',
+    subtitle: 'ফুল ফাইবার / হাফ ফাইবার',
+    packs: [
+      { id: 'pk-amon-50-sack', label: '৫০ কেজি বস্তা', packType: 'sack', packQty: 50, unit: 'kg', sellingPrice: 3000 },
+    ],
+  },
+  {
+    slug: 'ws-fony-ganjia-lal-chal',
+    matchKeywords: ['গাঞ্জিয়া', 'গাঞ্জিয়া', 'চিকন লাল চাল'],
+    productName: 'গাঞ্জিয়া চিকন লাল চাল',
+    category: 'চাল | RICE',
+    subtitle: 'ফুল ফাইবার / হাফ ফাইবার',
+    packs: [
+      { id: 'pk-ganjia-50-sack', label: '৫০ কেজি বস্তা', packType: 'sack', packQty: 50, unit: 'kg', sellingPrice: 4700 },
+    ],
+  },
+  {
+    slug: 'ws-fony-tepa-boro-chal',
+    matchKeywords: ['টেপা', 'বোরো চাল'],
+    productName: 'টেপা বোরো চাল',
+    category: 'চাল | RICE',
+    packs: [
+      { id: 'pk-tepa-50-sack', label: '৫০ কেজি বস্তা', packType: 'sack', packQty: 50, unit: 'kg', sellingPrice: 3000 },
+    ],
+  },
+  {
+    slug: 'ws-fony-kauner-chal',
+    matchKeywords: ['কাউন', 'কাউনের চাল'],
+    productName: 'কাউনের চাল',
+    category: 'চাল | RICE',
+    packs: [
+      { id: 'pk-kaun-25-loose', label: '২৫ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 25, unit: 'kg', sellingPrice: 3000 },
+    ],
+  },
+  {
+    slug: 'ws-fony-lal-muri',
+    matchKeywords: ['লাল মুড়ি', 'লাল মুড়ি', 'মুড়ি'],
+    productName: 'ফাইবারযুক্ত লাল মুড়ি',
+    category: 'মুড়ি | চিড়া | খই',
+    packs: [
+      { id: 'pk-muri-30-loose', label: '৩০ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 30, unit: 'kg', sellingPrice: 3000 },
+      { id: 'pk-muri-30-pkt', label: '৩০ কেজি (৫০০ গ্রাম প্যাকেট)', packType: 'packet', packQty: 30, unit: 'kg', sellingPrice: 3300 },
+    ],
+  },
+  {
+    slug: 'ws-fony-lal-chira',
+    matchKeywords: ['লাল চিড়া', 'লাল চিড়া', 'চিড়া'],
+    productName: 'আমন লাল চিড়া',
+    category: 'মুড়ি | চিড়া | খই',
+    packs: [
+      { id: 'pk-chira-25-loose', label: '২৫ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 25, unit: 'kg', sellingPrice: 1625 },
+      { id: 'pk-chira-25-pkt', label: '২৫ কেজি (১ কেজি প্যাকেট)', packType: 'packet', packQty: 25, unit: 'kg', sellingPrice: 1700 },
+    ],
+  },
+  {
+    slug: 'ws-fony-dhaner-khoi',
+    matchKeywords: ['খই', 'ধানের খই'],
+    productName: 'দেশি ধানের খই',
+    category: 'মুড়ি | চিড়া | খই',
+    packs: [
+      { id: 'pk-khoi-10-pkt', label: '১০ কেজি (৫০০ গ্রাম প্যাকেট)', packType: 'packet', packQty: 10, unit: 'kg', sellingPrice: 1600 },
+    ],
+  },
+  {
+    slug: 'ws-fony-lal-ata',
+    matchKeywords: ['লাল আটা', 'গমের', 'আটা'],
+    productName: 'দেশি গমের ফাইবারযুক্ত লাল আটা',
+    category: 'আটা | ছাতু',
+    packs: [
+      { id: 'pk-ata-25-loose', label: '২৫ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 25, unit: 'kg', sellingPrice: 1625 },
+      { id: 'pk-ata-25-pkt', label: '২৫ কেজি (১ কেজি প্যাকেট)', packType: 'packet', packQty: 25, unit: 'kg', sellingPrice: 1700 },
+    ],
+  },
+  {
+    slug: 'ws-fony-jober-satu',
+    matchKeywords: ['ছাতু', 'জবের ছাতু', 'যবের ছাতু'],
+    productName: 'জবের ছাতু',
+    category: 'আটা | ছাতু',
+    packs: [
+      { id: 'pk-satu-15-loose', label: '১৫ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 15, unit: 'kg', sellingPrice: 3300 },
+      { id: 'pk-satu-15-pkt', label: '১৫ কেজি (১ কেজি প্যাকেট)', packType: 'packet', packQty: 15, unit: 'kg', sellingPrice: 3360 },
+    ],
+  },
+  {
+    slug: 'ws-fony-gawa-ghee',
+    matchKeywords: ['গাওয়া ঘি', 'গাওয়া ঘি', 'ঘি'],
+    productName: 'খাঁটি গাওয়া ঘি',
+    category: 'অন্যান্য পণ্য',
+    packs: [
+      { id: 'pk-ghee-10-jar', label: '১০ কেজি জার (লুজ)', packType: 'jar_loose', packQty: 10, unit: 'kg', sellingPrice: 11000 },
+    ],
+  },
+  {
+    slug: 'ws-fony-sorisha-tel',
+    matchKeywords: ['সরিষার তেল', 'সরিষা', 'তেল'],
+    productName: 'ঘানিতে ভাঙানো খাঁটি সরিষার তেল',
+    category: 'অন্যান্য পণ্য',
+    packs: [
+      { id: 'pk-oil-20-jar', label: '২০ লিটার জার (লুজ)', packType: 'jar_loose', packQty: 20, unit: 'l', sellingPrice: 4200 },
+    ],
+  },
+  {
+    slug: 'ws-fony-lal-chini',
+    matchKeywords: ['লাল চিনি', 'চিনি'],
+    productName: 'দেশীয় চিনিকলে উৎপাদিত মোটা দানার লাল চিনি',
+    category: 'অন্যান্য পণ্য',
+    packs: [
+      { id: 'pk-sugar-50-loose', label: '৫০ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 50, unit: 'kg', sellingPrice: 6000 },
+      { id: 'pk-sugar-50-pkt', label: '৫০ কেজি (১ কেজি প্যাকেট)', packType: 'packet', packQty: 50, unit: 'kg', sellingPrice: 6200 },
+    ],
+  },
+];
+
+/**
+ * Builds the exact FONY BAZAR wholesale catalog (12 products, 17 loose/sack/packet/jar tiers).
+ * Preserves any merchant-private costPrice / minProfitPrice / minProfitPercent already saved on matching entries.
+ */
+export function buildFonyBazarWholesalePreset(
+  existingProducts: Product[],
+  existingConfig?: WholesaleConfig | null
+): WholesaleConfig {
+  const base = normalizeWholesaleConfig(existingConfig);
+  const existingById = new Map<string, WholesaleProductRule>();
+  const existingByName = new Map<string, WholesaleProductRule>();
+  for (const it of base.items) {
+    existingById.set(it.productId, it);
+    if (it.productName) existingByName.set(normalizeBanglaOrthography(it.productName), it);
+  }
+
+  const usedProductIds = new Set<string>();
+  const seededItems: WholesaleProductRule[] = FONY_BAZAR_WHOLESALE_SEEDS.map((seed) => {
+    const matchedProd = existingProducts.find((p) => {
+      if (usedProductIds.has(p.id)) return false;
+      const norm = normalizeBanglaOrthography(p.name);
+      return seed.matchKeywords.every((kw) => norm.includes(normalizeBanglaOrthography(kw)));
+    });
+    const productId = matchedProd ? matchedProd.id : seed.slug;
+    usedProductIds.add(productId);
+
+    const prev =
+      existingById.get(productId) ||
+      existingById.get(seed.slug) ||
+      existingByName.get(normalizeBanglaOrthography(seed.productName));
+
+    const prevPackMap = new Map<string, WholesalePackOption>();
+    for (const pk of prev?.packs || []) prevPackMap.set(pk.id, pk);
+
+    const packs: WholesalePackOption[] = seed.packs.map((pk) => {
+      const oldPk = prevPackMap.get(pk.id);
+      return {
+        ...pk,
+        enabled: true,
+        ...(oldPk?.costPrice ? { costPrice: oldPk.costPrice } : {}),
+        ...(oldPk?.minProfitPrice ? { minProfitPrice: oldPk.minProfitPrice } : {}),
+        ...(oldPk?.minProfitPercent !== undefined ? { minProfitPercent: oldPk.minProfitPercent } : {}),
+      };
+    });
+
+    return {
+      productId,
+      productName: seed.productName,
+      category: seed.category,
+      ...(seed.subtitle ? { subtitle: seed.subtitle } : {}),
+      enabled: true,
+      wholesalePrice: packs[0].sellingPrice,
+      minQty: packs[0].packQty,
+      unit: packs[0].unit,
+      deliveryNote: prev?.deliveryNote || '',
+      packs,
+    };
+  });
+
+  return {
+    ...base,
+    enabled: true,
+    items: seededItems,
+    updatedAt: new Date().toISOString(),
+  };
 }

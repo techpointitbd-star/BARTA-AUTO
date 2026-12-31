@@ -314,13 +314,46 @@ export interface WholesaleCourierOption {
   note: string;
 }
 
+export type WholesalePackType =
+  | 'loose_sack'
+  | 'sack'
+  | 'packet'
+  | 'jar_loose'
+  | 'kg'
+  | 'liter'
+  | 'pcs';
+
+export interface WholesalePackOption {
+  id: string;
+  label: string;
+  packType: WholesalePackType;
+  packQty: number;
+  unit: 'kg' | 'l' | 'pcs';
+  sellingPrice: number;
+  enabled?: boolean;
+  /** Merchant-private only — never sent to AI or customers */
+  costPrice?: number;
+  /** Merchant-private optional manual floor price (৳) below which sale is not profitable */
+  minProfitPrice?: number;
+  /** Merchant-private optional target minimum profit margin (%) */
+  minProfitPercent?: number;
+}
+
 export interface WholesaleProductRule {
   productId: string;
+  productName?: string;
+  category?: string;
+  subtitle?: string;
   enabled: boolean;
   wholesalePrice: number;
   minQty: number;
   unit: 'kg' | 'l' | 'pcs';
   deliveryNote?: string;
+  packs?: WholesalePackOption[];
+  /** Merchant-private fallback cost/profit fields when packs array is empty */
+  costPrice?: number;
+  minProfitPrice?: number;
+  minProfitPercent?: number;
   updatedAt?: string;
 }
 
