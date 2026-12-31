@@ -5829,6 +5829,7 @@ async function startServer() {
               trackingCode: winner.trackingCode || loser.trackingCode || '',
               consignmentId: winner.consignmentId || loser.consignmentId || '',
               courierStatus: winner.courierStatus || loser.courierStatus || '',
+              courierBookedAt: winner.courierBookedAt || loser.courierBookedAt || '',
             });
           }
         }
@@ -8822,6 +8823,24 @@ class BartaNotificationService : NotificationListenerService() {
         typeof b.courierSyncedAt === 'string'
           ? b.courierSyncedAt.trim().slice(0, 60)
           : existing.courierSyncedAt || '',
+      courierBookedAt: (() => {
+        if (b.courierBookedAt === '' || b.courierBookedAt === null) return '';
+        if (typeof b.courierBookedAt === 'string' && b.courierBookedAt.trim()) {
+          return b.courierBookedAt.trim().slice(0, 60);
+        }
+        const nextTracking =
+          typeof b.trackingCode === 'string' ? b.trackingCode.trim() : existing.trackingCode || '';
+        const nextConsignment =
+          typeof b.consignmentId === 'string' ? b.consignmentId.trim() : existing.consignmentId || '';
+        const hadCourier =
+          existing.status === 'shipped' ||
+          Boolean(existing.trackingCode?.trim() || existing.consignmentId?.trim());
+        const nowBooked = status === 'shipped' || Boolean(nextTracking || nextConsignment);
+        if (!hadCourier && nowBooked) {
+          return new Date().toISOString();
+        }
+        return existing.courierBookedAt || '';
+      })(),
       customerProblem:
         typeof b.customerProblem === 'string'
           ? b.customerProblem.trim().slice(0, 500)
@@ -9132,14 +9151,26 @@ class BartaNotificationService : NotificationListenerService() {
       res.status(400).json({ error: 'সঠিক অর্ডার এবং স্ট্যাটাস নির্বাচন করুন।' });
       return;
     }
-    const nowIso = new Date().toISOString();
+    const rawNowMs = Date.now();
+    const prevMaxMs = store.orders.reduce((max, item) => {
+      const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+      return Number.isFinite(t) && t > max ? t : max;
+    }, 0);
+    const baseNowMs = Math.max(rawNowMs, prevMaxMs + 1);
+    const nowIso = new Date(rawNowMs).toISOString();
+    let shipOffset = 0;
     let updatedCount = 0;
     store.orders = store.orders.map((o) => {
       if (!idSet.has(o.id)) return o;
       updatedCount += 1;
+      const transitioningToShipped = o.status !== 'shipped' && status === 'shipped';
+      const bookedAt = transitioningToShipped
+        ? new Date(baseNowMs + shipOffset++).toISOString()
+        : o.courierBookedAt || '';
       const updatedOrder: Order = {
         ...o,
         status,
+        ...(bookedAt ? { courierBookedAt: bookedAt } : {}),
         cancelRequested: status === 'cancelled' ? false : o.cancelRequested,
         updatedAt: nowIso,
       };
@@ -9223,7 +9254,12 @@ class BartaNotificationService : NotificationListenerService() {
           deliveryType
         );
         const statusWithMode = `${result.courierStatus} · ${deliveryTypeLabel}`.slice(0, 120);
-        const nowIso = new Date().toISOString();
+        const rawNowMs = Date.now();
+        const prevMaxMs = store.orders.reduce((max, item) => {
+          const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+          return Number.isFinite(t) && t > max ? t : max;
+        }, 0);
+        const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
         const updated: Order = {
           ...order,
           courierName: result.courierName,
@@ -9234,6 +9270,7 @@ class BartaNotificationService : NotificationListenerService() {
           courierHold: false,
           courierHoldReason: '',
           courierSyncedAt: nowIso,
+          courierBookedAt: nowIso,
           status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
           updatedAt: nowIso,
         };
@@ -9308,7 +9345,12 @@ class BartaNotificationService : NotificationListenerService() {
         deliveryType
       );
       const statusWithMode = `${result.courierStatus} · ${deliveryTypeLabel}`.slice(0, 120);
-      const nowIso = new Date().toISOString();
+      const rawNowMs = Date.now();
+      const prevMaxMs = store.orders.reduce((max, item) => {
+        const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+        return Number.isFinite(t) && t > max ? t : max;
+      }, 0);
+      const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
       const updated: Order = {
         ...order,
         courierName: result.courierName,
@@ -9319,6 +9361,7 @@ class BartaNotificationService : NotificationListenerService() {
         courierHold: false,
         courierHoldReason: '',
         courierSyncedAt: nowIso,
+        courierBookedAt: nowIso,
         status: order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
         updatedAt: nowIso,
       };
@@ -10216,6 +10259,12 @@ class BartaNotificationService : NotificationListenerService() {
           deliveryType
         );
         const statusWithMode = `${result.courierStatus} · ${deliveryTypeLabel}`.slice(0, 120);
+        const rawNowMs = Date.now();
+        const prevMaxMs = store.orders.reduce((max, item) => {
+          const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+          return Number.isFinite(t) && t > max ? t : max;
+        }, 0);
+        const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
         const updated: Order = {
           ...order,
           courierName: result.courierName,
@@ -10223,9 +10272,11 @@ class BartaNotificationService : NotificationListenerService() {
           trackingCode: result.trackingCode,
           consignmentId: result.consignmentId || '',
           courierStatus: statusWithMode,
+          courierSyncedAt: nowIso,
+          courierBookedAt: nowIso,
           status:
             order.status === 'pending' || order.status === 'confirmed' ? 'shipped' : order.status,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
         };
         store.orders[idx] = updated;
         saveStore();
@@ -11076,19 +11127,19 @@ class BartaNotificationService : NotificationListenerService() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Barta Auto server running on http://0.0.0.0:${PORT}`);
 
-    // Background automatic courier tracking sync (every 2 minutes when enabled)
+    // Background automatic courier tracking sync (every 10 minutes when enabled; webhooks update instantly)
     const runBackgroundCourierSync = () => {
       if (store.integrations?.couriers?.autoTrackSync === false) return;
       void syncActiveCourierOrdersBatch({
-        limit: 25,
-        minStaleMs: 110_000,
+        limit: 20,
+        minStaleMs: 540_000,
         force: false,
       }).catch((err) => {
         console.error('Background courier sync failed:', err);
       });
     };
-    setTimeout(runBackgroundCourierSync, 15_000).unref();
-    setInterval(runBackgroundCourierSync, 120_000).unref();
+    setTimeout(runBackgroundCourierSync, 45_000).unref();
+    setInterval(runBackgroundCourierSync, 600_000).unref();
   });
 }
 

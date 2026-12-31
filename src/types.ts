@@ -208,6 +208,7 @@ export interface Order {
   courierHold?: boolean;
   courierHoldReason?: string;
   courierSyncedAt?: string;
+  courierBookedAt?: string;
   customerProblem?: string;
   cancelRequested?: boolean;
   cancelReason?: string;

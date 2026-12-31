@@ -200,7 +200,7 @@ service cloud.firestore {
           'productName', 'quantity', 'unitPrice', 'items', 'deliveryArea',
           'deliveryCharge', 'totalAmount', 'status', 'courierName',
           'trackingCode', 'consignmentId', 'courierStatus', 'courierHold',
-          'courierHoldReason', 'courierSyncedAt', 'customerProblem',
+          'courierHoldReason', 'courierSyncedAt', 'courierBookedAt', 'customerProblem',
           'cancelRequested', 'cancelReason', 'modificationNote', 'notes', 'updatedAt'
         ]) &&
         data.ownerId == ownerId &&
@@ -231,6 +231,7 @@ service cloud.firestore {
         (!('courierHold' in data) || data.courierHold is bool) &&
         isOptionalString(data, 'courierHoldReason', 300) &&
         isOptionalString(data, 'courierSyncedAt', 60) &&
+        isOptionalString(data, 'courierBookedAt', 60) &&
         isBoundedString(data.customerProblem, 0, 500) &&
         (!('cancelRequested' in data) || data.cancelRequested is bool) &&
         isOptionalString(data, 'cancelReason', 300) &&
@@ -404,7 +405,7 @@ service cloud.firestore {
             'unitPrice', 'items', 'deliveryArea', 'deliveryCharge',
             'totalAmount', 'status', 'courierName', 'trackingCode', 'consignmentId',
             'courierStatus', 'courierHold', 'courierHoldReason', 'courierSyncedAt',
-            'customerProblem', 'cancelRequested',
+            'courierBookedAt', 'customerProblem', 'cancelRequested',
             'cancelReason', 'modificationNote', 'notes', 'updatedAt'
           ]) &&
           parentShopExists(ownerId);

@@ -184,6 +184,7 @@
         "courierHold": { "type": "boolean" },
         "courierHoldReason": { "type": "string", "maxLength": 300 },
         "courierSyncedAt": { "type": "string", "maxLength": 60 },
+        "courierBookedAt": { "type": "string", "maxLength": 60 },
         "customerProblem": { "type": "string", "maxLength": 500 },
         "cancelRequested": { "type": "boolean" },
         "cancelReason": { "type": "string", "maxLength": 300 },
