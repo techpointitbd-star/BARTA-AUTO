@@ -19,6 +19,7 @@ import {
   FileText,
   Loader2,
   Sparkles,
+  Clock,
 } from 'lucide-react';
 import type {
   CustomerProfile,
@@ -31,8 +32,10 @@ import type {
 import {
   buildCourierWhatsAppDispatchText,
   buildCourierWhatsAppDispatchUrl,
+  buildOrderInvoiceText,
   buildTelUrl,
   buildWhatsAppOrderUrl,
+  formatOrderDateTimeBn,
   formatOrderItemQty,
   getDisplayParcelId,
   getEffectiveOrderItems,
@@ -205,6 +208,8 @@ export function OrdersView({
   const [dispatchDeliveryType, setDispatchDeliveryType] = useState<'home' | 'point'>('home');
   const [dispatchingOrderId, setDispatchingOrderId] = useState<string | null>(null);
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
+  const [resetConfirmOrderId, setResetConfirmOrderId] = useState<string | null>(null);
+  const [resettingCourierId, setResettingCourierId] = useState<string | null>(null);
   const [courierActionMsg, setCourierActionMsg] = useState<{ id: string; text: string; isError?: boolean } | null>(null);
 
   // Bulk order actions state
@@ -476,6 +481,49 @@ export function OrdersView({
     setEditingCourierId(null);
     setSavedOrderId(updated.id);
     setTimeout(() => setSavedOrderId(null), 2000);
+  }
+
+  async function handleResetCourierOrder(order: Order) {
+    setResettingCourierId(order.id);
+    setCourierActionMsg(null);
+    try {
+      const res = await apiFetch(`/api/orders/${order.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'pending',
+          courierName: '',
+          courierDeliveryType: '',
+          trackingCode: '',
+          consignmentId: '',
+          courierStatus: '',
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.error || 'কুরিয়ার তথ্য সরাতে সমস্যা হয়েছে।');
+      }
+      const updated = (await res.json()) as Order;
+      onOrdersChange(orders.map((o) => (o.id === updated.id ? updated : o)));
+      setResetConfirmOrderId(null);
+      setCourierDraft({
+        courierName: '',
+        trackingCode: '',
+        consignmentId: '',
+        courierStatus: '',
+      });
+      setEditingCourierId(null);
+      setSavedOrderId(updated.id);
+      setTimeout(() => setSavedOrderId(null), 2200);
+    } catch (err) {
+      setCourierActionMsg({
+        id: order.id,
+        text: err instanceof Error ? err.message : 'কুরিয়ার থেকে ফেরত আনতে ব্যর্থ হয়েছে।',
+        isError: true,
+      });
+    } finally {
+      setResettingCourierId(null);
+    }
   }
 
   async function handleDispatchToCourierApi(order: Order) {
@@ -1785,6 +1833,12 @@ export function OrdersView({
                                 ? 'লাইভ টেস্ট'
                                 : 'ম্যানুয়াল'}
                           </span>
+                          {formatOrderDateTimeBn(order.createdAt) && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-slate-600 bg-slate-100 rounded-md tabular-nums">
+                              <Clock className="h-3 w-3 text-slate-400" />
+                              {formatOrderDateTimeBn(order.createdAt)}
+                            </span>
+                          )}
                           {savedOrderId === order.id && (
                             <span className="text-[11px] text-teal-700 inline-flex items-center gap-0.5">
                               <Check className="h-3 w-3" /> সেভ হয়েছে
@@ -1857,6 +1911,29 @@ export function OrdersView({
                                   WhatsApp
                                 </a>
                               )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleCopyText(
+                                    buildOrderInvoiceText(order, shopName, products, { plain: true }),
+                                    `inv-${order.id}`
+                                  )
+                                }
+                                title="সুন্দর ইনভয়েস আকারে অর্ডার ডিটেলস কপি করুন"
+                                className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                              >
+                                {copiedKey === `inv-${order.id}` ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                    কপি হয়েছে
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3.5 w-3.5 text-slate-600" />
+                                    অর্ডার ডিটেলস কপি
+                                  </>
+                                )}
+                              </button>
                             </div>
                           );
                         })()}
@@ -1989,6 +2066,36 @@ export function OrdersView({
                               )}
                               {order.courierStatus && (
                                 <span className="text-slate-500">· {order.courierStatus}</span>
+                              )}
+                              {resetConfirmOrderId === order.id ? (
+                                <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 text-[11px]">
+                                  <span className="text-rose-800 font-medium">নতুন অর্ডারে ফেরত?</span>
+                                  <button
+                                    type="button"
+                                    disabled={resettingCourierId === order.id}
+                                    onClick={() => void handleResetCourierOrder(order)}
+                                    className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-semibold cursor-pointer disabled:opacity-60"
+                                  >
+                                    {resettingCourierId === order.id ? 'হচ্ছে...' : 'হ্যাঁ'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setResetConfirmOrderId(null)}
+                                    className="px-1.5 py-0.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded text-[10px] cursor-pointer"
+                                  >
+                                    না
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setResetConfirmOrderId(order.id)}
+                                  title="ভুল করে কুরিয়ারে চলে গেলে কুরিয়ারের সব তথ্য সরিয়ে নতুন/পেন্ডিং অর্ডারে ফেরত আনুন"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-medium cursor-pointer"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  কুরিয়ার বাতিল → নতুন
+                                </button>
                               )}
                             </div>
                           );
@@ -2456,6 +2563,46 @@ export function OrdersView({
                             কুরিয়ার তথ্য সেভ করুন
                           </button>
                         </div>
+                        {(order.courierName ||
+                          order.trackingCode ||
+                          order.consignmentId ||
+                          order.courierStatus ||
+                          order.status === 'shipped') && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 text-[11px]">
+                            <span className="text-slate-500">
+                              ভুল করে কুরিয়ারে বুক করে ফেললে সব কুরিয়ার মার্ক সরিয়ে নতুন অর্ডারে ফেরত আনতে পারবেন।
+                            </span>
+                            {resetConfirmOrderId === order.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-rose-800 font-medium">নিশ্চিত?</span>
+                                <button
+                                  type="button"
+                                  disabled={resettingCourierId === order.id}
+                                  onClick={() => void handleResetCourierOrder(order)}
+                                  className="h-7 px-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-md font-semibold cursor-pointer disabled:opacity-60"
+                                >
+                                  {resettingCourierId === order.id ? 'হচ্ছে...' : 'হ্যাঁ, নতুন অর্ডারে ফেরত'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setResetConfirmOrderId(null)}
+                                  className="h-7 px-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md cursor-pointer"
+                                >
+                                  বাতিল
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setResetConfirmOrderId(order.id)}
+                                className="h-7 px-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                কুরিয়ার সরিয়ে নতুন অর্ডারে ফেরত
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

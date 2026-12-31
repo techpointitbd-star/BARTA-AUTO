@@ -309,9 +309,7 @@ function sanitizeOrder(ownerId: string, o: Order): { id: string; data: Record<st
   if (o.productId) {
     data.productId = trimStr(o.productId, 128);
   }
-  if (o.consignmentId) {
-    data.consignmentId = trimStr(o.consignmentId, 80);
-  }
+  data.consignmentId = trimStr(o.consignmentId, 80);
   if (o.deliveryArea === 'inside_dhaka' || o.deliveryArea === 'outside_dhaka') {
     data.deliveryArea = o.deliveryArea;
   }

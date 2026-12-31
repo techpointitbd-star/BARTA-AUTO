@@ -438,13 +438,53 @@ export function getEffectiveOrderItems(order: Order): OrderItem[] {
   ];
 }
 
-export function buildWhatsAppOrderUrl(
+const BN_MONTHS_SHORT = [
+  'জানু',
+  'ফেব্রু',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টে',
+  'অক্টো',
+  'নভে',
+  'ডিসে',
+];
+
+const BN_DIGIT_CHARS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+
+function toBnDigits(str: string | number): string {
+  return String(str).replace(/\d/g, (d) => BN_DIGIT_CHARS[Number(d)] ?? d);
+}
+
+export function formatOrderDateTimeBn(isoDate?: string): string {
+  if (!isoDate) return '';
+  const ms = Date.parse(isoDate);
+  if (!Number.isFinite(ms)) return '';
+  // Shift to Asia/Dhaka (UTC+6) and read UTC components for deterministic output
+  const dhaka = new Date(ms + 6 * 60 * 60 * 1000);
+  const day = toBnDigits(dhaka.getUTCDate());
+  const month = BN_MONTHS_SHORT[dhaka.getUTCMonth()] || '';
+  const year = toBnDigits(dhaka.getUTCFullYear());
+  let hour24 = dhaka.getUTCHours();
+  const min = String(dhaka.getUTCMinutes()).padStart(2, '0');
+  const ampm = hour24 >= 12 ? 'PM' : 'AM';
+  let hour12 = hour24 % 12;
+  if (hour12 === 0) hour12 = 12;
+  const hourStr = toBnDigits(String(hour12).padStart(2, '0'));
+  const minStr = toBnDigits(min);
+  return `${day} ${month} ${year} · ${hourStr}:${minStr} ${ampm}`;
+}
+
+export function buildOrderInvoiceText(
   order: Order,
   shopName?: string,
-  products: Product[] = []
+  products: Product[] = [],
+  options?: { plain?: boolean }
 ): string {
-  const waPhone = normalizeBdPhone(order.phone);
-  if (!waPhone) return '';
+  const plain = Boolean(options?.plain);
   const items = getEffectiveOrderItems(order);
   const weightSummary = summarizeOrderWeight(items, products);
   const subtotal = Math.round(
@@ -478,27 +518,37 @@ export function buildWhatsAppOrderUrl(
     Number(order.totalAmount) > 0
       ? Math.round(Number(order.totalAmount))
       : Math.max(0, subtotal + deliveryCharge - discount);
+  const bold = (s: string) => (plain ? s : `*${s}*`);
 
   const lines: string[] = [
-    `*${displayShop} থেকে অর্ডার*${order.orderCode ? ` (${order.orderCode})` : ''}`,
+    `${bold(`${displayShop} থেকে অর্ডার`)}${order.orderCode ? ` (${order.orderCode})` : ''}`,
     order.customerName ? `নাম: ${order.customerName}` : '',
     cleanAddress ? `ঠিকানা: ${cleanAddress}` : '',
     order.phone ? `ফোন: ${order.phone}` : '',
     '',
-    '*পণ্য:*',
+    bold('পণ্য:'),
     ...itemLines,
     '',
     weightSummary.summaryText ? `মোট ওজন: ${weightSummary.summaryText}` : '',
     deliveryCharge === 0 ? 'ডেলিভারি চার্জ: ফ্রি' : `ডেলিভারি চার্জ: ৳${deliveryCharge}`,
     discount > 0 ? `ডিসকাউন্ট: -৳${discount}` : '',
-    totalBill > 0 ? `*সর্বমোট: ৳${totalBill}*` : '',
+    totalBill > 0 ? bold(`সর্বমোট: ৳${totalBill}`) : '',
   ];
 
-  const message = lines
+  return lines
     .filter((line, idx, arr) => (line === '' ? idx > 0 && arr[idx - 1] !== '' : true))
     .join('\n')
     .trim();
+}
 
+export function buildWhatsAppOrderUrl(
+  order: Order,
+  shopName?: string,
+  products: Product[] = []
+): string {
+  const waPhone = normalizeBdPhone(order.phone);
+  if (!waPhone) return '';
+  const message = buildOrderInvoiceText(order, shopName, products);
   return `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
 }
 

@@ -7688,6 +7688,12 @@ class BartaNotificationService : NotificationListenerService() {
       totalAmount,
       courierName:
         typeof b.courierName === 'string' ? b.courierName.trim().slice(0, 80) : existing.courierName || '',
+      courierDeliveryType:
+        b.courierDeliveryType === '' || b.courierDeliveryType === null
+          ? undefined
+          : b.courierDeliveryType === 'home' || b.courierDeliveryType === 'point'
+            ? b.courierDeliveryType
+            : existing.courierDeliveryType,
       trackingCode:
         typeof b.trackingCode === 'string' ? b.trackingCode.trim().slice(0, 80) : existing.trackingCode || '',
       consignmentId:
