@@ -1,4 +1,9 @@
 import type { Escalation, Order, OrderItem, OrderStatus, Product } from '../types';
+import {
+  PAYMENT_METHOD_LABELS_BN,
+  formatDueBreakdownText,
+  resolveOrderPaymentBreakdown,
+} from './payment';
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   pending: 'নতুন / পেন্ডিং',
@@ -520,6 +525,52 @@ export function buildOrderInvoiceText(
       : Math.max(0, subtotal + deliveryCharge - discount);
   const bold = (s: string) => (plain ? s : `*${s}*`);
 
+  const payment = resolveOrderPaymentBreakdown({
+    totalAmount: totalBill,
+    deliveryCharge,
+    advanceAmount: order.advanceAmount,
+    paymentType: order.paymentType,
+    paymentMethod: order.paymentMethod,
+    codAmount: order.codAmount,
+  });
+  const hasExplicitMethod = Boolean(order.paymentMethod && order.paymentMethod !== 'cod');
+  const methodSuffix = hasExplicitMethod
+    ? ` (${PAYMENT_METHOD_LABELS_BN[payment.paymentMethod]})`
+    : '';
+  const dueInfo = formatDueBreakdownText({
+    total: totalBill,
+    delivery: deliveryCharge,
+    advance: payment.advanceAmount,
+  });
+  const dueDetailNote = dueInfo.label
+    .replace(/\s*=\s*৳\d+$/, '')
+    .replace(/\s*\(([^)]+)\)/g, ' · $1')
+    .trim();
+
+  const paymentLines: string[] = [];
+  if (totalBill > 0) {
+    if (payment.isFullPrepaid) {
+      paymentLines.push(
+        bold(`সর্বমোট বিল: ৳${totalBill}`),
+        `পরিশোধিত${methodSuffix}: ৳${payment.advanceAmount}`,
+        bold('বাকি / প্রদেয়: ৳0 (ফুল পেমেন্ট সম্পন্ন ✅)')
+      );
+    } else if (payment.advanceAmount > 0) {
+      const detailParen =
+        dueDetailNote && dueDetailNote !== `বাকি ৳${payment.codAmount}`
+          ? ` (${dueDetailNote})`
+          : '';
+      paymentLines.push(
+        `সর্বমোট বিল: ৳${totalBill}`,
+        `অ্যাডভান্স জমা${methodSuffix}: ৳${payment.advanceAmount}`,
+        bold(`বাকি / প্রদেয়: ৳${payment.codAmount}${detailParen}`)
+      );
+    } else {
+      // Unpaid default COD — keep clean default format unchanged
+      paymentLines.push(bold(`সর্বমোট: ৳${totalBill}`));
+    }
+  }
+
   const lines: string[] = [
     `${bold(`${displayShop} থেকে অর্ডার`)}${order.orderCode ? ` (${order.orderCode})` : ''}`,
     order.customerName ? `নাম: ${order.customerName}` : '',
@@ -532,7 +583,7 @@ export function buildOrderInvoiceText(
     weightSummary.summaryText ? `মোট ওজন: ${weightSummary.summaryText}` : '',
     deliveryCharge === 0 ? 'ডেলিভারি চার্জ: ফ্রি' : `ডেলিভারি চার্জ: ৳${deliveryCharge}`,
     discount > 0 ? `ডিসকাউন্ট: -৳${discount}` : '',
-    totalBill > 0 ? bold(`সর্বমোট: ৳${totalBill}`) : '',
+    ...paymentLines,
   ];
 
   return lines

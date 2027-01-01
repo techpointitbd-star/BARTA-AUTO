@@ -324,32 +324,104 @@ function getPhoneCheckKey(phone: string): string {
   return digits;
 }
 
-function orderMatchesSearch(order: Order, rawQuery: string): boolean {
-  const qNorm = normalizeSearchDigits(rawQuery).trim().toLowerCase();
-  if (!qNorm) return true;
-  const qDigits = qNorm.replace(/\D+/g, '');
-  const haystack = [
-    order.orderCode,
-    order.customerName,
-    order.senderName,
-    order.phone,
-    order.address,
-    order.trackingCode,
-    order.consignmentId,
-    order.courierName,
+function getOrderSearchScore(order: Order, rawQuery: string): number {
+  const qClean = normalizeSearchDigits(rawQuery).trim().toLowerCase().replace(/^#+/, '').trim();
+  if (!qClean) return 1;
+
+  const qCompact = qClean.replace(/[\s\-_]+/g, '');
+  const isPureDigitQuery = /^[+\d\s\-()]+$/.test(qClean);
+  const qDigits = isPureDigitQuery ? qClean.replace(/\D+/g, '') : '';
+  const isOrderCodePattern = /^ord\d/.test(qCompact);
+
+  const code = normalizeSearchDigits(order.orderCode || '').trim().toLowerCase().replace(/^#+/, '');
+  const codeCompact = code.replace(/[\s\-_]+/g, '');
+  const codeDigits = code.replace(/\D+/g, '');
+
+  const cid = normalizeSearchDigits(order.consignmentId || '').trim().toLowerCase().replace(/^#+/, '');
+  const trk = normalizeSearchDigits(order.trackingCode || '').trim().toLowerCase().replace(/^#+/, '');
+  const cidDigits = cid.replace(/\D+/g, '');
+  const trkDigits = trk.replace(/\D+/g, '');
+
+  const phoneRaw = normalizeSearchDigits(order.phone || '').trim().toLowerCase();
+  const phoneDigits = phoneRaw.replace(/\D+/g, '');
+
+  // 1. Exact order code match (e.g. ORD-1014 / ord1014 / #ORD-1014)
+  if (code && (code === qClean || codeCompact === qCompact)) return 1000;
+
+  // 2. Exact courier CN / consignment / tracking code match
+  if (
+    (cid && (cid === qClean || (qDigits.length >= 4 && cidDigits === qDigits))) ||
+    (trk && (trk === qClean || (qDigits.length >= 4 && trkDigits === qDigits)))
+  ) {
+    return 990;
+  }
+
+  // 3. Exact phone number match
+  if (qDigits.length >= 10 && phoneDigits && getPhoneCheckKey(phoneDigits) === getPhoneCheckKey(qDigits)) {
+    return 980;
+  }
+
+  // 4. Explicit ORD-XXXX queries strictly match ONLY orderCode (never unrelated phone/parcel digits!)
+  if (isOrderCodePattern) {
+    if (code && (code.startsWith(qClean) || codeCompact.startsWith(qCompact))) return 860;
+    if (code && codeCompact.includes(qCompact)) return 800;
+    return 0;
+  }
+
+  // 5. Starts-with match on orderCode / consignmentId / trackingCode
+  if (code && (code.startsWith(qClean) || codeCompact.startsWith(qCompact))) return 850;
+  if (
+    (cid && (cid.startsWith(qClean) || (qDigits.length >= 3 && cidDigits.startsWith(qDigits)))) ||
+    (trk && (trk.startsWith(qClean) || (qDigits.length >= 3 && trkDigits.startsWith(qDigits))))
+  ) {
+    return 820;
+  }
+
+  // 6. Pure numeric query (phone, courier CN, tracking digits, or order number digits)
+  if (isPureDigitQuery && qDigits.length >= 2) {
+    if (codeDigits && codeDigits === qDigits) return 790;
+    if (qDigits.length >= 3) {
+      if (phoneDigits && phoneDigits.includes(qDigits)) return 740;
+      if (cidDigits && cidDigits.includes(qDigits)) return 720;
+      if (trkDigits && trkDigits.includes(qDigits)) return 710;
+      if (codeDigits && codeDigits.includes(qDigits)) return 660;
+    }
+    return 0;
+  }
+
+  // 7. Substring match on alphanumeric IDs (e.g. SFR261230...)
+  if ((cid && cid.includes(qClean)) || (trk && trk.includes(qClean))) return 620;
+  if (code && codeCompact.includes(qCompact)) return 600;
+
+  // 8. Name, address, courier name, product name
+  const custName = normalizeSearchDigits(order.customerName || '').trim().toLowerCase();
+  if (custName === qClean) return 560;
+  if (custName.startsWith(qClean)) return 520;
+  if (custName.includes(qClean)) return 460;
+
+  const senderName = normalizeSearchDigits(order.senderName || '').trim().toLowerCase();
+  if (senderName && senderName.includes(qClean)) return 420;
+
+  const address = normalizeSearchDigits(order.address || '').trim().toLowerCase();
+  if (address && address.includes(qClean)) return 360;
+
+  const courierName = normalizeSearchDigits(order.courierName || '').trim().toLowerCase();
+  if (courierName && courierName.includes(qClean)) return 300;
+
+  const productsText = [
     order.productName,
     ...(Array.isArray(order.items) ? order.items.map((it) => it.productName) : []),
   ]
     .filter(Boolean)
     .map((v) => normalizeSearchDigits(String(v)).toLowerCase())
     .join(' ');
-  if (haystack.includes(qNorm)) return true;
-  if (qDigits.length >= 3) {
-    const phoneDigits = normalizeSearchDigits(order.phone || '').replace(/\D+/g, '');
-    const parcelDigits = normalizeSearchDigits(`${order.consignmentId || ''} ${order.trackingCode || ''}`).replace(/\D+/g, '');
-    if (phoneDigits.includes(qDigits) || parcelDigits.includes(qDigits)) return true;
-  }
-  return false;
+  if (productsText && productsText.includes(qClean)) return 260;
+
+  return 0;
+}
+
+function orderMatchesSearch(order: Order, rawQuery: string): boolean {
+  return getOrderSearchScore(order, rawQuery) > 0;
 }
 
 function customerMatchesSearch(cust: CustomerProfile, rawQuery: string): boolean {
@@ -1909,6 +1981,10 @@ export function OrdersView({
   )
     .slice()
     .sort((a, b) => {
+      if (trimmedSearch) {
+        const diff = getOrderSearchScore(b, trimmedSearch) - getOrderSearchScore(a, trimmedSearch);
+        if (diff !== 0) return diff;
+      }
       if (isCourierTab) {
         const aBooked = Boolean(a.courierBookedAt);
         const bBooked = Boolean(b.courierBookedAt);
@@ -2221,7 +2297,7 @@ export function OrdersView({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="নাম, মোবাইল, অর্ডার কোড বা পার্সেল ID খুঁজুন..."
+                    placeholder="নাম, ফোন, ঠিকানা, অর্ডার নম্বর বা কুরিয়ার CN ID খুঁজুন..."
                     className="w-full h-9 pl-9 pr-12 bg-slate-100 focus:bg-white border border-slate-200 focus:border-teal-600 rounded-xl text-xs text-slate-900 placeholder:text-slate-500 focus:outline-none transition-colors"
                   />
                   {searchQuery ? (
@@ -3580,9 +3656,19 @@ export function OrdersView({
                             {orderIndex === 0 ? '#1 সর্বশেষ' : `#${orderIndex + 1}`}
                           </span>
                         )}
-                        <span className="text-xs font-extrabold tracking-tight text-slate-900 font-mono tabular-nums">
-                          {order.orderCode}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(order.orderCode, `ord-${order.id}`)}
+                          title="ক্লিক করলে অর্ডার নম্বর কপি হবে"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/80 hover:bg-slate-200/80 border border-slate-200/90 text-xs font-extrabold tracking-tight text-slate-900 font-mono tabular-nums cursor-pointer transition-colors"
+                        >
+                          <span>{order.orderCode}</span>
+                          {copiedKey === `ord-${order.id}` ? (
+                            <Check className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="h-2.5 w-2.5 text-slate-400" />
+                          )}
+                        </button>
                         <span
                           className={`px-1.5 py-0.5 text-[10px] font-bold border rounded-md ${meta.badgeClass}`}
                         >
