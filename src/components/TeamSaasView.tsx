@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   AlertCircle,
   ShieldCheck,
+  Pencil,
 } from 'lucide-react';
 import { SaasShopManager } from './SaasShopManager';
 import type {
@@ -113,7 +114,13 @@ export function TeamSaasView({
 
   async function handleAddMember(e: React.FormEvent) {
     e.preventDefault();
-    if (!memberEmail.trim()) return;
+    const cleanEmail = memberEmail.trim().toLowerCase();
+    const cleanName = memberName.trim();
+    if (!cleanEmail) return;
+    if (!cleanName) {
+      setTeamError('দয়া করে সদস্যের নাম লিখুন — পরিবর্তন লগে এই নামটি দেখাবে।');
+      return;
+    }
     setTeamBusy(true);
     setTeamNotice(null);
     setTeamError(null);
@@ -122,8 +129,8 @@ export function TeamSaasView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: memberEmail.trim(),
-          displayName: memberName.trim(),
+          email: cleanEmail,
+          displayName: cleanName,
           role: memberRole,
           active: true,
         }),
@@ -135,7 +142,9 @@ export function TeamSaasView({
       onTeamMembersChange(data.teamMembers || []);
       setMemberEmail('');
       setMemberName('');
-      setTeamNotice('টিম মেম্বার সফলভাবে যুক্ত/আপডেট হয়েছে। এখন তিনি Google দিয়ে লগইন করলেই কাজ করতে পারবেন।');
+      setTeamNotice(
+        `“${cleanName}” সফলভাবে যুক্ত/আপডেট হয়েছে। এখন তিনি এই ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করলেই কাজ করতে পারবেন এবং পরিবর্তন লগে তাঁর নাম দেখাবে।`
+      );
     } catch (err) {
       setTeamError(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
     } finally {
@@ -268,7 +277,7 @@ export function TeamSaasView({
           <p className="mt-1 text-2xl font-bold text-teal-700 tabular-nums">
             {teamMembers.length} / {workspaces.length}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500">সুরক্ষিত Google লগইন</p>
+          <p className="mt-1 text-[11px] text-slate-500">ইমেইল ও পাসওয়ার্ড লগইন</p>
         </div>
       </section>
 
@@ -488,7 +497,7 @@ export function TeamSaasView({
             টিম ও রোল ম্যানেজমেন্ট (একই দোকানে সবার সিঙ্কড কাজ)
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            এখানে মডারেটর বা স্টাফের Google ইমেইল যুক্ত করলে তারা আলাদা ডিভাইস থেকে লগইন করে একই অর্ডার ও ক্যানসেল অনুরোধ পরিচালনা করতে পারবেন।
+            এখানে অ্যাডমিন, মডারেটর বা স্টাফের নাম ও ইমেইল যুক্ত করলে তারা আলাদা ডিভাইস থেকে লগইন করে সরাসরি একই লাইভ সার্ভারে কাজ করতে পারবেন এবং কে কী পরিবর্তন করেছেন তা নামসহ লগে দেখা যাবে।
           </p>
         </div>
 
@@ -506,19 +515,20 @@ export function TeamSaasView({
 
         <form onSubmit={handleAddMember} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
           <input
+            type="text"
+            required
+            value={memberName}
+            onChange={(e) => setMemberName(e.target.value)}
+            placeholder="সদস্যের নাম (যেমন: রাকিব)"
+            className="sm:col-span-3 h-10 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+          />
+          <input
             type="email"
             required
             value={memberEmail}
             onChange={(e) => setMemberEmail(e.target.value)}
-            placeholder="টিম মেম্বারের Google ইমেইল"
+            placeholder="সদস্যের ইমেইল ঠিকানা"
             className="sm:col-span-4 h-10 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-          />
-          <input
-            type="text"
-            value={memberName}
-            onChange={(e) => setMemberName(e.target.value)}
-            placeholder="নাম (ঐচ্ছিক)"
-            className="sm:col-span-3 h-10 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
           />
           <select
             value={memberRole}
@@ -535,7 +545,7 @@ export function TeamSaasView({
             className="sm:col-span-2 h-10 px-3 bg-indigo-700 hover:bg-indigo-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
-            যুক্ত করুন
+            সেভ করুন
           </button>
         </form>
 
@@ -574,15 +584,34 @@ export function TeamSaasView({
                   {ROLE_LABELS[m.role]}
                 </span>
                 {m.role !== 'owner' && canManage && (
-                  <button
-                    type="button"
-                    disabled={teamBusy}
-                    onClick={() => handleDeleteMember(m.email)}
-                    className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 border border-slate-200 rounded-md cursor-pointer"
-                    aria-label="সদস্য সরান"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={teamBusy}
+                      onClick={() => {
+                        setMemberName(m.displayName || '');
+                        setMemberEmail(m.email);
+                        setMemberRole(m.role);
+                        setTeamError(null);
+                        setTeamNotice('উপরের ফর্মে নাম বা রোল পরিবর্তন করে “সেভ করুন” ক্লিক করুন।');
+                      }}
+                      className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-indigo-700 border border-slate-200 rounded-md cursor-pointer"
+                      aria-label="নাম বা রোল এডিট করুন"
+                      title="নাম বা রোল এডিট করুন"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={teamBusy}
+                      onClick={() => handleDeleteMember(m.email)}
+                      className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 border border-slate-200 rounded-md cursor-pointer"
+                      aria-label="সদস্য সরান"
+                      title="সদস্য সরান"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
                 )}
               </div>
             </div>

@@ -39,6 +39,7 @@ export function CloudSyncCard({
   driveConnected,
   onConnectDrive,
   onSignIn,
+  onManualSync,
   onRestoreFromCloud,
   variant = 'light',
 }: CloudSyncCardProps) {
@@ -159,12 +160,12 @@ export function CloudSyncCard({
         )}
         <span className="truncate">
           {syncing
-            ? 'অটো-সিঙ্ক হচ্ছে...'
+            ? 'লাইভ সেভ হচ্ছে...'
             : syncError
-              ? 'পুনরায় সংযোগ প্রয়োজন'
+              ? 'ক্লাউড সেভ বাকি আছে'
               : cloudMode === 'drive'
                 ? 'Google Drive চালু'
-                : 'ক্লাউড সিঙ্ক চালু'}
+                : 'Firebase ক্লাউড চালু'}
         </span>
       </div>
       <p className={`text-[10px] leading-snug ${dark ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -173,10 +174,10 @@ export function CloudSyncCard({
           : syncNotice
             ? syncNotice
             : lastSyncedLabel
-              ? `${cloudMode === 'drive' ? 'আপনার Google Drive-এ সেভ হয়েছে' : 'সব ডাটা স্বয়ংক্রিয়ভাবে সেভ হচ্ছে'} · ${lastSyncedLabel}`
+              ? `${cloudMode === 'drive' ? 'আপনার Google Drive-এ সেভ হয়েছে' : 'Firebase Firestore-এ সেভ হয়েছে'} · ${lastSyncedLabel}`
               : cloudMode === 'drive'
                 ? 'সব পরিবর্তন আপনার Google Drive-এ সেভ হবে'
-                : 'সব পরিবর্তন নিজে থেকেই সেভ হবে'}
+                : 'সব পরিবর্তন লাইভ Firebase-এ সেভ হবে'}
       </p>
 
       {syncError && cloudMode === 'drive' && (
@@ -191,15 +192,15 @@ export function CloudSyncCard({
         </button>
       )}
 
-      {syncError && cloudMode === 'firebase' && onRestoreFromCloud && (
+      {syncError && cloudMode === 'firebase' && (
         <button
           type="button"
-          onClick={onRestoreFromCloud}
+          onClick={onManualSync}
           disabled={syncing}
-          className="mt-1 w-full h-7 px-2 bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-medium rounded-md inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+          className="mt-1 w-full h-7 px-2 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium rounded-md inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
         >
           <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
-          আবার চেষ্টা করুন
+          এখনই ক্লাউডে সেভ করুন
         </button>
       )}
 

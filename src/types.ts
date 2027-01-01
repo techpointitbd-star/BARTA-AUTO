@@ -342,6 +342,7 @@ export interface BootstrapPayload {
   inventoryConfig?: InventoryConfig;
   financeConfig?: ProfitLossConfig;
   auditLogs?: AuditLogEntry[];
+  ownerUid?: string;
 }
 
 export type WholesaleCourierId = 'sundarban' | 'steadfast' | 'point_pickup';

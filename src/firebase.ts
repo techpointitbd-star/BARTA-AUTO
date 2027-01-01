@@ -1,11 +1,18 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   browserLocalPersistence,
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -218,4 +225,77 @@ export async function connectGoogleDrive(): Promise<{ accessToken: string; email
 export async function logOutFirebase() {
   cachedDriveAccessToken = null;
   return signOut(auth);
+}
+
+export async function signInWithEmail(email: string, password: string) {
+  const cleanEmail = email.trim().toLowerCase();
+  const result = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  return result;
+}
+
+export async function registerWithEmail(email: string, password: string) {
+  const cleanEmail = email.trim().toLowerCase();
+  const result = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  if (result.user && !result.user.emailVerified) {
+    await sendEmailVerification(result.user).catch(() => {});
+  }
+  return result;
+}
+
+export async function resendVerificationEmail() {
+  if (!auth.currentUser) {
+    throw new Error('আগে ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।');
+  }
+  await sendEmailVerification(auth.currentUser);
+}
+
+export async function sendPasswordReset(email: string) {
+  const cleanEmail = email.trim().toLowerCase();
+  await sendPasswordResetEmail(auth, cleanEmail);
+}
+
+export function hasPasswordProvider(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return user.providerData.some((p) => p.providerId === 'password');
+}
+
+export async function changeUserPassword(currentPassword: string, newPassword: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('আগে ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।');
+  }
+  const cred = EmailAuthProvider.credential(user.email, currentPassword);
+  await reauthenticateWithCredential(user, cred);
+  await updatePassword(user, newPassword);
+}
+
+export function formatAuthErrorBn(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  switch (code) {
+    case 'auth/operation-not-allowed':
+      return 'Firebase Console-এ Email/Password লগইন এখনো চালু করা হয়নি। Authentication → Sign-in method → Email/Password চালু করুন (নিচের Google বাটন দিয়ে আপাতত ঢুকতে পারবেন)।';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'ইমেইল অথবা পাসওয়ার্ড সঠিক নয়। নতুন অ্যাকাউন্ট হলে “নতুন অ্যাকাউন্ট” ট্যাবে রেজিস্টার করুন।';
+    case 'auth/invalid-email':
+      return 'সঠিক ইমেইল ঠিকানা লিখুন।';
+    case 'auth/email-already-in-use':
+      return 'এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট তৈরি করা আছে। “লগইন” ট্যাবে প্রবেশ করুন।';
+    case 'auth/weak-password':
+      return 'পাসওয়ার্ড অন্তত ৬ অক্ষরের হতে হবে।';
+    case 'auth/requires-recent-login':
+      return 'নিরাপত্তার জন্য আবার লগইন করে তারপর পাসওয়ার্ড পরিবর্তন করুন।';
+    case 'auth/too-many-requests':
+      return 'অনেকবার ভুল চেষ্টা হয়েছে — কিছুক্ষণ পরে আবার চেষ্টা করুন।';
+    case 'auth/network-request-failed':
+      return 'ইন্টারনেট সংযোগ পাওয়া যায়নি।';
+    default:
+      return err instanceof Error && err.message
+        ? err.message.slice(0, 180)
+        : 'লগইন সম্পন্ন করা যায়নি।';
+  }
 }

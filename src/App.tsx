@@ -24,14 +24,17 @@ import {
   LayoutDashboard,
   Search,
   TrendingUp,
+  MailCheck,
+  RefreshCw,
+  KeyRound,
 } from 'lucide-react';
 import {
   auth,
   clearDriveAccessToken,
-  connectGoogleDrive,
-  getDriveAccessToken,
+  formatAuthErrorBn,
   logOutFirebase,
   rememberGoogleAccount,
+  resendVerificationEmail,
   signInWithGoogle,
 } from './firebase';
 import {
@@ -59,15 +62,12 @@ import {
   saveFinanceToFirestoreDetailed,
   saveAuditLogsToFirestore,
   saveIntegrationsToFirestore,
+  subscribeToLiveShopUpdates,
+  syncTeamMembersToFirestore,
   safeDocId,
   type ShopSnapshot,
   type SyncHashes,
 } from './services/firestoreSync';
-import {
-  DriveAuthError,
-  loadShopFromGoogleDrive,
-  saveShopToGoogleDrive,
-} from './services/googleDriveSync';
 import type {
   AiProviderStatus,
   BootstrapPayload,
@@ -109,7 +109,6 @@ import { CrmView } from './components/CrmView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCalculator } from './components/ProductCalculator';
-import { CloudSyncCard } from './components/CloudSyncCard';
 import { WholesaleView } from './components/WholesaleView';
 import { InventoryView } from './components/InventoryView';
 import { ProfitLossView } from './components/ProfitLossView';
@@ -117,6 +116,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { CommandOverview } from './components/CommandOverview';
 import { CommandPalette } from './components/CommandPalette';
 import { AuditLogModal } from './components/AuditLogModal';
+import { AccountPasswordModal } from './components/AccountPasswordModal';
 
 type TabKey =
   | 'overview'
@@ -438,6 +438,7 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [auditLogOpen, setAuditLogOpen] = useState(false);
   const [auditLogsLoading, setAuditLogsLoading] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [pendingCloudAreas, setPendingCloudAreas] = useState<string[]>([]);
   const [integrationsReloadKey, setIntegrationsReloadKey] = useState(0);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
@@ -476,9 +477,12 @@ export default function App() {
   });
   const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(null);
 
-  // Firebase persistent cloud backup state
+  // Firebase persistent live cloud state
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [shopOwnerUid, setShopOwnerUid] = useState<string>('');
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const [shopSession, setShopSession] = useState<{
     workspaceId: string;
     shopName: string;
@@ -488,10 +492,8 @@ export default function App() {
   const [shopLinkBusy, setShopLinkBusy] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
-  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const [, setCloudNotice] = useState<string | null>(null);
   const [lastSyncedLabel, setLastSyncedLabel] = useState<string | null>(null);
-  const [driveConnected, setDriveConnected] = useState<boolean>(false);
-  const driveFileIdRef = useRef<string | null>(null);
   const hydratedForUidRef = useRef<string | null>(null);
   const cloudVerifiedRef = useRef<boolean>(false);
   const syncHashesRef = useRef<SyncHashes>(createEmptyHashes());
@@ -503,10 +505,12 @@ export default function App() {
   const pendingPushRef = useRef<boolean>(false);
   const hydratingRef = useRef<boolean>(false);
   const pendingDeletesRef = useRef<DeletedTombstones>(createEmptyTombstones());
+  const syncedAuditIdsRef = useRef<Set<string>>(new Set());
 
-  const cloudMode: 'drive' | 'firebase' = userRole === 'owner' ? 'firebase' : 'drive';
   const isAuthenticated = Boolean(authUser || shopSession);
   const isShopLinkSession = Boolean(!authUser && shopSession);
+  const effectiveOwnerUid = shopOwnerUid || (userRole === 'owner' ? authUser?.uid || '' : '');
+  const isEmailUnverified = Boolean(authUser && !authUser.emailVerified && !isShopLinkSession);
   const activeEmailLabel = authUser?.email || shopSession?.ownerEmail || '';
 
   // Auto-detect ?access=shop_... Magic Login Link once on mount & strip it from the URL bar
@@ -538,14 +542,18 @@ export default function App() {
         clearShopAccessToken();
         setShopSession(null);
         setAccessDeniedMessage(null);
-        setDriveConnected(Boolean(getDriveAccessToken()));
+        setVerifyMsg(null);
         setUserRoleLoaded(false);
-        setLoading(true);
+        if (user.emailVerified) {
+          setLoading(true);
+        } else {
+          setLoading(false);
+        }
       } else {
         clearDriveAccessToken();
-        setDriveConnected(false);
         setUserRoleLoaded(false);
-        driveFileIdRef.current = null;
+        setShopOwnerUid('');
+        setVerifyMsg(null);
         hydratedForUidRef.current = null;
         cloudVerifiedRef.current = false;
         syncHashesRef.current = createEmptyHashes();
@@ -553,6 +561,7 @@ export default function App() {
         lastPushedDigestRef.current = '';
         hydrateRetryCountRef.current = 0;
         pendingDeletesRef.current = createEmptyTombstones();
+        syncedAuditIdsRef.current = new Set();
         setLastSyncedLabel(null);
         setCloudNotice(null);
         if (!getShopAccessToken()) {
@@ -563,9 +572,10 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Load dashboard data ONLY after Firebase Sign-In OR verified Magic Shop Link
+  // Load dashboard data ONLY after verified Firebase Sign-In OR verified Magic Shop Link
   useEffect(() => {
     if (!authReady || (!authUser && !shopSession)) return;
+    if (authUser && !authUser.emailVerified && !shopSession) return;
     let active = true;
     async function load(isBackground = false) {
       if (isBackground && (hydratingRef.current || pushInFlightRef.current)) return;
@@ -672,9 +682,15 @@ export default function App() {
         if (data.phoneBridge) {
           setPhoneBridge(data.phoneBridge);
         }
+        if (data.ownerUid && typeof data.ownerUid === 'string') {
+          setShopOwnerUid(data.ownerUid);
+        }
         if (data.userRole) {
           setUserRole(data.userRole);
           setUserRoleLoaded(true);
+          if (data.userRole === 'owner' && authUser?.uid && !data.ownerUid) {
+            setShopOwnerUid(authUser.uid);
+          }
         }
         if (Array.isArray(data.teamMembers)) {
           setTeamMembers(data.teamMembers);
@@ -794,53 +810,18 @@ export default function App() {
     };
   }, [authReady, authUser, shopSession?.workspaceId]);
 
-  const runCloudPush = useCallback(async (uid: string, force = false) => {
+  const runCloudPush = useCallback(async (uid: string, force = false): Promise<boolean> => {
     const snap = latestSnapshotRef.current;
-    if (!snap) return;
+    if (!snap) return true;
     if (pushInFlightRef.current) {
       pendingPushRef.current = true;
-      return;
+      return true;
     }
-    if (!cloudVerifiedRef.current) return;
-
-    // Client shops automatically save to their OWN personal Google Drive (zero load on owner's Firebase!)
-    if (cloudMode === 'drive') {
-      const token = getDriveAccessToken();
-      if (!token) {
-        setDriveConnected(false);
-        return;
-      }
-      if (!force && lastPushedRevRef.current === serverRevision && driveFileIdRef.current) {
-        return;
-      }
-      pushInFlightRef.current = true;
-      setCloudSyncing(true);
-      setCloudError(null);
-      try {
-        const res = await saveShopToGoogleDrive(token, snap, driveFileIdRef.current);
-        driveFileIdRef.current = res.fileId;
-        lastPushedRevRef.current = serverRevision;
-        setLastSyncedLabel(
-          new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-        );
-      } catch (err) {
-        if (err instanceof DriveAuthError) {
-          clearDriveAccessToken();
-          setDriveConnected(false);
-          setCloudError(err.message);
-        } else {
-          setCloudError('Google Drive-এ সেভ করতে সমস্যা হয়েছে।');
-        }
-      } finally {
-        pushInFlightRef.current = false;
-        setCloudSyncing(false);
-      }
-      return;
-    }
+    if (!cloudVerifiedRef.current || !uid) return false;
 
     // Never push an empty/demo snapshot to create/overwrite permanent cloud storage!
     if (!hasRealShopData(snap) && !syncHashesRef.current.shopExists) {
-      return;
+      return true;
     }
 
     const digest = JSON.stringify({
@@ -855,7 +836,7 @@ export default function App() {
       teamMembers: snap.teamMembers || [],
     });
     if (!force && digest === lastPushedDigestRef.current && syncHashesRef.current.shopExists) {
-      return;
+      return true;
     }
     pushInFlightRef.current = true;
     setCloudSyncing(true);
@@ -898,7 +879,9 @@ export default function App() {
             new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
           );
         }
+        return true;
       }
+      return false;
     } catch (err) {
       setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'shop'])));
       setCloudError(
@@ -906,6 +889,7 @@ export default function App() {
           ? 'ক্লাউড অনুমতি পাওয়া যায়নি — ইমেইল ভেরিফাইড মালিক অ্যাকাউন্ট ব্যবহার করুন।'
           : 'ক্লাউডে সেভ করতে সমস্যা হয়েছে — এখনো ক্লাউডে ব্যাকআপ নিশ্চিত হয়নি।'
       );
+      return false;
     } finally {
       pushInFlightRef.current = false;
       setCloudSyncing(false);
@@ -914,7 +898,87 @@ export default function App() {
         void runCloudPush(uid, true);
       }
     }
-  }, [cloudMode, serverRevision, lastSyncedLabel]);
+  }, [serverRevision, lastSyncedLabel]);
+
+  const pushAllToCloud = useCallback(
+    async (uid: string, silentIfClean = false) => {
+      if (isShopLinkSession || !uid) {
+        return;
+      }
+      setCloudSyncing(true);
+      try {
+        const coreOk = await runCloudPush(uid, true);
+        const canManage = ROLE_RANK[userRole] >= ROLE_RANK.admin;
+        const [wsR, invR, finR] = canManage
+          ? await Promise.all([
+              saveWholesaleToFirestoreDetailed(uid, latestWholesaleRef.current),
+              saveInventoryToFirestoreDetailed(uid, latestInventoryRef.current),
+              saveFinanceToFirestoreDetailed(uid, latestFinanceRef.current),
+            ])
+          : [{ ok: true as const }, { ok: true as const }, { ok: true as const }];
+        const fails: string[] = [];
+        const nextPending: string[] = [];
+        if (!coreOk) {
+          fails.push('মূল শপ/অর্ডার');
+          nextPending.push('shop');
+        }
+        if (!wsR.ok) {
+          fails.push(`পাইকারি (${wsR.error || 'ত্রুটি'})`);
+          nextPending.push('wholesale');
+        }
+        if (!invR.ok) {
+          fails.push(`ইনভেন্টরি (${invR.error || 'ত্রুটি'})`);
+          nextPending.push('inventory');
+        }
+        if (!finR.ok) {
+          fails.push(`লাভ-ক্ষতি (${finR.error || 'ত্রুটি'})`);
+          nextPending.push('finance');
+        }
+        const unsyncedAudits = auditLogs
+          .filter((a) => a.id && !syncedAuditIdsRef.current.has(a.id))
+          .slice(0, 30);
+        if (unsyncedAudits.length > 0 && ROLE_RANK[userRole] >= ROLE_RANK.moderator) {
+          const audR = await saveAuditLogsToFirestore(uid, unsyncedAudits);
+          if (!audR.ok) {
+            fails.push('পরিবর্তন লগ');
+            nextPending.push('auditLogs');
+          } else {
+            for (const entry of unsyncedAudits) {
+              syncedAuditIdsRef.current.add(entry.id);
+            }
+          }
+        }
+        if (fails.length > 0) {
+          setPendingCloudAreas(nextPending);
+          setCloudError(`এখনো ক্লাউডে সেভ হয়নি: ${fails.join(', ')}`);
+        } else {
+          setPendingCloudAreas([]);
+          setCloudError(null);
+          if (!silentIfClean) {
+            setCloudNotice('সব তথ্য লাইভ Firebase ক্লাউডে সেভ হয়েছে!');
+          }
+          setLastSyncedLabel(
+            new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+          );
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [isShopLinkSession, userRole, runCloudPush, auditLogs]
+  );
+
+  // Automatic background retry every 15s whenever any module is waiting to sync to Firebase
+  useEffect(() => {
+    if (!authReady || !authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) return;
+    if (pendingCloudAreas.length === 0) return;
+    const retryTimer = setInterval(() => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (pushInFlightRef.current) return;
+      void pushAllToCloud(effectiveOwnerUid, true);
+    }, 15000);
+    return () => clearInterval(retryTimer);
+  }, [authReady, authUser, isShopLinkSession, effectiveOwnerUid, pendingCloudAreas.length, pushAllToCloud]);
 
   const backupIntegrationsToCloud = useCallback(
     async (uid: string, onlyIfConfigured = false): Promise<boolean> => {
@@ -948,84 +1012,6 @@ export default function App() {
       setCloudError(null);
       if (showSuccessNotice) setCloudNotice(null);
 
-      // Client shops restore/merge directly from their OWN personal Google Drive
-      if (cloudMode === 'drive') {
-        const token = getDriveAccessToken();
-        if (!token) {
-          setDriveConnected(false);
-          setCloudSyncing(false);
-          return;
-        }
-        try {
-          const res = await loadShopFromGoogleDrive(token);
-          driveFileIdRef.current = res.fileId;
-          if (res.exists && res.snapshot) {
-            const hydrateRes = await apiFetch('/api/sync/hydrate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ ...res.snapshot, mode }),
-            });
-            if (!hydrateRes.ok) {
-              throw new Error('Google Drive ডাটা সার্ভারে রিস্টোর করা যায়নি।');
-            }
-            const hydrated = (await hydrateRes.json()) as BootstrapPayload;
-            setProducts(hydrated.products);
-            setSettings(hydrated.settings);
-            setLogs(hydrated.logs);
-            if (Array.isArray(hydrated.orders)) setOrders(hydrated.orders);
-            if (Array.isArray(hydrated.escalations)) setEscalations(hydrated.escalations);
-            if (Array.isArray(hydrated.customers)) setCustomers(hydrated.customers);
-            if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
-            const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
-            setOrderCounter(nextC);
-            const nextR = typeof hydrated.revision === 'number' ? hydrated.revision : 0;
-            setServerRevision(nextR);
-            latestSnapshotRef.current = {
-              products: hydrated.products,
-              settings: hydrated.settings,
-              orders: Array.isArray(hydrated.orders) ? hydrated.orders : [],
-              escalations: Array.isArray(hydrated.escalations) ? hydrated.escalations : [],
-              customers: Array.isArray(hydrated.customers) ? hydrated.customers : [],
-              logs: hydrated.logs,
-              phoneBridge: hydrated.phoneBridge,
-              orderCounter: nextC,
-            };
-            cloudVerifiedRef.current = true;
-            lastPushedRevRef.current = nextR;
-            hydrateRetryCountRef.current = 0;
-            setDriveConnected(true);
-            setLastSyncedLabel(
-              new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-            );
-            if (showSuccessNotice) {
-              setCloudNotice('আপনার Google Drive থেকে সব ডাটা ফিরিয়ে আনা হয়েছে!');
-            }
-          } else {
-            cloudVerifiedRef.current = true;
-            hydrateRetryCountRef.current = 0;
-            setDriveConnected(true);
-            if (latestSnapshotRef.current && hasRealShopData(latestSnapshotRef.current)) {
-              await runCloudPush(uid, true);
-            }
-            if (showSuccessNotice) {
-              setCloudNotice('আপনার Google Drive-এ প্রথম ব্যাকআপ প্রস্তুত হয়েছে!');
-            }
-          }
-        } catch (err) {
-          if (err instanceof DriveAuthError) {
-            clearDriveAccessToken();
-            setDriveConnected(false);
-            setCloudError(err.message);
-          } else {
-            setCloudError('Google Drive থেকে ডাটা লোড করা যায়নি — আবার চেষ্টা করুন।');
-          }
-        } finally {
-          hydratingRef.current = false;
-          setCloudSyncing(false);
-        }
-        return;
-      }
-
       try {
         if (mode === 'restore') {
           pendingDeletesRef.current = createEmptyTombstones();
@@ -1035,14 +1021,20 @@ export default function App() {
         }
         const activeTombstones = pendingDeletesRef.current;
 
+        const canManage = ROLE_RANK[userRole] >= ROLE_RANK.admin;
+        const isPrimaryOwner = userRole === 'owner';
+
         const [res, cloudWs, cloudInv, cloudFin, cloudAudit, cloudInt] = await Promise.all([
           loadShopFromFirestore(uid),
           loadWholesaleFromFirestore(uid),
           loadInventoryFromFirestore(uid),
-          loadFinanceFromFirestore(uid),
-          loadAuditLogsFromFirestore(uid),
-          loadIntegrationsFromFirestore(uid),
+          canManage ? loadFinanceFromFirestore(uid) : Promise.resolve(null),
+          canManage ? loadAuditLogsFromFirestore(uid) : Promise.resolve([]),
+          isPrimaryOwner ? loadIntegrationsFromFirestore(uid) : Promise.resolve(null),
         ]);
+        for (const a of cloudAudit) {
+          if (a.id) syncedAuditIdsRef.current.add(a.id);
+        }
         const cloudHasData = res.exists && hasRealShopData(res.snapshot);
 
         if (cloudHasData && res.snapshot) {
@@ -1319,36 +1311,205 @@ export default function App() {
         setCloudSyncing(false);
       }
     },
-    [cloudMode, runCloudPush, backupIntegrationsToCloud]
+    [userRole, runCloudPush, backupIntegrationsToCloud]
   );
 
-  // Initial safe cloud restore/merge on every Google Sign-In — wait for userRoleLoaded FIRST!
+  // Initial safe live cloud restore/merge on verified sign-in — wait for userRoleLoaded & effectiveOwnerUid FIRST!
   useEffect(() => {
-    if (!authReady || !authUser || !userRoleLoaded || loading || accessDeniedMessage) return;
-    if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
-    if (cloudMode === 'drive' && !getDriveAccessToken()) return;
-    if (hydratedForUidRef.current === authUser.uid) return;
-    hydratedForUidRef.current = authUser.uid;
-    void hydrateFromCloud(authUser.uid, 'merge', false);
-  }, [authReady, authUser, userRoleLoaded, loading, accessDeniedMessage, userRole, cloudMode, driveConnected, hydrateFromCloud]);
+    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || loading || accessDeniedMessage) return;
+    if (!effectiveOwnerUid) return;
+    if (hydratedForUidRef.current === effectiveOwnerUid) return;
+    hydratedForUidRef.current = effectiveOwnerUid;
+    void hydrateFromCloud(effectiveOwnerUid, 'merge', false);
+  }, [authReady, authUser, userRoleLoaded, loading, accessDeniedMessage, effectiveOwnerUid, hydrateFromCloud]);
+
+  // Sync team members list to /shops/{ownerId}/members/{email} so Firestore rules enforce roles live
+  useEffect(() => {
+    if (!authReady || !authUser?.emailVerified || isShopLinkSession) return;
+    if (userRole !== 'owner' || !effectiveOwnerUid || !cloudVerifiedRef.current) return;
+    if (teamMembers.length === 0) return;
+    void syncTeamMembersToFirestore(effectiveOwnerUid, teamMembers);
+  }, [authReady, authUser, isShopLinkSession, userRole, effectiveOwnerUid, teamMembers]);
+
+  // Real-time live Firebase listener (onSnapshot) for ALL shop data across devices
+  useEffect(() => {
+    if (!authReady || !authUser?.emailVerified || isShopLinkSession || accessDeniedMessage) return;
+    if (!effectiveOwnerUid || !userRoleLoaded) return;
+    const canReadFinance = ROLE_RANK[userRole] >= ROLE_RANK.admin;
+    const stampLive = () =>
+      setLastSyncedLabel(
+        new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+      );
+    const unsub = subscribeToLiveShopUpdates(effectiveOwnerUid, canReadFinance, {
+      onShopRoot: (incoming) => {
+        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
+        setSettings((prev) => {
+          if (
+            prev.updatedAt &&
+            incoming.settings.updatedAt &&
+            prev.updatedAt > incoming.settings.updatedAt
+          ) {
+            return prev;
+          }
+          if (isCustomizedSettings(incoming.settings)) {
+            writeLocalSettingsBackup(incoming.settings);
+          }
+          return incoming.settings;
+        });
+        setPhoneBridge((prev) => {
+          if (
+            prev.updatedAt &&
+            incoming.phoneBridge.updatedAt &&
+            prev.updatedAt > incoming.phoneBridge.updatedAt
+          ) {
+            return prev;
+          }
+          return incoming.phoneBridge;
+        });
+        setOrderCounter((prev) => Math.max(prev, incoming.orderCounter));
+        if (incoming.workspaces.length > 0) setWorkspaces(incoming.workspaces);
+        if (incoming.teamMembers.length > 0) setTeamMembers(incoming.teamMembers);
+        syncHashesRef.current.shop = JSON.stringify({
+          settings: incoming.settings,
+          phoneBridge: incoming.phoneBridge,
+          orderCounter: incoming.orderCounter,
+          workspaces: incoming.workspaces,
+          teamMembers: incoming.teamMembers,
+        });
+        stampLive();
+      },
+      onProducts: (incomingProducts) => {
+        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
+        const tomb = pendingDeletesRef.current.products;
+        const filtered = incomingProducts.filter(
+          (p) => !tomb.has(p.id) && !tomb.has(safeDocId(p.id))
+        );
+        if (filtered.length === 0) return;
+        setProducts((prev) => {
+          const prevJson = JSON.stringify(prev);
+          const nextJson = JSON.stringify(filtered);
+          if (prevJson === nextJson) return prev;
+          return filtered;
+        });
+        const nextMap = new Map<string, string>();
+        for (const p of filtered) {
+          nextMap.set(safeDocId(p.id), JSON.stringify(p));
+        }
+        syncHashesRef.current.products = nextMap;
+        stampLive();
+      },
+      onOrders: (incomingOrders) => {
+        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
+        const tomb = pendingDeletesRef.current.orders;
+        const filtered = incomingOrders.filter(
+          (o) => !tomb.has(o.id) && !tomb.has(safeDocId(o.id))
+        );
+        setOrders((prev) => {
+          const prevJson = JSON.stringify(prev);
+          const nextJson = JSON.stringify(filtered);
+          if (prevJson === nextJson) return prev;
+          return filtered;
+        });
+        const nextMap = new Map<string, string>();
+        for (const o of filtered) {
+          nextMap.set(safeDocId(o.id), JSON.stringify(o));
+        }
+        syncHashesRef.current.orders = nextMap;
+        stampLive();
+      },
+      onEscalations: (incomingEsc) => {
+        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
+        const tomb = pendingDeletesRef.current.escalations;
+        const filtered = incomingEsc.filter(
+          (e) => !tomb.has(e.id) && !tomb.has(safeDocId(e.id))
+        );
+        setEscalations((prev) => {
+          const prevJson = JSON.stringify(prev);
+          const nextJson = JSON.stringify(filtered);
+          if (prevJson === nextJson) return prev;
+          return filtered;
+        });
+        const nextMap = new Map<string, string>();
+        for (const e of filtered) {
+          nextMap.set(safeDocId(e.id), JSON.stringify(e));
+        }
+        syncHashesRef.current.escalations = nextMap;
+      },
+      onCustomers: (incomingCust) => {
+        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
+        setCustomers((prev) => {
+          const prevJson = JSON.stringify(prev);
+          const nextJson = JSON.stringify(incomingCust);
+          if (prevJson === nextJson) return prev;
+          return incomingCust;
+        });
+        const nextMap = new Map<string, string>();
+        for (const c of incomingCust) {
+          nextMap.set(safeDocId(c.key), JSON.stringify(c));
+        }
+        syncHashesRef.current.customers = nextMap;
+      },
+      onWholesale: (incomingWs) => {
+        setWholesaleConfig((prev) => {
+          if (prev.updatedAt && incomingWs.updatedAt && prev.updatedAt > incomingWs.updatedAt) {
+            return prev;
+          }
+          return incomingWs;
+        });
+        stampLive();
+      },
+      onInventory: (incomingInv) => {
+        setInventoryConfig((prev) => {
+          if (prev.updatedAt && incomingInv.updatedAt && prev.updatedAt > incomingInv.updatedAt) {
+            return prev;
+          }
+          return incomingInv;
+        });
+        stampLive();
+      },
+      onFinance: (incomingFin) => {
+        setFinanceConfig((prev) => {
+          if (prev.updatedAt && incomingFin.updatedAt && prev.updatedAt > incomingFin.updatedAt) {
+            return prev;
+          }
+          return incomingFin;
+        });
+      },
+      onAuditLogs: (rows) => {
+        for (const r of rows) {
+          if (r.id) syncedAuditIdsRef.current.add(r.id);
+        }
+        setAuditLogs((prev) => {
+          const map = new Map<string, AuditLogEntry>();
+          for (const item of [...rows, ...prev]) {
+            if (item.id && !map.has(item.id)) map.set(item.id, item);
+          }
+          return Array.from(map.values())
+            .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
+            .slice(0, 300);
+        });
+      },
+    });
+    return unsub;
+  }, [authReady, authUser, isShopLinkSession, accessDeniedMessage, effectiveOwnerUid, userRoleLoaded, userRole]);
 
   // Automatic background re-sync whenever internet reconnects (zero manual clicks)
   useEffect(() => {
-    if (!authReady || !authUser || !userRoleLoaded || ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || !effectiveOwnerUid) return;
     const onOnline = () => {
-      if (cloudMode === 'drive' && !getDriveAccessToken()) return;
-      void hydrateFromCloud(authUser.uid, 'merge', false);
+      void hydrateFromCloud(effectiveOwnerUid, 'merge', false);
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [authReady, authUser, userRoleLoaded, userRole, cloudMode, hydrateFromCloud]);
+  }, [authReady, authUser, userRoleLoaded, effectiveOwnerUid, hydrateFromCloud]);
 
   // Flush pending cloud save immediately before tab closes / publishes / hides
   useEffect(() => {
-    if (!authReady || !authUser || !userRoleLoaded || ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || !effectiveOwnerUid) return;
+    if (ROLE_RANK[userRole] < ROLE_RANK.moderator) return;
     const flushNow = () => {
       if (cloudVerifiedRef.current && latestSnapshotRef.current) {
-        void runCloudPush(authUser.uid, false);
+        void runCloudPush(effectiveOwnerUid, false);
       }
     };
     const onVisibility = () => {
@@ -1360,7 +1521,7 @@ export default function App() {
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [authReady, authUser, userRoleLoaded, userRole, runCloudPush]);
+  }, [authReady, authUser, userRoleLoaded, effectiveOwnerUid, userRole, runCloudPush]);
 
   // Keep latestSnapshotRef synced with immediate local UI mutations too
   useEffect(() => {
@@ -1395,9 +1556,9 @@ export default function App() {
         teamMembers,
       };
       latestSnapshotRef.current = { ...base, ...patch };
-      if (authUser && ROLE_RANK[userRole] >= ROLE_RANK.admin) {
+      if (authUser?.emailVerified && effectiveOwnerUid && ROLE_RANK[userRole] >= ROLE_RANK.moderator) {
         if (cloudVerifiedRef.current) {
-          void runCloudPush(authUser.uid, true);
+          void runCloudPush(effectiveOwnerUid, true);
         } else {
           // Queue instead of dropping edits made during initial hydration right after Publish!
           pendingPushRef.current = true;
@@ -1406,6 +1567,7 @@ export default function App() {
     },
     [
       authUser,
+      effectiveOwnerUid,
       userRole,
       products,
       settings,
@@ -1423,10 +1585,10 @@ export default function App() {
 
   // Instant debounced auto-push (500ms) on ANY real content change — never waits for 6s polling!
   useEffect(() => {
-    if (!authReady || !authUser || !userRoleLoaded || loading || accessDeniedMessage) return;
-    if (ROLE_RANK[userRole] < ROLE_RANK.admin) return;
+    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || loading || accessDeniedMessage) return;
+    if (!effectiveOwnerUid || ROLE_RANK[userRole] < ROLE_RANK.moderator) return;
     if (!cloudVerifiedRef.current) return;
-    if (hydratedForUidRef.current !== authUser.uid) return;
+    if (hydratedForUidRef.current !== effectiveOwnerUid) return;
     const digest = JSON.stringify({
       products,
       settings,
@@ -1442,7 +1604,7 @@ export default function App() {
       return;
     }
     const timer = setTimeout(() => {
-      void runCloudPush(authUser.uid, false);
+      void runCloudPush(effectiveOwnerUid, false);
     }, 500);
     return () => clearTimeout(timer);
   }, [
@@ -1451,6 +1613,7 @@ export default function App() {
     userRoleLoaded,
     loading,
     accessDeniedMessage,
+    effectiveOwnerUid,
     userRole,
     serverRevision,
     products,
@@ -1467,26 +1630,20 @@ export default function App() {
 
   const handleExplicitCloudDelete = useCallback(
     async (sub: 'products' | 'orders' | 'escalations', id: string): Promise<boolean> => {
-      if (!authUser) return true;
+      if (!authUser?.emailVerified || !effectiveOwnerUid) return true;
       const hashedId = safeDocId(id);
       // 1. Register persistent tombstone & clear hash SYNCHRONOUSLY before any push can fire
       pendingDeletesRef.current[sub].add(id);
       pendingDeletesRef.current[sub].add(hashedId);
-      writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
+      writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
       syncHashesRef.current[sub].delete(hashedId);
-      if (cloudMode !== 'firebase') {
-        if (cloudMode === 'drive' && cloudVerifiedRef.current) {
-          void runCloudPush(authUser.uid, true);
-        }
-        return true;
-      }
       try {
-        await deleteFirestoreDoc(authUser.uid, sub, id);
+        await deleteFirestoreDoc(effectiveOwnerUid, sub, id);
         return true;
       } catch {
         try {
           await new Promise((r) => setTimeout(r, 700));
-          await deleteFirestoreDoc(authUser.uid, sub, id);
+          await deleteFirestoreDoc(effectiveOwnerUid, sub, id);
           return true;
         } catch {
           setCloudError(
@@ -1496,7 +1653,7 @@ export default function App() {
         }
       }
     },
-    [authUser, cloudMode, runCloudPush]
+    [authUser, effectiveOwnerUid]
   );
 
   const visibleNavItems = NAV_ITEMS.filter(
@@ -1530,20 +1687,52 @@ export default function App() {
     setError(null);
     try {
       await signInWithGoogle(loginHintEmail);
-      setDriveConnected(Boolean(getDriveAccessToken()));
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-blocked') {
         setCloudError(
-          'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি চালু করে আবার চেষ্টা করুন অথবা শপ লগইন লিংক ব্যবহার করুন।'
+          'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি চালু করে আবার চেষ্টা করুন অথবা ইমেইল ও পাসওয়ার্ড ব্যবহার করুন।'
         );
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setCloudError('লগইন উইন্ডো বন্ধ করা হয়েছে। আবার অ্যাকাউন্ট বেছে নিন।');
       } else {
-        setCloudError(
-          'Google সাইন-ইন সম্পন্ন হয়নি। পুনরায় চেষ্টা করুন অথবা “শপ লগইন লিংক” ট্যাব থেকে সরাসরি প্রবেশ করুন।'
-        );
+        setCloudError(formatAuthErrorBn(err));
       }
+    }
+  }
+
+  async function handleResendVerification() {
+    setVerifyBusy(true);
+    setVerifyMsg(null);
+    try {
+      await resendVerificationEmail();
+      setVerifyMsg('যাচাই লিংক আবার পাঠানো হয়েছে — ইমেইল ইনবক্স (বা Spam) চেক করুন।');
+    } catch (err) {
+      setVerifyMsg(formatAuthErrorBn(err));
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+
+  async function handleCheckVerification() {
+    setVerifyBusy(true);
+    setVerifyMsg(null);
+    try {
+      if (auth.currentUser) {
+        await auth.currentUser.reload();
+        if (auth.currentUser.emailVerified) {
+          await auth.currentUser.getIdToken(true);
+          setAuthUser(auth.currentUser);
+          setLoading(true);
+          setVerifyMsg(null);
+        } else {
+          setVerifyMsg('এখনো ইমেইল ভেরিফাই হয়নি। ইমেইলের লিংকে ক্লিক করে আবার চেষ্টা করুন।');
+        }
+      }
+    } catch (err) {
+      setVerifyMsg(formatAuthErrorBn(err));
+    } finally {
+      setVerifyBusy(false);
     }
   }
 
@@ -1579,27 +1768,6 @@ export default function App() {
       setCloudError('সার্ভারে সংযোগ করা যায়নি — পুনরায় চেষ্টা করুন।');
     } finally {
       setShopLinkBusy(false);
-    }
-  }
-
-  async function handleConnectDrive() {
-    if (!authUser) {
-      await handleCloudSignIn();
-      return;
-    }
-    setCloudError(null);
-    setCloudNotice(null);
-    setCloudSyncing(true);
-    try {
-      await connectGoogleDrive();
-      setDriveConnected(true);
-      hydratedForUidRef.current = authUser.uid;
-      await hydrateFromCloud(authUser.uid, 'merge', true);
-    } catch (err) {
-      setCloudError(
-        err instanceof Error ? err.message : 'Google Drive সংযোগ ব্যর্থ হয়েছে। পুনরায় চেষ্টা করুন।'
-      );
-      setCloudSyncing(false);
     }
   }
 
@@ -1653,6 +1821,62 @@ export default function App() {
         onShopLinkSubmit={handleShopLinkSubmit}
         onGoogleSignIn={handleCloudSignIn}
       />
+    );
+  }
+
+  // Strict Email Verification Gate for Email/Password accounts (required by Firestore security rules)
+  if (isEmailUnverified) {
+    return (
+      <div className="min-h-screen bg-[#060a12] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-[#0b1220] rounded-2xl border border-teal-400/25 p-7 text-center space-y-5 shadow-2xl">
+          <div className="h-12 w-12 mx-auto rounded-2xl bg-teal-500/15 border border-teal-400/30 text-teal-300 flex items-center justify-center">
+            <MailCheck className="h-6 w-6" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display text-lg font-semibold text-white">ইমেইল যাচাই করুন</h1>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              নিরাপদ লাইভ Firebase অ্যাক্সেসের জন্য আপনার ইমেইলে পাঠানো যাচাই লিংকে ক্লিক করুন।
+            </p>
+            {activeEmailLabel && (
+              <p className="text-xs font-mono text-teal-200 bg-white/[0.04] border border-white/[0.08] rounded-xl py-2.5 px-3 break-all">
+                {activeEmailLabel}
+              </p>
+            )}
+            {verifyMsg && (
+              <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-400/25 rounded-xl py-2 px-3">
+                {verifyMsg}
+              </p>
+            )}
+          </div>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={verifyBusy}
+              onClick={() => void handleCheckVerification()}
+              className="w-full h-10 px-5 bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${verifyBusy ? 'animate-spin' : ''}`} />
+              যাচাই হয়েছে — প্রবেশ করুন
+            </button>
+            <button
+              type="button"
+              disabled={verifyBusy}
+              onClick={() => void handleResendVerification()}
+              className="w-full h-10 px-5 bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] text-white text-xs font-medium rounded-xl cursor-pointer disabled:opacity-60"
+            >
+              আবার যাচাই লিংক পাঠান
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCloudSignOut()}
+              className="w-full h-9 text-xs text-slate-400 hover:text-rose-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              অন্য অ্যাকাউন্টে লগইন করুন
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -1791,28 +2015,69 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3.5 border-t border-white/[0.06] space-y-3">
-          {ROLE_RANK[userRole] >= ROLE_RANK.admin && authUser && (
-            <CloudSyncCard
-              variant="dark"
-              user={authUser}
-              authReady={authReady}
-              syncing={cloudSyncing}
-              syncError={cloudError}
-              syncNotice={cloudNotice}
-              lastSyncedLabel={lastSyncedLabel}
-              cloudMode={cloudMode}
-              driveConnected={driveConnected}
-              onConnectDrive={() => void handleConnectDrive()}
-              onSignIn={() => void handleCloudSignIn()}
-              onSignOut={() => void handleCloudSignOut()}
-              onManualSync={() => {
-                if (authUser) void runCloudPush(authUser.uid, true);
-              }}
-              onRestoreFromCloud={() => {
-                if (authUser) void hydrateFromCloud(authUser.uid, 'restore', true);
-              }}
-            />
+        <div className="p-3.5 border-t border-white/[0.06] space-y-2.5">
+          {authUser && !isShopLinkSession && (
+            <div className="px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      cloudError || pendingCloudAreas.length > 0
+                        ? 'bg-amber-400'
+                        : cloudSyncing
+                          ? 'bg-teal-300 animate-pulse'
+                          : 'bg-emerald-400'
+                    }`}
+                  />
+                  <span className="text-[11px] font-medium text-slate-200 truncate">
+                    {cloudError || pendingCloudAreas.length > 0
+                      ? 'সিঙ্ক বাকি আছে'
+                      : cloudSyncing
+                        ? 'লাইভ সেভ হচ্ছে...'
+                        : 'লাইভ Firebase চালু'}
+                  </span>
+                </div>
+                {lastSyncedLabel && !cloudError && pendingCloudAreas.length === 0 && (
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {lastSyncedLabel}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(cloudError || pendingCloudAreas.length > 0) && effectiveOwnerUid && (
+                  <button
+                    type="button"
+                    disabled={cloudSyncing}
+                    onClick={() => void pushAllToCloud(effectiveOwnerUid)}
+                    className="flex-1 h-7 px-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 text-[11px] font-medium cursor-pointer disabled:opacity-60"
+                  >
+                    এখনই সেভ
+                  </button>
+                )}
+                {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditLogOpen(true);
+                      setAuditLogsLoading(true);
+                      void apiFetch('/api/audit-logs')
+                        .then((r) => (r.ok ? r.json() : null))
+                        .then((d) => {
+                          if (d && Array.isArray(d.auditLogs)) {
+                            setAuditLogs(d.auditLogs);
+                          }
+                        })
+                        .catch(() => {})
+                        .finally(() => setAuditLogsLoading(false));
+                    }}
+                    className="flex-1 h-7 px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <History className="h-3 w-3 shrink-0" />
+                    পরিবর্তন লগ
+                  </button>
+                )}
+              </div>
+            </div>
           )}
           <PWAInstallButton variant="dark" />
           <div className="pt-1 px-1 flex items-center justify-between gap-2">
@@ -1821,19 +2086,38 @@ export default function App() {
                 {isShopLinkSession && shopSession?.shopName ? shopSession.shopName : settings.shopName}
               </p>
               <p className="text-[11px] text-slate-400 truncate">
-                {ROLE_SHORT_LABELS[userRole]}
-                {activeEmailLabel ? ` · ${activeEmailLabel}` : ''}
+                {(() => {
+                  const matched = teamMembers.find(
+                    (m) => m.email.trim().toLowerCase() === activeEmailLabel.trim().toLowerCase()
+                  );
+                  return matched?.displayName
+                    ? `${matched.displayName} · ${ROLE_SHORT_LABELS[userRole]}`
+                    : `${ROLE_SHORT_LABELS[userRole]}${activeEmailLabel ? ` · ${activeEmailLabel}` : ''}`;
+                })()}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCloudSignOut()}
-              title="সাইন-আউট"
-              aria-label="সাইন-আউট"
-              className="h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {authUser && !isShopLinkSession && (
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalOpen(true)}
+                  title="পাসওয়ার্ড পরিবর্তন"
+                  aria-label="পাসওয়ার্ড পরিবর্তন"
+                  className="h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-teal-500/20 text-slate-300 hover:text-teal-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleCloudSignOut()}
+                title="সাইন-আউট"
+                aria-label="সাইন-আউট"
+                className="h-8 w-8 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -1901,29 +2185,52 @@ export default function App() {
               })}
             </nav>
             <div className="p-4 border-t border-white/[0.06] space-y-3">
-              {ROLE_RANK[userRole] >= ROLE_RANK.admin && authUser && (
-                <CloudSyncCard
-                  variant="dark"
-                  user={authUser}
-                  authReady={authReady}
-                  syncing={cloudSyncing}
-                  syncError={cloudError}
-                  syncNotice={cloudNotice}
-                  lastSyncedLabel={lastSyncedLabel}
-                  cloudMode={cloudMode}
-                  driveConnected={driveConnected}
-                  onConnectDrive={() => void handleConnectDrive()}
-                  onSignIn={() => void handleCloudSignIn()}
-                  onSignOut={() => void handleCloudSignOut()}
-                  onManualSync={() => {
-                    if (authUser) void runCloudPush(authUser.uid, true);
-                  }}
-                  onRestoreFromCloud={() => {
-                    if (authUser) void hydrateFromCloud(authUser.uid, 'restore', true);
-                  }}
-                />
+              {authUser && !isShopLinkSession && (
+                <div className="px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`h-2 w-2 rounded-full shrink-0 ${
+                        cloudError || pendingCloudAreas.length > 0
+                          ? 'bg-amber-400'
+                          : cloudSyncing
+                            ? 'bg-teal-300 animate-pulse'
+                            : 'bg-emerald-400'
+                      }`}
+                    />
+                    <span className="text-[11px] font-medium text-slate-200 truncate">
+                      {cloudError || pendingCloudAreas.length > 0
+                        ? 'সিঙ্ক বাকি আছে'
+                        : cloudSyncing
+                          ? 'লাইভ সেভ হচ্ছে...'
+                          : 'লাইভ Firebase চালু'}
+                    </span>
+                  </div>
+                  {(cloudError || pendingCloudAreas.length > 0) && effectiveOwnerUid && (
+                    <button
+                      type="button"
+                      disabled={cloudSyncing}
+                      onClick={() => void pushAllToCloud(effectiveOwnerUid)}
+                      className="h-7 px-2.5 rounded-lg bg-amber-500/20 border border-amber-400/30 text-amber-200 text-[11px] font-medium cursor-pointer shrink-0"
+                    >
+                      এখনই সেভ
+                    </button>
+                  )}
+                </div>
               )}
               <PWAInstallButton variant="dark" />
+              {authUser && !isShopLinkSession && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setPasswordModalOpen(true);
+                  }}
+                  className="w-full h-9 px-3 border border-white/[0.1] bg-white/[0.05] text-slate-200 text-xs font-medium rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  অ্যাকাউন্ট ও পাসওয়ার্ড
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleCloudSignOut()}
@@ -2023,46 +2330,12 @@ export default function App() {
                   </p>
                 </div>
               </div>
-              {authUser && !isShopLinkSession && cloudMode === 'firebase' && (
+              {authUser?.emailVerified && !isShopLinkSession && effectiveOwnerUid && (
                 <button
                   type="button"
                   disabled={cloudSyncing}
                   onClick={() => {
-                    void (async () => {
-                      const uid = authUser.uid;
-                      setCloudSyncing(true);
-                      setCloudError(null);
-                      try {
-                        await runCloudPush(uid, true);
-                        const [wsR, invR, finR] = await Promise.all([
-                          saveWholesaleToFirestoreDetailed(uid, latestWholesaleRef.current),
-                          saveInventoryToFirestoreDetailed(uid, latestInventoryRef.current),
-                          saveFinanceToFirestoreDetailed(uid, latestFinanceRef.current),
-                        ]);
-                        const fails: string[] = [];
-                        if (!wsR.ok) fails.push(`পাইকারি (${wsR.error || 'ত্রুটি'})`);
-                        if (!invR.ok) fails.push(`ইনভেন্টরি (${invR.error || 'ত্রুটি'})`);
-                        if (!finR.ok) fails.push(`লাভ-ক্ষতি (${finR.error || 'ত্রুটি'})`);
-                        if (auditLogs.length > 0) {
-                          const audR = await saveAuditLogsToFirestore(uid, auditLogs.slice(0, 30));
-                          if (!audR.ok) fails.push('পরিবর্তন লগ');
-                        }
-                        if (fails.length > 0) {
-                          setCloudError(`এখনো সেভ হয়নি: ${fails.join(', ')}`);
-                        } else {
-                          setPendingCloudAreas([]);
-                          setCloudNotice('সব তথ্য সফলভাবে ক্লাউডে ব্যাকআপ হয়েছে!');
-                          setLastSyncedLabel(
-                            new Date().toLocaleTimeString('bn-BD', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })
-                          );
-                        }
-                      } finally {
-                        setCloudSyncing(false);
-                      }
-                    })();
+                    void pushAllToCloud(effectiveOwnerUid);
                   }}
                   className="shrink-0 h-9 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                 >
@@ -2162,15 +2435,17 @@ export default function App() {
                 if (auditEntry) {
                   setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
                 }
-                if (!authUser || isShopLinkSession || cloudMode !== 'firebase') {
-                  const errMsg = 'ক্লাউডে ব্যাকআপ নিতে মালিকের Google অ্যাকাউন্ট দিয়ে লগইন করুন।';
+                if (!authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) {
+                  const errMsg = 'ক্লাউডে সেভ করতে ভেরিফাইড ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।';
                   setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
                   setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
                   return { ok: false, error: errMsg };
                 }
-                const res = await saveFinanceToFirestoreDetailed(authUser.uid, norm);
+                const res = await saveFinanceToFirestoreDetailed(effectiveOwnerUid, norm);
                 if (auditEntry) {
-                  void saveAuditLogsToFirestore(authUser.uid, [auditEntry]);
+                  void saveAuditLogsToFirestore(effectiveOwnerUid, [auditEntry]).then((ar) => {
+                    if (ar.ok && auditEntry.id) syncedAuditIdsRef.current.add(auditEntry.id);
+                  });
                 }
                 if (!res.ok) {
                   setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
@@ -2216,7 +2491,9 @@ export default function App() {
                     pendingDeletesRef.current.escalations.delete(e.id);
                     pendingDeletesRef.current.escalations.delete(safeDocId(e.id));
                   }
-                  writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
+                  if (effectiveOwnerUid) {
+                    writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
+                  }
                 }
                 setProducts(payload.products);
                 setSettings(payload.settings);
@@ -2255,15 +2532,17 @@ export default function App() {
                 if (auditEntry) {
                   setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
                 }
-                if (!authUser || isShopLinkSession || cloudMode !== 'firebase') {
-                  const errMsg = 'ক্লাউডে ব্যাকআপ নিতে মালিকের Google অ্যাকাউন্ট দিয়ে লগইন করুন।';
+                if (!authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) {
+                  const errMsg = 'ক্লাউডে সেভ করতে ভেরিফাইড ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।';
                   setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
                   setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
                   return { ok: false, error: errMsg };
                 }
-                const res = await saveWholesaleToFirestoreDetailed(authUser.uid, next);
+                const res = await saveWholesaleToFirestoreDetailed(effectiveOwnerUid, next);
                 if (auditEntry) {
-                  void saveAuditLogsToFirestore(authUser.uid, [auditEntry]);
+                  void saveAuditLogsToFirestore(effectiveOwnerUid, [auditEntry]).then((ar) => {
+                    if (ar.ok && auditEntry.id) syncedAuditIdsRef.current.add(auditEntry.id);
+                  });
                 }
                 if (!res.ok) {
                   setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
@@ -2286,14 +2565,30 @@ export default function App() {
               shopName={settings.shopName}
               shopPhone={settings.orderPhone}
               onInventorySaved={async (next) => {
+                const prevInv = inventoryConfig;
                 setInventoryConfig(next);
-                if (!authUser || isShopLinkSession || cloudMode !== 'firebase') {
-                  const errMsg = 'ক্লাউডে ব্যাকআপ নিতে মালিকের Google অ্যাকাউন্ট দিয়ে লগইন করুন।';
+                const auditEntry: AuditLogEntry = {
+                  id: `aud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                  timestamp: new Date().toISOString(),
+                  area: 'inventory',
+                  action: 'updated',
+                  actorEmail: activeEmailLabel,
+                  actorRole: userRole,
+                  summary: 'ইনভেন্টরি ও সাপ্লায়ার তথ্য আপডেট হয়েছে',
+                  beforeSummary: `সাপ্লায়ার: ${prevInv.suppliers.length}, ক্রয়: ${prevInv.purchases.length}, পেমেন্ট: ${prevInv.payments.length}, অর্ডার-ক্রয়: ${(prevInv.orderPurchases || []).length}`,
+                  afterSummary: `সাপ্লায়ার: ${next.suppliers.length}, ক্রয়: ${next.purchases.length}, পেমেন্ট: ${next.payments.length}, অর্ডার-ক্রয়: ${(next.orderPurchases || []).length}`,
+                };
+                setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+                if (!authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) {
+                  const errMsg = 'ক্লাউডে সেভ করতে ভেরিফাইড ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।';
                   setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
                   setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
                   return false;
                 }
-                const res = await saveInventoryToFirestoreDetailed(authUser.uid, next);
+                const res = await saveInventoryToFirestoreDetailed(effectiveOwnerUid, next);
+                void saveAuditLogsToFirestore(effectiveOwnerUid, [auditEntry]).then((ar) => {
+                  if (ar.ok && auditEntry.id) syncedAuditIdsRef.current.add(auditEntry.id);
+                });
                 if (!res.ok) {
                   setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
                   setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${res.error || ''}`);
@@ -2325,12 +2620,12 @@ export default function App() {
               }}
               onDeleteProduct={(id) => handleExplicitCloudDelete('products', id)}
               onKnowledgeImported={(nextProducts, nextSettings) => {
-                if (authUser) {
+                if (effectiveOwnerUid) {
                   for (const p of nextProducts) {
                     pendingDeletesRef.current.products.delete(p.id);
                     pendingDeletesRef.current.products.delete(safeDocId(p.id));
                   }
-                  writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
+                  writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
                 }
                 setProducts(nextProducts);
                 setSettings(nextSettings);
@@ -2349,12 +2644,12 @@ export default function App() {
                 flushSnapshotPatchNow({ settings: nextSettings });
               }}
               onKnowledgeImported={(nextProducts, nextSettings) => {
-                if (authUser) {
+                if (effectiveOwnerUid) {
                   for (const p of nextProducts) {
                     pendingDeletesRef.current.products.delete(p.id);
                     pendingDeletesRef.current.products.delete(safeDocId(p.id));
                   }
-                  writeDeletedTombstones(authUser.uid, pendingDeletesRef.current);
+                  writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
                 }
                 setProducts(nextProducts);
                 setSettings(nextSettings);
@@ -2367,8 +2662,8 @@ export default function App() {
             <IntegrationsView
               reloadKey={integrationsReloadKey}
               onIntegrationsSaved={
-                authUser && !isShopLinkSession && cloudMode === 'firebase'
-                  ? () => backupIntegrationsToCloud(authUser.uid, false)
+                authUser?.emailVerified && !isShopLinkSession && userRole === 'owner' && effectiveOwnerUid
+                  ? () => backupIntegrationsToCloud(effectiveOwnerUid, false)
                   : undefined
               }
             />
@@ -2482,6 +2777,7 @@ export default function App() {
         open={auditLogOpen}
         onClose={() => setAuditLogOpen(false)}
         logs={auditLogs}
+        teamMembers={teamMembers}
         loading={auditLogsLoading}
         onRefresh={() => {
           setAuditLogsLoading(true);
@@ -2496,6 +2792,15 @@ export default function App() {
             .finally(() => setAuditLogsLoading(false));
         }}
       />
+      {authUser && !isShopLinkSession && (
+        <AccountPasswordModal
+          open={passwordModalOpen}
+          onClose={() => setPasswordModalOpen(false)}
+          user={authUser}
+          roleLabel={ROLE_SHORT_LABELS[userRole]}
+          userRole={userRole}
+        />
+      )}
       <OfflineIndicator />
     </div>
   );

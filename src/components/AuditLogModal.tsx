@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { History, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import type { AuditLogArea, AuditLogEntry, UserRole } from '../types';
+import type { AuditLogArea, AuditLogEntry, TeamMember, UserRole } from '../types';
 
 interface AuditLogModalProps {
   open: boolean;
   onClose: () => void;
   logs: AuditLogEntry[];
+  teamMembers?: TeamMember[];
   loading?: boolean;
   onRefresh?: () => void;
 }
@@ -57,10 +58,21 @@ export function AuditLogModal({
   open,
   onClose,
   logs,
+  teamMembers = [],
   loading = false,
   onRefresh,
 }: AuditLogModalProps) {
   const [selectedArea, setSelectedArea] = useState<AuditLogArea | 'all'>('all');
+
+  const nameByEmail = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of teamMembers) {
+      if (m.email && m.displayName?.trim()) {
+        map.set(m.email.trim().toLowerCase(), m.displayName.trim());
+      }
+    }
+    return map;
+  }, [teamMembers]);
 
   const filtered = useMemo(() => {
     if (selectedArea === 'all') return logs;
@@ -195,8 +207,21 @@ export function AuditLogModal({
                   </div>
                 )}
 
-                <div className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-500">
-                  <span className="truncate">{entry.actorEmail || 'অজানা ব্যবহারকারী'}</span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                  {(() => {
+                    const emailKey = (entry.actorEmail || '').trim().toLowerCase();
+                    const assignedName = nameByEmail.get(emailKey);
+                    return assignedName ? (
+                      <>
+                        <span className="font-semibold text-slate-800">{assignedName}</span>
+                        <span className="text-slate-400 truncate">({entry.actorEmail})</span>
+                      </>
+                    ) : (
+                      <span className="truncate font-medium text-slate-700">
+                        {entry.actorEmail || 'অজানা ব্যবহারকারী'}
+                      </span>
+                    );
+                  })()}
                   <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
                     {ROLE_LABELS[entry.actorRole] || entry.actorRole}
                   </span>

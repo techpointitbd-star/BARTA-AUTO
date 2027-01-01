@@ -242,6 +242,7 @@ interface StoreData {
   inventoryConfig?: import('./src/types').InventoryConfig;
   financeConfig?: import('./src/types').ProfitLossConfig;
   auditLogs?: import('./src/types').AuditLogEntry[];
+  ownerUid?: string;
 }
 
 function createDefaultReplyStats(): ReplyStats {
@@ -532,6 +533,7 @@ function ensureStoreFile(): StoreData {
       auditLogs: Array.isArray(parsed.auditLogs)
         ? parsed.auditLogs.slice(0, MAX_AUDIT_LOGS)
         : [],
+      ownerUid: typeof parsed.ownerUid === 'string' ? parsed.ownerUid.trim() : '',
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -5239,6 +5241,10 @@ function requireDashboardAuth(minRole: UserRole = 'staff', blockShopLink = false
       res.status(403).json({ error: 'এই কাজটি করার অনুমতি আপনার রোলে নেই।' });
       return;
     }
+    if (role === 'owner' && verified.email === PRIMARY_OWNER_EMAIL && store.ownerUid !== verified.uid) {
+      store.ownerUid = verified.uid;
+      saveStore();
+    }
     req.authUser = verified;
     req.authRole = role;
     req.authViaShopLink = false;
@@ -5284,6 +5290,7 @@ function buildBootstrapResponse(
     replyStats: store.replyStats,
     wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
     inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
+    ...(!viaShopLink && store.ownerUid ? { ownerUid: store.ownerUid } : {}),
     ...(ROLE_RANK[effectiveRole] >= ROLE_RANK.admin
       ? {
           financeConfig: normalizeProfitLossConfig(store.financeConfig),

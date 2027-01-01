@@ -36,8 +36,40 @@ service cloud.firestore {
       return isVerified() && request.auth.token.email == 'techpointitbd@gmail.com';
     }
 
+    function isValidMemberEmail(id) {
+      return id is string && id.size() >= 3 && id.size() <= 160 && id.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
+    }
+
+    function memberEmailKey() {
+      return request.auth.token.email.lower();
+    }
+
+    function isActiveMember(ownerId) {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/shops/$(ownerId)/members/$(memberEmailKey())) &&
+        get(/databases/$(database)/documents/shops/$(ownerId)/members/$(memberEmailKey())).data.active == true;
+    }
+
+    function hasMemberRole(ownerId, roles) {
+      return isActiveMember(ownerId) &&
+        get(/databases/$(database)/documents/shops/$(ownerId)/members/$(memberEmailKey())).data.role in roles;
+    }
+
     function isAuthorized(ownerId) {
       return isOwner(ownerId) || isAdmin();
+    }
+
+    function canReadShop(ownerId) {
+      return isAuthorized(ownerId) || hasMemberRole(ownerId, ['owner', 'admin', 'moderator', 'staff']);
+    }
+
+    function canEditOrders(ownerId) {
+      return isAuthorized(ownerId) || hasMemberRole(ownerId, ['owner', 'admin', 'moderator']);
+    }
+
+    function canManageShop(ownerId) {
+      return isAuthorized(ownerId) || hasMemberRole(ownerId, ['owner', 'admin']);
     }
 
     function parentShopExists(ownerId) {
@@ -337,7 +369,7 @@ service cloud.firestore {
 
     // ---- Shop Root & Strictly Isolated Subcollections ----
     match /shops/{ownerId} {
-      allow get: if isValidId(ownerId) && isAuthorized(ownerId);
+      allow get: if isValidId(ownerId) && canReadShop(ownerId);
       allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
 
       allow create: if isValidId(ownerId) &&
@@ -347,7 +379,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       allow update: if isValidId(ownerId) &&
-        isAuthorized(ownerId) &&
+        canManageShop(ownerId) &&
         isValidShopState(incoming(), ownerId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
@@ -364,17 +396,17 @@ service cloud.firestore {
       allow delete: if isValidId(ownerId) && isAdmin();
 
       match /products/{productId} {
-        allow get: if isValidId(ownerId) && isValidId(productId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(productId) && canReadShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canReadShop(ownerId));
 
         allow create: if isValidId(ownerId) && isValidId(productId) &&
-          isAuthorized(ownerId) &&
+          canManageShop(ownerId) &&
           isValidProduct(incoming(), ownerId, productId) &&
           incoming().updatedAt == request.time &&
           parentShopExists(ownerId);
 
         allow update: if isValidId(ownerId) && isValidId(productId) &&
-          isAuthorized(ownerId) &&
+          canManageShop(ownerId) &&
           isValidProduct(incoming(), ownerId, productId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().id == existing().id &&
@@ -386,21 +418,21 @@ service cloud.firestore {
           parentShopExists(ownerId);
 
         allow delete: if isValidId(ownerId) && isValidId(productId) &&
-          isAuthorized(ownerId) && parentShopExists(ownerId);
+          canManageShop(ownerId) && parentShopExists(ownerId);
       }
 
       match /orders/{orderId} {
-        allow get: if isValidId(ownerId) && isValidId(orderId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(orderId) && canReadShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canReadShop(ownerId));
 
         allow create: if isValidId(ownerId) && isValidId(orderId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidOrder(incoming(), ownerId, orderId) &&
           incoming().updatedAt == request.time &&
           parentShopExists(ownerId);
 
         allow update: if isValidId(ownerId) && isValidId(orderId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidOrder(incoming(), ownerId, orderId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().id == existing().id &&
@@ -411,7 +443,7 @@ service cloud.firestore {
             'phone', 'address', 'productId', 'productName', 'quantity',
             'unitPrice', 'items', 'deliveryArea', 'deliveryCharge',
             'discount', 'advanceAmount', 'paymentType', 'paymentMethod', 'codAmount',
-            'totalAmount', 'status', 'courierName', 'trackingCode', 'consignmentId',
+            'totalAmount', 'status', 'courierName', 'courierDeliveryType', 'trackingCode', 'consignmentId',
             'courierStatus', 'courierHold', 'courierHoldReason', 'courierSyncedAt',
             'courierBookedAt', 'customerProblem', 'cancelRequested',
             'cancelReason', 'modificationNote', 'notes', 'updatedAt'
@@ -419,21 +451,21 @@ service cloud.firestore {
           parentShopExists(ownerId);
 
         allow delete: if isValidId(ownerId) && isValidId(orderId) &&
-          isAuthorized(ownerId) && parentShopExists(ownerId);
+          canManageShop(ownerId) && parentShopExists(ownerId);
       }
 
       match /escalations/{escalationId} {
-        allow get: if isValidId(ownerId) && isValidId(escalationId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(escalationId) && canReadShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canReadShop(ownerId));
 
         allow create: if isValidId(ownerId) && isValidId(escalationId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidEscalation(incoming(), ownerId, escalationId) &&
           incoming().updatedAt == request.time &&
           parentShopExists(ownerId);
 
         allow update: if isValidId(ownerId) && isValidId(escalationId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidEscalation(incoming(), ownerId, escalationId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().id == existing().id &&
@@ -446,21 +478,21 @@ service cloud.firestore {
           parentShopExists(ownerId);
 
         allow delete: if isValidId(ownerId) && isValidId(escalationId) &&
-          isAuthorized(ownerId) && parentShopExists(ownerId);
+          canManageShop(ownerId) && parentShopExists(ownerId);
       }
 
       match /customers/{customerId} {
-        allow get: if isValidId(ownerId) && isValidId(customerId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(customerId) && canReadShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canReadShop(ownerId));
 
         allow create: if isValidId(ownerId) && isValidId(customerId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidCustomerProfile(incoming(), ownerId, customerId) &&
           incoming().updatedAt == request.time &&
           parentShopExists(ownerId);
 
         allow update: if isValidId(ownerId) && isValidId(customerId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidCustomerProfile(incoming(), ownerId, customerId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().key == existing().key &&
@@ -472,21 +504,21 @@ service cloud.firestore {
           parentShopExists(ownerId);
 
         allow delete: if isValidId(ownerId) && isValidId(customerId) &&
-          isAuthorized(ownerId) && parentShopExists(ownerId);
+          canManageShop(ownerId) && parentShopExists(ownerId);
       }
 
       match /logs/{logId} {
-        allow get: if isValidId(ownerId) && isValidId(logId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(logId) && canReadShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canReadShop(ownerId));
 
         allow create: if isValidId(ownerId) && isValidId(logId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidReplyLog(incoming(), ownerId, logId) &&
           incoming().updatedAt == request.time &&
           parentShopExists(ownerId);
 
         allow update: if isValidId(ownerId) && isValidId(logId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           isValidReplyLog(incoming(), ownerId, logId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().id == existing().id &&
@@ -499,15 +531,15 @@ service cloud.firestore {
           parentShopExists(ownerId);
 
         allow delete: if isValidId(ownerId) && isValidId(logId) &&
-          isAuthorized(ownerId) && parentShopExists(ownerId);
+          canManageShop(ownerId) && parentShopExists(ownerId);
       }
 
       match /wholesale/{wholesaleId} {
-        allow get: if isValidId(ownerId) && isValidId(wholesaleId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(wholesaleId) && canReadShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canReadShop(ownerId));
 
         allow create, update: if isValidId(ownerId) && isValidId(wholesaleId) &&
-          isAuthorized(ownerId) &&
+          canManageShop(ownerId) &&
           incoming().keys().hasAll(['ownerId', 'enabled', 'headerNote', 'couriers', 'items', 'updatedAt']) &&
           incoming().keys().hasOnly(['ownerId', 'enabled', 'headerNote', 'couriers', 'items', 'updatedAt']) &&
           incoming().ownerId == ownerId &&
@@ -524,11 +556,11 @@ service cloud.firestore {
       }
 
       match /inventory/{inventoryId} {
-        allow get: if isValidId(ownerId) && isValidId(inventoryId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(inventoryId) && canReadShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canReadShop(ownerId));
 
         allow create, update: if isValidId(ownerId) && isValidId(inventoryId) &&
-          isAuthorized(ownerId) &&
+          canManageShop(ownerId) &&
           incoming().keys().hasAll([
             'ownerId', 'suppliers', 'itemStates', 'purchases',
             'payments', 'movements', 'returns', 'deductedOrderIds', 'updatedAt'
@@ -575,12 +607,12 @@ service cloud.firestore {
       }
 
       match /finance/{financeId} {
-        allow get: if isValidId(ownerId) && isValidId(financeId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(financeId) && canManageShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canManageShop(ownerId));
 
         allow create, update: if isValidId(ownerId) && isValidId(financeId) &&
           financeId == 'config' &&
-          isAuthorized(ownerId) &&
+          canManageShop(ownerId) &&
           incoming().keys().hasAll([
             'ownerId', 'courierRules', 'dailyEntries',
             'orderOverrides', 'productCostOverrides', 'updatedAt'
@@ -603,11 +635,11 @@ service cloud.firestore {
       }
 
       match /auditLogs/{auditId} {
-        allow get: if isValidId(ownerId) && isValidId(auditId) && isAuthorized(ownerId);
-        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow get: if isValidId(ownerId) && isValidId(auditId) && canManageShop(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin() || canManageShop(ownerId));
 
         allow create: if isValidId(ownerId) && isValidId(auditId) &&
-          isAuthorized(ownerId) &&
+          canEditOrders(ownerId) &&
           incoming().keys().hasAll([
             'ownerId', 'id', 'timestamp', 'area', 'action',
             'actorEmail', 'actorRole', 'summary', 'updatedAt'
@@ -637,6 +669,29 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isValidId(ownerId) && isValidId(auditId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /members/{memberEmail} {
+        allow get: if isValidId(ownerId) && isValidMemberEmail(memberEmail) &&
+          (isAuthorized(ownerId) || (isVerified() && memberEmailKey() == memberEmail));
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create, update: if isValidId(ownerId) && isValidMemberEmail(memberEmail) &&
+          isAuthorized(ownerId) &&
+          incoming().keys().hasAll(['ownerId', 'email', 'displayName', 'role', 'active', 'addedBy', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'email', 'displayName', 'role', 'active', 'addedBy', 'updatedAt']) &&
+          incoming().ownerId == ownerId &&
+          incoming().email == memberEmail &&
+          isBoundedString(incoming().displayName, 1, 80) &&
+          incoming().role in ['owner', 'admin', 'moderator', 'staff'] &&
+          incoming().active is bool &&
+          isBoundedString(incoming().addedBy, 0, 160) &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidMemberEmail(memberEmail) &&
           isAuthorized(ownerId) && parentShopExists(ownerId);
       }
     }

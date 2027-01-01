@@ -5,10 +5,12 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   where,
   writeBatch,
+  type Unsubscribe,
   type WriteBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -1513,6 +1515,439 @@ export async function saveAuditLogsToFirestore(
     console.error('Firestore audit logs save failed:', err);
     return { ok: false, error: formatCloudSaveError(err) };
   }
+}
+
+export async function syncTeamMembersToFirestore(
+  ownerId: string,
+  members: TeamMember[]
+): Promise<CloudSaveResult> {
+  try {
+    const validMembers = members
+      .filter((m) => m && typeof m.email === 'string' && /^[^/\s]+@[^/\s]+\.[^/\s]+$/.test(m.email.trim().toLowerCase()))
+      .slice(0, 100);
+    const existingSnap = await getDocs(
+      query(collection(db, 'shops', ownerId, 'members'), where('ownerId', '==', ownerId), limit(120))
+    );
+    const desiredEmails = new Set(validMembers.map((m) => m.email.trim().toLowerCase()));
+    const batch = writeBatch(db);
+    for (const d of existingSnap.docs) {
+      if (!desiredEmails.has(d.id.toLowerCase())) {
+        batch.delete(d.ref);
+      }
+    }
+    for (const m of validMembers) {
+      const emailKey = m.email.trim().toLowerCase();
+      batch.set(doc(db, 'shops', ownerId, 'members', emailKey), {
+        ownerId,
+        email: emailKey,
+        displayName: trimStr(m.displayName || emailKey.split('@')[0], 80),
+        role: safeTeamRole(m.role),
+        active: m.active !== false,
+        addedBy: trimStr(m.addedBy || '', 160),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return { ok: true };
+  } catch (err) {
+    console.error('Firestore team members sync failed:', err);
+    return { ok: false, error: formatCloudSaveError(err) };
+  }
+}
+
+export interface LiveShopCallbacks {
+  onShopRoot?: (payload: {
+    settings: StoreSettings;
+    phoneBridge: PhoneBridgeConfig;
+    orderCounter: number;
+    workspaces: WorkspaceSummary[];
+    teamMembers: TeamMember[];
+  }) => void;
+  onProducts?: (products: Product[]) => void;
+  onOrders?: (orders: Order[]) => void;
+  onEscalations?: (escalations: Escalation[]) => void;
+  onCustomers?: (customers: CustomerProfile[]) => void;
+  onWholesale?: (config: import('../types').WholesaleConfig) => void;
+  onInventory?: (config: import('../types').InventoryConfig) => void;
+  onFinance?: (config: import('../types').ProfitLossConfig) => void;
+  onAuditLogs?: (entries: import('../types').AuditLogEntry[]) => void;
+  onError?: (err: unknown) => void;
+}
+
+export function subscribeToLiveShopUpdates(
+  ownerId: string,
+  canReadFinance: boolean,
+  callbacks: LiveShopCallbacks
+): () => void {
+  const unsubs: Unsubscribe[] = [];
+
+  if (callbacks.onShopRoot) {
+    const shopRef = doc(db, 'shops', ownerId);
+    unsubs.push(
+      onSnapshot(
+        shopRef,
+        (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const shopData = snap.data() as Record<string, unknown>;
+          const pbRaw = (shopData.phoneBridge ?? {}) as Partial<PhoneBridgeConfig>;
+          const settings: StoreSettings = {
+            shopName: String(shopData.shopName || 'বার্তা অটো শপ'),
+            deliveryInsideDhaka: Number(shopData.deliveryInsideDhaka ?? 70),
+            deliveryOutsideDhaka: Number(shopData.deliveryOutsideDhaka ?? 130),
+            deliveryTime: String(shopData.deliveryTime || ''),
+            paymentMethods: String(shopData.paymentMethods || ''),
+            orderPhone: String(shopData.orderPhone || ''),
+            replyTone: safeReplyTone(shopData.replyTone),
+            fallbackInstruction: String(shopData.fallbackInstruction || ''),
+            knowledgeParagraph: String(shopData.knowledgeParagraph || ''),
+            autoReplyEnabled: Boolean(shopData.autoReplyEnabled ?? true),
+            zeroTokenEnabled: shopData.zeroTokenEnabled !== false,
+            quickReplies: Array.isArray(shopData.quickReplies)
+              ? (shopData.quickReplies as QuickReplyRule[])
+              : [],
+            preferredAiOrder: Array.isArray(shopData.preferredAiOrder)
+              ? (shopData.preferredAiOrder as AiProviderId[]).filter((id) =>
+                  VALID_AI_PROVIDERS.includes(id)
+                )
+              : [...VALID_AI_PROVIDERS],
+            ...(typeof shopData.settingsUpdatedAt === 'string' && shopData.settingsUpdatedAt
+              ? { updatedAt: shopData.settingsUpdatedAt }
+              : {}),
+          };
+          const phoneBridge: PhoneBridgeConfig = {
+            enabled: Boolean(pbRaw.enabled ?? true),
+            pairingToken: String(pbRaw.pairingToken || ''),
+            ignoreGroups: Boolean(pbRaw.ignoreGroups ?? true),
+            cooldownSeconds: Number(pbRaw.cooldownSeconds ?? 0),
+            allowWhatsapp: false,
+            allowWhatsappBusiness: Boolean(pbRaw.allowWhatsappBusiness ?? true),
+            allowMessenger: false,
+            allowMetaBusiness: pbRaw.allowMetaBusiness !== false,
+            allowedPages: String(pbRaw.allowedPages || ''),
+            ignoredContacts: String(pbRaw.ignoredContacts || ''),
+            lastPingAt: pbRaw.lastPingAt ?? null,
+            lastSender: pbRaw.lastSender ?? null,
+            lastApp: pbRaw.lastApp ?? null,
+            ...(typeof pbRaw.updatedAt === 'string' && pbRaw.updatedAt
+              ? { updatedAt: pbRaw.updatedAt }
+              : {}),
+          };
+          callbacks.onShopRoot?.({
+            settings,
+            phoneBridge,
+            orderCounter: Math.max(1001, Number(shopData.orderCounter) || 1001),
+            workspaces: Array.isArray(shopData.workspaces)
+              ? (shopData.workspaces as WorkspaceSummary[]).slice(0, 100)
+              : [],
+            teamMembers: Array.isArray(shopData.teamMembers)
+              ? (shopData.teamMembers as TeamMember[]).slice(0, 100)
+              : [],
+          });
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (callbacks.onProducts) {
+    const prodQ = query(
+      collection(db, 'shops', ownerId, 'products'),
+      where('ownerId', '==', ownerId),
+      limit(MAX_SYNC_PRODUCTS)
+    );
+    unsubs.push(
+      onSnapshot(
+        prodQ,
+        (snap) => {
+          if (snap.metadata.hasPendingWrites) return;
+          const products: Product[] = snap.docs
+            .map((d) => {
+              const p = d.data() as Product;
+              return {
+                id: p.id || d.id,
+                name: p.name || '',
+                sku: p.sku || '',
+                category: p.category || '',
+                price: Number(p.price) || 0,
+                stock: Number(p.stock) || 0,
+                inStock: Boolean(p.inStock),
+                shortDescription: p.shortDescription || '',
+                variants: p.variants || '',
+                ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}),
+                ...(Array.isArray(p.images) && p.images.length > 0
+                  ? { images: p.images.slice(0, 4) }
+                  : {}),
+              };
+            })
+            .sort((a, b) => {
+              const catCmp = String(a.category || '').localeCompare(String(b.category || ''), 'bn');
+              if (catCmp !== 0) return catCmp;
+              const nameCmp = String(a.name || '').localeCompare(String(b.name || ''), 'bn');
+              if (nameCmp !== 0) return nameCmp;
+              return String(a.id || '').localeCompare(String(b.id || ''));
+            });
+          callbacks.onProducts?.(products);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (callbacks.onOrders) {
+    const ordQ = query(
+      collection(db, 'shops', ownerId, 'orders'),
+      where('ownerId', '==', ownerId),
+      limit(MAX_SYNC_ORDERS)
+    );
+    unsubs.push(
+      onSnapshot(
+        ordQ,
+        (snap) => {
+          if (snap.metadata.hasPendingWrites) return;
+          const orders: Order[] = snap.docs
+            .map((d) => {
+              const o = d.data() as Order;
+              const pmt = resolveOrderPaymentBreakdown({
+                totalAmount: Number(o.totalAmount) || 0,
+                deliveryCharge: Number(o.deliveryCharge) || 0,
+                advanceAmount: typeof o.advanceAmount === 'number' ? o.advanceAmount : undefined,
+                paymentType: sanitizePaymentType(o.paymentType),
+                paymentMethod: sanitizePaymentMethod(o.paymentMethod),
+                codAmount: typeof o.codAmount === 'number' ? o.codAmount : undefined,
+              });
+              return {
+                id: o.id || d.id,
+                orderCode: o.orderCode || '',
+                createdAt: o.createdAt || '',
+                platform: safePlatform(o.platform),
+                source: safeOrderSource(o.source),
+                senderName: o.senderName || '',
+                customerName: o.customerName || '',
+                phone: o.phone || '',
+                address: o.address || '',
+                productId: o.productId ?? null,
+                productName: o.productName || '',
+                quantity: Number(o.quantity) || 1,
+                unitPrice: Number(o.unitPrice) || 0,
+                ...(Array.isArray(o.items) ? { items: o.items } : {}),
+                ...(o.deliveryArea ? { deliveryArea: o.deliveryArea } : {}),
+                deliveryCharge: Number(o.deliveryCharge) || 0,
+                discount: typeof o.discount === 'number' && Number.isFinite(o.discount) && o.discount > 0 ? Math.round(o.discount) : 0,
+                totalAmount: Number(o.totalAmount) || 0,
+                advanceAmount: pmt.advanceAmount,
+                paymentType: pmt.paymentType,
+                paymentMethod: pmt.paymentMethod,
+                codAmount: pmt.codAmount,
+                status: safeOrderStatus(o.status),
+                courierName: o.courierName || '',
+                courierDeliveryType:
+                  o.courierDeliveryType === 'point' || o.courierDeliveryType === 'home'
+                    ? o.courierDeliveryType
+                    : /পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(o.courierStatus || ''))
+                      ? ('point' as const)
+                      : /হোম ডেলিভারি|home delivery/i.test(String(o.courierStatus || ''))
+                        ? ('home' as const)
+                        : undefined,
+                trackingCode: o.trackingCode || '',
+                consignmentId: o.consignmentId || '',
+                courierStatus: o.courierStatus || '',
+                ...(o.courierHold !== undefined ? { courierHold: Boolean(o.courierHold) } : {}),
+                ...(o.courierHoldReason ? { courierHoldReason: o.courierHoldReason } : {}),
+                ...(o.courierSyncedAt ? { courierSyncedAt: o.courierSyncedAt } : {}),
+                ...(o.courierBookedAt ? { courierBookedAt: o.courierBookedAt } : {}),
+                customerProblem: o.customerProblem || '',
+                cancelRequested: Boolean(o.cancelRequested),
+                cancelReason: o.cancelReason || '',
+                modificationNote: o.modificationNote || '',
+                notes: o.notes || '',
+              };
+            })
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          callbacks.onOrders?.(orders);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (callbacks.onEscalations) {
+    const escQ = query(
+      collection(db, 'shops', ownerId, 'escalations'),
+      where('ownerId', '==', ownerId),
+      limit(MAX_SYNC_ESCALATIONS)
+    );
+    unsubs.push(
+      onSnapshot(
+        escQ,
+        (snap) => {
+          if (snap.metadata.hasPendingWrites) return;
+          const rows: Escalation[] = snap.docs
+            .map((d) => {
+              const e = d.data() as Escalation;
+              return {
+                id: e.id || d.id,
+                createdAt: e.createdAt || '',
+                platform: safePlatform(e.platform),
+                source: safeEscalationSource(e.source),
+                senderName: e.senderName || '',
+                phone: e.phone || '',
+                category: safeEscalationCategory(e.category),
+                customerMessage: e.customerMessage || '',
+                replyMessage: e.replyMessage || '',
+                matchedProductName: e.matchedProductName ?? null,
+                status: safeEscalationStatus(e.status),
+                teamNote: e.teamNote || '',
+              };
+            })
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          callbacks.onEscalations?.(rows);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (callbacks.onCustomers) {
+    const custQ = query(
+      collection(db, 'shops', ownerId, 'customers'),
+      where('ownerId', '==', ownerId),
+      limit(MAX_SYNC_CUSTOMERS)
+    );
+    unsubs.push(
+      onSnapshot(
+        custQ,
+        (snap) => {
+          if (snap.metadata.hasPendingWrites) return;
+          const rows: CustomerProfile[] = snap.docs
+            .map((d) => {
+              const c = d.data() as CustomerProfile;
+              return {
+                key: c.key || d.id,
+                displayName: c.displayName || '',
+                platform: safePlatform(c.platform),
+                phone: c.phone || '',
+                address: c.address || '',
+                firstSeenAt: c.firstSeenAt || '',
+                lastSeenAt: c.lastSeenAt || '',
+                totalMessages: Number(c.totalMessages) || 0,
+                messages: Array.isArray(c.messages) ? c.messages : [],
+              };
+            })
+            .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+          callbacks.onCustomers?.(rows);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (callbacks.onWholesale) {
+    const wsRef = doc(db, 'shops', ownerId, 'wholesale', 'config');
+    unsubs.push(
+      onSnapshot(
+        wsRef,
+        async (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const data = snap.data();
+          const { normalizeWholesaleConfig } = await import('../utils/wholesale');
+          const norm = normalizeWholesaleConfig(data);
+          if (data.updatedAt && typeof data.updatedAt.toDate === 'function') {
+            norm.updatedAt = data.updatedAt.toDate().toISOString();
+          }
+          callbacks.onWholesale?.(norm);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (callbacks.onInventory) {
+    const invRef = doc(db, 'shops', ownerId, 'inventory', 'config');
+    unsubs.push(
+      onSnapshot(
+        invRef,
+        async (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const data = snap.data();
+          const { normalizeInventoryConfig } = await import('../utils/inventory');
+          const norm = normalizeInventoryConfig(data);
+          if (data.updatedAt && typeof data.updatedAt.toDate === 'function') {
+            norm.updatedAt = data.updatedAt.toDate().toISOString();
+          }
+          callbacks.onInventory?.(norm);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (canReadFinance && callbacks.onFinance) {
+    const finRef = doc(db, 'shops', ownerId, 'finance', 'config');
+    unsubs.push(
+      onSnapshot(
+        finRef,
+        async (snap) => {
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+          const data = snap.data();
+          const { normalizeProfitLossConfig } = await import('../utils/profitLoss');
+          const norm = normalizeProfitLossConfig(data);
+          if (data.updatedAt && typeof data.updatedAt.toDate === 'function') {
+            norm.updatedAt = data.updatedAt.toDate().toISOString();
+          }
+          callbacks.onFinance?.(norm);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  if (canReadFinance && callbacks.onAuditLogs) {
+    const audQ = query(
+      collection(db, 'shops', ownerId, 'auditLogs'),
+      where('ownerId', '==', ownerId),
+      limit(120)
+    );
+    unsubs.push(
+      onSnapshot(
+        audQ,
+        (snap) => {
+          const rows: import('../types').AuditLogEntry[] = snap.docs
+            .map((d) => {
+              const x = d.data();
+              const areaRaw = String(x.area || 'settings');
+              return {
+                id: String(x.id || d.id),
+                timestamp: String(x.timestamp || ''),
+                area: (VALID_AUDIT_AREAS.has(areaRaw) ? areaRaw : 'settings') as import('../types').AuditLogArea,
+                action: String(x.action || 'updated'),
+                actorEmail: String(x.actorEmail || ''),
+                actorRole: safeAuditRole(x.actorRole),
+                summary: String(x.summary || ''),
+                ...(typeof x.beforeSummary === 'string' && x.beforeSummary
+                  ? { beforeSummary: x.beforeSummary }
+                  : {}),
+                ...(typeof x.afterSummary === 'string' && x.afterSummary
+                  ? { afterSummary: x.afterSummary }
+                  : {}),
+              };
+            })
+            .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+          callbacks.onAuditLogs?.(rows);
+        },
+        (err) => callbacks.onError?.(err)
+      )
+    );
+  }
+
+  return () => {
+    for (const u of unsubs) {
+      try {
+        u();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    }
+  };
 }
 
 

@@ -377,6 +377,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "id", "timestamp", "area", "action", "actorEmail", "actorRole", "summary", "updatedAt"]
+    },
+    "TeamMemberAccess": {
+      "title": "TeamMemberAccess",
+      "description": "Authorized team member role mapping enabling real-time Firebase sync for email/password accounts.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "admin", "moderator", "staff"] },
+        "active": { "type": "boolean" },
+        "addedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "displayName", "role", "active", "addedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -423,6 +438,10 @@
     "/shops/{ownerId}/auditLogs/{auditId}": {
       "schema": { "$ref": "#/entities/AuditLogEntry" },
       "description": "Bounded change audit trail recording who changed what and old vs new values."
+    },
+    "/shops/{ownerId}/members/{memberEmail}": {
+      "schema": { "$ref": "#/entities/TeamMemberAccess" },
+      "description": "Email-keyed authorized team member roles for real-time multi-user sync."
     }
   }
 }
