@@ -453,20 +453,14 @@ export function getActiveWholesaleEntries(
 }
 
 /**
- * Matches a specific product mentioned inside a customer's wholesale message.
+ * Matches one or more specific products mentioned inside a customer's wholesale message.
  */
-function matchWholesaleEntry(
+function matchWholesaleEntries(
   message: string,
   candidates: ActiveWholesaleEntry[]
-): ActiveWholesaleEntry | null {
+): ActiveWholesaleEntry[] {
   const norm = normalizeBanglaOrthography(message).trim();
-  if (!norm || candidates.length === 0) return null;
-
-  const exact = candidates.find((c) => {
-    const pn = normalizeBanglaOrthography(c.name).trim();
-    return pn.length >= 3 && norm.includes(pn);
-  });
-  if (exact) return exact;
+  if (!norm || candidates.length === 0) return [];
 
   const stop = new Set([
     'পাইকারি',
@@ -492,34 +486,67 @@ function matchWholesaleEntry(
     'wholesale',
     'paikari',
   ]);
-  let best: { c: ActiveWholesaleEntry; score: number } | null = null;
+
+  const keywordChecks: Array<{ msgRe: RegExp; nameRe: RegExp }> = [
+    { msgRe: /(মুড়ি|মুরি)/, nameRe: /(মুড়ি|মুরি)/ },
+    { msgRe: /(চিড়া|চিরা)/, nameRe: /(চিড়া|চিরা)/ },
+    { msgRe: /খই/, nameRe: /খই/ },
+    { msgRe: /ঘি/, nameRe: /ঘি/ },
+    { msgRe: /সরিষা|তেল/, nameRe: /সরিষা|তেল/ },
+    { msgRe: /চিনি/, nameRe: /চিনি/ },
+    { msgRe: /আটা/, nameRe: /আটা/ },
+    { msgRe: /ছাতু/, nameRe: /ছাতু/ },
+    { msgRe: /কাউন/, nameRe: /কাউন/ },
+    { msgRe: /গাঞ্জি/, nameRe: /গাঞ্জি/ },
+    { msgRe: /টেপা|বোরো/, nameRe: /টেপা|বোরো/ },
+  ];
+
+  const scored: Array<{ c: ActiveWholesaleEntry; score: number }> = [];
+
   for (const c of candidates) {
+    const pn = normalizeBanglaOrthography(c.name).trim();
+    let score = 0;
+    if (pn.length >= 3 && norm.includes(pn)) {
+      score += 20;
+    }
+
     const tokens = normalizeBanglaOrthography(`${c.name} ${c.subtitle}`)
       .split(/[\s\-_|/,()]+/)
       .filter((t) => t.length >= 2 && !stop.has(t));
-    let score = 0;
     for (const t of tokens) {
       if (norm.includes(t)) score += t.length >= 3 ? 5 : 3;
     }
-    // Slight bonus if core category word matches uniquely (e.g. "মুড়ি", "চিড়া", "খই", "ঘি", "তেল", "চিনি", "আটা", "ছাতু", "কাউন")
-    if (/(মুড়ি|মুরি)/.test(norm) && /(মুড়ি|মুরি)/.test(c.name)) score += 6;
-    if (/(চিড়া|চিরা)/.test(norm) && /(চিড়া|চিরা)/.test(c.name)) score += 6;
-    if (/খই/.test(norm) && /খই/.test(c.name)) score += 6;
-    if (/ঘি/.test(norm) && /ঘি/.test(c.name)) score += 6;
-    if (/সরিষা|তেল/.test(norm) && /সরিষা|তেল/.test(c.name)) score += 6;
-    if (/চিনি/.test(norm) && /চিনি/.test(c.name)) score += 6;
-    if (/আটা/.test(norm) && /আটা/.test(c.name)) score += 6;
-    if (/ছাতু/.test(norm) && /ছাতু/.test(c.name)) score += 6;
-    if (/কাউন/.test(norm) && /কাউন/.test(c.name)) score += 6;
-    if (/গাঞ্জি/.test(norm) && /গাঞ্জি/.test(c.name)) score += 6;
-    if (/টেপা|বোরো/.test(norm) && /টেপা|বোরো/.test(c.name)) score += 6;
-    if (/আমন/.test(norm) && /আমন/.test(c.name) && /চাল/.test(norm) && /চাল/.test(c.name)) score += 6;
+    for (const kc of keywordChecks) {
+      if (kc.msgRe.test(norm) && kc.nameRe.test(c.name)) score += 6;
+    }
+    if (/আমন/.test(norm) && /আমন/.test(c.name) && /চাল/.test(norm) && /চাল/.test(c.name)) {
+      score += 6;
+    }
 
-    if (score >= 5 && (!best || score > best.score)) {
-      best = { c, score };
+    if (score >= 5) {
+      scored.push({ c, score });
     }
   }
-  return best ? best.c : null;
+
+  if (scored.length === 0) return [];
+  scored.sort((a, b) => b.score - a.score);
+
+  // If the customer asked a general list question with no strong specific match, keep single-or-multi smart
+  const topScore = scored[0].score;
+  const threshold = topScore >= 20 ? 6 : 6;
+  const unique: ActiveWholesaleEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of scored) {
+    if (item.score < threshold && unique.length > 0) continue;
+    if (seen.has(item.c.productId)) continue;
+    seen.add(item.c.productId);
+    unique.push(item.c);
+    if (unique.length >= 6) break;
+  }
+
+  // Avoid matching unrelated rice varieties when only generic "চাল" was typed (score 5)
+  // Already handled because score >= 6 is required for secondary matches and strong match is exact/keyword
+  return unique.length > 0 ? unique : [scored[0].c];
 }
 
 function extractRequestedWholesaleLot(
@@ -584,7 +611,9 @@ export function buildWholesaleCatalogReply(
 
   const activeCouriers = (config.couriers || []).filter((c) => c.enabled);
   const message = (opts?.message || '').trim();
-  const matched = message ? matchWholesaleEntry(message, entries) : null;
+  const isFullListIntent =
+    !message || /(তালিকা|লিস্ট|list|সব\s*পণ্য|all\s*product|price\s*list|catalog|ক্যাটালগ)/i.test(message);
+  const matchedList = !isFullListIntent ? matchWholesaleEntries(message, entries) : [];
   const reqLot = message ? extractRequestedWholesaleLot(message) : null;
   const cleanPhone = (opts?.orderPhone || '01855663845').replace(/[^\d+]/g, '') || '01855663845';
   const localPhone = cleanPhone.startsWith('880') ? `0${cleanPhone.slice(3)}` : cleanPhone;
@@ -602,8 +631,38 @@ export function buildWholesaleCatalogReply(
     return `\n\n🚚 ডেলিভারি (পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ):\n${rows.join('\n')}`;
   };
 
-  // Specific product wholesale quote (ONLY public selling prices of loose/sack/packet/jar lots!)
-  if (matched) {
+  // Multi-product wholesale quote (when wholesaler asks about 2+ products at once)
+  if (matchedList.length >= 2) {
+    const blocks = matchedList.map((item) => {
+      const isSingle = item.packs.length === 1;
+      const stockTag = item.inStock ? '' : ' [স্টক শেষ]';
+      const subLine = item.subtitle ? `\n${item.subtitle}` : '';
+      const noteLine = item.rule.deliveryNote?.trim() ? `\nনোট: ${item.rule.deliveryNote.trim()}` : '';
+      const packLines = item.packs.map((pk) => formatPublicPackLine(pk, isSingle)).join('\n');
+      return `🔹 *${item.name}*${stockTag}${subLine}\n${packLines}${noteLine}`;
+    });
+    const combinedKg = matchedList.reduce(
+      (sum, item) => sum + (item.packs[0]?.unit === 'kg' ? item.packs[0].packQty : 0),
+      0
+    );
+    return [
+      'আপনার জানতে চাওয়া পাইকারি পণ্যের দর:',
+      '',
+      blocks.join('\n\n'),
+      buildCourierLines(combinedKg).trimStart(),
+      '',
+      'একসাথে কোন কোন প্যাক কতটি লাগবে জানালে মোট হিসাব ও কুরিয়ার চার্জ পাঠিয়ে দিচ্ছি।',
+      `📞 পাইকারি অর্ডার: ${localPhone} | WhatsApp: https://wa.me/${waNum}`,
+    ]
+      .filter((s) => s !== undefined && s !== null && s !== '')
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  // Specific single product wholesale quote (ONLY public selling prices of loose/sack/packet/jar lots!)
+  if (matchedList.length === 1) {
+    const matched = matchedList[0];
     const isSingle = matched.packs.length === 1;
     const stockTag = matched.inStock ? '' : ' [স্টক শেষ]';
     const subLine = matched.subtitle ? `\n${matched.subtitle}` : '';

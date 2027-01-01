@@ -1,23 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
-  Boxes,
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Copy,
   Lock,
-  MapPin,
   Plus,
   Save,
   Search,
-  Send,
-  Sparkles,
   Trash2,
-  TrendingUp,
-  Truck,
 } from 'lucide-react';
 import type {
   Product,
@@ -52,9 +46,12 @@ interface WholesaleViewProps {
   ) => Promise<{ ok: boolean; error?: string } | boolean | void> | void;
 }
 
+type WorkspaceTab = 'catalog' | 'ai_courier';
+
 const SAMPLE_QUESTIONS = [
   'পাইকারি দাম তালিকা দিন',
   'লাল মুড়ি পাইকারি কত?',
+  'লাল মুড়ি আর কাউনের চাল পাইকারি কত?',
   '২ বস্তা কাউনের চাল কত?',
   'সরিষার তেল পাইকারি কত?',
 ];
@@ -74,6 +71,20 @@ const SUGGESTED_CATEGORIES = [
   'মুড়ি | চিড়া | খই',
   'আটা | ছাতু',
   'অন্যান্য পণ্য',
+];
+
+const QUICK_PACK_PRESETS: Array<{
+  label: string;
+  packType: WholesalePackType;
+  packQty: number;
+  unit: MoqUnit;
+}> = [
+  { label: '২৫ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 25, unit: 'kg' },
+  { label: '৩০ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 30, unit: 'kg' },
+  { label: '৫০ কেজি বস্তা', packType: 'sack', packQty: 50, unit: 'kg' },
+  { label: '২৫ কেজি (১ কেজি প্যাকেট)', packType: 'packet', packQty: 25, unit: 'kg' },
+  { label: '২০ লিটার জার (লুজ)', packType: 'jar_loose', packQty: 20, unit: 'l' },
+  { label: '১০ কেজি জার (লুজ)', packType: 'jar_loose', packQty: 10, unit: 'kg' },
 ];
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -109,6 +120,7 @@ export function WholesaleView({
   onWholesaleSaved,
 }: WholesaleViewProps) {
   const canEdit = userRole === 'owner' || userRole === 'admin';
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('catalog');
   const [draft, setDraft] = useState<WholesaleConfig>(() =>
     normalizeWholesaleConfig(wholesaleConfig)
   );
@@ -120,7 +132,8 @@ export function WholesaleView({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [onlyActive, setOnlyActive] = useState(false);
-  const [showCouriers, setShowCouriers] = useState(false);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [newProdName, setNewProdName] = useState('');
   const [newProdCategory, setNewProdCategory] = useState('চাল | RICE');
@@ -143,7 +156,6 @@ export function WholesaleView({
     return map;
   }, [products]);
 
-  // Combined display list: all saved wholesale entries (standalone or linked) + retail products not yet added
   const allRows = useMemo(() => {
     const seen = new Set<string>();
     const rows: Array<{
@@ -211,13 +223,14 @@ export function WholesaleView({
       if (onlyActive && !isRowActive) return false;
       if (categoryFilter !== 'ALL' && row.category !== categoryFilter) return false;
       if (!q) return true;
-      return `${row.name} ${row.category} ${row.rule.subtitle || ''} ${row.rule.packs?.map((p) => p.label).join(' ') || ''}`
+      return `${row.name} ${row.category} ${row.rule.subtitle || ''} ${
+        row.rule.packs?.map((p) => p.label).join(' ') || ''
+      }`
         .toLowerCase()
         .includes(q);
     });
   }, [allRows, onlyActive, categoryFilter, search]);
 
-  // Group filtered rows by category while preserving order
   const groupedFiltered = useMemo(() => {
     const groups = new Map<string, typeof filteredRows>();
     for (const r of filteredRows) {
@@ -228,7 +241,6 @@ export function WholesaleView({
     return Array.from(groups.entries());
   }, [filteredRows]);
 
-  // Private merchant-only KPI summary
   const kpi = useMemo(() => {
     let activeProducts = 0;
     let activeLots = 0;
@@ -240,21 +252,22 @@ export function WholesaleView({
 
     for (const row of allRows) {
       if (!row.rule.enabled) continue;
-      const packs = Array.isArray(row.rule.packs) && row.rule.packs.length > 0
-        ? row.rule.packs.filter((pk) => pk.enabled !== false)
-        : [
-            {
-              id: `legacy-${row.productId}`,
-              label: '',
-              packType: 'loose_sack' as WholesalePackType,
-              packQty: row.rule.minQty || 1,
-              unit: row.rule.unit,
-              sellingPrice: row.rule.wholesalePrice,
-              costPrice: row.rule.costPrice,
-              minProfitPrice: row.rule.minProfitPrice,
-              minProfitPercent: row.rule.minProfitPercent,
-            },
-          ];
+      const packs =
+        Array.isArray(row.rule.packs) && row.rule.packs.length > 0
+          ? row.rule.packs.filter((pk) => pk.enabled !== false)
+          : [
+              {
+                id: `legacy-${row.productId}`,
+                label: '',
+                packType: 'loose_sack' as WholesalePackType,
+                packQty: row.rule.minQty || 1,
+                unit: row.rule.unit,
+                sellingPrice: row.rule.wholesalePrice,
+                costPrice: row.rule.costPrice,
+                minProfitPrice: row.rule.minProfitPrice,
+                minProfitPercent: row.rule.minProfitPercent,
+              },
+            ];
 
       if (packs.some((pk) => pk.sellingPrice > 0)) activeProducts++;
       for (const pk of packs) {
@@ -292,6 +305,77 @@ export function WholesaleView({
     };
   }, [allRows]);
 
+  const handleSave = useCallback(async () => {
+    if (!canEdit || saving) return;
+    setSaving(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const payload = normalizeWholesaleConfig({
+        ...draft,
+        updatedAt: new Date().toISOString(),
+      });
+      const res = await apiFetch('/api/wholesale', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'পাইকারি তথ্য সেভ করা যায়নি।');
+      const savedConfig = normalizeWholesaleConfig(data.wholesaleConfig || payload);
+      setDraft(savedConfig);
+      setDirty(false);
+      const cloudRes = await onWholesaleSaved(savedConfig, data.auditEntry);
+      const cloudFailed =
+        cloudRes === false ||
+        (typeof cloudRes === 'object' && cloudRes !== null && cloudRes.ok === false);
+      if (cloudFailed) {
+        const reason =
+          typeof cloudRes === 'object' && cloudRes !== null && cloudRes.error
+            ? ` (${cloudRes.error})`
+            : '';
+        setErrorMsg(`পাইকারি তালিকা সেভ করতে সমস্যা হয়েছে${reason}`);
+      } else {
+        setStatusMsg('পাইকারি তালিকা, দাম ও AI রিপ্লাই সেটিংস সেভ হয়েছে।');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');
+    } finally {
+      setSaving(false);
+    }
+  }, [canEdit, saving, draft, onWholesaleSaved]);
+
+  // Ctrl+S / Cmd+S keyboard shortcut to save immediately
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (canEdit && dirty) {
+          e.preventDefault();
+          void handleSave();
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canEdit, dirty, handleSave]);
+
+  function toggleExpanded(productId: string) {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  }
+
+  function expandAll() {
+    setExpandedIds(new Set(filteredRows.map((r) => r.productId)));
+  }
+
+  function collapseAll() {
+    setExpandedIds(new Set());
+  }
+
   function ensureRuleInDraft(
     prev: WholesaleConfig,
     row: { productId: string; name: string; category: string; rule: WholesaleProductRule }
@@ -318,42 +402,38 @@ export function WholesaleView({
     if (!canEdit) return;
     setDraft((prev) => {
       const { items, idx } = ensureRuleInDraft(prev, row);
-      const nextRule: WholesaleProductRule = {
-        ...items[idx],
-        ...patch,
-        productId: row.productId,
-      };
-      items[idx] = nextRule;
+      items[idx] = { ...items[idx], ...patch, productId: row.productId };
       return { ...prev, items };
     });
     setDirty(true);
     setStatusMsg(null);
   }
 
-  function addPackToRule(row: {
-    productId: string;
-    name: string;
-    category: string;
-    rule: WholesaleProductRule;
-  }) {
+  function addPackToRule(
+    row: { productId: string; name: string; category: string; rule: WholesaleProductRule },
+    preset?: { label: string; packType: WholesalePackType; packQty: number; unit: MoqUnit }
+  ) {
     if (!canEdit) return;
     setDraft((prev) => {
       const { items, idx } = ensureRuleInDraft(prev, row);
       const curr = items[idx];
       const existingPacks = Array.isArray(curr.packs) ? [...curr.packs] : [];
-      const unit: MoqUnit = curr.unit || 'kg';
-      const defaultQty = unit === 'l' ? 20 : unit === 'pcs' ? 12 : 25;
-      const defaultType: WholesalePackType = existingPacks.length === 0 ? 'loose_sack' : 'packet';
+      const unit: MoqUnit = preset?.unit || curr.unit || 'kg';
+      const defaultQty = preset?.packQty || (unit === 'l' ? 20 : unit === 'pcs' ? 12 : 25);
+      const defaultType: WholesalePackType =
+        preset?.packType || (existingPacks.length === 0 ? 'loose_sack' : 'packet');
       const newPack: WholesalePackOption = {
         id: `pk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         label:
-          defaultType === 'loose_sack'
-            ? `${defaultQty} ${unitLabelBn(unit)} লুজ বস্তা`
-            : `${defaultQty} ${unitLabelBn(unit)} (১ কেজি প্যাকেট)`,
+          preset?.label ||
+          (defaultType === 'loose_sack'
+            ? `${formatNumberBn(defaultQty)} ${unitLabelBn(unit)} লুজ বস্তা`
+            : `${formatNumberBn(defaultQty)} ${unitLabelBn(unit)} (১ কেজি প্যাকেট)`),
         packType: defaultType,
         packQty: defaultQty,
         unit,
-        sellingPrice: curr.wholesalePrice > 0 && existingPacks.length === 0 ? curr.wholesalePrice : 0,
+        sellingPrice:
+          curr.wholesalePrice > 0 && existingPacks.length === 0 ? curr.wholesalePrice : 0,
         enabled: true,
         ...(existingPacks.length === 0 && curr.costPrice ? { costPrice: curr.costPrice } : {}),
       };
@@ -368,6 +448,7 @@ export function WholesaleView({
       };
       return { ...prev, items };
     });
+    setExpandedIds((prev) => new Set(prev).add(row.productId));
     setDirty(true);
     setStatusMsg(null);
   }
@@ -428,6 +509,19 @@ export function WholesaleView({
     setStatusMsg(null);
   }
 
+  function applyTargetPriceFromCost(
+    row: { productId: string; name: string; category: string; rule: WholesaleProductRule },
+    pack: WholesalePackOption
+  ) {
+    if (!canEdit || !pack.costPrice || pack.costPrice <= 0) return;
+    const pct = Math.max(
+      1,
+      Math.min(90, Number(pack.minProfitPercent ?? globalMinPct) || 8)
+    );
+    const suggested = Math.ceil(pack.costPrice / (1 - pct / 100));
+    updatePack(row, pack.id, { sellingPrice: suggested });
+  }
+
   function handleAddStandaloneProduct(e: React.FormEvent) {
     e.preventDefault();
     if (!canEdit) return;
@@ -457,11 +551,12 @@ export function WholesaleView({
       ],
     };
     setDraft((prev) => ({ ...prev, enabled: true, items: [newRule, ...prev.items] }));
+    setExpandedIds((prev) => new Set(prev).add(id));
     setNewProdName('');
     setNewProdSubtitle('');
     setShowAddProduct(false);
     setDirty(true);
-    setStatusMsg(`“${cleanName}” যোগ হয়েছে — এখন দাম ও কেনা খরচ বসিয়ে সেভ করুন।`);
+    setStatusMsg(`“${cleanName}” যোগ হয়েছে — দাম ও খরচ বসিয়ে সেভ করুন।`);
   }
 
   function handleApplyFonyBazarPreset() {
@@ -469,9 +564,7 @@ export function WholesaleView({
     const next = buildFonyBazarWholesalePreset(products, draft);
     setDraft(next);
     setDirty(true);
-    setStatusMsg(
-      'FONY BAZAR-এর ১২টি পণ্য ও ১৭টি লুজ/বস্তা/প্যাকেট/জার লট লোড হয়েছে! এখন প্রতিটি লটে নিজের কেনা/উৎপাদন খরচ বসিয়ে “সব পরিবর্তন সেভ করুন” ক্লিক করুন।'
-    );
+    setStatusMsg('FONY BAZAR প্রিসেট (১২টি পণ্য · ১৭টি লট) লোড হয়েছে।');
   }
 
   function applyGlobalMinProfitPct() {
@@ -486,7 +579,7 @@ export function WholesaleView({
       })),
     }));
     setDirty(true);
-    setStatusMsg(`সব লটে সর্বনিম্ন লাভের লক্ষ্য ${pct}% সেট করা হয়েছে।`);
+    setStatusMsg(`সব লটে সর্বনিম্ন লাভের লক্ষ্য ${pct}% সেট হয়েছে।`);
   }
 
   function updateCourier(
@@ -502,47 +595,6 @@ export function WholesaleView({
     setStatusMsg(null);
   }
 
-  async function handleSave() {
-    if (!canEdit) return;
-    setSaving(true);
-    setErrorMsg(null);
-    setStatusMsg(null);
-    try {
-      const payload = normalizeWholesaleConfig({
-        ...draft,
-        updatedAt: new Date().toISOString(),
-      });
-      const res = await apiFetch('/api/wholesale', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'পাইকারি তথ্য সেভ করা যায়নি।');
-      const savedConfig = normalizeWholesaleConfig(data.wholesaleConfig || payload);
-      setDraft(savedConfig);
-      setDirty(false);
-      const cloudRes = await onWholesaleSaved(savedConfig, data.auditEntry);
-      const cloudFailed =
-        cloudRes === false || (typeof cloudRes === 'object' && cloudRes !== null && cloudRes.ok === false);
-      if (cloudFailed) {
-        const reason =
-          typeof cloudRes === 'object' && cloudRes !== null && cloudRes.error
-            ? ` (${cloudRes.error})`
-            : '';
-        setErrorMsg(`পাইকারি তালিকা সেভ করতে সমস্যা হয়েছে${reason}`);
-      } else {
-        setStatusMsg(
-          'পাইকারি তালিকা ও গোপন লাভের হিসাব সরাসরি লাইভ সার্ভারে সেভ হয়েছে! AI এবং কাস্টমার শুধুমাত্র লুজ/বস্তা/প্যাকেটের বিক্রয় দামই দেখতে পাবে।'
-        );
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');
-    } finally {
-      setSaving(false);
-    }
-  }
-
   const previewReply = useMemo(() => {
     return (
       buildWholesaleCatalogReply(draft, products, {
@@ -550,7 +602,9 @@ export function WholesaleView({
         shopName: settings.shopName,
         orderPhone: settings.orderPhone,
       }) ||
-      'এখনো কোনো পণ্য পাইকারিতে চালু করা হয়নি। উপরের “FONY BAZAR তালিকা লোড” বাটনে ক্লিক করে শুরু করুন।'
+      (draft.enabled
+        ? 'এখনো কোনো পণ্য পাইকারিতে চালু করা হয়নি। “পণ্য ও দাম” ট্যাব থেকে পণ্য চালু করুন।'
+        : 'AI পাইকারি উত্তর বর্তমানে বন্ধ আছে। উপরের সুইচটি চালু করলে AI সরাসরি এই তালিকা থেকে উত্তর দেবে।')
     );
   }, [draft, products, testQuery, settings.shopName, settings.orderPhone]);
 
@@ -559,132 +613,139 @@ export function WholesaleView({
     if (ok) {
       setCopied(true);
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2500);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2400);
     }
   }
 
   return (
-    <div className="space-y-5">
-      {/* Status / Error Banners */}
+    <div className="space-y-4">
+      {/* Feedback banners */}
       {errorMsg && (
-        <div className="flex items-start gap-2.5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs sm:text-sm text-red-800">
-          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>{errorMsg}</span>
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-xs sm:text-sm text-red-800">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{errorMsg}</span>
         </div>
       )}
       {statusMsg && (
-        <div className="flex items-start gap-2.5 p-3.5 bg-teal-50 border border-teal-200 rounded-xl text-xs sm:text-sm text-teal-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>{statusMsg}</span>
+        <div className="flex items-center gap-2.5 px-4 py-2.5 bg-teal-50 border border-teal-200 rounded-xl text-xs sm:text-sm text-teal-900">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" />
+          <span className="flex-1">{statusMsg}</span>
         </div>
       )}
-
-      {/* 1. Master Header Card */}
-      <section className="bg-gradient-to-br from-slate-950 via-slate-900 to-teal-950 text-white rounded-2xl p-5 space-y-4 border border-teal-500/25 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <h2 className="text-base sm:text-lg font-semibold flex items-center gap-2">
-              <Boxes className="h-5 w-5 text-teal-300" />
-              পাইকারি / হোলসেল — লট, খরচ ও লাভ
-            </h2>
-            <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
-              লুজ বস্তা, প্যাকেট, জার ও কেজি অনুযায়ী পাইকারি দাম সাজান। কেনা/উৎপাদন খরচ, লাভ ও সর্বনিম্ন বিক্রয় দাম শুধু আপনি দেখবেন — AI ও কাস্টমার শুধু বিক্রয় দামই জানবে।
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {canEdit && (
-              <button
-                type="button"
-                onClick={handleApplyFonyBazarPreset}
-                className="h-9 px-3.5 bg-white/10 hover:bg-white/20 border border-white/20 text-teal-200 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                FONY BAZAR তালিকা লোড
-              </button>
+      {/* 1. Minimalist Top Header & Actions */}
+      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-slate-900 tracking-tight">
+            পাইকারি / হোলসেল
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>লুজ, বস্তা, প্যাকেট ও জার দাম নির্ধারণ · হিসাবের জন্য নিচের ফ্লোটিং ক্যালকুলেটরে “হোলসেল” বেছে নিন</span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1 text-slate-600">
+              <Lock className="h-3 w-3" />
+              কেনা খরচ ও লাভ সম্পূর্ণ গোপন
+            </span>
+            {dirty && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-amber-700">অসংরক্ষিত পরিবর্তন</span>
+              </>
             )}
-            {canEdit && (
-              <label className="inline-flex items-center gap-2 h-9 px-3 rounded-lg bg-white/10 border border-white/15 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.enabled}
-                  onChange={(e) => {
-                    setDraft((prev) => ({ ...prev, enabled: e.target.checked }));
-                    setDirty(true);
-                  }}
-                  className="h-4 w-4 accent-teal-400 rounded"
-                />
-                {draft.enabled ? 'রিপ্লাই চালু' : 'রিপ্লাই বন্ধ'}
-              </label>
-            )}
-            {canEdit && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSave()}
-                className="h-9 px-4 bg-teal-400 hover:bg-teal-300 disabled:opacity-50 text-slate-950 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save className="h-4 w-4" />
-                {saving ? 'সেভ হচ্ছে...' : 'সব পরিবর্তন সেভ করুন'}
-              </button>
-            )}
-          </div>
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/25 text-emerald-200 inline-flex items-center gap-1.5">
-            <Lock className="h-3 w-3" />
-            কেনা খরচ ও লাভ সম্পূর্ণ গোপন (AI/কাস্টমার দেখবে না)
-          </span>
-          <span className="px-2.5 py-1 rounded-md bg-white/10 text-teal-100 inline-flex items-center gap-1">
-            <MapPin className="h-3 w-3 text-teal-300" />
-            পয়েন্ট ডেলিভারি
-          </span>
-          {dirty && (
-            <span className="px-2.5 py-1 rounded-md bg-amber-400/20 text-amber-200 font-medium">
-              অসংরক্ষিত পরিবর্তন আছে
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* AI Auto-reply Switch */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.enabled}
+            disabled={!canEdit}
+            onClick={() => {
+              if (!canEdit) return;
+              setDraft((prev) => ({ ...prev, enabled: !prev.enabled }));
+              setDirty(true);
+            }}
+            className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+              draft.enabled
+                ? 'bg-teal-50 border-teal-200 text-teal-900'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+            title="চালু থাকলে কাস্টমার পাইকারি জানতে চাইলে AI সরাসরি এই তালিকা থেকে উত্তর দেবে"
+          >
+            <span
+              className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                draft.enabled ? 'bg-teal-700' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                  draft.enabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
             </span>
+            <span>{draft.enabled ? 'AI উত্তর চালু' : 'AI উত্তর বন্ধ'}</span>
+          </button>
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={handleApplyFonyBazarPreset}
+              className="h-9 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              প্রিসেট লোড
+            </button>
+          )}
+
+          {canEdit && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className={`h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
+                dirty
+                  ? 'bg-teal-700 hover:bg-teal-800 text-white'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white'
+              }`}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? 'সেভ হচ্ছে...' : 'সেভ করুন'}
+            </button>
           )}
         </div>
-      </section>
+      </header>
 
-      {/* 2. Private Merchant-Only Profit KPIs */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-          <p className="text-[11px] text-slate-500">সক্রিয় পণ্য / লট</p>
-          <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
-            {kpi.activeProducts} <span className="text-xs font-medium text-slate-500">({kpi.activeLots} লট)</span>
+      {/* 2. Quiet Unified Metric Strip (Single Elevation) */}
+      <section className="bg-slate-200/70 border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+        <div className="bg-white px-4 py-3">
+          <p className="text-[11px] text-slate-500">সক্রিয় পণ্য</p>
+          <p className="mt-0.5 text-lg font-semibold text-slate-900 tabular-nums">
+            {kpi.activeProducts}
+            <span className="text-xs font-normal text-slate-500 ml-1.5">
+              ({kpi.activeLots} লট)
+            </span>
           </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-          <p className="text-[11px] text-slate-500 flex items-center gap-1">
-            <Lock className="h-3 w-3 text-slate-400" />
-            গড় লাভের হার
-          </p>
-          <p className="mt-1 text-xl font-bold text-teal-700 tabular-nums">
+        <div className="bg-white px-4 py-3">
+          <p className="text-[11px] text-slate-500">গড় লাভের হার</p>
+          <p className="mt-0.5 text-lg font-semibold text-teal-800 tabular-nums">
             {kpi.avgMargin !== null ? `${kpi.avgMargin}%` : '—'}
           </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-          <p className="text-[11px] text-slate-500 flex items-center gap-1">
-            <TrendingUp className="h-3 w-3 text-slate-400" />
-            গড় প্রতি লট লাভ
-          </p>
-          <p className="mt-1 text-xl font-bold text-emerald-700 tabular-nums">
+        <div className="bg-white px-4 py-3">
+          <p className="text-[11px] text-slate-500">গড় প্রতি লট লাভ</p>
+          <p className="mt-0.5 text-lg font-semibold text-emerald-800 tabular-nums">
             {kpi.avgProfit !== null ? formatBdtInt(kpi.avgProfit) : '—'}
           </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-          <p className="text-[11px] text-slate-500 flex items-center gap-1">
-            <AlertTriangle className="h-3 w-3 text-slate-400" />
-            লস / কম লাভ সতর্কতা
-          </p>
+        <div className="bg-white px-4 py-3">
+          <p className="text-[11px] text-slate-500">লস / কম লাভ</p>
           <p
-            className={`mt-1 text-xl font-bold tabular-nums ${
+            className={`mt-0.5 text-lg font-semibold tabular-nums ${
               kpi.lossCount > 0
-                ? 'text-red-600'
+                ? 'text-red-700'
                 : kpi.alertCount > 0
-                  ? 'text-amber-600'
+                  ? 'text-amber-700'
                   : 'text-slate-900'
             }`}
           >
@@ -693,550 +754,700 @@ export function WholesaleView({
         </div>
       </section>
 
-      {/* 3. Wholesale Product Catalog & Private Cost/Profit Editor */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-          <div>
-            <h3 className="text-sm sm:text-base font-semibold text-slate-900">
-              পাইকারি পণ্য, লুজ/বস্তা/প্যাকেট ও গোপন হিসাব
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              প্রতিটি পণ্যে একাধিক লুজ বস্তা, প্যাকেট বা জার যোগ করে কেনা খরচ ও সর্বনিম্ন লাভজনক দাম নির্ধারণ করুন।
-            </p>
-          </div>
+      {/* 3. Segmented Sub-Navigation */}
+      <nav
+        aria-label="পাইকারি সেকশন"
+        className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full sm:w-fit overflow-x-auto"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('catalog')}
+          className={`h-8 px-3.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'catalog'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          পণ্য ও দাম
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('ai_courier')}
+          className={`h-8 px-3.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'ai_courier'
+              ? 'bg-white text-slate-900 shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          কুরিয়ার ও AI প্রিভিউ
+        </button>
+      </nav>
 
-          {canEdit && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
-                <span className="text-[11px] text-slate-600 whitespace-nowrap">লক্ষ্য লাভ %:</span>
+      {/* Workspace 1: Minimalist Compact Wholesale Ledger */}
+      {activeTab === 'catalog' && (
+        <section className="space-y-3">
+          {/* Compact Toolbar */}
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="number"
-                  min="0"
-                  max="90"
-                  step="0.5"
-                  value={globalMinPct}
-                  onChange={(e) => setGlobalMinPct(e.target.value)}
-                  className="w-14 h-7 px-1.5 text-xs font-semibold bg-white border border-slate-200 rounded tabular-nums"
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="পণ্য বা প্যাক খুঁজুন..."
+                  className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                 />
+              </div>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg"
+              >
+                <option value="ALL">সব ক্যাটাগরি</option>
+                {categories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <label className="h-9 px-3 inline-flex items-center gap-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyActive}
+                  onChange={(e) => setOnlyActive(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-teal-700 rounded"
+                />
+                শুধু সক্রিয়
+              </label>
+            </div>
+
+            {canEdit && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="inline-flex items-center gap-1.5 h-9 px-2 bg-white border border-slate-200 rounded-lg">
+                  <span className="text-[11px] text-slate-500 whitespace-nowrap">লক্ষ্য লাভ</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="90"
+                    step="0.5"
+                    value={globalMinPct}
+                    onChange={(e) => setGlobalMinPct(e.target.value)}
+                    className="w-12 h-6 px-1 text-center text-xs font-semibold border border-slate-200 rounded tabular-nums"
+                  />
+                  <span className="text-[11px] text-slate-500">%</span>
+                  <button
+                    type="button"
+                    onClick={applyGlobalMinProfitPct}
+                    className="h-6 px-2 text-[11px] font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded whitespace-nowrap cursor-pointer"
+                  >
+                    সব লটে
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={applyGlobalMinProfitPct}
-                  className="h-7 px-2.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium rounded cursor-pointer whitespace-nowrap"
+                  onClick={() => setShowAddProduct((v) => !v)}
+                  className="h-9 px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  সব লটে সেট
+                  <Plus className="h-3.5 w-3.5" />
+                  নতুন পণ্য
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowAddProduct((v) => !v)}
-                className="h-9 px-3 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                নতুন পণ্য
-              </button>
-            </div>
+            )}
+          </div>
+
+          {/* Inline Add Standalone Wholesale Product Form */}
+          {showAddProduct && canEdit && (
+            <form
+              onSubmit={handleAddStandaloneProduct}
+              className="p-3.5 bg-white border border-teal-200 rounded-xl grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+            >
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">পণ্যের নাম</label>
+                <input
+                  type="text"
+                  required
+                  value={newProdName}
+                  onChange={(e) => setNewProdName(e.target.value)}
+                  placeholder="যেমন: কালিজিরা চাল"
+                  className="w-full h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-teal-600"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">ক্যাটাগরি</label>
+                <input
+                  type="text"
+                  list="ws-categories"
+                  value={newProdCategory}
+                  onChange={(e) => setNewProdCategory(e.target.value)}
+                  className="w-full h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-teal-600"
+                />
+                <datalist id="ws-categories">
+                  {SUGGESTED_CATEGORIES.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  সাবটাইটেল (ঐচ্ছিক)
+                </label>
+                <input
+                  type="text"
+                  value={newProdSubtitle}
+                  onChange={(e) => setNewProdSubtitle(e.target.value)}
+                  placeholder="ফুল ফাইবার / হাফ ফাইবার"
+                  className="w-full h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-teal-600"
+                />
+              </div>
+              <div className="sm:col-span-2 flex gap-1.5">
+                <button
+                  type="submit"
+                  className="flex-1 h-9 bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  যোগ করুন
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddProduct(false)}
+                  className="h-9 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs rounded-lg cursor-pointer"
+                >
+                  বাতিল
+                </button>
+              </div>
+            </form>
           )}
-        </div>
 
-        {/* Add Standalone Wholesale Product Form */}
-        {showAddProduct && canEdit && (
-          <form
-            onSubmit={handleAddStandaloneProduct}
-            className="p-3.5 bg-teal-50/70 border border-teal-200 rounded-xl grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
-          >
-            <div className="sm:col-span-4">
-              <label className="block text-[11px] font-medium text-teal-900 mb-1">পণ্যের নাম</label>
-              <input
-                type="text"
-                required
-                value={newProdName}
-                onChange={(e) => setNewProdName(e.target.value)}
-                placeholder="যেমন: কালিজিরা চাল"
-                className="w-full h-9 px-3 text-xs bg-white border border-teal-200 rounded-lg"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <label className="block text-[11px] font-medium text-teal-900 mb-1">ক্যাটাগরি</label>
-              <input
-                type="text"
-                list="ws-categories"
-                value={newProdCategory}
-                onChange={(e) => setNewProdCategory(e.target.value)}
-                placeholder="চাল | RICE"
-                className="w-full h-9 px-3 text-xs bg-white border border-teal-200 rounded-lg"
-              />
-              <datalist id="ws-categories">
-                {SUGGESTED_CATEGORIES.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </div>
-            <div className="sm:col-span-3">
-              <label className="block text-[11px] font-medium text-teal-900 mb-1">সাবটাইটেল (ঐচ্ছিক)</label>
-              <input
-                type="text"
-                value={newProdSubtitle}
-                onChange={(e) => setNewProdSubtitle(e.target.value)}
-                placeholder="ফুল ফাইবার / হাফ ফাইবার"
-                className="w-full h-9 px-3 text-xs bg-white border border-teal-200 rounded-lg"
-              />
-            </div>
-            <div className="sm:col-span-2 flex gap-1.5">
-              <button
-                type="submit"
-                className="flex-1 h-9 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
-              >
-                যোগ করুন
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAddProduct(false)}
-                className="h-9 px-2.5 bg-white border border-slate-200 text-slate-600 text-xs rounded-lg cursor-pointer"
-              >
-                বাতিল
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Search & Filter */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-          <div className="relative flex-1">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="পণ্য বা প্যাক খুঁজুন..."
-              className="w-full h-9 pl-9 pr-3 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-teal-600"
-            />
+          {/* Ledger Header / Quick Expand Toggle */}
+          <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+            <span>
+              মোট {filteredRows.length}টি পণ্য · যেকোনো পণ্যে ক্লিক করে দ্রুত দাম ও খরচ বদলান
+            </span>
+            {filteredRows.length > 0 && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={expandAll}
+                  className="hover:text-slate-900 font-medium cursor-pointer"
+                >
+                  সব খুলুন
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={collapseAll}
+                  className="hover:text-slate-900 font-medium cursor-pointer"
+                >
+                  সব গুছান
+                </button>
+              </div>
+            )}
           </div>
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg"
-          >
-            <option value="ALL">সব ক্যাটাগরি</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 px-2 whitespace-nowrap cursor-pointer">
-            <input
-              type="checkbox"
-              checked={onlyActive}
-              onChange={(e) => setOnlyActive(e.target.checked)}
-              className="h-4 w-4 accent-teal-700 rounded"
-            />
-            শুধু সক্রিয় ({kpi.activeProducts})
-          </label>
-        </div>
 
-        {/* Grouped Product Cards */}
-        {groupedFiltered.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
-            কোনো পাইকারি পণ্য পাওয়া যায়নি। উপরের “FONY BAZAR তালিকা লোড” বাটনে ক্লিক করুন।
-          </div>
-        ) : (
-          <div className="space-y-6">
-            {groupedFiltered.map(([catName, catRows]) => (
-              <div key={catName} className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                  <h4 className="text-xs font-bold text-slate-800 tracking-wide">
-                    {/অন্যান্য/.test(catName) ? '🌿' : '🌾'} {catName}
-                  </h4>
-                  <span className="text-[11px] text-slate-500 tabular-nums">{catRows.length}টি পণ্য</span>
-                </div>
+          {/* Single-Elevation Minimalist Product Ledger */}
+          {groupedFiltered.length === 0 ? (
+            <div className="bg-white border border-dashed border-slate-300 rounded-xl py-12 px-4 text-center space-y-3">
+              <p className="text-sm font-medium text-slate-800">কোনো পাইকারি পণ্য পাওয়া যায়নি</p>
+              <p className="text-xs text-slate-500">
+                প্রিসেট লোড করে দ্রুত শুরু করুন অথবা নতুন পণ্য যোগ করুন।
+              </p>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={handleApplyFonyBazarPreset}
+                  className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg cursor-pointer"
+                >
+                  প্রিসেট লোড করুন
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200">
+              {groupedFiltered.map(([catName, catRows]) => (
+                <div key={catName}>
+                  {/* Category Sub-header */}
+                  <div className="px-4 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700">{catName}</span>
+                    <span className="text-[11px] text-slate-500 tabular-nums">
+                      {catRows.length}টি
+                    </span>
+                  </div>
 
-                <div className="space-y-3">
-                  {catRows.map((row) => {
-                    const packs = Array.isArray(row.rule.packs) ? row.rule.packs : [];
-                    const retailSpec = row.product ? parseProductMoqSpec(row.product) : null;
-                    return (
-                      <div
-                        key={row.productId}
-                        className={`rounded-xl border transition-colors ${
-                          row.rule.enabled
-                            ? 'bg-white border-teal-200 shadow-2xs'
-                            : 'bg-slate-50/60 border-slate-200 opacity-75'
-                        }`}
-                      >
-                        {/* Product header */}
-                        <div className="p-3 sm:px-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
-                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <input
-                              type="checkbox"
-                              disabled={!canEdit}
-                              checked={row.rule.enabled}
-                              onChange={(e) => updateRule(row, { enabled: e.target.checked })}
-                              className="h-4 w-4 mt-0.5 accent-teal-700 rounded cursor-pointer shrink-0"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="text-sm font-semibold text-slate-900">{row.name}</p>
-                                {row.rule.subtitle && (
-                                  <span className="px-2 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-600 rounded">
-                                    {row.rule.subtitle}
+                  {/* Product Rows */}
+                  <div className="divide-y divide-slate-100">
+                    {catRows.map((row) => {
+                      const packs = Array.isArray(row.rule.packs) ? row.rule.packs : [];
+                      const isExpanded = expandedIds.has(row.productId);
+                      const retailSpec = row.product ? parseProductMoqSpec(row.product) : null;
+                      const activePacks = packs.filter(
+                        (pk) => pk.enabled !== false && pk.sellingPrice > 0
+                      );
+
+                      // Quick health status for collapsed summary line
+                      let rowLoss = false;
+                      let rowThin = false;
+                      let rowProfitSummary = '';
+                      for (const pk of activePacks) {
+                        const m = computeWholesaleMargin({
+                          sellingPrice: pk.sellingPrice,
+                          costPrice: pk.costPrice,
+                          minProfitPrice: pk.minProfitPrice,
+                          minProfitPercent: pk.minProfitPercent,
+                          packQty: pk.packQty,
+                        });
+                        if (m.status === 'loss') rowLoss = true;
+                        else if (m.status === 'thin') rowThin = true;
+                        if (!rowProfitSummary && m.hasCost && m.profitAmount !== null) {
+                          rowProfitSummary = `${m.profitAmount >= 0 ? '+' : ''}${formatBdtInt(m.profitAmount)}${
+                            m.marginPercent !== null ? ` (${m.marginPercent}%)` : ''
+                          }`;
+                        }
+                      }
+
+                      return (
+                        <div
+                          key={row.productId}
+                          className={row.rule.enabled ? 'bg-white' : 'bg-slate-50/40'}
+                        >
+                          {/* Compact Summary Row */}
+                          <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2.5 hover:bg-slate-50/70 transition-colors">
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                disabled={!canEdit}
+                                checked={row.rule.enabled}
+                                onChange={(e) =>
+                                  updateRule(row, { enabled: e.target.checked })
+                                }
+                                className="h-4 w-4 mt-0.5 accent-teal-700 rounded cursor-pointer shrink-0"
+                                aria-label={`${row.name} পাইকারি চালু`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => toggleExpanded(row.productId)}
+                                className="min-w-0 flex-1 text-left cursor-pointer group"
+                              >
+                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                  <span
+                                    className={`text-sm font-medium ${
+                                      row.rule.enabled ? 'text-slate-900' : 'text-slate-500'
+                                    } group-hover:text-teal-800`}
+                                  >
+                                    {row.name}
                                   </span>
+                                  {row.rule.subtitle && (
+                                    <span className="text-[11px] text-slate-500">
+                                      {row.rule.subtitle}
+                                    </span>
+                                  )}
+                                  {retailSpec && (
+                                    <span className="text-[11px] text-slate-400 tabular-nums">
+                                      · খুচরা ৳{formatNumberBn(retailSpec.unitPrice)}/{retailSpec.unitLabelBn}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {!isExpanded && (
+                                  <p className="mt-0.5 text-xs text-slate-500 tabular-nums truncate">
+                                    {activePacks.length > 0 ? (
+                                      activePacks
+                                        .map((pk) => `${pk.label} ${formatBdtInt(pk.sellingPrice)}`)
+                                        .join('  ·  ')
+                                    ) : row.rule.wholesalePrice > 0 ? (
+                                      `ডিফল্ট ${formatBdtInt(row.rule.wholesalePrice)}/${unitLabelBn(row.rule.unit)} · মিনিমাম ${formatNumberBn(row.rule.minQty)}`
+                                    ) : (
+                                      'দাম ও লট সেট করতে ক্লিক করুন'
+                                    )}
+                                  </p>
                                 )}
-                                {retailSpec && (
-                                  <span className="text-[11px] text-slate-500 tabular-nums">
-                                    খুচরা ৳{formatNumberBn(retailSpec.unitPrice)}/{retailSpec.unitLabelBn}
+                              </button>
+                            </div>
+
+                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-6 sm:pl-0">
+                              {/* Quiet Profit Indicator */}
+                              <div className="text-right text-xs tabular-nums min-w-[92px]">
+                                {rowLoss ? (
+                                  <span className="font-semibold text-red-700 inline-flex items-center gap-1">
+                                    <AlertTriangle className="h-3.5 w-3.5" />
+                                    লস হচ্ছে
                                   </span>
+                                ) : rowThin ? (
+                                  <span className="font-medium text-amber-700 inline-flex items-center gap-1">
+                                    <AlertTriangle className="h-3 w-3" />
+                                    {rowProfitSummary || 'কম লাভ'}
+                                  </span>
+                                ) : rowProfitSummary ? (
+                                  <span className="font-medium text-emerald-800">
+                                    {rowProfitSummary}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400 text-[11px]">খরচ বাকি</span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpanded(row.productId)}
+                                  className="h-8 px-2.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                >
+                                  {isExpanded ? (
+                                    <>
+                                      <span>গুছান</span>
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span>এডিট</span>
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    </>
+                                  )}
+                                </button>
+
+                                {canEdit && row.isStandalone && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeStandaloneRule(row.productId)}
+                                    title="পণ্য মুছে ফেলুন"
+                                    className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
                                 )}
                               </div>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {canEdit && (
-                              <button
-                                type="button"
-                                onClick={() => addPackToRule(row)}
-                                className="h-7.5 px-2.5 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Plus className="h-3 w-3" />
-                                লুজ / প্যাক যোগ
-                              </button>
-                            )}
-                            {canEdit && row.isStandalone && (
-                              <button
-                                type="button"
-                                onClick={() => removeStandaloneRule(row.productId)}
-                                title="পণ্য মুছে ফেলুন"
-                                className="h-7.5 w-7.5 inline-flex items-center justify-center text-slate-400 hover:text-red-600 border border-slate-200 rounded-lg cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Pack / Lot Rows */}
-                        <div className="p-3 sm:px-4 space-y-2.5">
-                          {packs.length === 0 ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 bg-slate-50 rounded-lg p-3">
-                              <span>
-                                এখনো লুজ/বস্তা/প্যাকেট সেট করা হয়নি (ডিফল্ট: ৳{formatNumberBn(row.rule.wholesalePrice)}/{unitLabelBn(row.rule.unit)}, মিনিমাম {formatNumberBn(row.rule.minQty)})
-                              </span>
+                          {/* Expanded Flat Pack Editor */}
+                          {isExpanded && (
+                            <div className="px-4 pb-4 pt-2 bg-slate-50/70 border-t border-slate-100 space-y-3">
+                              {/* Quick 1-click Pack Presets */}
                               {canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={() => addPackToRule(row)}
-                                  className="text-teal-700 font-semibold hover:underline cursor-pointer"
-                                >
-                                  + প্রথম লট/বস্তা তৈরি করুন
-                                </button>
-                              )}
-                            </div>
-                          ) : (
-                            packs.map((pk) => {
-                              const margin = computeWholesaleMargin({
-                                sellingPrice: pk.sellingPrice,
-                                costPrice: pk.costPrice,
-                                minProfitPrice: pk.minProfitPrice,
-                                minProfitPercent: pk.minProfitPercent,
-                                packQty: pk.packQty,
-                              });
-                              const uLabel = unitLabelBn(pk.unit);
-                              return (
-                                <div
-                                  key={pk.id}
-                                  className={`rounded-xl border p-3 space-y-2.5 ${
-                                    margin.status === 'loss'
-                                      ? 'bg-red-50/50 border-red-200'
-                                      : margin.status === 'thin'
-                                        ? 'bg-amber-50/50 border-amber-200'
-                                        : 'bg-slate-50/70 border-slate-200'
-                                  }`}
-                                >
-                                  {/* Row 1: Pack label, type, qty, unit */}
-                                  <div className="grid grid-cols-12 gap-2 items-center">
-                                    <div className="col-span-12 sm:col-span-5 flex items-center gap-2">
-                                      <input
-                                        type="checkbox"
-                                        disabled={!canEdit}
-                                        checked={pk.enabled !== false}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, { enabled: e.target.checked })
-                                        }
-                                        className="h-3.5 w-3.5 accent-teal-700 rounded shrink-0"
-                                      />
-                                      <input
-                                        type="text"
-                                        disabled={!canEdit}
-                                        value={pk.label}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, { label: e.target.value })
-                                        }
-                                        placeholder="যেমন: ৩০ কেজি লুজ বস্তা"
-                                        className="w-full h-8 px-2.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-                                      />
-                                    </div>
-                                    <select
-                                      disabled={!canEdit}
-                                      value={pk.packType}
-                                      onChange={(e) =>
-                                        updatePack(row, pk.id, {
-                                          packType: e.target.value as WholesalePackType,
-                                        })
-                                      }
-                                      className="col-span-5 sm:col-span-3 h-8 px-2 text-xs bg-white border border-slate-200 rounded-lg"
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] text-slate-500 mr-1">
+                                    দ্রুত লট যোগ:
+                                  </span>
+                                  {QUICK_PACK_PRESETS.slice(0, 5).map((preset) => (
+                                    <button
+                                      key={preset.label}
+                                      type="button"
+                                      onClick={() => addPackToRule(row, preset)}
+                                      className="h-7 px-2.5 text-[11px] font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap cursor-pointer"
                                     >
-                                      {PACK_TYPE_OPTIONS.map((pt) => (
-                                        <option key={pt} value={pt}>
-                                          {WHOLESALE_PACK_TYPE_LABELS[pt]}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    <div className="col-span-6 sm:col-span-3 flex items-center gap-1">
-                                      <input
-                                        type="number"
-                                        min="0.05"
-                                        step="any"
-                                        disabled={!canEdit}
-                                        value={pk.packQty}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, {
-                                            packQty: Math.max(0.05, Number(e.target.value) || 1),
-                                          })
-                                        }
-                                        className="w-full h-8 px-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg tabular-nums"
-                                        title="লটের পরিমাণ"
-                                      />
-                                      <select
-                                        disabled={!canEdit}
-                                        value={pk.unit}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, {
-                                            unit: e.target.value as MoqUnit,
-                                          })
-                                        }
-                                        className="h-8 px-1.5 text-xs bg-white border border-slate-200 rounded-lg"
-                                      >
-                                        <option value="kg">কেজি</option>
-                                        <option value="l">লিটার</option>
-                                        <option value="pcs">পিস</option>
-                                      </select>
-                                    </div>
-                                    <div className="col-span-1 flex justify-end">
-                                      {canEdit && (
-                                        <button
-                                          type="button"
-                                          onClick={() => removePack(row, pk.id)}
-                                          className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                                          title="লট মুছে ফেলুন"
-                                        >
-                                          <Trash2 className="h-3.5 w-3.5" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Row 2: Selling Price (Public) vs Cost / Floor / Min % (Private) */}
-                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                    <div>
-                                      <label className="block text-[10px] font-medium text-teal-800 mb-0.5">
-                                        বিক্রি দাম (৳) · পাবলিক
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="any"
-                                        disabled={!canEdit}
-                                        value={pk.sellingPrice}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, {
-                                            sellingPrice: Math.max(0, Number(e.target.value) || 0),
-                                          })
-                                        }
-                                        className="w-full h-8 px-2.5 text-xs font-bold text-slate-900 bg-white border border-teal-300 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
-                                      />
-                                      <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
-                                        ৳{formatNumberBn(margin.unitSellingPrice)}/{uLabel}
-                                      </p>
-                                    </div>
-
-                                    <div>
-                                      <label className="flex items-center gap-1 text-[10px] font-medium text-slate-600 mb-0.5">
-                                        <Lock className="h-2.5 w-2.5" />
-                                        কেনা/উৎপাদন (৳) · গোপন
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="any"
-                                        disabled={!canEdit}
-                                        placeholder="খরচ বসান"
-                                        value={pk.costPrice ?? ''}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, {
-                                            costPrice:
-                                              e.target.value === ''
-                                                ? undefined
-                                                : Math.max(0, Number(e.target.value) || 0),
-                                          })
-                                        }
-                                        className="w-full h-8 px-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:border-slate-600"
-                                      />
-                                      <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
-                                        {margin.unitCostPrice !== null
-                                          ? `৳${formatNumberBn(margin.unitCostPrice)}/${uLabel}`
-                                          : 'AI কখনো জানবে না'}
-                                      </p>
-                                    </div>
-
-                                    <div>
-                                      <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
-                                        সর্বনিম্ন দাম (৳) · ঐচ্ছিক
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="any"
-                                        disabled={!canEdit}
-                                        placeholder={
-                                          margin.minSafePrice !== null
-                                            ? `অটো ৳${margin.minSafePrice}`
-                                            : 'ফ্লোর'
-                                        }
-                                        value={pk.minProfitPrice ?? ''}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, {
-                                            minProfitPrice:
-                                              e.target.value === ''
-                                                ? undefined
-                                                : Math.max(0, Number(e.target.value) || 0),
-                                          })
-                                        }
-                                        className="w-full h-8 px-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg tabular-nums"
-                                      />
-                                      <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
-                                        {margin.minSafePrice !== null && margin.hasCost
-                                          ? `সর্বনিম্ন লাভ: ${formatBdtInt(margin.minSafeProfit ?? 0)}`
-                                          : 'কত নিচে লস'}
-                                      </p>
-                                    </div>
-
-                                    <div>
-                                      <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
-                                        সর্বনিম্ন লাভ %
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        max="90"
-                                        step="0.5"
-                                        disabled={!canEdit}
-                                        placeholder="যেমন: 8"
-                                        value={pk.minProfitPercent ?? ''}
-                                        onChange={(e) =>
-                                          updatePack(row, pk.id, {
-                                            minProfitPercent:
-                                              e.target.value === ''
-                                                ? undefined
-                                                : Math.max(0, Math.min(90, Number(e.target.value) || 0)),
-                                          })
-                                        }
-                                        className="w-full h-8 px-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg tabular-nums"
-                                      />
-                                      <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
-                                        {margin.roomToDiscount !== null && margin.roomToDiscount >= 0
-                                          ? `ছাড় সুযোগ: ${formatBdtInt(margin.roomToDiscount)}`
-                                          : margin.roomToDiscount !== null
-                                            ? `কম: ${formatBdtInt(Math.abs(margin.roomToDiscount))}`
-                                            : 'ঐচ্ছিক'}
-                                      </p>
-                                    </div>
-                                  </div>
-
-                                  {/* Row 3: Live Profit Status Strip */}
-                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 text-[11px] tabular-nums">
-                                    {margin.status === 'unset' ? (
-                                      <span className="text-slate-500">
-                                        কেনা/উৎপাদন খরচ বসালেই লাভ, মার্জিন % ও সর্বনিম্ন লাভজনক দাম দেখাবে।
-                                      </span>
-                                    ) : margin.status === 'loss' ? (
-                                      <span className="font-bold text-red-700 inline-flex items-center gap-1">
-                                        <AlertTriangle className="h-3.5 w-3.5" />
-                                        লস হচ্ছে! {formatBdtInt(margin.profitAmount!)} ({margin.marginPercent}%) — কেনা দাম {formatBdtInt(margin.breakEvenPrice!)}
-                                      </span>
-                                    ) : margin.status === 'thin' ? (
-                                      <span className="font-semibold text-amber-800 inline-flex items-center gap-1">
-                                        <AlertTriangle className="h-3.5 w-3.5" />
-                                        কম লাভ: +{formatBdtInt(margin.profitAmount!)} ({margin.marginPercent}% মার্জিন · {margin.markupPercent}% মার্কআপ) — সর্বনিম্ন লক্ষ্য {formatBdtInt(margin.minSafePrice!)}
-                                      </span>
-                                    ) : (
-                                      <span className="font-semibold text-emerald-800 inline-flex items-center gap-1">
-                                        <CheckCircle2 className="h-3.5 w-3.5" />
-                                        লাভ: +{formatBdtInt(margin.profitAmount!)} ({margin.marginPercent}% মার্জিন · {margin.markupPercent}% মার্কআপ)
-                                      </span>
-                                    )}
-
-                                    {margin.hasCost && margin.minSafePrice !== null && (
-                                      <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700 font-medium">
-                                        সর্বনিম্ন দিলেও লাভ: {formatBdtInt(margin.minSafePrice)} (খরচ {formatBdtInt(margin.breakEvenPrice!)})
-                                      </span>
-                                    )}
-                                  </div>
+                                      + {preset.label}
+                                    </button>
+                                  ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => addPackToRule(row)}
+                                    className="h-7 px-2.5 text-[11px] font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap cursor-pointer"
+                                  >
+                                    + কাস্টম লট
+                                  </button>
                                 </div>
-                              );
-                            })
+                              )}
+
+                              {/* Pack Rows (Clean Flat Hairline Grid) */}
+                              {packs.length === 0 ? (
+                                <div className="py-3 text-xs text-slate-500">
+                                  এখনো কোনো লট তৈরি হয়নি। উপরের যেকোনো বাটনে ক্লিক করে দ্রুত লট যোগ করুন।
+                                </div>
+                              ) : (
+                                <div className="space-y-2">
+                                  {/* Column labels on desktop */}
+                                  <div className="hidden lg:grid lg:grid-cols-12 gap-2 px-1 text-[10px] font-medium text-slate-500">
+                                    <span className="col-span-3">লটের নাম</span>
+                                    <span className="col-span-2">ধরন ও পরিমাণ</span>
+                                    <span className="col-span-2">বিক্রি দাম (পাবলিক)</span>
+                                    <span className="col-span-2 inline-flex items-center gap-1">
+                                      <Lock className="h-2.5 w-2.5" />
+                                      গোপন খরচ (৳)
+                                    </span>
+                                    <span className="col-span-2">লাভ / ফ্লোর</span>
+                                    <span className="col-span-1 text-right">কাজ</span>
+                                  </div>
+
+                                  {packs.map((pk) => {
+                                    const margin = computeWholesaleMargin({
+                                      sellingPrice: pk.sellingPrice,
+                                      costPrice: pk.costPrice,
+                                      minProfitPrice: pk.minProfitPrice,
+                                      minProfitPercent: pk.minProfitPercent,
+                                      packQty: pk.packQty,
+                                    });
+                                    const uLabel = unitLabelBn(pk.unit);
+                                    return (
+                                      <div
+                                        key={pk.id}
+                                        className={`grid grid-cols-1 lg:grid-cols-12 gap-2 items-start py-2.5 px-2 rounded-lg border ${
+                                          margin.status === 'loss'
+                                            ? 'bg-red-50/50 border-red-200'
+                                            : margin.status === 'thin'
+                                              ? 'bg-amber-50/40 border-amber-200'
+                                              : 'bg-white border-slate-200'
+                                        }`}
+                                      >
+                                        {/* Label + enable checkbox */}
+                                        <div className="lg:col-span-3 flex items-center gap-2">
+                                          <input
+                                            type="checkbox"
+                                            disabled={!canEdit}
+                                            checked={pk.enabled !== false}
+                                            onChange={(e) =>
+                                              updatePack(row, pk.id, { enabled: e.target.checked })
+                                            }
+                                            className="h-3.5 w-3.5 accent-teal-700 rounded shrink-0"
+                                          />
+                                          <input
+                                            type="text"
+                                            disabled={!canEdit}
+                                            value={pk.label}
+                                            onChange={(e) =>
+                                              updatePack(row, pk.id, { label: e.target.value })
+                                            }
+                                            placeholder="যেমন: ৩০ কেজি লুজ বস্তা"
+                                            className="w-full h-8 px-2.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:bg-white focus:border-teal-600"
+                                          />
+                                        </div>
+
+                                        {/* Pack type + qty + unit */}
+                                        <div className="lg:col-span-2 grid grid-cols-12 gap-1">
+                                          <select
+                                            disabled={!canEdit}
+                                            value={pk.packType}
+                                            onChange={(e) =>
+                                              updatePack(row, pk.id, {
+                                                packType: e.target.value as WholesalePackType,
+                                              })
+                                            }
+                                            className="col-span-6 h-8 px-1.5 text-[11px] bg-slate-50 border border-slate-200 rounded-md"
+                                          >
+                                            {PACK_TYPE_OPTIONS.map((pt) => (
+                                              <option key={pt} value={pt}>
+                                                {WHOLESALE_PACK_TYPE_LABELS[pt]}
+                                              </option>
+                                            ))}
+                                          </select>
+                                          <input
+                                            type="number"
+                                            min="0.05"
+                                            step="any"
+                                            disabled={!canEdit}
+                                            value={pk.packQty}
+                                            onChange={(e) =>
+                                              updatePack(row, pk.id, {
+                                                packQty: Math.max(0.05, Number(e.target.value) || 1),
+                                              })
+                                            }
+                                            className="col-span-3 h-8 px-1 text-center text-xs font-medium bg-slate-50 border border-slate-200 rounded-md tabular-nums"
+                                          />
+                                          <select
+                                            disabled={!canEdit}
+                                            value={pk.unit}
+                                            onChange={(e) =>
+                                              updatePack(row, pk.id, {
+                                                unit: e.target.value as MoqUnit,
+                                              })
+                                            }
+                                            className="col-span-3 h-8 px-0.5 text-[10px] bg-slate-50 border border-slate-200 rounded-md"
+                                          >
+                                            <option value="kg">কেজি</option>
+                                            <option value="l">লিটার</option>
+                                            <option value="pcs">পিস</option>
+                                          </select>
+                                        </div>
+
+                                        {/* Selling Price */}
+                                        <div className="lg:col-span-2">
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="any"
+                                            disabled={!canEdit}
+                                            value={pk.sellingPrice}
+                                            onChange={(e) =>
+                                              updatePack(row, pk.id, {
+                                                sellingPrice: Math.max(0, Number(e.target.value) || 0),
+                                              })
+                                            }
+                                            placeholder="বিক্রি দাম (৳)"
+                                            className="w-full h-8 px-2.5 text-xs font-semibold text-slate-900 bg-white border border-teal-300 rounded-md tabular-nums focus:outline-none focus:border-teal-600"
+                                          />
+                                          <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums px-0.5">
+                                            ৳{formatNumberBn(margin.unitSellingPrice)}/{uLabel}
+                                          </p>
+                                        </div>
+
+                                        {/* Private Cost Price */}
+                                        <div className="lg:col-span-2">
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="any"
+                                            disabled={!canEdit}
+                                            placeholder="কেনা/উৎপাদন খরচ"
+                                            value={pk.costPrice ?? ''}
+                                            onChange={(e) =>
+                                              updatePack(row, pk.id, {
+                                                costPrice:
+                                                  e.target.value === ''
+                                                    ? undefined
+                                                    : Math.max(0, Number(e.target.value) || 0),
+                                              })
+                                            }
+                                            className="w-full h-8 px-2.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-md tabular-nums focus:outline-none focus:bg-white focus:border-slate-600"
+                                          />
+                                          <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500 px-0.5 tabular-nums">
+                                            <span>
+                                              {margin.unitCostPrice !== null
+                                                ? `৳${formatNumberBn(margin.unitCostPrice)}/${uLabel}`
+                                                : 'গোপন'}
+                                            </span>
+                                            {canEdit &&
+                                              pk.costPrice &&
+                                              pk.costPrice > 0 &&
+                                              pk.sellingPrice === 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => applyTargetPriceFromCost(row, pk)}
+                                                  className="text-teal-700 hover:underline font-medium cursor-pointer"
+                                                >
+                                                  +{pk.minProfitPercent ?? globalMinPct}% বসান
+                                                </button>
+                                              )}
+                                          </div>
+                                        </div>
+
+                                        {/* Live Profit & Optional Floor % */}
+                                        <div className="lg:col-span-2 space-y-1">
+                                          <div className="text-[11px] tabular-nums leading-tight">
+                                            {margin.status === 'unset' ? (
+                                              <span className="text-slate-400">খরচ বসালে লাভ দেখাবে</span>
+                                            ) : margin.status === 'loss' ? (
+                                              <span className="font-semibold text-red-700">
+                                                লস {formatBdtInt(margin.profitAmount!)} ({margin.marginPercent}%)
+                                              </span>
+                                            ) : margin.status === 'thin' ? (
+                                              <span className="font-medium text-amber-800">
+                                                কম লাভ +{formatBdtInt(margin.profitAmount!)} ({margin.marginPercent}%)
+                                              </span>
+                                            ) : (
+                                              <span className="font-semibold text-emerald-800">
+                                                +{formatBdtInt(margin.profitAmount!)} ({margin.marginPercent}%)
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-1">
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              max="90"
+                                              step="0.5"
+                                              disabled={!canEdit}
+                                              placeholder="লক্ষ্য %"
+                                              value={pk.minProfitPercent ?? ''}
+                                              onChange={(e) =>
+                                                updatePack(row, pk.id, {
+                                                  minProfitPercent:
+                                                    e.target.value === ''
+                                                      ? undefined
+                                                      : Math.max(
+                                                          0,
+                                                          Math.min(90, Number(e.target.value) || 0)
+                                                        ),
+                                                })
+                                              }
+                                              className="w-16 h-6 px-1.5 text-[10px] bg-slate-50 border border-slate-200 rounded tabular-nums"
+                                              title="সর্বনিম্ন লাভ %"
+                                            />
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              step="any"
+                                              disabled={!canEdit}
+                                              placeholder={
+                                                margin.minSafePrice !== null
+                                                  ? `ফ্লোর ৳${margin.minSafePrice}`
+                                                  : 'ফ্লোর ৳'
+                                              }
+                                              value={pk.minProfitPrice ?? ''}
+                                              onChange={(e) =>
+                                                updatePack(row, pk.id, {
+                                                  minProfitPrice:
+                                                    e.target.value === ''
+                                                      ? undefined
+                                                      : Math.max(0, Number(e.target.value) || 0),
+                                                })
+                                              }
+                                              className="flex-1 min-w-0 h-6 px-1.5 text-[10px] bg-slate-50 border border-slate-200 rounded tabular-nums"
+                                              title="সর্বনিম্ন বিক্রয় দাম"
+                                            />
+                                          </div>
+                                        </div>
+
+                                        {/* Action: Remove */}
+                                        <div className="lg:col-span-1 flex items-center lg:justify-end gap-1">
+                                          {canEdit && (
+                                            <button
+                                              type="button"
+                                              onClick={() => removePack(row, pk.id)}
+                                              title="লট মুছে ফেলুন"
+                                              className="h-8 w-8 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md inline-flex items-center justify-center cursor-pointer"
+                                            >
+                                              <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {/* Optional Public Note */}
+                              <input
+                                type="text"
+                                disabled={!canEdit}
+                                value={row.rule.deliveryNote || ''}
+                                onChange={(e) =>
+                                  updateRule(row, { deliveryNote: e.target.value })
+                                }
+                                placeholder="বিশেষ নোট (ঐচ্ছিক — পাবলিক রিপ্লাইতে দেখাবে)"
+                                className="w-full h-8 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                              />
+                            </div>
                           )}
-
-                          {/* Optional note */}
-                          <input
-                            type="text"
-                            disabled={!canEdit}
-                            value={row.rule.deliveryNote || ''}
-                            onChange={(e) => updateRule(row, { deliveryNote: e.target.value })}
-                            placeholder="বিশেষ নোট (ঐচ্ছিক — পাবলিক রিপ্লাইতে দেখাবে)"
-                            className="w-full h-8 px-2.5 text-[11px] bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-                          />
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* 4. Collapsible Courier Point-Delivery Config */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setShowCouriers((v) => !v)}
-          className="w-full p-4 flex items-center justify-between gap-2 text-left hover:bg-slate-50 cursor-pointer"
-        >
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <Truck className="h-4 w-4 text-teal-700" />
-              পাইকারি কুরিয়ার চার্জ (পয়েন্ট ডেলিভারি)
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              সুন্দরবন, স্টেডফাস্ট ও অন্যান্য পয়েন্ট ডেলিভারি সেটিংস
-            </p>
-          </div>
-          {showCouriers ? (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
+              ))}
+            </div>
           )}
-        </button>
+        </section>
+      )}
 
-        {showCouriers && (
-          <div className="p-4 pt-2 border-t border-slate-100 space-y-4">
+      {/* Workspace 2: Courier Settings & Live Public AI Preview */}
+      {activeTab === 'ai_courier' && (
+        <div className="space-y-5">
+          {/* Courier Point Delivery Settings */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-semibold text-slate-900">
+                পাইকারি কুরিয়ার চার্জ (পয়েন্ট ডেলিভারি)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                এখানে সেট করা চার্জ ক্যালকুলেটর এবং AI-এর পাইকারি উত্তরে স্বয়ংক্রিয়ভাবে ব্যবহৃত হবে।
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {draft.couriers.map((courier) => (
                 <div
                   key={courier.id}
-                  className={`rounded-xl border p-3.5 space-y-2.5 ${
-                    courier.enabled ? 'bg-slate-50/70 border-teal-200' : 'bg-slate-50/40 border-slate-200 opacity-65'
+                  className={`rounded-lg border p-3.5 space-y-2.5 ${
+                    courier.enabled ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200 opacity-65'
                   }`}
                 >
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 cursor-pointer">
@@ -1244,7 +1455,9 @@ export function WholesaleView({
                       type="checkbox"
                       disabled={!canEdit}
                       checked={courier.enabled}
-                      onChange={(e) => updateCourier(courier.id, { enabled: e.target.checked })}
+                      onChange={(e) =>
+                        updateCourier(courier.id, { enabled: e.target.checked })
+                      }
                       className="h-4 w-4 accent-teal-700 rounded"
                     />
                     {courier.label}
@@ -1258,7 +1471,7 @@ export function WholesaleView({
                           chargeType: e.target.value as 'flat' | 'per_kg',
                         })
                       }
-                      className="h-8.5 px-2 text-xs bg-white border border-slate-200 rounded-lg"
+                      className="h-8 px-2 text-xs bg-slate-50 border border-slate-200 rounded-md"
                     >
                       <option value="flat">ফ্ল্যাট (৳)</option>
                       <option value="per_kg">প্রতি কেজি</option>
@@ -1269,16 +1482,20 @@ export function WholesaleView({
                       step={courier.chargeType === 'per_kg' ? '0.5' : '1'}
                       disabled={!canEdit}
                       value={
-                        courier.chargeType === 'per_kg' ? courier.perKgCharge : courier.baseCharge
+                        courier.chargeType === 'per_kg'
+                          ? courier.perKgCharge
+                          : courier.baseCharge
                       }
                       onChange={(e) => {
                         const val = Math.max(0, Number(e.target.value) || 0);
                         updateCourier(
                           courier.id,
-                          courier.chargeType === 'per_kg' ? { perKgCharge: val } : { baseCharge: val }
+                          courier.chargeType === 'per_kg'
+                            ? { perKgCharge: val }
+                            : { baseCharge: val }
                         );
                       }}
-                      className="h-8.5 px-2.5 text-xs font-bold tabular-nums bg-white border border-slate-200 rounded-lg"
+                      className="h-8 px-2.5 text-xs font-semibold tabular-nums bg-white border border-slate-200 rounded-md"
                     />
                   </div>
                   <input
@@ -1286,14 +1503,15 @@ export function WholesaleView({
                     disabled={!canEdit}
                     value={courier.note}
                     onChange={(e) => updateCourier(courier.id, { note: e.target.value })}
-                    className="w-full h-8 px-2.5 text-[11px] bg-white border border-slate-200 rounded-lg"
+                    className="w-full h-8 px-2.5 text-[11px] bg-slate-50 border border-slate-200 rounded-md"
                   />
                 </div>
               ))}
             </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                সাধারণ নিয়ম / নোট
+                সাধারণ পাইকারি নিয়ম / নোট
               </label>
               <textarea
                 rows={2}
@@ -1306,74 +1524,76 @@ export function WholesaleView({
                 className="w-full p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-teal-600"
               />
             </div>
-          </div>
-        )}
-      </section>
+          </section>
 
-      {/* 5. Live Public Auto-Reply Preview */}
-      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-teal-700" />
-              লাইভ পাবলিক প্রিভিউ (AI / কাস্টমার যা দেখবে)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
-              <Lock className="h-3 w-3 text-emerald-700" />
-              এখানে কোনো কেনা খরচ, লাভ বা সর্বনিম্ন দাম নেই — শুধু পাইকারি বিক্রয় তালিকা।
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleCopyPreview()}
-            className={`h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
-              copied ? 'bg-emerald-600 text-white' : 'bg-slate-900 hover:bg-slate-800 text-white'
-            }`}
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? 'কপি হয়েছে!' : 'মূল্য তালিকা কপি'}
-          </button>
-        </div>
+          {/* Live Public Auto-Reply Simulator */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  লাইভ AI উত্তর প্রিভিউ
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
+                  <Lock className="h-3 w-3 text-slate-400" />
+                  এখানে কোনো কেনা খরচ বা লাভ নেই — কাস্টমার ঠিক এই উত্তরটাই পাবে।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyPreview()}
+                className={`h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  copied ? 'bg-emerald-700 text-white' : 'bg-slate-900 hover:bg-slate-800 text-white'
+                }`}
+              >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? 'কপি হয়েছে' : 'উত্তর কপি'}
+              </button>
+            </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {SAMPLE_QUESTIONS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              onClick={() => setTestQuery(q)}
-              className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
+            <div className="flex flex-wrap gap-1.5">
+              {SAMPLE_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => setTestQuery(q)}
+                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium cursor-pointer ${
+                    testQuery === q
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
 
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={testQuery}
-            onChange={(e) => setTestQuery(e.target.value)}
-            placeholder="যেমন: লাল মুড়ি পাইকারি কত? বা ২ বস্তা কাউনের চাল কত?"
-            className="flex-1 h-9 px-3 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-          />
-          {testQuery && (
-            <button
-              type="button"
-              onClick={() => setTestQuery('')}
-              className="h-9 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs rounded-lg inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-              পুরো লিস্ট
-            </button>
-          )}
-        </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={testQuery}
+                onChange={(e) => setTestQuery(e.target.value)}
+                placeholder="প্রশ্ন লিখে পরীক্ষা করুন (যেমন: লাল মুড়ি আর কাউনের চাল পাইকারি কত?)"
+                className="flex-1 h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+              />
+              {testQuery && (
+                <button
+                  type="button"
+                  onClick={() => setTestQuery('')}
+                  className="h-9 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  পুরো তালিকা
+                </button>
+              )}
+            </div>
 
-        <div className="bg-slate-950 text-slate-100 rounded-xl p-4 border border-teal-500/25">
-          <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed">
-            {previewReply}
-          </pre>
+            <div className="bg-slate-950 text-slate-100 rounded-xl p-4">
+              <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed">
+                {previewReply}
+              </pre>
+            </div>
+          </section>
         </div>
-      </section>
+      )}
     </div>
   );
 }

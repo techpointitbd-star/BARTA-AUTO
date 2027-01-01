@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDownWideNarrow,
   ArrowRight,
+  ArrowUpNarrowWide,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   ImagePlus,
   Link2,
   Pencil,
@@ -466,6 +469,9 @@ export function CatalogView({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [draggedVariantIdx, setDraggedVariantIdx] = useState<number | null>(null);
+  const [dragOverVariantIdx, setDragOverVariantIdx] = useState<number | null>(null);
+  const allowVariantDragRef = useRef(false);
 
   // Collapsible paragraph importer
   const [importOpen, setImportOpen] = useState(false);
@@ -673,11 +679,116 @@ export function CatalogView({
     }));
   }
 
+  function normalizeVariantLabel(text: string): string {
+    return digitsToEnglish(text).trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
   function addPresetVariant(label: string) {
-    if (form.variationRows.some((r) => r.label.trim() === label)) return;
+    const target = normalizeVariantLabel(label);
+    if (form.variationRows.some((r) => normalizeVariantLabel(r.label) === target)) return;
     setForm({
       ...form,
       variationRows: [...form.variationRows, { label, price: '' }],
+    });
+  }
+
+  function moveVariantRow(fromIdx: number, toIdx: number) {
+    setForm((prev) => {
+      if (
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= prev.variationRows.length ||
+        toIdx >= prev.variationRows.length ||
+        fromIdx === toIdx
+      ) {
+        return prev;
+      }
+      const next = [...prev.variationRows];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return { ...prev, variationRows: next };
+    });
+  }
+
+  function getVariantSortMeta(row: VariationRow): {
+    isEmpty: boolean;
+    group: number;
+    value: number;
+    price: number;
+  } {
+    const cleanLabel = normalizeVariantLabel(row.label);
+    const parsedPrice = Number(digitsToEnglish(row.price).replace(/,/g, ''));
+    const price = Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : Number.POSITIVE_INFINITY;
+    if (!cleanLabel) {
+      return { isEmpty: true, group: 99, value: Number.POSITIVE_INFINITY, price };
+    }
+
+    const unitMatch = cleanLabel.match(
+      /(\d+(?:\.\d+)?)\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|প্যাক|bottle|packet|piece|liter|litre|kilo|gram|pack|pcs|ltr|gm|ml|pc|kg|g|l)(?=$|[\s,\-–—\/()৳])/i
+    );
+    if (unitMatch) {
+      const num = Number(unitMatch[1]);
+      const unit = unitMatch[2].toLowerCase();
+      if (unit === 'গ্রাম' || unit === 'g' || unit === 'gm' || unit === 'gram') {
+        return { isEmpty: false, group: 1, value: num, price };
+      }
+      if (unit === 'কেজি' || unit === 'kg' || unit === 'kilo') {
+        return { isEmpty: false, group: 1, value: num * 1000, price };
+      }
+      if (unit === 'মিলি' || unit === 'ml') {
+        return { isEmpty: false, group: 2, value: num, price };
+      }
+      if (unit === 'লিটার' || unit === 'l' || unit === 'ltr' || unit === 'liter' || unit === 'litre') {
+        return { isEmpty: false, group: 2, value: num * 1000, price };
+      }
+      if (unit === 'পিস' || unit === 'pc' || unit === 'pcs' || unit === 'piece') {
+        return { isEmpty: false, group: 3, value: num, price };
+      }
+      if (unit === 'বোতল' || unit === 'bottle') {
+        return { isEmpty: false, group: 4, value: num, price };
+      }
+      return { isEmpty: false, group: 5, value: num, price };
+    }
+
+    const numMatch = cleanLabel.match(/(\d+(?:\.\d+)?)/);
+    if (numMatch) {
+      return { isEmpty: false, group: 6, value: Number(numMatch[1]), price };
+    }
+
+    return {
+      isEmpty: false,
+      group: 9,
+      value: Number.isFinite(price) ? price : Number.POSITIVE_INFINITY,
+      price,
+    };
+  }
+
+  function sortVariantRows(direction: 'asc' | 'desc') {
+    setForm((prev) => {
+      const dir = direction === 'asc' ? 1 : -1;
+      const indexed = prev.variationRows.map((row, idx) => ({
+        row,
+        idx,
+        meta: getVariantSortMeta(row),
+      }));
+      indexed.sort((a, b) => {
+        if (a.meta.isEmpty !== b.meta.isEmpty) return a.meta.isEmpty ? 1 : -1;
+        if (a.meta.group !== b.meta.group) return a.meta.group - b.meta.group;
+        if (a.meta.value !== b.meta.value) {
+          const aFinite = Number.isFinite(a.meta.value);
+          const bFinite = Number.isFinite(b.meta.value);
+          if (aFinite !== bFinite) return aFinite ? -1 : 1;
+          return (a.meta.value - b.meta.value) * dir;
+        }
+        if (a.meta.price !== b.meta.price) {
+          const aFinite = Number.isFinite(a.meta.price);
+          const bFinite = Number.isFinite(b.meta.price);
+          if (aFinite !== bFinite) return aFinite ? -1 : 1;
+          return (a.meta.price - b.meta.price) * dir;
+        }
+        return a.idx - b.idx;
+      });
+      return { ...prev, variationRows: indexed.map((item) => item.row) };
     });
   }
 
@@ -1673,63 +1784,183 @@ export function CatalogView({
                   </button>
                 </div>
 
-                {/* Quick 1-click variant presets */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-slate-500 mr-1">দ্রুত যোগ:</span>
-                  {QUICK_VARIANT_PRESETS[unitPresetGroup].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => addPresetVariant(preset)}
-                      className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap cursor-pointer"
-                    >
-                      + {preset}
-                    </button>
-                  ))}
+                {/* Quick 1-click variant presets & sorting */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500 mr-1">দ্রুত যোগ:</span>
+                    {QUICK_VARIANT_PRESETS[unitPresetGroup].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => addPresetVariant(preset)}
+                        className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap cursor-pointer"
+                      >
+                        + {preset}
+                      </button>
+                    ))}
+                  </div>
+                  {form.variationRows.length > 1 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => sortVariantRows('asc')}
+                        title="ছোট প্যাকেজ থেকে বড় প্যাকেজ সাজান"
+                        className="h-7 px-2.5 text-[11px] font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <ArrowUpNarrowWide className="h-3.5 w-3.5" />
+                        ছোট → বড়
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sortVariantRows('desc')}
+                        title="বড় প্যাকেজ থেকে ছোট প্যাকেজ সাজান"
+                        className="h-7 px-2.5 text-[11px] font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+                        বড় → ছোট
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {form.variationRows.length > 0 && (
                   <div className="space-y-2">
-                    {form.variationRows.map((row, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                        <input
-                          type="text"
-                          value={row.label}
-                          onChange={(e) => {
-                            const next = [...form.variationRows];
-                            next[idx] = { ...next[idx], label: e.target.value };
-                            setForm({ ...form, variationRows: next });
+                    {form.variationRows.map((row, idx) => {
+                      const isDragging = draggedVariantIdx === idx;
+                      const isDragOver = dragOverVariantIdx === idx && draggedVariantIdx !== idx;
+                      return (
+                        <div
+                          key={idx}
+                          draggable={form.variationRows.length > 1}
+                          onDragStart={(e) => {
+                            if (!allowVariantDragRef.current) {
+                              e.preventDefault();
+                              return;
+                            }
+                            allowVariantDragRef.current = false;
+                            setDraggedVariantIdx(idx);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', String(idx));
                           }}
-                          placeholder="যেমন: ৫০০ গ্রাম / ১ কেজি / ফুল ফাইবার"
-                          className="col-span-6 h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-                        />
-                        <input
-                          type="number"
-                          min="0"
-                          value={row.price}
-                          onChange={(e) => {
-                            const next = [...form.variationRows];
-                            next[idx] = { ...next[idx], price: e.target.value };
-                            setForm({ ...form, variationRows: next });
+                          onDragOver={(e) => {
+                            if (draggedVariantIdx === null || draggedVariantIdx === idx) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverVariantIdx !== idx) setDragOverVariantIdx(idx);
                           }}
-                          placeholder="দাম (৳)"
-                          className="col-span-4 h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm({
-                              ...form,
-                              variationRows: form.variationRows.filter((_, i) => i !== idx),
-                            })
-                          }
-                          aria-label="ভেরিয়েন্ট বাদ দিন"
-                          className="col-span-2 h-9 text-xs text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                          onDragLeave={() => {
+                            if (dragOverVariantIdx === idx) setDragOverVariantIdx(null);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            const from =
+                              draggedVariantIdx !== null
+                                ? draggedVariantIdx
+                                : Number(e.dataTransfer.getData('text/plain'));
+                            if (Number.isInteger(from) && from !== idx) {
+                              moveVariantRow(from, idx);
+                            }
+                            allowVariantDragRef.current = false;
+                            setDraggedVariantIdx(null);
+                            setDragOverVariantIdx(null);
+                          }}
+                          onDragEnd={() => {
+                            allowVariantDragRef.current = false;
+                            setDraggedVariantIdx(null);
+                            setDragOverVariantIdx(null);
+                          }}
+                          className={`flex items-center gap-1.5 sm:gap-2 p-1 rounded-lg transition-colors ${
+                            isDragging
+                              ? 'opacity-50 bg-slate-100'
+                              : isDragOver
+                                ? 'bg-teal-50 ring-2 ring-teal-500/40'
+                                : 'bg-transparent'
+                          }`}
                         >
-                          বাদ
-                        </button>
-                      </div>
-                    ))}
+                          {form.variationRows.length > 1 && (
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <span
+                                title="টেনে উপরে বা নিচে সরান"
+                                onMouseDown={() => {
+                                  allowVariantDragRef.current = true;
+                                }}
+                                onMouseUp={() => {
+                                  allowVariantDragRef.current = false;
+                                }}
+                                className="hidden sm:inline-flex items-center justify-center h-9 w-5 text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing select-none"
+                              >
+                                <GripVertical className="h-4 w-4" />
+                              </span>
+                              <div className="flex flex-col">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => moveVariantRow(idx, idx - 1)}
+                                  aria-label="উপরে নিন"
+                                  title="উপরে নিন"
+                                  className="h-4 w-5 inline-flex items-center justify-center rounded-t text-slate-500 hover:text-slate-900 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <ChevronUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === form.variationRows.length - 1}
+                                  onClick={() => moveVariantRow(idx, idx + 1)}
+                                  aria-label="নিচে নিন"
+                                  title="নিচে নিন"
+                                  className="h-4 w-5 inline-flex items-center justify-center rounded-b text-slate-500 hover:text-slate-900 hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            value={row.label}
+                            onChange={(e) => {
+                              const next = [...form.variationRows];
+                              next[idx] = { ...next[idx], label: e.target.value };
+                              setForm({ ...form, variationRows: next });
+                            }}
+                            placeholder="যেমন: ৫০০ গ্রাম / ১ কেজি / ফুল ফাইবার"
+                            className="flex-1 min-w-0 h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            value={row.price}
+                            onChange={(e) => {
+                              const next = [...form.variationRows];
+                              next[idx] = { ...next[idx], price: e.target.value };
+                              setForm({ ...form, variationRows: next });
+                            }}
+                            placeholder="দাম (৳)"
+                            className="w-24 sm:w-28 shrink-0 h-9 px-2.5 sm:px-3 text-xs bg-white border border-slate-200 rounded-lg tabular-nums focus:outline-none focus:border-teal-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                variationRows: form.variationRows.filter((_, i) => i !== idx),
+                              })
+                            }
+                            aria-label="ভেরিয়েন্ট বাদ দিন"
+                            title="ভেরিয়েন্ট বাদ দিন"
+                            className="h-9 px-2 sm:px-2.5 shrink-0 text-xs text-red-600 hover:bg-red-50 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 sm:hidden" />
+                            <span className="hidden sm:inline">বাদ</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {form.variationRows.length > 1 && (
+                      <p className="text-[11px] text-slate-500">
+                        তীর চিহ্ন বা ড্র্যাগ করে যেকোনো প্যাকেজ উপরে-নিচে সাজান — AI কাস্টমারকে ঠিক এই ক্রমেই উত্তর দেবে।
+                      </p>
+                    )}
                   </div>
                 )}
 

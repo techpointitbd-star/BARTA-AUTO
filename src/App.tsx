@@ -1411,7 +1411,11 @@ export default function App() {
         onNavigate={(tab) => handleSelectTab(tab)}
       />
 
-      <ProductCalculator products={products} settings={settings} />
+      <ProductCalculator
+        products={products}
+        settings={settings}
+        wholesaleConfig={wholesaleConfig}
+      />
       <AuditLogModal
         open={auditLogOpen}
         onClose={() => setAuditLogOpen(false)}

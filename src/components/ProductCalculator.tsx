@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Lock,
   Minus,
   Package,
   Pencil,
@@ -18,7 +19,13 @@ import {
   X,
   AlertTriangle,
 } from 'lucide-react';
-import type { Product, StoreSettings } from '../types';
+import type {
+  Product,
+  StoreSettings,
+  WholesaleConfig,
+  WholesalePackOption,
+  WholesalePackType,
+} from '../types';
 import { parseAdvancedAutomationOptions } from '../utils/advancedSettings';
 import { computeDeliveryChargePair, isProductFreeDelivery } from '../utils/delivery';
 import {
@@ -29,15 +36,49 @@ import {
   resolveVariantPriceForCartItem,
   type MoqUnit,
 } from '../utils/productPricing';
+import {
+  DEFAULT_WHOLESALE_COURIERS,
+  computeWholesaleCourierCharge,
+  formatBdtInt,
+  formatCourierRateLabel,
+  unitLabelBn,
+} from '../utils/wholesale';
 
 interface ProductCalculatorProps {
   products: Product[];
   settings: StoreSettings;
+  wholesaleConfig?: WholesaleConfig;
 }
 
+type CalcMode = 'retail' | 'wholesale';
 type CalcDeliveryMode = 'inside' | 'outside' | 'free' | 'custom';
 type QuoteStyle = 'short' | 'detailed';
 type SubUnitChoice = 'kg' | 'g' | 'l' | 'ml' | 'pcs';
+
+interface WholesaleCalcItem {
+  id: string;
+  productId: string;
+  packId: string;
+  productName: string;
+  packLabel: string;
+  qty: number;
+  unit: MoqUnit;
+  packQty: number;
+  unitPrice: number;
+  defaultUnitPrice: number;
+  costPrice?: number;
+  isCustom?: boolean;
+}
+
+interface WholesaleCalcEntry {
+  productId: string;
+  name: string;
+  category: string;
+  subtitle: string;
+  retailUnitPrice: number | null;
+  retailUnitLabel: string;
+  packs: WholesalePackOption[];
+}
 
 interface CalcCartItem {
   id: string;
@@ -60,6 +101,13 @@ interface SavedCalcState {
   discountValue: string;
   quoteStyle: QuoteStyle;
   customerNote: string;
+  wholesaleItems?: WholesaleCalcItem[];
+  wsCourierId?: string;
+  wsCourierOverride?: string;
+  wsDiscountType?: 'flat' | 'percent';
+  wsDiscountValue?: string;
+  wsAdvance?: string;
+  wsNote?: string;
 }
 
 function readSavedState(): SavedCalcState | null {
@@ -88,6 +136,23 @@ function readSavedState(): SavedCalcState | null {
       discountValue: typeof parsed.discountValue === 'string' ? parsed.discountValue : '',
       quoteStyle: parsed.quoteStyle === 'detailed' ? 'detailed' : 'short',
       customerNote: typeof parsed.customerNote === 'string' ? parsed.customerNote : '',
+      wholesaleItems: Array.isArray(parsed.wholesaleItems)
+        ? parsed.wholesaleItems.filter(
+            (it) =>
+              it &&
+              typeof it.id === 'string' &&
+              typeof it.productName === 'string' &&
+              Number.isFinite(Number(it.qty)) &&
+              Number(it.qty) > 0
+          )
+        : [],
+      wsCourierId: typeof parsed.wsCourierId === 'string' ? parsed.wsCourierId : '',
+      wsCourierOverride:
+        typeof parsed.wsCourierOverride === 'string' ? parsed.wsCourierOverride : '',
+      wsDiscountType: parsed.wsDiscountType === 'percent' ? 'percent' : 'flat',
+      wsDiscountValue: typeof parsed.wsDiscountValue === 'string' ? parsed.wsDiscountValue : '',
+      wsAdvance: typeof parsed.wsAdvance === 'string' ? parsed.wsAdvance : '',
+      wsNote: typeof parsed.wsNote === 'string' ? parsed.wsNote : '',
     };
   } catch {
     return null;
@@ -137,9 +202,15 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
-export function ProductCalculator({ products, settings }: ProductCalculatorProps) {
+export function ProductCalculator({
+  products,
+  settings,
+  wholesaleConfig,
+}: ProductCalculatorProps) {
   const saved = useMemo(() => readSavedState(), []);
   const [open, setOpen] = useState(false);
+  // Always defaults to Retail ("রিটেল") as requested
+  const [calcMode, setCalcMode] = useState<CalcMode>('retail');
   const [mobileTab, setMobileTab] = useState<'picker' | 'quote'>('picker');
 
   const [items, setItems] = useState<CalcCartItem[]>(saved?.items ?? []);
@@ -149,6 +220,31 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
   const [discountValue, setDiscountValue] = useState(saved?.discountValue ?? '');
   const [quoteStyle, setQuoteStyle] = useState<QuoteStyle>(saved?.quoteStyle ?? 'short');
   const [customerNote, setCustomerNote] = useState(saved?.customerNote ?? '');
+
+  // Separate Wholesale cart & checkout state
+  const wsCouriers = useMemo(() => {
+    const raw = wholesaleConfig?.couriers;
+    if (Array.isArray(raw) && raw.length > 0) return raw;
+    return DEFAULT_WHOLESALE_COURIERS;
+  }, [wholesaleConfig?.couriers]);
+  const enabledWsCouriers = useMemo(() => wsCouriers.filter((c) => c.enabled), [wsCouriers]);
+
+  const [wholesaleItems, setWholesaleItems] = useState<WholesaleCalcItem[]>(
+    saved?.wholesaleItems ?? []
+  );
+  const [wsCourierId, setWsCourierId] = useState<string>(
+    () => saved?.wsCourierId || wsCouriers.find((c) => c.enabled)?.id || 'none'
+  );
+  const [wsCourierOverride, setWsCourierOverride] = useState(saved?.wsCourierOverride ?? '');
+  const [wsDiscountType, setWsDiscountType] = useState<'flat' | 'percent'>(
+    saved?.wsDiscountType ?? 'flat'
+  );
+  const [wsDiscountValue, setWsDiscountValue] = useState(saved?.wsDiscountValue ?? '');
+  const [wsAdvance, setWsAdvance] = useState(saved?.wsAdvance ?? '');
+  const [wsNote, setWsNote] = useState(saved?.wsNote ?? '');
+  const [wsEditingPriceId, setWsEditingPriceId] = useState<string | null>(null);
+  const [wsSearch, setWsSearch] = useState('');
+  const [wsCategory, setWsCategory] = useState<string>('ALL');
 
   const [search, setSearch] = useState('');
   const [onlyInStock, setOnlyInStock] = useState(true);
@@ -161,6 +257,7 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
   const [customQty, setCustomQty] = useState('1');
   const [customUnit, setCustomUnit] = useState<MoqUnit>('kg');
   const [customPrice, setCustomPrice] = useState('');
+  const [customCost, setCustomCost] = useState('');
 
   const copyTimerRef = useRef<number | null>(null);
 
@@ -180,12 +277,34 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
         discountValue,
         quoteStyle,
         customerNote,
+        wholesaleItems,
+        wsCourierId,
+        wsCourierOverride,
+        wsDiscountType,
+        wsDiscountValue,
+        wsAdvance,
+        wsNote,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [items, deliveryMode, customDelivery, discountType, discountValue, quoteStyle, customerNote]);
+  }, [
+    items,
+    deliveryMode,
+    customDelivery,
+    discountType,
+    discountValue,
+    quoteStyle,
+    customerNote,
+    wholesaleItems,
+    wsCourierId,
+    wsCourierOverride,
+    wsDiscountType,
+    wsDiscountValue,
+    wsAdvance,
+    wsNote,
+  ]);
 
   // Close on Escape key
   useEffect(() => {
@@ -231,6 +350,210 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
       return `${p.name} ${p.sku} ${p.category} ${p.variants}`.toLowerCase().includes(q);
     });
   }, [products, onlyInStock, activeCategory, search]);
+
+  // Wholesale catalog entries (available even if AI auto-reply is paused)
+  const wholesaleEntries = useMemo<WholesaleCalcEntry[]>(() => {
+    const list = wholesaleConfig?.items || [];
+    const out: WholesaleCalcEntry[] = [];
+    for (const r of list) {
+      if (!r.enabled) continue;
+      const prod = productMap.get(r.productId);
+      const spec = prod ? parseProductMoqSpec(prod, moqConfig.moqDefaultMinKg) : null;
+      const activePacks: WholesalePackOption[] =
+        Array.isArray(r.packs) && r.packs.length > 0
+          ? r.packs.filter((pk) => pk.enabled !== false && pk.sellingPrice > 0)
+          : r.wholesalePrice > 0
+            ? [
+                {
+                  id: `legacy-${r.productId}`,
+                  label: `${formatNumberBn(r.minQty || 1)} ${unitLabelBn(r.unit)}`,
+                  packType: (r.unit === 'l' ? 'jar_loose' : 'loose_sack') as WholesalePackType,
+                  packQty: r.minQty || 1,
+                  unit: r.unit,
+                  sellingPrice: r.wholesalePrice,
+                  costPrice: r.costPrice,
+                  enabled: true,
+                },
+              ]
+            : [];
+      if (activePacks.length === 0) continue;
+      const name = (r.productName || prod?.name || '').trim();
+      if (!name) continue;
+      out.push({
+        productId: r.productId,
+        name,
+        category: (r.category || prod?.category || 'অন্যান্য পণ্য').trim(),
+        subtitle: (r.subtitle || '').trim(),
+        retailUnitPrice: spec ? spec.unitPrice : null,
+        retailUnitLabel: spec ? spec.unitLabelBn : unitLabelBn(r.unit),
+        packs: activePacks,
+      });
+    }
+    return out;
+  }, [wholesaleConfig?.items, productMap, moqConfig.moqDefaultMinKg]);
+
+  const wsEntryMap = useMemo(() => {
+    const map = new Map<string, WholesaleCalcEntry>();
+    for (const e of wholesaleEntries) map.set(e.productId, e);
+    return map;
+  }, [wholesaleEntries]);
+
+  const wsCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of wholesaleEntries) {
+      if (e.category.trim()) set.add(e.category.trim());
+    }
+    return Array.from(set);
+  }, [wholesaleEntries]);
+
+  const filteredWholesaleEntries = useMemo(() => {
+    const q = wsSearch.trim().toLowerCase();
+    return wholesaleEntries.filter((e) => {
+      if (wsCategory !== 'ALL' && e.category !== wsCategory) return false;
+      if (!q) return true;
+      return `${e.name} ${e.category} ${e.subtitle} ${e.packs.map((pk) => pk.label).join(' ')}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [wholesaleEntries, wsCategory, wsSearch]);
+
+  const wsTotals = useMemo(() => {
+    let subtotal = 0;
+    let totalUnits = 0;
+    let totalWeightKg = 0;
+    let totalCost = 0;
+    let hasAnyCost = false;
+    let hasAllCosts = wholesaleItems.length > 0;
+
+    for (const it of wholesaleItems) {
+      const qty = Math.max(0, Number(it.qty) || 0);
+      const price = Math.max(0, Number(it.unitPrice) || 0);
+      subtotal += qty * price;
+      totalUnits += qty;
+      if (it.unit === 'kg' || it.unit === 'l') {
+        totalWeightKg += qty * (it.packQty || 1);
+      }
+      if (typeof it.costPrice === 'number' && it.costPrice > 0) {
+        totalCost += qty * it.costPrice;
+        hasAnyCost = true;
+      } else {
+        hasAllCosts = false;
+      }
+    }
+
+    subtotal = Math.round(subtotal);
+    totalWeightKg = Math.round(totalWeightKg * 100) / 100;
+    const rawDisc = Math.max(0, Number(wsDiscountValue) || 0);
+    const discountAmount =
+      wsDiscountType === 'percent'
+        ? Math.min(subtotal, Math.round((subtotal * Math.min(100, rawDisc)) / 100))
+        : Math.min(subtotal, Math.round(rawDisc));
+    const afterDisc = Math.max(0, subtotal - discountAmount);
+
+    const activeCourier =
+      wsCourierId === 'none'
+        ? null
+        : enabledWsCouriers.find((c) => c.id === wsCourierId) || null;
+    const autoCourierCharge = activeCourier
+      ? computeWholesaleCourierCharge(activeCourier, totalWeightKg)
+      : 0;
+    const deliveryCharge =
+      wsCourierOverride.trim() !== ''
+        ? Math.max(0, Math.round(Number(wsCourierOverride) || 0))
+        : autoCourierCharge;
+
+    const grandTotal = afterDisc + deliveryCharge;
+    const advance = Math.max(0, Math.min(grandTotal, Math.round(Number(wsAdvance) || 0)));
+    const dueAmount = Math.max(0, grandTotal - advance);
+    const netProfit = hasAnyCost ? Math.round(afterDisc - totalCost) : null;
+    const marginPercent =
+      netProfit !== null && afterDisc > 0
+        ? Math.round((netProfit / afterDisc) * 1000) / 10
+        : null;
+
+    return {
+      subtotal,
+      totalUnits,
+      totalWeightKg,
+      discountAmount,
+      afterDisc,
+      activeCourier,
+      autoCourierCharge,
+      deliveryCharge,
+      grandTotal,
+      advance,
+      dueAmount,
+      totalCost: Math.round(totalCost),
+      hasAnyCost,
+      hasAllCosts,
+      netProfit,
+      marginPercent,
+    };
+  }, [
+    wholesaleItems,
+    wsDiscountType,
+    wsDiscountValue,
+    wsCourierId,
+    enabledWsCouriers,
+    wsCourierOverride,
+    wsAdvance,
+  ]);
+
+  // Formatted copyable WHOLESALE quote message (strictly public — NEVER includes cost/profit!)
+  const wsQuoteText = useMemo(() => {
+    if (wholesaleItems.length === 0) return '';
+    const brand = (settings.shopName || 'FONY BAZAR').trim().toUpperCase();
+    const cleanPhone = (settings.orderPhone || '01855663845').replace(/[^\d+]/g, '') || '01855663845';
+    const localPhone = cleanPhone.startsWith('880') ? `0${cleanPhone.slice(3)}` : cleanPhone;
+    const waNum = localPhone.startsWith('01') ? `88${localPhone}` : cleanPhone;
+
+    const lines: string[] = [`${brand} — পাইকারি কোটেশন:`, ''];
+    wholesaleItems.forEach((it, idx) => {
+      const lineTotal = Math.round(it.qty * it.unitPrice);
+      if (quoteStyle === 'detailed') {
+        lines.push(
+          `${idx + 1}. ${it.productName} (${it.packLabel})\n   ${formatNumberBn(it.qty)} × ${formatBdtInt(it.unitPrice)} = ${formatBdtInt(lineTotal)}`
+        );
+      } else {
+        lines.push(
+          `${idx + 1}. ${it.productName} (${it.packLabel}) × ${formatNumberBn(it.qty)} = ${formatBdtInt(lineTotal)}`
+        );
+      }
+    });
+
+    lines.push('');
+    lines.push(`পণ্যের মোট: ${formatBdtInt(wsTotals.subtotal)}`);
+    if (wsTotals.totalWeightKg > 0) {
+      lines.push(`আনুমানিক ওজন/পরিমাণ: ${formatNumberBn(wsTotals.totalWeightKg)} কেজি/লিটার`);
+    }
+    if (wsTotals.discountAmount > 0) {
+      lines.push(
+        `বিশেষ ছাড়${wsDiscountType === 'percent' ? ` (${wsDiscountValue}%)` : ''}: -${formatBdtInt(wsTotals.discountAmount)}`
+      );
+    }
+    if (wsTotals.activeCourier) {
+      lines.push(
+        `কুরিয়ার (${wsTotals.activeCourier.label}): ${wsTotals.deliveryCharge > 0 ? formatBdtInt(wsTotals.deliveryCharge) : 'আলোচনা সাপেক্ষে'}`
+      );
+    } else if (wsTotals.deliveryCharge > 0) {
+      lines.push(`কুরিয়ার চার্জ: ${formatBdtInt(wsTotals.deliveryCharge)}`);
+    } else {
+      lines.push('ডেলিভারি: নিজস্ব পিকআপ / কুরিয়ার চার্জ প্রযোজ্য');
+    }
+    lines.push(`সর্বমোট বিল: ${formatBdtInt(wsTotals.grandTotal)}`);
+    if (wsTotals.advance > 0) {
+      lines.push(`অগ্রিম জমা: ${formatBdtInt(wsTotals.advance)}`);
+      lines.push(`বাকি / কন্ডিশন: ${formatBdtInt(wsTotals.dueAmount)}`);
+    }
+    if (wsNote.trim()) {
+      lines.push('');
+      lines.push(wsNote.trim());
+    }
+    lines.push('');
+    lines.push('সব পাইকারি ডেলিভারি পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ করতে হবে।');
+    lines.push(`অর্ডার কনফার্ম করতে যোগাযোগ: ${localPhone} | WhatsApp: https://wa.me/${waNum}`);
+    return lines.join('\n');
+  }, [wholesaleItems, settings.shopName, settings.orderPhone, quoteStyle, wsTotals, wsDiscountType, wsDiscountValue, wsNote]);
 
   // Compute every line item with exact shared variant & MOQ pricing
   const computedItems = useMemo(() => {
@@ -587,7 +910,69 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
     if (editingPriceId === id) setEditingPriceId(null);
   }
 
+  function addWholesalePack(entry: WholesaleCalcEntry, pack: WholesalePackOption) {
+    setWholesaleItems((prev) => {
+      const idx = prev.findIndex(
+        (it) => !it.isCustom && it.productId === entry.productId && it.packId === pack.id
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: `ws-${entry.productId}-${pack.id}-${Date.now()}`,
+          productId: entry.productId,
+          packId: pack.id,
+          productName: entry.name,
+          packLabel: pack.label,
+          qty: 1,
+          unit: pack.unit,
+          packQty: pack.packQty,
+          unitPrice: pack.sellingPrice,
+          defaultUnitPrice: pack.sellingPrice,
+          costPrice: pack.costPrice,
+        },
+      ];
+    });
+  }
+
+  function updateWholesaleItem(id: string, patch: Partial<WholesaleCalcItem>) {
+    setWholesaleItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+  }
+
+  function switchWholesaleItemPack(item: WholesaleCalcItem, nextPackId: string) {
+    const entry = wsEntryMap.get(item.productId);
+    const pk = entry?.packs.find((p) => p.id === nextPackId);
+    if (!pk) return;
+    updateWholesaleItem(item.id, {
+      packId: pk.id,
+      packLabel: pk.label,
+      unit: pk.unit,
+      packQty: pk.packQty,
+      unitPrice: pk.sellingPrice,
+      defaultUnitPrice: pk.sellingPrice,
+      costPrice: pk.costPrice,
+    });
+  }
+
+  function removeWholesaleItem(id: string) {
+    setWholesaleItems((prev) => prev.filter((it) => it.id !== id));
+    if (wsEditingPriceId === id) setWsEditingPriceId(null);
+  }
+
   function handleResetAll() {
+    if (calcMode === 'wholesale') {
+      setWholesaleItems([]);
+      setWsDiscountValue('');
+      setWsCourierOverride('');
+      setWsAdvance('');
+      setWsNote('');
+      setWsEditingPriceId(null);
+      return;
+    }
     setItems([]);
     setDiscountValue('');
     setCustomDelivery('');
@@ -597,8 +982,9 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
   }
 
   async function handleCopyQuote() {
-    if (!quoteText) return;
-    const ok = await copyTextSafe(quoteText);
+    const text = calcMode === 'wholesale' ? wsQuoteText : quoteText;
+    if (!text) return;
+    const ok = await copyTextSafe(text);
     if (ok) {
       setCopied(true);
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
@@ -611,6 +997,9 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
     [products]
   );
 
+  const activeItemCount = calcMode === 'wholesale' ? wholesaleItems.length : items.length;
+  const activeGrandTotal = calcMode === 'wholesale' ? wsTotals.grandTotal : grandTotal;
+
   return (
     <>
       {/* Always-accessible Floating Trigger Button (Web + Mobile + Android WebView) */}
@@ -618,16 +1007,16 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
         type="button"
         onClick={() => {
           setOpen(true);
-          if (items.length > 0) setMobileTab('quote');
+          if (activeItemCount > 0) setMobileTab('quote');
         }}
         aria-label="প্রোডাক্ট ক্যালকুলেটর খুলুন"
         className="fixed bottom-[72px] right-4 lg:bottom-6 lg:right-6 z-40 group flex items-center gap-2.5 h-12 lg:h-13 pl-3 pr-4 rounded-2xl bg-[#0b1220] hover:bg-slate-800 text-white shadow-lg border border-white/[0.12] active:scale-95 transition-all cursor-pointer"
       >
         <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/15 text-teal-300 border border-teal-400/25">
           <Calculator className="h-4 w-4" />
-          {items.length > 0 && (
+          {activeItemCount > 0 && (
             <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-teal-400 text-slate-950 text-[10px] font-bold flex items-center justify-center tabular-nums">
-              {items.length}
+              {activeItemCount}
             </span>
           )}
         </span>
@@ -635,13 +1024,13 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
           <span className="text-xs font-semibold tracking-tight whitespace-nowrap">
             ক্যালকুলেটর
           </span>
-          {items.length > 0 ? (
+          {activeItemCount > 0 ? (
             <span className="text-[11px] font-semibold text-teal-200 tabular-nums whitespace-nowrap">
-              ৳{formatNumberBn(grandTotal)}
+              {calcMode === 'wholesale' ? 'হোলসেল · ' : ''}৳{formatNumberBn(activeGrandTotal)}
             </span>
           ) : (
             <span className="text-[10px] text-slate-300 whitespace-nowrap">
-              দ্রুত হিসাব
+              {calcMode === 'wholesale' ? 'হোলসেল হিসাব' : 'রিটেল হিসাব'}
             </span>
           )}
         </span>
@@ -657,8 +1046,8 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
             className="relative w-full lg:max-w-[1060px] h-[94dvh] lg:h-[88vh] lg:max-h-[820px] bg-slate-50 lg:rounded-2xl rounded-t-2xl shadow-2xl border border-slate-700/30 flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Futuristic Header */}
-            <header className="shrink-0 bg-gradient-to-r from-slate-950 via-slate-900 to-teal-950 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 border-b border-teal-500/25">
+            {/* Header with Retail (default) | Wholesale Mode Switch */}
+            <header className="shrink-0 bg-gradient-to-r from-slate-950 via-slate-900 to-teal-950 text-white px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-teal-500/25">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-9 w-9 rounded-xl bg-teal-400/15 ring-1 ring-teal-300/30 flex items-center justify-center text-teal-300 shrink-0">
                   <Calculator className="h-5 w-5" />
@@ -667,21 +1056,69 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
                   <h2 className="text-sm sm:text-base font-semibold tracking-tight truncate flex items-center gap-1.5">
                     স্মার্ট প্রোডাক্ট ক্যালকুলেটর
                     <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-400/15 text-teal-200 text-[10px] font-medium">
-                      <Sparkles className="h-3 w-3" /> লাইভ
+                      <Sparkles className="h-3 w-3" /> {calcMode === 'wholesale' ? 'হোলসেল' : 'রিটেল'}
                     </span>
                   </h2>
-                  <p className="text-[11px] text-slate-300 truncate">
-                    স্টকে {inStockCount}টি পণ্য · ওজন {formatNumberBn(moqStatus.eligibleWeightKg)} কেজি
-                    {moqStatus.oilLiters > 0
-                      ? ` · তেল ${formatNumberBn(moqStatus.oilLiters)} লিটার`
-                      : ''}
-                    {items.length > 0 ? ` · সর্বমোট ৳${formatNumberBn(grandTotal)}` : ''}
+                  <p className="text-[11px] text-slate-300 truncate tabular-nums">
+                    {calcMode === 'wholesale' ? (
+                      <>
+                        পাইকারি {wholesaleEntries.length}টি পণ্য
+                        {wsTotals.totalWeightKg > 0
+                          ? ` · ওজন ${formatNumberBn(wsTotals.totalWeightKg)} কেজি/লিটার`
+                          : ''}
+                        {wholesaleItems.length > 0
+                          ? ` · সর্বমোট ${formatBdtInt(wsTotals.grandTotal)}`
+                          : ''}
+                      </>
+                    ) : (
+                      <>
+                        স্টকে {inStockCount}টি পণ্য · ওজন {formatNumberBn(moqStatus.eligibleWeightKg)} কেজি
+                        {moqStatus.oilLiters > 0
+                          ? ` · তেল ${formatNumberBn(moqStatus.oilLiters)} লিটার`
+                          : ''}
+                        {items.length > 0 ? ` · সর্বমোট ৳${formatNumberBn(grandTotal)}` : ''}
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                {items.length > 0 && (
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
+                {/* Retail (Default) / Wholesale Switch */}
+                <div
+                  role="tablist"
+                  aria-label="হিসাবের ধরন"
+                  className="inline-flex items-center p-0.5 rounded-lg bg-white/10 border border-white/15"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calcMode === 'retail'}
+                    onClick={() => setCalcMode('retail')}
+                    className={`h-7 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                      calcMode === 'retail'
+                        ? 'bg-white text-slate-950 shadow-xs'
+                        : 'text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    রিটেল{items.length > 0 ? ` (${items.length})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calcMode === 'wholesale'}
+                    onClick={() => setCalcMode('wholesale')}
+                    className={`h-7 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                      calcMode === 'wholesale'
+                        ? 'bg-teal-400 text-slate-950 shadow-xs'
+                        : 'text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    হোলসেল{wholesaleItems.length > 0 ? ` (${wholesaleItems.length})` : ''}
+                  </button>
+                </div>
+
+                {activeItemCount > 0 && (
                   <button
                     type="button"
                     onClick={handleResetAll}
@@ -715,7 +1152,7 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
                 }`}
               >
                 <Package className="h-3.5 w-3.5" />
-                পণ্য বাছাই ({filteredProducts.length})
+                পণ্য বাছাই ({calcMode === 'wholesale' ? filteredWholesaleEntries.length : filteredProducts.length})
               </button>
               <button
                 type="button"
@@ -727,11 +1164,649 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
                 }`}
               >
                 <ShoppingBag className="h-3.5 w-3.5" />
-                হিসাব ও কপি ({items.length})
+                হিসাব ও কপি ({activeItemCount})
               </button>
             </div>
 
             {/* Two-Column Body */}
+            {calcMode === 'wholesale' ? (
+              <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+                {/* WHOLESALE LEFT: Wholesale Products & Lots Picker */}
+                <section
+                  className={`lg:col-span-5 flex flex-col min-h-0 border-r border-slate-200 bg-white ${
+                    mobileTab === 'picker' ? 'flex' : 'hidden lg:flex'
+                  }`}
+                >
+                  <div className="shrink-0 p-3.5 border-b border-slate-100 space-y-2.5">
+                    <div className="relative">
+                      <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={wsSearch}
+                        onChange={(e) => setWsSearch(e.target.value)}
+                        placeholder="পাইকারি পণ্য বা বস্তা/প্যাক খুঁজুন..."
+                        className="w-full h-9.5 pl-9 pr-8 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-teal-600"
+                      />
+                      {wsSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setWsSearch('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                      <button
+                        type="button"
+                        onClick={() => setWsCategory('ALL')}
+                        className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer ${
+                          wsCategory === 'ALL'
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        সব ({wholesaleEntries.length})
+                      </button>
+                      {wsCategories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setWsCategory(cat)}
+                          className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer ${
+                            wsCategory === cat
+                              ? 'bg-teal-700 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500">
+                        হোলসেল ট্যাব থেকে স্বয়ংক্রিয়ভাবে যুক্ত
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomAdder((v) => !v)}
+                        className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        কাস্টম লট
+                      </button>
+                    </div>
+
+                    {showCustomAdder && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const nm = customName.trim();
+                          const q = Math.max(0.5, Number(customQty) || 1);
+                          const pr = Math.max(0, Math.round(Number(customPrice) || 0));
+                          const cst = customCost.trim()
+                            ? Math.max(0, Number(customCost) || 0)
+                            : undefined;
+                          if (!nm || pr <= 0) return;
+                          setWholesaleItems((prev) => [
+                            ...prev,
+                            {
+                              id: `ws-custom-${Date.now()}`,
+                              productId: 'custom',
+                              packId: 'custom',
+                              productName: nm,
+                              packLabel: `${formatNumberBn(q)} ${unitLabelBn(customUnit)}`,
+                              qty: 1,
+                              unit: customUnit,
+                              packQty: q,
+                              unitPrice: pr,
+                              defaultUnitPrice: pr,
+                              ...(cst && cst > 0 ? { costPrice: cst } : {}),
+                              isCustom: true,
+                            },
+                          ]);
+                          setCustomName('');
+                          setCustomQty('1');
+                          setCustomPrice('');
+                          setCustomCost('');
+                          setShowCustomAdder(false);
+                          setMobileTab('quote');
+                        }}
+                        className="p-2.5 bg-teal-50/70 border border-teal-200 rounded-xl space-y-2"
+                      >
+                        <input
+                          type="text"
+                          required
+                          value={customName}
+                          onChange={(e) => setCustomName(e.target.value)}
+                          placeholder="পাইকারি আইটেমের নাম"
+                          className="w-full h-8 px-2.5 text-xs bg-white border border-teal-200 rounded-lg"
+                        />
+                        <div className="grid grid-cols-4 gap-1.5">
+                          <input
+                            type="number"
+                            min="0.5"
+                            step="any"
+                            value={customQty}
+                            onChange={(e) => setCustomQty(e.target.value)}
+                            placeholder="পরিমাণ"
+                            className="h-8 px-2 text-xs bg-white border border-teal-200 rounded-lg tabular-nums"
+                          />
+                          <select
+                            value={customUnit}
+                            onChange={(e) => setCustomUnit(e.target.value as MoqUnit)}
+                            className="h-8 px-1 text-xs bg-white border border-teal-200 rounded-lg"
+                          >
+                            <option value="kg">কেজি</option>
+                            <option value="l">লিটার</option>
+                            <option value="pcs">পিস</option>
+                          </select>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            value={customPrice}
+                            onChange={(e) => setCustomPrice(e.target.value)}
+                            placeholder="বিক্রি ৳"
+                            className="h-8 px-2 text-xs bg-white border border-teal-200 rounded-lg tabular-nums"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            value={customCost}
+                            onChange={(e) => setCustomCost(e.target.value)}
+                            placeholder="খরচ ৳"
+                            className="h-8 px-2 text-xs bg-white border border-teal-200 rounded-lg tabular-nums"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowCustomAdder(false)}
+                            className="h-7 px-2.5 text-[11px] text-slate-600 hover:bg-slate-200 rounded-md cursor-pointer"
+                          >
+                            বাতিল
+                          </button>
+                          <button
+                            type="submit"
+                            className="h-7 px-3 text-[11px] font-semibold bg-teal-700 hover:bg-teal-800 text-white rounded-md cursor-pointer"
+                          >
+                            যোগ করুন
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                    {filteredWholesaleEntries.length === 0 ? (
+                      <div className="text-center py-12 px-4 text-xs text-slate-500 space-y-1">
+                        <p className="font-medium text-slate-700">কোনো পাইকারি পণ্য পাওয়া যায়নি</p>
+                        <p>পাইকারি / হোলসেল ট্যাব থেকে পণ্য চালু করে দাম বসান।</p>
+                      </div>
+                    ) : (
+                      filteredWholesaleEntries.map((entry) => {
+                        const inCartCount = wholesaleItems.filter(
+                          (it) => !it.isCustom && it.productId === entry.productId
+                        ).length;
+                        const firstPack = entry.packs[0];
+                        return (
+                          <div
+                            key={entry.productId}
+                            className={`rounded-xl border p-3 transition-all ${
+                              inCartCount > 0
+                                ? 'bg-teal-50/45 border-teal-300'
+                                : 'bg-white border-slate-200 hover:border-teal-300'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
+                                  {entry.name}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                                  <span>{entry.category}</span>
+                                  {entry.retailUnitPrice !== null && (
+                                    <>
+                                      <span aria-hidden="true"> · </span>
+                                      <span>খুচরা ৳{formatNumberBn(entry.retailUnitPrice)}/{entry.retailUnitLabel}</span>
+                                    </>
+                                  )}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => addWholesalePack(entry, firstPack)}
+                                className="shrink-0 h-8 px-2.5 rounded-lg bg-slate-900 hover:bg-teal-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                {inCartCount > 0 ? 'আরও' : 'যোগ'}
+                              </button>
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {entry.packs.map((pk) => {
+                                const perUnit =
+                                  pk.packQty > 0
+                                    ? Math.round((pk.sellingPrice / pk.packQty) * 100) / 100
+                                    : pk.sellingPrice;
+                                const active = wholesaleItems.find(
+                                  (it) =>
+                                    !it.isCustom &&
+                                    it.productId === entry.productId &&
+                                    it.packId === pk.id
+                                );
+                                return (
+                                  <button
+                                    key={pk.id}
+                                    type="button"
+                                    onClick={() => addWholesalePack(entry, pk)}
+                                    className={`px-2 py-1 rounded-md text-[10px] font-medium tabular-nums cursor-pointer transition-colors border ${
+                                      active
+                                        ? 'bg-teal-700 border-teal-700 text-white'
+                                        : 'bg-slate-100 border-transparent hover:bg-teal-100 text-slate-700 hover:text-teal-900'
+                                    }`}
+                                    title={`৳${formatNumberBn(perUnit)}/${unitLabelBn(pk.unit)}`}
+                                  >
+                                    {pk.label} · {formatBdtInt(pk.sellingPrice)}
+                                    {active ? ` (${formatNumberBn(active.qty)})` : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+
+                {/* WHOLESALE RIGHT: Selected Lots + Courier + Discount + Copy Quotation */}
+                <section
+                  className={`lg:col-span-7 flex flex-col min-h-0 bg-slate-50 ${
+                    mobileTab === 'quote' ? 'flex' : 'hidden lg:flex'
+                  }`}
+                >
+                  <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3.5">
+                    {wholesaleItems.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-12 px-4 text-center space-y-2">
+                        <Calculator className="h-8 w-8 mx-auto text-slate-300" />
+                        <p className="text-sm font-semibold text-slate-700">
+                          হোলসেল হিসাব এখনো খালি
+                        </p>
+                        <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
+                          বাম পাশ থেকে ৩-৪টি বা যেকোনো পাইকারি পণ্য/বস্তা/জার বেছে নিন — কুরিয়ার চার্জ, ছাড় ও মোট হিসাব একসাথে তৈরি হবে।
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setMobileTab('picker')}
+                          className="lg:hidden mt-2 h-9 px-4 bg-slate-900 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                        >
+                          পণ্য বাছাই করুন
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Wholesale Line Items */}
+                        <div className="space-y-2.5">
+                          {wholesaleItems.map((it) => {
+                            const entry = !it.isCustom ? wsEntryMap.get(it.productId) : undefined;
+                            const lineTotal = Math.round(it.qty * it.unitPrice);
+                            const lineProfit =
+                              typeof it.costPrice === 'number' && it.costPrice > 0
+                                ? Math.round((it.unitPrice - it.costPrice) * it.qty)
+                                : null;
+                            const isEdited = it.unitPrice !== it.defaultUnitPrice;
+
+                            return (
+                              <div
+                                key={it.id}
+                                className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
+                                      {it.productName}
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500">
+                                      <span>{it.packLabel}</span>
+                                      {isEdited && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-medium">
+                                          ম্যানুয়াল দাম
+                                        </span>
+                                      )}
+                                      {lineProfit !== null && (
+                                        <span
+                                          className={`inline-flex items-center gap-0.5 tabular-nums font-medium ${
+                                            lineProfit < 0 ? 'text-red-700' : 'text-emerald-700'
+                                          }`}
+                                        >
+                                          <Lock className="h-2.5 w-2.5" />
+                                          লাভ {lineProfit >= 0 ? `+${formatBdtInt(lineProfit)}` : formatBdtInt(lineProfit)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setWsEditingPriceId(wsEditingPriceId === it.id ? null : it.id)
+                                      }
+                                      className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-900 text-xs font-bold tabular-nums inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      {formatBdtInt(lineTotal)}
+                                      <Pencil className="h-3 w-3 text-slate-500" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => removeWholesaleItem(it.id)}
+                                      className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        it.qty <= 1
+                                          ? removeWholesaleItem(it.id)
+                                          : updateWholesaleItem(it.id, { qty: Math.max(1, it.qty - 1) })
+                                      }
+                                      className="h-8 w-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center justify-center cursor-pointer"
+                                    >
+                                      <Minus className="h-3.5 w-3.5" />
+                                    </button>
+                                    <input
+                                      type="number"
+                                      min="0.5"
+                                      step="any"
+                                      value={it.qty}
+                                      onChange={(e) => {
+                                        const v = Number(e.target.value);
+                                        if (Number.isFinite(v) && v > 0) {
+                                          updateWholesaleItem(it.id, { qty: v });
+                                        }
+                                      }}
+                                      className="w-16 h-8 px-2 text-center text-xs font-semibold tabular-nums border border-slate-200 rounded-lg"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => updateWholesaleItem(it.id, { qty: it.qty + 1 })}
+                                      className="h-8 w-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center justify-center cursor-pointer"
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                    </button>
+                                    <span className="text-[11px] text-slate-500 px-1">লট/প্যাক</span>
+                                  </div>
+
+                                  {entry && entry.packs.length > 1 && (
+                                    <select
+                                      value={it.packId}
+                                      onChange={(e) => switchWholesaleItemPack(it, e.target.value)}
+                                      className="h-8 px-2 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"
+                                    >
+                                      {entry.packs.map((pk) => (
+                                        <option key={pk.id} value={pk.id}>
+                                          {pk.label} — {formatBdtInt(pk.sellingPrice)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                </div>
+
+                                {wsEditingPriceId === it.id && (
+                                  <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded-lg flex flex-wrap items-end gap-2">
+                                    <div className="flex-1 min-w-[140px]">
+                                      <label className="block text-[10px] font-medium text-amber-900 mb-1">
+                                        প্রতি লটের দাম (৳)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        value={it.unitPrice}
+                                        onChange={(e) =>
+                                          updateWholesaleItem(it.id, {
+                                            unitPrice: Math.max(0, Number(e.target.value) || 0),
+                                          })
+                                        }
+                                        className="w-full h-8 px-2.5 text-xs font-semibold tabular-nums bg-white border border-amber-300 rounded-md"
+                                      />
+                                    </div>
+                                    {isEdited && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateWholesaleItem(it.id, {
+                                            unitPrice: it.defaultUnitPrice,
+                                          })
+                                        }
+                                        className="h-8 px-2.5 text-[11px] font-medium text-teal-800 hover:underline cursor-pointer"
+                                      >
+                                        আসল দামে ফিরুন ({formatBdtInt(it.defaultUnitPrice)})
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Courier Point Delivery, Discount & Advance */}
+                        <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
+                          <div className="space-y-1.5">
+                            <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                              <Truck className="h-3.5 w-3.5 text-teal-700" />
+                              কুরিয়ার চার্জ (পয়েন্ট ডেলিভারি)
+                            </span>
+                            <div className="grid grid-cols-12 gap-2">
+                              <select
+                                value={wsCourierId}
+                                onChange={(e) => {
+                                  setWsCourierId(e.target.value);
+                                  setWsCourierOverride('');
+                                }}
+                                className="col-span-8 h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
+                              >
+                                {enabledWsCouriers.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.label} ({formatCourierRateLabel(c)})
+                                  </option>
+                                ))}
+                                <option value="none">নিজস্ব পিকআপ / কুরিয়ার ছাড়া</option>
+                              </select>
+                              <input
+                                type="number"
+                                min="0"
+                                value={
+                                  wsCourierOverride !== ''
+                                    ? wsCourierOverride
+                                    : wsTotals.autoCourierCharge
+                                }
+                                onChange={(e) => setWsCourierOverride(e.target.value)}
+                                className="col-span-4 h-9 px-2.5 text-right text-xs font-semibold tabular-nums border border-slate-200 rounded-lg"
+                                title="প্রয়োজনে কুরিয়ার চার্জ বদলান"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                ছাড় (ঐচ্ছিক)
+                              </label>
+                              <div className="flex gap-1">
+                                <select
+                                  value={wsDiscountType}
+                                  onChange={(e) =>
+                                    setWsDiscountType(e.target.value as 'flat' | 'percent')
+                                  }
+                                  className="h-8.5 px-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
+                                >
+                                  <option value="flat">৳</option>
+                                  <option value="percent">%</option>
+                                </select>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={wsDiscountValue}
+                                  onChange={(e) => setWsDiscountValue(e.target.value)}
+                                  placeholder="0"
+                                  className="w-full h-8.5 px-2 text-xs tabular-nums border border-slate-200 rounded-lg"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                অগ্রিম জমা (৳)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={wsAdvance}
+                                onChange={(e) => setWsAdvance(e.target.value)}
+                                placeholder="0"
+                                className="w-full h-8.5 px-2.5 text-xs tabular-nums border border-slate-200 rounded-lg"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                বাড়তি নোট
+                              </label>
+                              <input
+                                type="text"
+                                value={wsNote}
+                                onChange={(e) => setWsNote(e.target.value)}
+                                placeholder="যেমন: ২ দিনে বুকিং"
+                                className="w-full h-8.5 px-2.5 text-xs border border-slate-200 rounded-lg"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Strictly Private Merchant Profit Summary */}
+                        {wsTotals.hasAnyCost && (
+                          <div
+                            className={`rounded-xl border px-3.5 py-2.5 text-xs tabular-nums flex flex-wrap items-center justify-between gap-2 ${
+                              wsTotals.netProfit !== null && wsTotals.netProfit < 0
+                                ? 'bg-red-50 border-red-200 text-red-900'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                              <Lock className="h-3 w-3" />
+                              গোপন খরচ {formatBdtInt(wsTotals.totalCost)}
+                              {!wsTotals.hasAllCosts ? ' (অসম্পূর্ণ)' : ''}
+                            </span>
+                            <span
+                              className={`font-semibold ${
+                                wsTotals.netProfit !== null && wsTotals.netProfit < 0
+                                  ? 'text-red-700'
+                                  : 'text-emerald-800'
+                              }`}
+                            >
+                              লাভ: {wsTotals.netProfit !== null && wsTotals.netProfit >= 0 ? '+' : ''}
+                              {formatBdtInt(wsTotals.netProfit ?? 0)}
+                              {wsTotals.marginPercent !== null ? ` (${wsTotals.marginPercent}%)` : ''}
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Copyable Wholesale Quote Preview */}
+                        <div className="bg-slate-950 text-slate-100 rounded-xl p-3.5 space-y-2.5 border border-teal-500/25">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-teal-300">
+                              পাইকারি কোটেশন প্রিভিউ (খরচ ও লাভ গোপন)
+                            </span>
+                            <div className="flex items-center gap-1 bg-white/10 p-0.5 rounded-lg">
+                              <button
+                                type="button"
+                                onClick={() => setQuoteStyle('short')}
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                                  quoteStyle === 'short'
+                                    ? 'bg-teal-400 text-slate-950'
+                                    : 'text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                সংক্ষিপ্ত
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setQuoteStyle('detailed')}
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                                  quoteStyle === 'detailed'
+                                    ? 'bg-teal-400 text-slate-950'
+                                    : 'text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                বিস্তারিত
+                              </button>
+                            </div>
+                          </div>
+                          <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-slate-100 select-all">
+                            {wsQuoteText}
+                          </pre>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <footer className="shrink-0 bg-white border-t border-slate-200 px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-500 tabular-nums">
+                        পণ্য {formatBdtInt(wsTotals.subtotal)}
+                        {wsTotals.discountAmount > 0
+                          ? ` · ছাড় -${formatBdtInt(wsTotals.discountAmount)}`
+                          : ''}
+                        {wholesaleItems.length > 0 && wsTotals.deliveryCharge > 0
+                          ? ` · কুরিয়ার ${formatBdtInt(wsTotals.deliveryCharge)}`
+                          : ''}
+                        {wsTotals.advance > 0
+                          ? ` · বাকি ${formatBdtInt(wsTotals.dueAmount)}`
+                          : ''}
+                      </p>
+                      <p className="text-lg font-bold text-slate-950 tabular-nums leading-tight">
+                        মোট {formatBdtInt(wsTotals.grandTotal)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={wholesaleItems.length === 0}
+                      onClick={() => void handleCopyQuote()}
+                      className={`h-11 px-5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shrink-0 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        copied
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-gradient-to-r from-teal-700 to-teal-600 hover:from-teal-800 hover:to-teal-700 text-white shadow-sm'
+                      }`}
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="h-4 w-4" />
+                          কপি হয়েছে!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" />
+                          কোটেশন কপি করুন
+                        </>
+                      )}
+                    </button>
+                  </footer>
+                </section>
+              </div>
+            ) : (
             <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
               {/* LEFT: Product Catalog Picker */}
               <section
@@ -1479,6 +2554,7 @@ export function ProductCalculator({ products, settings }: ProductCalculatorProps
                 </footer>
               </section>
             </div>
+            )}
           </div>
         </div>
       )}
