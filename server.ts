@@ -169,6 +169,7 @@ const MAX_LOGS = 200;
 const MAX_ORDERS = 2500;
 const MAX_ESCALATIONS = 300;
 const MAX_CUSTOMERS = 5000;
+const MAX_AUDIT_LOGS = 300;
 const MAX_CUSTOMER_MESSAGES = 60;
 const CONVERSATION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days persistent memory
 const MAX_CONVERSATION_TURNS = 30;
@@ -240,6 +241,7 @@ interface StoreData {
   wholesaleConfig?: import('./src/types').WholesaleConfig;
   inventoryConfig?: import('./src/types').InventoryConfig;
   financeConfig?: import('./src/types').ProfitLossConfig;
+  auditLogs?: import('./src/types').AuditLogEntry[];
 }
 
 function createDefaultReplyStats(): ReplyStats {
@@ -407,6 +409,7 @@ const DEFAULT_STORE: StoreData = {
   wholesaleConfig: structuredClone(DEFAULT_WHOLESALE_CONFIG),
   inventoryConfig: structuredClone(DEFAULT_INVENTORY_CONFIG),
   financeConfig: structuredClone(DEFAULT_PROFIT_LOSS_CONFIG),
+  auditLogs: [],
 };
 
 function ensureStoreFile(): StoreData {
@@ -526,6 +529,9 @@ function ensureStoreFile(): StoreData {
       wholesaleConfig: normalizeWholesaleConfig(parsed.wholesaleConfig),
       inventoryConfig: normalizeInventoryConfig(parsed.inventoryConfig),
       financeConfig: normalizeProfitLossConfig(parsed.financeConfig),
+      auditLogs: Array.isArray(parsed.auditLogs)
+        ? parsed.auditLogs.slice(0, MAX_AUDIT_LOGS)
+        : [],
     };
   } catch (err) {
     console.error('Failed to read store.json, using defaults:', err);
@@ -5279,9 +5285,47 @@ function buildBootstrapResponse(
     wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
     inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
     ...(ROLE_RANK[effectiveRole] >= ROLE_RANK.admin
-      ? { financeConfig: normalizeProfitLossConfig(store.financeConfig) }
+      ? {
+          financeConfig: normalizeProfitLossConfig(store.financeConfig),
+          auditLogs: Array.isArray(store.auditLogs) ? store.auditLogs.slice(0, MAX_AUDIT_LOGS) : [],
+        }
       : {}),
   };
+}
+
+function appendAuditLog(params: {
+  area: import('./src/types').AuditLogArea;
+  action: string;
+  req?: Request;
+  summary: string;
+  beforeSummary?: string;
+  afterSummary?: string;
+}): import('./src/types').AuditLogEntry {
+  const authed = params.req as AuthedRequest | undefined;
+  const actorEmail =
+    authed?.authUser?.email ||
+    authed?.authWorkspace?.ownerEmail ||
+    PRIMARY_OWNER_EMAIL;
+  const actorRole: UserRole = authed?.authRole || 'owner';
+  const entry: import('./src/types').AuditLogEntry = {
+    id: `aud-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    timestamp: new Date().toISOString(),
+    area: params.area,
+    action: String(params.action || 'updated').slice(0, 80),
+    actorEmail: String(actorEmail || '').slice(0, 160),
+    actorRole,
+    summary: String(params.summary || 'পরিবর্তন করা হয়েছে').slice(0, 500),
+    ...(params.beforeSummary ? { beforeSummary: String(params.beforeSummary).slice(0, 800) } : {}),
+    ...(params.afterSummary ? { afterSummary: String(params.afterSummary).slice(0, 800) } : {}),
+  };
+  if (!Array.isArray(store.auditLogs)) {
+    store.auditLogs = [];
+  }
+  store.auditLogs.unshift(entry);
+  if (store.auditLogs.length > MAX_AUDIT_LOGS) {
+    store.auditLogs = store.auditLogs.slice(0, MAX_AUDIT_LOGS);
+  }
+  return entry;
 }
 
 async function startServer() {
@@ -5745,7 +5789,7 @@ async function startServer() {
       const cloudWsTime = incomingWs.updatedAt ? Date.parse(incomingWs.updatedAt) || 0 : 0;
       const hasLocalItems =
         Array.isArray(store.wholesaleConfig?.items) && store.wholesaleConfig!.items.length > 0;
-      if (!hasLocalItems || cloudWsTime >= localWsTime || mode === 'restore') {
+      if (!hasLocalItems || !localWsTime || cloudWsTime > localWsTime || mode === 'restore') {
         store.wholesaleConfig = incomingWs;
       }
     }
@@ -5764,9 +5808,45 @@ async function startServer() {
         localInv.movements.length > 0 ||
         localInv.returns.length > 0 ||
         (localInv.orderPurchases?.length || 0) > 0;
-      if (!hasLocalInv || cloudInvTime >= localInvTime || mode === 'restore') {
+      if (!hasLocalInv || !localInvTime || cloudInvTime > localInvTime || mode === 'restore') {
         store.inventoryConfig = incomingInv;
       }
+    }
+
+    if (b.financeConfig && typeof b.financeConfig === 'object') {
+      const incomingFin = normalizeProfitLossConfig(b.financeConfig);
+      const localFinTime = store.financeConfig?.updatedAt
+        ? Date.parse(store.financeConfig.updatedAt) || 0
+        : 0;
+      const cloudFinTime = incomingFin.updatedAt ? Date.parse(incomingFin.updatedAt) || 0 : 0;
+      const localFin = normalizeProfitLossConfig(store.financeConfig);
+      const hasLocalFin =
+        Object.keys(localFin.dailyEntries || {}).length > 0 ||
+        Object.keys(localFin.orderOverrides || {}).length > 0 ||
+        Object.keys(localFin.productCostOverrides || {}).length > 0 ||
+        Boolean(localFinTime);
+      if (!hasLocalFin || !localFinTime || cloudFinTime > localFinTime || mode === 'restore') {
+        store.financeConfig = incomingFin;
+      }
+    }
+
+    if (Array.isArray(b.auditLogs) && b.auditLogs.length > 0) {
+      const map = new Map<string, import('./src/types').AuditLogEntry>();
+      for (const entry of b.auditLogs as import('./src/types').AuditLogEntry[]) {
+        if (entry && typeof entry.id === 'string' && entry.id.trim()) {
+          map.set(entry.id, entry);
+        }
+      }
+      if (mode !== 'restore') {
+        for (const entry of Array.isArray(store.auditLogs) ? store.auditLogs : []) {
+          if (entry && typeof entry.id === 'string' && !map.has(entry.id)) {
+            map.set(entry.id, entry);
+          }
+        }
+      }
+      store.auditLogs = Array.from(map.values())
+        .sort((a, z) => String(z.timestamp || '').localeCompare(String(a.timestamp || '')))
+        .slice(0, MAX_AUDIT_LOGS);
     }
 
     if (b.integrations && typeof b.integrations === 'object') {
@@ -7565,6 +7645,13 @@ class BartaNotificationService : NotificationListenerService() {
     };
 
     store.products.unshift(newProduct);
+    appendAuditLog({
+      area: 'products',
+      action: 'create',
+      req,
+      summary: `নতুন পণ্য যোগ: ${newProduct.name}`,
+      afterSummary: `দাম ৳${newProduct.price}, স্টক ${newProduct.stock}`,
+    });
     saveStore();
     res.status(201).json(newProduct);
   });
@@ -7604,12 +7691,28 @@ class BartaNotificationService : NotificationListenerService() {
     };
 
     store.products[idx] = updated;
+    if (
+      existing.price !== updated.price ||
+      existing.stock !== updated.stock ||
+      existing.inStock !== updated.inStock ||
+      existing.name !== updated.name
+    ) {
+      appendAuditLog({
+        area: 'products',
+        action: 'update',
+        req,
+        summary: `পণ্য আপডেট: ${updated.name}`,
+        beforeSummary: `নাম: ${existing.name}, দাম ৳${existing.price}, স্টক ${existing.stock}${existing.inStock ? ' (ইন স্টক)' : ' (আউট)'}`,
+        afterSummary: `নাম: ${updated.name}, দাম ৳${updated.price}, স্টক ${updated.stock}${updated.inStock ? ' (ইন স্টক)' : ' (আউট)'}`,
+      });
+    }
     saveStore();
     res.json(updated);
   });
 
   app.delete('/api/products/:id', (req: Request, res: Response) => {
     const targetId = String(req.params.id || '').trim();
+    const targetProd = store.products.find((p) => p.id === targetId);
     const before = store.products.length;
     store.products = store.products.filter((p) => p.id !== targetId);
     if (store.products.length === before) {
@@ -7619,6 +7722,13 @@ class BartaNotificationService : NotificationListenerService() {
     store.deletedProductIds = Array.from(
       new Set([...(store.deletedProductIds || []), targetId])
     ).slice(-500);
+    appendAuditLog({
+      area: 'products',
+      action: 'delete',
+      req,
+      summary: `পণ্য মুছে ফেলা: ${targetProd?.name || targetId}`,
+      beforeSummary: targetProd ? `দাম ৳${targetProd.price}, স্টক ${targetProd.stock}` : undefined,
+    });
     saveStore();
     res.json({ ok: true });
   });
@@ -7631,11 +7741,19 @@ class BartaNotificationService : NotificationListenerService() {
       res.status(400).json({ error: 'মুছতে অন্তত একটি প্রোডাক্ট সিলেক্ট করুন।' });
       return;
     }
-    const deletedIds = store.products.filter((p) => idSet.has(p.id)).map((p) => p.id);
+    const deletedProds = store.products.filter((p) => idSet.has(p.id));
+    const deletedIds = deletedProds.map((p) => p.id);
     store.products = store.products.filter((p) => !idSet.has(p.id));
     store.deletedProductIds = Array.from(
       new Set([...(store.deletedProductIds || []), ...deletedIds])
     ).slice(-500);
+    appendAuditLog({
+      area: 'products',
+      action: 'bulk_delete',
+      req,
+      summary: `একসাথে ${deletedIds.length}টি পণ্য মুছে ফেলা হয়েছে`,
+      beforeSummary: deletedProds.slice(0, 8).map((p) => p.name).join(', '),
+    });
     saveStore();
     res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, products: store.products });
   });
@@ -7774,6 +7892,33 @@ class BartaNotificationService : NotificationListenerService() {
       prevPolicySnapshot.deliveryOutsideDhaka !== store.settings.deliveryOutsideDhaka ||
       prevPolicySnapshot.deliveryTime !== store.settings.deliveryTime ||
       prevPolicySnapshot.paymentMethods !== store.settings.paymentMethods;
+
+    if (policyChanged) {
+      const changedParts: string[] = [];
+      if (prevPolicySnapshot.deliveryInsideDhaka !== store.settings.deliveryInsideDhaka) {
+        changedParts.push(`ঢাকা চার্জ ৳${prevPolicySnapshot.deliveryInsideDhaka}→৳${store.settings.deliveryInsideDhaka}`);
+      }
+      if (prevPolicySnapshot.deliveryOutsideDhaka !== store.settings.deliveryOutsideDhaka) {
+        changedParts.push(`বাইরে চার্জ ৳${prevPolicySnapshot.deliveryOutsideDhaka}→৳${store.settings.deliveryOutsideDhaka}`);
+      }
+      if (prevPolicySnapshot.knowledgeParagraph !== (store.settings.knowledgeParagraph || '')) {
+        changedParts.push(
+          `AI নির্দেশনা আপডেট (${prevPolicySnapshot.knowledgeParagraph.length}→${(store.settings.knowledgeParagraph || '').length} অক্ষর)`
+        );
+      }
+      if (prevPolicySnapshot.fallbackInstruction !== store.settings.fallbackInstruction) {
+        changedParts.push('ফলব্যাক নির্দেশনা আপডেট');
+      }
+      if (prevPolicySnapshot.replyTone !== store.settings.replyTone) {
+        changedParts.push(`টোন ${prevPolicySnapshot.replyTone}→${store.settings.replyTone}`);
+      }
+      appendAuditLog({
+        area: 'settings',
+        action: 'update',
+        req,
+        summary: changedParts.length ? `সেটিংস আপডেট: ${changedParts.join(', ')}` : 'দোকান সেটিংস ও নীতিমালা আপডেট',
+      });
+    }
 
     saveStore();
     res.json({ ...store.settings, policyUpdated: policyChanged, memoryReset: false });
@@ -7914,11 +8059,39 @@ class BartaNotificationService : NotificationListenerService() {
   });
 
   app.put('/api/wholesale', (req: Request, res: Response) => {
+    const prevWs = normalizeWholesaleConfig(store.wholesaleConfig);
     const normalized = normalizeWholesaleConfig(req.body);
     normalized.updatedAt = new Date().toISOString();
+    const prevMap = new Map(prevWs.items.map((it) => [it.productId, it]));
+    const changedItems: string[] = [];
+    for (const nextIt of normalized.items) {
+      const oldIt = prevMap.get(nextIt.productId);
+      const name = nextIt.productName || nextIt.productId;
+      if (!oldIt) {
+        changedItems.push(`${name}: নতুন যোগ (৳${nextIt.wholesalePrice})`);
+      } else if (
+        oldIt.wholesalePrice !== nextIt.wholesalePrice ||
+        oldIt.enabled !== nextIt.enabled ||
+        oldIt.costPrice !== nextIt.costPrice ||
+        (oldIt.packs || []).length !== (nextIt.packs || []).length
+      ) {
+        changedItems.push(`${name}: ৳${oldIt.wholesalePrice}→৳${nextIt.wholesalePrice}`);
+      }
+    }
     store.wholesaleConfig = normalized;
+    const auditEntry = appendAuditLog({
+      area: 'wholesale',
+      action: 'update',
+      req,
+      summary:
+        changedItems.length > 0
+          ? `পাইকারি দাম/তালিকা আপডেট (${changedItems.length}টি পরিবর্তন)`
+          : 'পাইকারি সেটিংস সংরক্ষণ',
+      beforeSummary: `মোট পণ্য: ${prevWs.items.length}টি`,
+      afterSummary: changedItems.length > 0 ? changedItems.slice(0, 8).join(', ') : `মোট পণ্য: ${normalized.items.length}টি`,
+    });
     saveStore();
-    res.json({ ok: true, wholesaleConfig: store.wholesaleConfig });
+    res.json({ ok: true, wholesaleConfig: store.wholesaleConfig, auditEntry });
   });
 
   // Private Profit & Loss (Owner / Admin only)
@@ -7927,11 +8100,38 @@ class BartaNotificationService : NotificationListenerService() {
   });
 
   app.put('/api/finance', (req: Request, res: Response) => {
+    const prevFin = normalizeProfitLossConfig(store.financeConfig);
     const normalized = normalizeProfitLossConfig(req.body);
     normalized.updatedAt = new Date().toISOString();
     store.financeConfig = normalized;
+    const prevDaily = Object.keys(prevFin.dailyEntries || {}).length;
+    const nextDaily = Object.keys(normalized.dailyEntries || {}).length;
+    const prevOv = Object.keys(prevFin.orderOverrides || {}).length;
+    const nextOv = Object.keys(normalized.orderOverrides || {}).length;
+    const prevCost = Object.keys(prevFin.productCostOverrides || {}).length;
+    const nextCost = Object.keys(normalized.productCostOverrides || {}).length;
+    const auditEntry = appendAuditLog({
+      area: 'finance',
+      action: 'update',
+      req,
+      summary: 'লাভ-ক্ষতি হিসাব ও কুরিয়ার নিয়ম আপডেট',
+      beforeSummary: `দৈনিক এন্ট্রি ${prevDaily}, অর্ডার ওভাররাইড ${prevOv}, খরচ রেট ${prevCost}`,
+      afterSummary: `দৈনিক এন্ট্রি ${nextDaily}, অর্ডার ওভাররাইড ${nextOv}, খরচ রেট ${nextCost}`,
+    });
     saveStore();
-    res.json({ ok: true, financeConfig: store.financeConfig });
+    res.json({ ok: true, financeConfig: store.financeConfig, auditEntry });
+  });
+
+  app.get('/api/audit-logs', (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const role: UserRole = authed.authRole || 'owner';
+    if (ROLE_RANK[role] < ROLE_RANK.admin) {
+      res.status(403).json({ error: 'পরিবর্তন লগ দেখার অনুমতি নেই।' });
+      return;
+    }
+    res.json({
+      auditLogs: Array.isArray(store.auditLogs) ? store.auditLogs.slice(0, MAX_AUDIT_LOGS) : [],
+    });
   });
 
   // Simple Inventory, Suppliers, Purchases, Payments & Return Inspection API
@@ -9019,12 +9219,37 @@ class BartaNotificationService : NotificationListenerService() {
       const deducted = applyOrderDeduction(store.inventoryConfig, updated, store.products);
       if (deducted.changed) store.inventoryConfig = deducted.config;
     }
+    const orderChanges: string[] = [];
+    if (existing.status !== updated.status) {
+      orderChanges.push(`স্ট্যাটাস ${existing.status}→${updated.status}`);
+    }
+    if ((existing.totalAmount || 0) !== (updated.totalAmount || 0)) {
+      orderChanges.push(`বিল ৳${existing.totalAmount}→৳${updated.totalAmount}`);
+    }
+    if ((existing.advanceAmount || 0) !== (updated.advanceAmount || 0)) {
+      orderChanges.push(`অ্যাডভান্স ৳${existing.advanceAmount || 0}→৳${updated.advanceAmount || 0}`);
+    }
+    if ((existing.discount || 0) !== (updated.discount || 0)) {
+      orderChanges.push(`ছাড় ৳${existing.discount || 0}→৳${updated.discount || 0}`);
+    }
+    if ((existing.consignmentId || '') !== (updated.consignmentId || '') && updated.consignmentId) {
+      orderChanges.push(`কুরিয়ার CN: ${updated.consignmentId}`);
+    }
+    if (orderChanges.length > 0) {
+      appendAuditLog({
+        area: 'orders',
+        action: 'update',
+        req,
+        summary: `অর্ডার ${updated.orderCode} আপডেট: ${orderChanges.join(', ')}`,
+      });
+    }
     saveStore();
     res.json(updated);
   }
 
   function handleDeleteOrder(req: Request, res: Response) {
     const targetId = String(req.params.id || '').trim();
+    const targetOrder = store.orders.find((o) => o.id === targetId);
     const before = store.orders.length;
     store.orders = store.orders.filter((o) => o.id !== targetId);
     if (store.orders.length === before) {
@@ -9034,6 +9259,15 @@ class BartaNotificationService : NotificationListenerService() {
     store.deletedOrderIds = Array.from(
       new Set([...(store.deletedOrderIds || []), targetId])
     ).slice(-500);
+    appendAuditLog({
+      area: 'orders',
+      action: 'delete',
+      req,
+      summary: `অর্ডার মুছে ফেলা: ${targetOrder?.orderCode || targetId}`,
+      beforeSummary: targetOrder
+        ? `${targetOrder.customerName} (${targetOrder.phone}) — ৳${targetOrder.totalAmount}`
+        : undefined,
+    });
     saveStore();
     res.json({ ok: true });
   }

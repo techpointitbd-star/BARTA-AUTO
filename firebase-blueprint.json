@@ -53,7 +53,7 @@
         },
         "knowledgeParagraph": {
           "type": "string",
-          "maxLength": 8000,
+          "maxLength": 16000,
           "description": "Merchant knowledge paragraph for AI replies."
         },
         "autoReplyEnabled": {
@@ -183,6 +183,7 @@
         "totalAmount": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
         "courierName": { "type": "string", "maxLength": 80 },
+        "courierDeliveryType": { "type": "string", "enum": ["home", "point"] },
         "trackingCode": { "type": "string", "maxLength": 80 },
         "consignmentId": { "type": "string", "maxLength": 80 },
         "courierStatus": { "type": "string", "maxLength": 120 },
@@ -307,7 +308,7 @@
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "enabled": { "type": "boolean" },
-        "headerNote": { "type": "string", "maxLength": 800 },
+        "headerNote": { "type": "string", "maxLength": 2000 },
         "couriers": { "type": "array" },
         "items": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -343,6 +344,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "couriers", "telegram", "updatedAt"]
+    },
+    "FinanceConfig": {
+      "title": "FinanceConfig",
+      "description": "Profit & Loss courier rules, daily ad/extra entries, order cost overrides, and product cost overrides persisted permanently in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courierRules": { "type": "object" },
+        "dailyEntries": { "type": "object" },
+        "orderOverrides": { "type": "object" },
+        "productCostOverrides": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "courierRules", "dailyEntries", "orderOverrides", "productCostOverrides", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Change audit log recording who changed critical business values, when, and old vs new summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 60 },
+        "area": { "type": "string", "enum": ["wholesale", "finance", "inventory", "products", "orders", "settings", "integrations"] },
+        "action": { "type": "string", "maxLength": 120 },
+        "actorEmail": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["owner", "admin", "moderator", "staff"] },
+        "summary": { "type": "string", "maxLength": 500 },
+        "beforeSummary": { "type": "string", "maxLength": 600 },
+        "afterSummary": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "timestamp", "area", "action", "actorEmail", "actorRole", "summary", "updatedAt"]
     }
   },
   "firestore": {
@@ -381,6 +415,14 @@
     "/shops/{ownerId}/private/{privateId}": {
       "schema": { "$ref": "#/entities/IntegrationsVault" },
       "description": "Private owner/admin-only vault for courier API keys and Telegram bot settings."
+    },
+    "/shops/{ownerId}/finance/{financeId}": {
+      "schema": { "$ref": "#/entities/FinanceConfig" },
+      "description": "Owner/admin Profit & Loss rules, daily expenses, and cost overrides."
+    },
+    "/shops/{ownerId}/auditLogs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Bounded change audit trail recording who changed what and old vs new values."
     }
   }
 }

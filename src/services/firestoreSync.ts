@@ -52,11 +52,39 @@ export interface FirestoreSyncResult {
   snapshot: ShopSnapshot | null;
 }
 
-const MAX_SYNC_LOGS = 50;
-const MAX_SYNC_CUSTOMERS = 150;
-const MAX_SYNC_ORDERS = 250;
-const MAX_SYNC_ESCALATIONS = 150;
+const MAX_SYNC_LOGS = 150;
+const MAX_SYNC_CUSTOMERS = 500;
+const MAX_SYNC_ORDERS = 1000;
+const MAX_SYNC_ESCALATIONS = 300;
 const MAX_SYNC_PRODUCTS = 200;
+const MAX_SYNC_AUDIT_LOGS = 200;
+
+export interface CloudSaveResult {
+  ok: boolean;
+  error?: string;
+}
+
+export function formatCloudSaveError(err: unknown): string {
+  if (!err) return 'অজানা ক্লাউড ত্রুটি';
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  if (code === 'permission-denied' || /permission/i.test(msg)) {
+    return 'ক্লাউড অনুমতি নেই — অনুগ্রহ করে মালিকের Google অ্যাকাউন্ট দিয়ে লগইন করুন।';
+  }
+  if (code === 'unavailable' || /network|offline|fetch/i.test(msg)) {
+    return 'ইন্টারনেট বা ক্লাউড সংযোগ পাওয়া যায়নি।';
+  }
+  if (code === 'resource-exhausted' || /quota|limit/i.test(msg)) {
+    return 'ক্লাউড সীমা সাময়িকভাবে শেষ — একটু পরে আবার চেষ্টা করুন।';
+  }
+  if (code === 'invalid-argument' || /invalid/i.test(msg)) {
+    return 'ডেটার ফরম্যাট ক্লাউডে গ্রহণ করা যায়নি।';
+  }
+  return msg.slice(0, 140) || 'ক্লাউডে সেভ করা যায়নি।';
+}
 
 function trimStr(val: unknown, maxLen: number): string {
   return String(val ?? '').slice(0, maxLen);
@@ -232,7 +260,7 @@ function sanitizeShopDoc(
     orderPhone: trimStr(s.orderPhone, 40),
     replyTone: safeReplyTone(s.replyTone),
     fallbackInstruction: trimStr(s.fallbackInstruction, 1500),
-    knowledgeParagraph: trimStr(s.knowledgeParagraph, 8000),
+    knowledgeParagraph: trimStr(s.knowledgeParagraph, 16000),
     autoReplyEnabled: Boolean(s.autoReplyEnabled),
     zeroTokenEnabled: s.zeroTokenEnabled !== false,
     quickReplies: Array.isArray(s.quickReplies)
@@ -329,6 +357,9 @@ function sanitizeOrder(ownerId: string, o: Order): { id: string; data: Record<st
     totalAmount: Math.round(nonNeg(o.totalAmount)),
     status: safeOrderStatus(o.status),
     courierName: trimStr(o.courierName, 80),
+    ...(o.courierDeliveryType === 'home' || o.courierDeliveryType === 'point'
+      ? { courierDeliveryType: o.courierDeliveryType }
+      : {}),
     trackingCode: trimStr(o.trackingCode, 80),
     courierStatus: trimStr(o.courierStatus, 120),
     courierHold: Boolean(o.courierHold),
@@ -546,11 +577,14 @@ export async function loadShopFromFirestore(ownerId: string): Promise<FirestoreS
         })(),
         status: safeOrderStatus(o.status),
         courierName: o.courierName || '',
-        courierDeliveryType: /পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(o.courierStatus || ''))
-          ? ('point' as const)
-          : /হোম ডেলিভারি|home delivery/i.test(String(o.courierStatus || ''))
-            ? ('home' as const)
-            : undefined,
+        courierDeliveryType:
+          o.courierDeliveryType === 'point' || o.courierDeliveryType === 'home'
+            ? o.courierDeliveryType
+            : /পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(o.courierStatus || ''))
+              ? ('point' as const)
+              : /হোম ডেলিভারি|home delivery/i.test(String(o.courierStatus || ''))
+                ? ('home' as const)
+                : undefined,
         trackingCode: o.trackingCode || '',
         consignmentId: o.consignmentId || '',
         courierStatus: o.courierStatus || '',
@@ -1197,6 +1231,14 @@ export async function saveIntegrationsToFirestore(
   ownerId: string,
   payload: IntegrationsVaultPayload
 ): Promise<boolean> {
+  const res = await saveIntegrationsToFirestoreDetailed(ownerId, payload);
+  return res.ok;
+}
+
+export async function saveIntegrationsToFirestoreDetailed(
+  ownerId: string,
+  payload: IntegrationsVaultPayload
+): Promise<CloudSaveResult> {
   try {
     const ref = doc(db, 'shops', ownerId, 'private', 'integrations');
     const batch = writeBatch(db);
@@ -1207,10 +1249,269 @@ export async function saveIntegrationsToFirestore(
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
-    return true;
+    return { ok: true };
   } catch (err) {
     console.error('Firestore private integrations save failed:', err);
-    return false;
+    return { ok: false, error: formatCloudSaveError(err) };
+  }
+}
+
+export async function saveWholesaleToFirestoreDetailed(
+  ownerId: string,
+  config: import('../types').WholesaleConfig
+): Promise<CloudSaveResult> {
+  try {
+    const { normalizeWholesaleConfig } = await import('../utils/wholesale');
+    const clean = normalizeWholesaleConfig(config);
+    const ref = doc(db, 'shops', ownerId, 'wholesale', 'config');
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      ownerId,
+      enabled: clean.enabled,
+      headerNote: clean.headerNote,
+      couriers: clean.couriers.map((c) => ({
+        id: c.id,
+        label: c.label,
+        enabled: c.enabled,
+        chargeType: c.chargeType,
+        baseCharge: c.baseCharge,
+        perKgCharge: c.perKgCharge,
+        note: c.note,
+      })),
+      items: clean.items.map((it) => ({
+        productId: it.productId,
+        ...(it.productName ? { productName: it.productName } : {}),
+        ...(it.category ? { category: it.category } : {}),
+        ...(it.subtitle ? { subtitle: it.subtitle } : {}),
+        enabled: it.enabled,
+        wholesalePrice: it.wholesalePrice,
+        minQty: it.minQty,
+        unit: it.unit,
+        deliveryNote: it.deliveryNote || '',
+        ...(typeof it.costPrice === 'number' && it.costPrice > 0 ? { costPrice: it.costPrice } : {}),
+        ...(typeof it.minProfitPrice === 'number' && it.minProfitPrice > 0
+          ? { minProfitPrice: it.minProfitPrice }
+          : {}),
+        ...(typeof it.minProfitPercent === 'number' && it.minProfitPercent >= 0
+          ? { minProfitPercent: it.minProfitPercent }
+          : {}),
+        ...(Array.isArray(it.packs) && it.packs.length > 0
+          ? {
+              packs: it.packs.map((pk) => ({
+                id: pk.id,
+                label: pk.label,
+                packType: pk.packType,
+                packQty: pk.packQty,
+                unit: pk.unit,
+                sellingPrice: pk.sellingPrice,
+                enabled: pk.enabled !== false,
+                ...(typeof pk.costPrice === 'number' && pk.costPrice > 0
+                  ? { costPrice: pk.costPrice }
+                  : {}),
+                ...(typeof pk.minProfitPrice === 'number' && pk.minProfitPrice > 0
+                  ? { minProfitPrice: pk.minProfitPrice }
+                  : {}),
+                ...(typeof pk.minProfitPercent === 'number' && pk.minProfitPercent >= 0
+                  ? { minProfitPercent: pk.minProfitPercent }
+                  : {}),
+              })),
+            }
+          : {}),
+      })),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { ok: true };
+  } catch (err) {
+    console.error('Firestore wholesale save failed:', err);
+    return { ok: false, error: formatCloudSaveError(err) };
+  }
+}
+
+export async function saveInventoryToFirestoreDetailed(
+  ownerId: string,
+  config: import('../types').InventoryConfig
+): Promise<CloudSaveResult> {
+  try {
+    const { normalizeInventoryConfig } = await import('../utils/inventory');
+    const clean = normalizeInventoryConfig(config);
+    const ref = doc(db, 'shops', ownerId, 'inventory', 'config');
+    const batch = writeBatch(db);
+    const stripUndef = <T extends Record<string, unknown>>(obj: T): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (v !== undefined) out[k] = v;
+      }
+      return out;
+    };
+    batch.set(ref, {
+      ownerId,
+      suppliers: clean.suppliers.map((s) => stripUndef({ ...s })),
+      itemStates: clean.itemStates.map((it) => stripUndef({ ...it })),
+      purchases: clean.purchases.map((p) => stripUndef({ ...p })),
+      payments: clean.payments.map((p) => stripUndef({ ...p })),
+      movements: clean.movements.map((m) => stripUndef({ ...m })),
+      returns: clean.returns.map((r) => stripUndef({ ...r })),
+      orderPurchases: (clean.orderPurchases || []).map((op) =>
+        stripUndef({
+          ...op,
+          items: (op.items || []).map((item) => stripUndef({ ...item })),
+        })
+      ),
+      deductedOrderIds: clean.deductedOrderIds,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { ok: true };
+  } catch (err) {
+    console.error('Firestore inventory save failed:', err);
+    return { ok: false, error: formatCloudSaveError(err) };
+  }
+}
+
+export async function loadFinanceFromFirestore(
+  ownerId: string
+): Promise<import('../types').ProfitLossConfig | null> {
+  try {
+    const ref = doc(db, 'shops', ownerId, 'finance', 'config');
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const { normalizeProfitLossConfig } = await import('../utils/profitLoss');
+    const normalized = normalizeProfitLossConfig(data);
+    if (data.updatedAt && typeof data.updatedAt.toDate === 'function') {
+      normalized.updatedAt = data.updatedAt.toDate().toISOString();
+    }
+    return normalized;
+  } catch (err) {
+    console.warn('Finance cloud load skipped:', err);
+    return null;
+  }
+}
+
+export async function saveFinanceToFirestoreDetailed(
+  ownerId: string,
+  config: import('../types').ProfitLossConfig
+): Promise<CloudSaveResult> {
+  try {
+    const { normalizeProfitLossConfig } = await import('../utils/profitLoss');
+    const clean = normalizeProfitLossConfig(config);
+    const ref = doc(db, 'shops', ownerId, 'finance', 'config');
+    const batch = writeBatch(db);
+    batch.set(ref, {
+      ownerId,
+      courierRules: deepStripUndefined(clean.courierRules) as Record<string, unknown>,
+      dailyEntries: deepStripUndefined(clean.dailyEntries || {}) as Record<string, unknown>,
+      orderOverrides: deepStripUndefined(clean.orderOverrides || {}) as Record<string, unknown>,
+      productCostOverrides: deepStripUndefined(clean.productCostOverrides || {}) as Record<
+        string,
+        unknown
+      >,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { ok: true };
+  } catch (err) {
+    console.error('Firestore finance save failed:', err);
+    return { ok: false, error: formatCloudSaveError(err) };
+  }
+}
+
+export async function saveFinanceToFirestore(
+  ownerId: string,
+  config: import('../types').ProfitLossConfig
+): Promise<boolean> {
+  const res = await saveFinanceToFirestoreDetailed(ownerId, config);
+  return res.ok;
+}
+
+const VALID_AUDIT_AREAS = new Set([
+  'wholesale',
+  'finance',
+  'inventory',
+  'products',
+  'orders',
+  'settings',
+  'integrations',
+]);
+
+function safeAuditRole(val: unknown): UserRole {
+  if (val === 'owner' || val === 'admin' || val === 'moderator' || val === 'staff') return val;
+  return 'moderator';
+}
+
+export async function loadAuditLogsFromFirestore(
+  ownerId: string
+): Promise<import('../types').AuditLogEntry[]> {
+  try {
+    const q = query(
+      collection(db, 'shops', ownerId, 'auditLogs'),
+      where('ownerId', '==', ownerId),
+      limit(MAX_SYNC_AUDIT_LOGS)
+    );
+    const res = await getDocs(q);
+    return res.docs
+      .map((d) => {
+        const x = d.data();
+        const areaRaw = String(x.area || 'settings');
+        return {
+          id: String(x.id || d.id),
+          timestamp: String(x.timestamp || ''),
+          area: (VALID_AUDIT_AREAS.has(areaRaw) ? areaRaw : 'settings') as import('../types').AuditLogArea,
+          action: String(x.action || 'updated'),
+          actorEmail: String(x.actorEmail || ''),
+          actorRole: safeAuditRole(x.actorRole),
+          summary: String(x.summary || ''),
+          ...(typeof x.beforeSummary === 'string' && x.beforeSummary
+            ? { beforeSummary: x.beforeSummary }
+            : {}),
+          ...(typeof x.afterSummary === 'string' && x.afterSummary
+            ? { afterSummary: x.afterSummary }
+            : {}),
+        };
+      })
+      .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+  } catch (err) {
+    console.warn('Audit logs cloud load skipped:', err);
+    return [];
+  }
+}
+
+export async function saveAuditLogsToFirestore(
+  ownerId: string,
+  entries: import('../types').AuditLogEntry[]
+): Promise<CloudSaveResult> {
+  if (!entries.length) return { ok: true };
+  try {
+    const slice = entries.slice(0, 50);
+    const batch = writeBatch(db);
+    for (const entry of slice) {
+      const id = safeDocId(entry.id);
+      const ref = doc(db, 'shops', ownerId, 'auditLogs', id);
+      const payload: Record<string, unknown> = {
+        ownerId,
+        id,
+        timestamp: trimStr(entry.timestamp || new Date().toISOString(), 60),
+        area: VALID_AUDIT_AREAS.has(entry.area) ? entry.area : 'settings',
+        action: trimStr(entry.action || 'updated', 80),
+        actorEmail: trimStr(entry.actorEmail || '', 160),
+        actorRole: safeAuditRole(entry.actorRole),
+        summary: trimStr(entry.summary || 'পরিবর্তন করা হয়েছে', 500),
+        updatedAt: serverTimestamp(),
+      };
+      if (entry.beforeSummary) {
+        payload.beforeSummary = trimStr(entry.beforeSummary, 800);
+      }
+      if (entry.afterSummary) {
+        payload.afterSummary = trimStr(entry.afterSummary, 800);
+      }
+      batch.set(ref, payload);
+    }
+    await batch.commit();
+    return { ok: true };
+  } catch (err) {
+    console.error('Firestore audit logs save failed:', err);
+    return { ok: false, error: formatCloudSaveError(err) };
   }
 }
 

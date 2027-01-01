@@ -134,7 +134,7 @@ service cloud.firestore {
         isBoundedString(data.orderPhone, 0, 40) &&
         data.replyTone in ['friendly', 'formal', 'concise'] &&
         isBoundedString(data.fallbackInstruction, 0, 1500) &&
-        isBoundedString(data.knowledgeParagraph, 0, 8000) &&
+        isBoundedString(data.knowledgeParagraph, 0, 16000) &&
         data.autoReplyEnabled is bool &&
         (!('zeroTokenEnabled' in data) || data.zeroTokenEnabled is bool) &&
         isValidQuickReplies(data) &&
@@ -200,7 +200,7 @@ service cloud.firestore {
           'productName', 'quantity', 'unitPrice', 'items', 'deliveryArea',
           'deliveryCharge', 'discount', 'advanceAmount', 'paymentType',
           'paymentMethod', 'codAmount', 'totalAmount', 'status', 'courierName',
-          'trackingCode', 'consignmentId', 'courierStatus', 'courierHold',
+          'courierDeliveryType', 'trackingCode', 'consignmentId', 'courierStatus', 'courierHold',
           'courierHoldReason', 'courierSyncedAt', 'courierBookedAt', 'customerProblem',
           'cancelRequested', 'cancelReason', 'modificationNote', 'notes', 'updatedAt'
         ]) &&
@@ -231,6 +231,7 @@ service cloud.firestore {
         isNonNegNumber(data.totalAmount) &&
         data.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
         isBoundedString(data.courierName, 0, 80) &&
+        (!('courierDeliveryType' in data) || data.courierDeliveryType in ['home', 'point']) &&
         isBoundedString(data.trackingCode, 0, 80) &&
         isOptionalString(data, 'consignmentId', 80) &&
         isBoundedString(data.courierStatus, 0, 120) &&
@@ -511,9 +512,9 @@ service cloud.firestore {
           incoming().keys().hasOnly(['ownerId', 'enabled', 'headerNote', 'couriers', 'items', 'updatedAt']) &&
           incoming().ownerId == ownerId &&
           incoming().enabled is bool &&
-          isBoundedString(incoming().headerNote, 0, 800) &&
-          incoming().couriers is list && incoming().couriers.size() <= 10 &&
-          incoming().items is list && incoming().items.size() <= 200 &&
+          isBoundedString(incoming().headerNote, 0, 2000) &&
+          incoming().couriers is list && incoming().couriers.size() <= 20 &&
+          incoming().items is list && incoming().items.size() <= 300 &&
           incoming().updatedAt is timestamp &&
           incoming().updatedAt == request.time &&
           parentShopExists(ownerId);
@@ -537,14 +538,14 @@ service cloud.firestore {
             'payments', 'movements', 'returns', 'orderPurchases', 'deductedOrderIds', 'updatedAt'
           ]) &&
           incoming().ownerId == ownerId &&
-          incoming().suppliers is list && incoming().suppliers.size() <= 100 &&
-          incoming().itemStates is list && incoming().itemStates.size() <= 200 &&
-          incoming().purchases is list && incoming().purchases.size() <= 300 &&
-          incoming().payments is list && incoming().payments.size() <= 300 &&
-          incoming().movements is list && incoming().movements.size() <= 400 &&
-          incoming().returns is list && incoming().returns.size() <= 200 &&
-          (!('orderPurchases' in incoming()) || (incoming().orderPurchases is list && incoming().orderPurchases.size() <= 300)) &&
-          incoming().deductedOrderIds is list && incoming().deductedOrderIds.size() <= 500 &&
+          incoming().suppliers is list && incoming().suppliers.size() <= 200 &&
+          incoming().itemStates is list && incoming().itemStates.size() <= 300 &&
+          incoming().purchases is list && incoming().purchases.size() <= 500 &&
+          incoming().payments is list && incoming().payments.size() <= 500 &&
+          incoming().movements is list && incoming().movements.size() <= 800 &&
+          incoming().returns is list && incoming().returns.size() <= 300 &&
+          (!('orderPurchases' in incoming()) || (incoming().orderPurchases is list && incoming().orderPurchases.size() <= 500)) &&
+          incoming().deductedOrderIds is list && incoming().deductedOrderIds.size() <= 1500 &&
           incoming().updatedAt is timestamp &&
           incoming().updatedAt == request.time &&
           parentShopExists(ownerId);
@@ -570,6 +571,72 @@ service cloud.firestore {
           parentShopExists(ownerId);
 
         allow delete: if isValidId(ownerId) && isValidId(privateId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /finance/{financeId} {
+        allow get: if isValidId(ownerId) && isValidId(financeId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create, update: if isValidId(ownerId) && isValidId(financeId) &&
+          financeId == 'config' &&
+          isAuthorized(ownerId) &&
+          incoming().keys().hasAll([
+            'ownerId', 'courierRules', 'dailyEntries',
+            'orderOverrides', 'productCostOverrides', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'ownerId', 'courierRules', 'dailyEntries',
+            'orderOverrides', 'productCostOverrides', 'updatedAt'
+          ]) &&
+          incoming().ownerId == ownerId &&
+          incoming().courierRules is map &&
+          incoming().dailyEntries is map &&
+          incoming().orderOverrides is map &&
+          incoming().productCostOverrides is map &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow delete: if isValidId(ownerId) && isValidId(financeId) &&
+          isAuthorized(ownerId) && parentShopExists(ownerId);
+      }
+
+      match /auditLogs/{auditId} {
+        allow get: if isValidId(ownerId) && isValidId(auditId) && isAuthorized(ownerId);
+        allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isValidId(ownerId) && isValidId(auditId) &&
+          isAuthorized(ownerId) &&
+          incoming().keys().hasAll([
+            'ownerId', 'id', 'timestamp', 'area', 'action',
+            'actorEmail', 'actorRole', 'summary', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'ownerId', 'id', 'timestamp', 'area', 'action',
+            'actorEmail', 'actorRole', 'summary',
+            'beforeSummary', 'afterSummary', 'updatedAt'
+          ]) &&
+          incoming().ownerId == ownerId &&
+          incoming().id == auditId &&
+          isBoundedString(incoming().timestamp, 1, 60) &&
+          incoming().area in [
+            'wholesale', 'finance', 'inventory', 'products',
+            'orders', 'settings', 'integrations'
+          ] &&
+          isBoundedString(incoming().action, 1, 80) &&
+          isBoundedString(incoming().actorEmail, 0, 160) &&
+          incoming().actorRole in ['owner', 'admin', 'moderator', 'staff'] &&
+          isBoundedString(incoming().summary, 1, 500) &&
+          isOptionalString(incoming(), 'beforeSummary', 800) &&
+          isOptionalString(incoming(), 'afterSummary', 800) &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt == request.time &&
+          parentShopExists(ownerId);
+
+        allow update: if false;
+
+        allow delete: if isValidId(ownerId) && isValidId(auditId) &&
           isAuthorized(ownerId) && parentShopExists(ownerId);
       }
     }

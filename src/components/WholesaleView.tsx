@@ -46,7 +46,10 @@ interface WholesaleViewProps {
   settings: StoreSettings;
   wholesaleConfig: WholesaleConfig;
   userRole: UserRole;
-  onWholesaleSaved: (next: WholesaleConfig) => void | Promise<void>;
+  onWholesaleSaved: (
+    next: WholesaleConfig,
+    auditEntry?: import('../types').AuditLogEntry
+  ) => Promise<{ ok: boolean; error?: string } | boolean | void> | void;
 }
 
 const SAMPLE_QUESTIONS = [
@@ -519,10 +522,22 @@ export function WholesaleView({
       const savedConfig = normalizeWholesaleConfig(data.wholesaleConfig || payload);
       setDraft(savedConfig);
       setDirty(false);
-      await onWholesaleSaved(savedConfig);
-      setStatusMsg(
-        'পাইকারি তালিকা ও গোপন লাভের হিসাব সেভ হয়েছে! AI এবং কাস্টমার শুধুমাত্র লুজ/বস্তা/প্যাকেটের বিক্রয় দামই দেখতে পাবে।'
-      );
+      const cloudRes = await onWholesaleSaved(savedConfig, data.auditEntry);
+      const cloudFailed =
+        cloudRes === false || (typeof cloudRes === 'object' && cloudRes !== null && cloudRes.ok === false);
+      if (cloudFailed) {
+        const reason =
+          typeof cloudRes === 'object' && cloudRes !== null && cloudRes.error
+            ? ` (${cloudRes.error})`
+            : '';
+        setErrorMsg(
+          `সতর্কবার্তা: পাইকারি তালিকা সার্ভারে সেভ হয়েছে, কিন্তু এখনো ক্লাউডে ব্যাকআপ হয়নি!${reason} — পাবলিশ করার আগে উপরে “এখনই ক্লাউডে সেভ করুন” বাটনে ক্লিক করুন।`
+        );
+      } else {
+        setStatusMsg(
+          'পাইকারি তালিকা ও গোপন লাভের হিসাব ক্লাউডে স্থায়ীভাবে সেভ হয়েছে! AI এবং কাস্টমার শুধুমাত্র লুজ/বস্তা/প্যাকেটের বিক্রয় দামই দেখতে পাবে।'
+        );
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');
     } finally {

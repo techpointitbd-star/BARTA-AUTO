@@ -341,6 +341,7 @@ export interface BootstrapPayload {
   wholesaleConfig?: WholesaleConfig;
   inventoryConfig?: InventoryConfig;
   financeConfig?: ProfitLossConfig;
+  auditLogs?: AuditLogEntry[];
 }
 
 export type WholesaleCourierId = 'sundarban' | 'steadfast' | 'point_pickup';
@@ -648,4 +649,25 @@ export interface ProfitLossConfig {
   orderOverrides: Record<string, ProfitLossOrderOverride>;
   productCostOverrides: Record<string, number>;
   updatedAt?: string;
+}
+
+export type AuditLogArea =
+  | 'wholesale'
+  | 'finance'
+  | 'inventory'
+  | 'products'
+  | 'orders'
+  | 'settings'
+  | 'integrations';
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  area: AuditLogArea;
+  action: string;
+  actorEmail: string;
+  actorRole: UserRole;
+  summary: string;
+  beforeSummary?: string;
+  afterSummary?: string;
 }

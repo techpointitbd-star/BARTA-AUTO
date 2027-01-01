@@ -44,7 +44,10 @@ interface ProfitLossViewProps {
   inventoryConfig: InventoryConfig;
   settings: StoreSettings;
   financeConfig: ProfitLossConfig;
-  onFinanceSaved: (next: ProfitLossConfig) => void;
+  onFinanceSaved: (
+    next: ProfitLossConfig,
+    auditEntry?: import('../types').AuditLogEntry
+  ) => Promise<{ ok: boolean; error?: string } | boolean | void> | void;
 }
 
 type PlSubTab = 'daily' | 'products' | 'orders' | 'settings';
@@ -156,8 +159,20 @@ export function ProfitLossView({
       const saved = normalizeProfitLossConfig(data.financeConfig || payload);
       setDraft(saved);
       setDirty(false);
-      onFinanceSaved(saved);
-      setStatusMsg(message || 'লাভ-ক্ষতির সব হিসাব সেভ হয়েছে।');
+      const cloudRes = await onFinanceSaved(saved, data.auditEntry);
+      const cloudFailed =
+        cloudRes === false || (typeof cloudRes === 'object' && cloudRes !== null && cloudRes.ok === false);
+      if (cloudFailed) {
+        const reason =
+          typeof cloudRes === 'object' && cloudRes !== null && cloudRes.error
+            ? ` (${cloudRes.error})`
+            : '';
+        setErrorMsg(
+          `সতর্কবার্তা: লাভ-ক্ষতির হিসাব সার্ভারে সেভ হয়েছে, কিন্তু এখনো ক্লাউডে ব্যাকআপ হয়নি!${reason} — উপরে “এখনই ক্লাউডে সেভ করুন” বাটনে ক্লিক করুন।`
+        );
+      } else {
+        setStatusMsg(message || 'লাভ-ক্ষতির সব হিসাব ক্লাউডে স্থায়ীভাবে সেভ হয়েছে।');
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');
     } finally {

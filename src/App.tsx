@@ -50,10 +50,14 @@ import {
   loadShopFromFirestore,
   loadWholesaleFromFirestore,
   loadInventoryFromFirestore,
+  loadFinanceFromFirestore,
+  loadAuditLogsFromFirestore,
   loadIntegrationsFromFirestore,
   pushSnapshotDiffToFirestore,
-  saveWholesaleToFirestore,
-  saveInventoryToFirestore,
+  saveWholesaleToFirestoreDetailed,
+  saveInventoryToFirestoreDetailed,
+  saveFinanceToFirestoreDetailed,
+  saveAuditLogsToFirestore,
   saveIntegrationsToFirestore,
   safeDocId,
   type ShopSnapshot,
@@ -81,6 +85,7 @@ import type {
   WholesaleConfig,
   InventoryConfig,
   ProfitLossConfig,
+  AuditLogEntry,
   WorkspaceSummary,
 } from './types';
 import { DEFAULT_WHOLESALE_CONFIG, normalizeWholesaleConfig } from './utils/wholesale';
@@ -111,6 +116,7 @@ import { ProfitLossView } from './components/ProfitLossView';
 import { LoginScreen } from './components/LoginScreen';
 import { CommandOverview } from './components/CommandOverview';
 import { CommandPalette } from './components/CommandPalette';
+import { AuditLogModal } from './components/AuditLogModal';
 
 type TabKey =
   | 'overview'
@@ -425,6 +431,14 @@ export default function App() {
   const [financeConfig, setFinanceConfig] = useState<ProfitLossConfig>(() =>
     normalizeProfitLossConfig(DEFAULT_PROFIT_LOSS_CONFIG)
   );
+  const latestFinanceRef = useRef<ProfitLossConfig>(financeConfig);
+  useEffect(() => {
+    latestFinanceRef.current = financeConfig;
+  }, [financeConfig]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditLogOpen, setAuditLogOpen] = useState(false);
+  const [auditLogsLoading, setAuditLogsLoading] = useState(false);
+  const [pendingCloudAreas, setPendingCloudAreas] = useState<string[]>([]);
   const [integrationsReloadKey, setIntegrationsReloadKey] = useState(0);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
@@ -741,6 +755,9 @@ export default function App() {
             return incomingFinance;
           });
         }
+        if (Array.isArray(data.auditLogs)) {
+          setAuditLogs(data.auditLogs);
+        }
         const nextCounter = typeof data.orderCounter === 'number' ? data.orderCounter : 1001;
         setOrderCounter(nextCounter);
         const nextRev = typeof data.revision === 'number' ? data.revision : 0;
@@ -844,7 +861,7 @@ export default function App() {
     setCloudSyncing(true);
     setCloudError(null);
     try {
-      const { wroteCount, nextHashes } = await pushSnapshotDiffToFirestore(
+      const { wroteCount, nextHashes, failedSubs } = await pushSnapshotDiffToFirestore(
         uid,
         snap,
         syncHashesRef.current,
@@ -856,17 +873,38 @@ export default function App() {
       );
       syncHashesRef.current = nextHashes;
       lastPushedRevRef.current = serverRevision;
-      lastPushedDigestRef.current = digest;
-      if (wroteCount > 0 || !lastSyncedLabel) {
-        setLastSyncedLabel(
-          new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+      if (failedSubs.length > 0) {
+        const subLabels: Record<string, string> = {
+          shop: 'সেটিংস ও AI নির্দেশনা',
+          products: 'প্রোডাক্ট',
+          orders: 'অর্ডার',
+          escalations: 'এস্কেলেশন',
+          customers: 'কাস্টমার/CRM',
+          logs: 'রিপ্লাই লগ',
+        };
+        const labelList = failedSubs.map((s) => subLabels[s] || s).join(', ');
+        setPendingCloudAreas((prev) => Array.from(new Set([...prev, ...failedSubs])));
+        setCloudError(`এখনো ক্লাউডে সেভ হয়নি: ${labelList} — অনুগ্রহ করে আবার চেষ্টা করুন।`);
+      } else {
+        lastPushedDigestRef.current = digest;
+        setPendingCloudAreas((prev) =>
+          prev.filter(
+            (a) =>
+              !['shop', 'products', 'orders', 'escalations', 'customers', 'logs'].includes(a)
+          )
         );
+        if (wroteCount > 0 || !lastSyncedLabel) {
+          setLastSyncedLabel(
+            new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+          );
+        }
       }
     } catch (err) {
+      setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'shop'])));
       setCloudError(
         err instanceof Error && err.message.includes('permission')
-          ? 'ক্লাউড অনুমতি পাওয়া যায়নি — ইমেইল ভেরিফাইড অ্যাকাউন্ট ব্যবহার করুন।'
-          : 'ক্লাউডে সেভ করতে সমস্যা হয়েছে।'
+          ? 'ক্লাউড অনুমতি পাওয়া যায়নি — ইমেইল ভেরিফাইড মালিক অ্যাকাউন্ট ব্যবহার করুন।'
+          : 'ক্লাউডে সেভ করতে সমস্যা হয়েছে — এখনো ক্লাউডে ব্যাকআপ নিশ্চিত হয়নি।'
       );
     } finally {
       pushInFlightRef.current = false;
@@ -997,10 +1035,12 @@ export default function App() {
         }
         const activeTombstones = pendingDeletesRef.current;
 
-        const [res, cloudWs, cloudInv, cloudInt] = await Promise.all([
+        const [res, cloudWs, cloudInv, cloudFin, cloudAudit, cloudInt] = await Promise.all([
           loadShopFromFirestore(uid),
           loadWholesaleFromFirestore(uid),
           loadInventoryFromFirestore(uid),
+          loadFinanceFromFirestore(uid),
+          loadAuditLogsFromFirestore(uid),
           loadIntegrationsFromFirestore(uid),
         ]);
         const cloudHasData = res.exists && hasRealShopData(res.snapshot);
@@ -1046,6 +1086,8 @@ export default function App() {
               deletedOrderIds: Array.from(activeTombstones.orders),
               ...(cloudWs ? { wholesaleConfig: cloudWs } : {}),
               ...(cloudInv ? { inventoryConfig: cloudInv } : {}),
+              ...(cloudFin ? { financeConfig: cloudFin } : {}),
+              ...(cloudAudit.length > 0 ? { auditLogs: cloudAudit } : {}),
               ...(cloudInt ? { integrations: cloudInt } : {}),
             }),
           });
@@ -1073,7 +1115,12 @@ export default function App() {
             const normWs = normalizeWholesaleConfig(hydrated.wholesaleConfig);
             setWholesaleConfig(normWs);
             if (!cloudWs && (normWs.items.length > 0 || normWs.updatedAt)) {
-              void saveWholesaleToFirestore(uid, normWs);
+              void saveWholesaleToFirestoreDetailed(uid, normWs).then((r) => {
+                if (!r.ok) {
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
+                  setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
+                }
+              });
             }
           } else if (cloudWs) {
             setWholesaleConfig(cloudWs);
@@ -1090,10 +1137,39 @@ export default function App() {
               (normInv.orderPurchases?.length || 0) > 0 ||
               Boolean(normInv.updatedAt);
             if (!cloudInv && hasInvData) {
-              void saveInventoryToFirestore(uid, normInv);
+              void saveInventoryToFirestoreDetailed(uid, normInv).then((r) => {
+                if (!r.ok) {
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
+                  setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
+                }
+              });
             }
           } else if (cloudInv) {
             setInventoryConfig(cloudInv);
+          }
+          if (hydrated.financeConfig) {
+            const normFin = normalizeProfitLossConfig(hydrated.financeConfig);
+            setFinanceConfig(normFin);
+            const hasFinData =
+              Object.keys(normFin.dailyEntries || {}).length > 0 ||
+              Object.keys(normFin.orderOverrides || {}).length > 0 ||
+              Object.keys(normFin.productCostOverrides || {}).length > 0 ||
+              Boolean(normFin.updatedAt);
+            if (!cloudFin && hasFinData) {
+              void saveFinanceToFirestoreDetailed(uid, normFin).then((r) => {
+                if (!r.ok) {
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
+                  setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
+                }
+              });
+            }
+          } else if (cloudFin) {
+            setFinanceConfig(cloudFin);
+          }
+          if (Array.isArray(hydrated.auditLogs)) {
+            setAuditLogs(hydrated.auditLogs);
+          } else if (cloudAudit.length > 0) {
+            setAuditLogs(cloudAudit);
           }
           const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
           setOrderCounter(nextC);
@@ -1162,7 +1238,12 @@ export default function App() {
             await runCloudPush(uid, true);
           }
           if (!cloudWs && latestWholesaleRef.current.items.length > 0) {
-            void saveWholesaleToFirestore(uid, latestWholesaleRef.current);
+            void saveWholesaleToFirestoreDetailed(uid, latestWholesaleRef.current).then((r) => {
+              if (!r.ok) {
+                setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
+                setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
+              }
+            });
           } else if (cloudWs) {
             setWholesaleConfig(cloudWs);
           }
@@ -1175,9 +1256,33 @@ export default function App() {
             localInv.itemStates.length > 0 ||
             (localInv.orderPurchases?.length || 0) > 0;
           if (!cloudInv && localHasInv) {
-            void saveInventoryToFirestore(uid, localInv);
+            void saveInventoryToFirestoreDetailed(uid, localInv).then((r) => {
+              if (!r.ok) {
+                setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
+                setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
+              }
+            });
           } else if (cloudInv) {
             setInventoryConfig(cloudInv);
+          }
+          const localFin = latestFinanceRef.current;
+          const localHasFin =
+            Object.keys(localFin.dailyEntries || {}).length > 0 ||
+            Object.keys(localFin.orderOverrides || {}).length > 0 ||
+            Object.keys(localFin.productCostOverrides || {}).length > 0 ||
+            Boolean(localFin.updatedAt);
+          if (!cloudFin && localHasFin) {
+            void saveFinanceToFirestoreDetailed(uid, localFin).then((r) => {
+              if (!r.ok) {
+                setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
+                setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
+              }
+            });
+          } else if (cloudFin) {
+            setFinanceConfig(cloudFin);
+          }
+          if (cloudAudit.length > 0) {
+            setAuditLogs(cloudAudit);
           }
           if (cloudInt) {
             await apiFetch('/api/sync/hydrate', {
@@ -1858,6 +1963,30 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuditLogOpen(true);
+                  setAuditLogsLoading(true);
+                  void apiFetch('/api/audit-logs')
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((d) => {
+                      if (d && Array.isArray(d.auditLogs)) {
+                        setAuditLogs(d.auditLogs);
+                      }
+                    })
+                    .catch(() => {})
+                    .finally(() => setAuditLogsLoading(false));
+                }}
+                className="h-9 px-3 bg-slate-100/90 hover:bg-slate-200/80 text-slate-700 text-xs font-medium rounded-xl inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="পরিবর্তন লগ"
+              >
+                <History className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">পরিবর্তন লগ</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
@@ -1881,6 +2010,68 @@ export default function App() {
         </header>
 
         <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-28 lg:pb-24">
+          {(cloudError || pendingCloudAreas.length > 0) && (
+            <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-amber-50 border border-amber-300 rounded-xl text-sm text-amber-950 shadow-2xs">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600" />
+                <div className="min-w-0">
+                  <p className="font-bold text-amber-900">
+                    ক্লাউড ব্যাকআপ সতর্কবার্তা — কিছু তথ্য এখনো ক্লাউডে সেভ হয়নি!
+                  </p>
+                  <p className="text-xs text-amber-800 mt-0.5 break-words">
+                    {cloudError || `বাকি অংশ: ${pendingCloudAreas.join(', ')}`}
+                  </p>
+                </div>
+              </div>
+              {authUser && !isShopLinkSession && cloudMode === 'firebase' && (
+                <button
+                  type="button"
+                  disabled={cloudSyncing}
+                  onClick={() => {
+                    void (async () => {
+                      const uid = authUser.uid;
+                      setCloudSyncing(true);
+                      setCloudError(null);
+                      try {
+                        await runCloudPush(uid, true);
+                        const [wsR, invR, finR] = await Promise.all([
+                          saveWholesaleToFirestoreDetailed(uid, latestWholesaleRef.current),
+                          saveInventoryToFirestoreDetailed(uid, latestInventoryRef.current),
+                          saveFinanceToFirestoreDetailed(uid, latestFinanceRef.current),
+                        ]);
+                        const fails: string[] = [];
+                        if (!wsR.ok) fails.push(`পাইকারি (${wsR.error || 'ত্রুটি'})`);
+                        if (!invR.ok) fails.push(`ইনভেন্টরি (${invR.error || 'ত্রুটি'})`);
+                        if (!finR.ok) fails.push(`লাভ-ক্ষতি (${finR.error || 'ত্রুটি'})`);
+                        if (auditLogs.length > 0) {
+                          const audR = await saveAuditLogsToFirestore(uid, auditLogs.slice(0, 30));
+                          if (!audR.ok) fails.push('পরিবর্তন লগ');
+                        }
+                        if (fails.length > 0) {
+                          setCloudError(`এখনো সেভ হয়নি: ${fails.join(', ')}`);
+                        } else {
+                          setPendingCloudAreas([]);
+                          setCloudNotice('সব তথ্য সফলভাবে ক্লাউডে ব্যাকআপ হয়েছে!');
+                          setLastSyncedLabel(
+                            new Date().toLocaleTimeString('bn-BD', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          );
+                        }
+                      } finally {
+                        setCloudSyncing(false);
+                      }
+                    })();
+                  }}
+                  className="shrink-0 h-9 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {cloudSyncing ? 'সেভ হচ্ছে...' : 'এখনই ক্লাউডে সেভ করুন'}
+                </button>
+              )}
+            </div>
+          )}
+
           {error && (
             <div className="mb-6 flex items-start gap-2.5 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">
               <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-red-600" />
@@ -1965,7 +2156,33 @@ export default function App() {
               inventoryConfig={inventoryConfig}
               settings={settings}
               financeConfig={financeConfig}
-              onFinanceSaved={(next) => setFinanceConfig(normalizeProfitLossConfig(next))}
+              onFinanceSaved={async (next, auditEntry) => {
+                const norm = normalizeProfitLossConfig(next);
+                setFinanceConfig(norm);
+                if (auditEntry) {
+                  setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+                }
+                if (!authUser || isShopLinkSession || cloudMode !== 'firebase') {
+                  const errMsg = 'ক্লাউডে ব্যাকআপ নিতে মালিকের Google অ্যাকাউন্ট দিয়ে লগইন করুন।';
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
+                  setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
+                  return { ok: false, error: errMsg };
+                }
+                const res = await saveFinanceToFirestoreDetailed(authUser.uid, norm);
+                if (auditEntry) {
+                  void saveAuditLogsToFirestore(authUser.uid, [auditEntry]);
+                }
+                if (!res.ok) {
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
+                  setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${res.error || ''}`);
+                } else {
+                  setPendingCloudAreas((prev) => prev.filter((a) => a !== 'finance'));
+                  setLastSyncedLabel(
+                    new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+                  );
+                }
+                return res;
+              }}
             />
           ) : activeTab === 'crm' ? (
             <CrmView
@@ -2033,11 +2250,31 @@ export default function App() {
               settings={settings}
               wholesaleConfig={wholesaleConfig}
               userRole={userRole}
-              onWholesaleSaved={async (next) => {
+              onWholesaleSaved={async (next, auditEntry) => {
                 setWholesaleConfig(next);
-                if (authUser) {
-                  await saveWholesaleToFirestore(authUser.uid, next);
+                if (auditEntry) {
+                  setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
                 }
+                if (!authUser || isShopLinkSession || cloudMode !== 'firebase') {
+                  const errMsg = 'ক্লাউডে ব্যাকআপ নিতে মালিকের Google অ্যাকাউন্ট দিয়ে লগইন করুন।';
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
+                  setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
+                  return { ok: false, error: errMsg };
+                }
+                const res = await saveWholesaleToFirestoreDetailed(authUser.uid, next);
+                if (auditEntry) {
+                  void saveAuditLogsToFirestore(authUser.uid, [auditEntry]);
+                }
+                if (!res.ok) {
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
+                  setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${res.error || ''}`);
+                } else {
+                  setPendingCloudAreas((prev) => prev.filter((a) => a !== 'wholesale'));
+                  setLastSyncedLabel(
+                    new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+                  );
+                }
+                return res;
               }}
             />
           ) : activeTab === 'inventory' ? (
@@ -2050,9 +2287,22 @@ export default function App() {
               shopPhone={settings.orderPhone}
               onInventorySaved={async (next) => {
                 setInventoryConfig(next);
-                if (authUser && !isShopLinkSession && cloudMode === 'firebase') {
-                  return await saveInventoryToFirestore(authUser.uid, next);
+                if (!authUser || isShopLinkSession || cloudMode !== 'firebase') {
+                  const errMsg = 'ক্লাউডে ব্যাকআপ নিতে মালিকের Google অ্যাকাউন্ট দিয়ে লগইন করুন।';
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
+                  setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
+                  return false;
                 }
+                const res = await saveInventoryToFirestoreDetailed(authUser.uid, next);
+                if (!res.ok) {
+                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
+                  setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${res.error || ''}`);
+                  return false;
+                }
+                setPendingCloudAreas((prev) => prev.filter((a) => a !== 'inventory'));
+                setLastSyncedLabel(
+                  new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
+                );
                 return true;
               }}
             />
@@ -2228,6 +2478,24 @@ export default function App() {
       />
 
       <ProductCalculator products={products} settings={settings} />
+      <AuditLogModal
+        open={auditLogOpen}
+        onClose={() => setAuditLogOpen(false)}
+        logs={auditLogs}
+        loading={auditLogsLoading}
+        onRefresh={() => {
+          setAuditLogsLoading(true);
+          void apiFetch('/api/audit-logs')
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (d && Array.isArray(d.auditLogs)) {
+                setAuditLogs(d.auditLogs);
+              }
+            })
+            .catch(() => {})
+            .finally(() => setAuditLogsLoading(false));
+        }}
+      />
       <OfflineIndicator />
     </div>
   );
