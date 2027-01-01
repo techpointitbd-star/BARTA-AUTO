@@ -30,7 +30,6 @@ import {
 } from 'lucide-react';
 import {
   auth,
-  clearDriveAccessToken,
   formatAuthErrorBn,
   logOutFirebase,
   rememberGoogleAccount,
@@ -44,30 +43,6 @@ import {
   getShopAccessToken,
   setShopAccessToken,
 } from './utils/api';
-import {
-  DEMO_PRODUCT_IDS,
-  computeHashesFromSnapshot,
-  createEmptyHashes,
-  deleteFirestoreDoc,
-  hasRealShopData,
-  loadShopFromFirestore,
-  loadWholesaleFromFirestore,
-  loadInventoryFromFirestore,
-  loadFinanceFromFirestore,
-  loadAuditLogsFromFirestore,
-  loadIntegrationsFromFirestore,
-  pushSnapshotDiffToFirestore,
-  saveWholesaleToFirestoreDetailed,
-  saveInventoryToFirestoreDetailed,
-  saveFinanceToFirestoreDetailed,
-  saveAuditLogsToFirestore,
-  saveIntegrationsToFirestore,
-  subscribeToLiveShopUpdates,
-  syncTeamMembersToFirestore,
-  safeDocId,
-  type ShopSnapshot,
-  type SyncHashes,
-} from './services/firestoreSync';
 import type {
   AiProviderStatus,
   BootstrapPayload,
@@ -297,99 +272,6 @@ const ROLE_RANK: Record<UserRole, number> = {
   owner: 4,
 };
 
-const LOCAL_SETTINGS_BACKUP_KEY = 'barta_auto_saved_settings_v1';
-
-function isDefaultShopName(name: string | undefined): boolean {
-  const s = (name || '').trim();
-  return !s || s === 'টেকপয়েন্ট শপ বিডি' || s === 'বার্তা অটো' || s === 'বার্তা অটো শপ';
-}
-
-function isCustomizedSettings(s: StoreSettings | null | undefined): boolean {
-  if (!s) return false;
-  return Boolean(
-    !isDefaultShopName(s.shopName) ||
-      (s.orderPhone && s.orderPhone.trim() && s.orderPhone.trim() !== '01700-000000') ||
-      (s.knowledgeParagraph && s.knowledgeParagraph.trim()) ||
-      (Array.isArray(s.quickReplies) && s.quickReplies.length > 0)
-  );
-}
-
-function readLocalSettingsBackup(): StoreSettings | null {
-  try {
-    if (typeof window === 'undefined') return null;
-    const raw = window.localStorage.getItem(LOCAL_SETTINGS_BACKUP_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoreSettings;
-    return isCustomizedSettings(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeLocalSettingsBackup(s: StoreSettings): void {
-  try {
-    if (typeof window === 'undefined' || !isCustomizedSettings(s)) return;
-    window.localStorage.setItem(LOCAL_SETTINGS_BACKUP_KEY, JSON.stringify(s));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-type TombstoneBucket = 'products' | 'orders' | 'escalations';
-interface DeletedTombstones {
-  products: Set<string>;
-  orders: Set<string>;
-  escalations: Set<string>;
-}
-
-function createEmptyTombstones(): DeletedTombstones {
-  return {
-    products: new Set(),
-    orders: new Set(),
-    escalations: new Set(),
-  };
-}
-
-function tombstoneStorageKey(uid: string): string {
-  return `barta_deleted_ids_v1_${uid}`;
-}
-
-function readDeletedTombstones(uid: string): DeletedTombstones {
-  const out = createEmptyTombstones();
-  try {
-    if (typeof window === 'undefined' || !uid) return out;
-    const raw = window.localStorage.getItem(tombstoneStorageKey(uid));
-    if (!raw) return out;
-    const parsed = JSON.parse(raw) as Partial<Record<TombstoneBucket, unknown>>;
-    for (const bucket of ['products', 'orders', 'escalations'] as const) {
-      if (Array.isArray(parsed[bucket])) {
-        for (const id of parsed[bucket] as unknown[]) {
-          if (typeof id === 'string' && id.trim()) out[bucket].add(id.trim());
-        }
-      }
-    }
-  } catch {
-    // ignore corrupt localStorage
-  }
-  return out;
-}
-
-function writeDeletedTombstones(uid: string, t: DeletedTombstones): void {
-  try {
-    if (typeof window === 'undefined' || !uid) return;
-    window.localStorage.setItem(
-      tombstoneStorageKey(uid),
-      JSON.stringify({
-        products: Array.from(t.products).slice(-500),
-        orders: Array.from(t.orders).slice(-500),
-        escalations: Array.from(t.escalations).slice(-500),
-      })
-    );
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -417,29 +299,16 @@ export default function App() {
   const [wholesaleConfig, setWholesaleConfig] = useState<WholesaleConfig>(() => ({
     ...DEFAULT_WHOLESALE_CONFIG,
   }));
-  const latestWholesaleRef = useRef<WholesaleConfig>(wholesaleConfig);
-  useEffect(() => {
-    latestWholesaleRef.current = wholesaleConfig;
-  }, [wholesaleConfig]);
   const [inventoryConfig, setInventoryConfig] = useState<InventoryConfig>(() => ({
     ...DEFAULT_INVENTORY_CONFIG,
   }));
-  const latestInventoryRef = useRef<InventoryConfig>(inventoryConfig);
-  useEffect(() => {
-    latestInventoryRef.current = inventoryConfig;
-  }, [inventoryConfig]);
   const [financeConfig, setFinanceConfig] = useState<ProfitLossConfig>(() =>
     normalizeProfitLossConfig(DEFAULT_PROFIT_LOSS_CONFIG)
   );
-  const latestFinanceRef = useRef<ProfitLossConfig>(financeConfig);
-  useEffect(() => {
-    latestFinanceRef.current = financeConfig;
-  }, [financeConfig]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [auditLogOpen, setAuditLogOpen] = useState(false);
   const [auditLogsLoading, setAuditLogsLoading] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
-  const [pendingCloudAreas, setPendingCloudAreas] = useState<string[]>([]);
   const [integrationsReloadKey, setIntegrationsReloadKey] = useState(0);
   const [readiness, setReadiness] = useState<IntegrationReadiness>({
     whatsappConfigured: false,
@@ -463,9 +332,7 @@ export default function App() {
     lastApp: null,
   });
   const [orderCounter, setOrderCounter] = useState<number>(1001);
-  const [serverRevision, setServerRevision] = useState<number>(0);
   const [userRole, setUserRole] = useState<UserRole>('staff');
-  const [userRoleLoaded, setUserRoleLoaded] = useState<boolean>(false);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [aiProviders, setAiProviders] = useState<AiProviderStatus[]>([]);
@@ -477,10 +344,8 @@ export default function App() {
   });
   const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(null);
 
-  // Firebase persistent live cloud state
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [shopOwnerUid, setShopOwnerUid] = useState<string>('');
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
   const [shopSession, setShopSession] = useState<{
@@ -490,26 +355,11 @@ export default function App() {
   } | null>(null);
   const [shopLinkInput, setShopLinkInput] = useState('');
   const [shopLinkBusy, setShopLinkBusy] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
-  const [, setCloudNotice] = useState<string | null>(null);
-  const [lastSyncedLabel, setLastSyncedLabel] = useState<string | null>(null);
-  const hydratedForUidRef = useRef<string | null>(null);
-  const cloudVerifiedRef = useRef<boolean>(false);
-  const syncHashesRef = useRef<SyncHashes>(createEmptyHashes());
-  const latestSnapshotRef = useRef<ShopSnapshot | null>(null);
-  const lastPushedRevRef = useRef<number>(-1);
-  const lastPushedDigestRef = useRef<string>('');
-  const hydrateRetryCountRef = useRef<number>(0);
-  const pushInFlightRef = useRef<boolean>(false);
-  const pendingPushRef = useRef<boolean>(false);
-  const hydratingRef = useRef<boolean>(false);
-  const pendingDeletesRef = useRef<DeletedTombstones>(createEmptyTombstones());
-  const syncedAuditIdsRef = useRef<Set<string>>(new Set());
+  const serverRevisionRef = useRef<number>(0);
 
   const isAuthenticated = Boolean(authUser || shopSession);
   const isShopLinkSession = Boolean(!authUser && shopSession);
-  const effectiveOwnerUid = shopOwnerUid || (userRole === 'owner' ? authUser?.uid || '' : '');
   const isEmailUnverified = Boolean(authUser && !authUser.emailVerified && !isShopLinkSession);
   const activeEmailLabel = authUser?.email || shopSession?.ownerEmail || '';
 
@@ -532,7 +382,7 @@ export default function App() {
     setShopSession({ workspaceId: 'pending', shopName: 'লোড হচ্ছে...', ownerEmail: '' });
   }, []);
 
-  // Track Firebase Auth readiness first
+  // Track Firebase Auth readiness
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
@@ -543,27 +393,14 @@ export default function App() {
         setShopSession(null);
         setAccessDeniedMessage(null);
         setVerifyMsg(null);
-        setUserRoleLoaded(false);
         if (user.emailVerified) {
           setLoading(true);
         } else {
           setLoading(false);
         }
       } else {
-        clearDriveAccessToken();
-        setUserRoleLoaded(false);
-        setShopOwnerUid('');
         setVerifyMsg(null);
-        hydratedForUidRef.current = null;
-        cloudVerifiedRef.current = false;
-        syncHashesRef.current = createEmptyHashes();
-        lastPushedRevRef.current = -1;
-        lastPushedDigestRef.current = '';
-        hydrateRetryCountRef.current = 0;
-        pendingDeletesRef.current = createEmptyTombstones();
-        syncedAuditIdsRef.current = new Set();
-        setLastSyncedLabel(null);
-        setCloudNotice(null);
+        serverRevisionRef.current = 0;
         if (!getShopAccessToken()) {
           setLoading(false);
         }
@@ -572,29 +409,74 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Load dashboard data ONLY after verified Firebase Sign-In OR verified Magic Shop Link
+  const applyBootstrapPayload = useCallback((data: BootstrapPayload) => {
+    setAccessDeniedMessage(null);
+    setCloudError(null);
+    if (data.authViaShopLink && data.workspaceId) {
+      setShopSession({
+        workspaceId: data.workspaceId,
+        shopName: data.authShopName || data.settings.shopName || 'শপ ড্যাশবোর্ড',
+        ownerEmail: data.authEmail || '',
+      });
+    }
+    setProducts(Array.isArray(data.products) ? data.products : []);
+    setSettings(data.settings);
+    setLogs(Array.isArray(data.logs) ? data.logs : []);
+    if (Array.isArray(data.orders)) setOrders(data.orders);
+    if (Array.isArray(data.escalations)) setEscalations(data.escalations);
+    if (Array.isArray(data.customers)) setCustomers(data.customers);
+    setReadiness(data.readiness);
+    if (data.phoneBridge) setPhoneBridge(data.phoneBridge);
+    if (data.userRole) setUserRole(data.userRole);
+    if (Array.isArray(data.teamMembers)) setTeamMembers(data.teamMembers);
+    if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces);
+    if (Array.isArray(data.aiProviders)) setAiProviders(data.aiProviders);
+    if (data.replyStats) setReplyStats(data.replyStats);
+    if (data.wholesaleConfig) {
+      setWholesaleConfig(normalizeWholesaleConfig(data.wholesaleConfig));
+    }
+    if (data.inventoryConfig) {
+      setInventoryConfig(normalizeInventoryConfig(data.inventoryConfig));
+    }
+    if (data.financeConfig) {
+      setFinanceConfig(normalizeProfitLossConfig(data.financeConfig));
+    }
+    if (Array.isArray(data.auditLogs)) {
+      setAuditLogs(data.auditLogs);
+    }
+    if (typeof data.orderCounter === 'number') {
+      setOrderCounter(data.orderCounter);
+    }
+    if (typeof data.revision === 'number') {
+      serverRevisionRef.current = Math.max(serverRevisionRef.current, data.revision);
+    }
+  }, []);
+
+  // Load initial data ONCE on verified login + subscribe to live SSE revision pushes (zero 6s polling / zero buffering)
   useEffect(() => {
     if (!authReady || (!authUser && !shopSession)) return;
     if (authUser && !authUser.emailVerified && !shopSession) return;
+
     let active = true;
-    async function load(isBackground = false) {
-      if (isBackground && (hydratingRef.current || pushInFlightRef.current)) return;
-      if (isBackground && typeof document !== 'undefined' && document.hidden) return;
+    let refreshTimer: number | null = null;
+    let sseAbort: AbortController | null = null;
+    let reconnectTimer: number | null = null;
+
+    async function loadBootstrap(isBackground = false) {
       try {
         const res = await apiFetch('/api/bootstrap');
+        if (!active) return;
         if (res.status === 403) {
           const errJson = await res.json().catch(() => ({}));
-          if (!active) return;
           setAccessDeniedMessage(
             errJson?.error ||
-              'আপনার এই Google ইমেইলটি এখনো এই দোকানে অনুমোদিত নয়। অ্যাডমিনের সাথে যোগাযোগ করুন।'
+              'আপনার এই অ্যাকাউন্টটি এখনো এই দোকানে অনুমোদিত নয়। অ্যাডমিনের সাথে যোগাযোগ করুন।'
           );
           if (!isBackground) setLoading(false);
           return;
         }
         if (res.status === 401) {
           const errJson = await res.json().catch(() => ({}));
-          if (!active) return;
           if (!authUser && getShopAccessToken()) {
             clearShopAccessToken();
             setShopSession(null);
@@ -612,187 +494,7 @@ export default function App() {
         }
         const data = (await res.json()) as BootstrapPayload;
         if (!active) return;
-        // CRITICAL SAFETY: Never let an in-flight bootstrap poll overwrite freshly hydrated/saved settings!
-        if (isBackground && (hydratingRef.current || pushInFlightRef.current)) return;
-        setAccessDeniedMessage(null);
-        setCloudError(null);
-        if (data.authViaShopLink && data.workspaceId) {
-          setShopSession({
-            workspaceId: data.workspaceId,
-            shopName: data.authShopName || data.settings.shopName || 'শপ ড্যাশবোর্ড',
-            ownerEmail: data.authEmail || '',
-          });
-        }
-        const localBackup = readLocalSettingsBackup();
-        const serverIsDefault = !isCustomizedSettings(data.settings);
-        const effectiveSettings =
-          serverIsDefault && localBackup ? localBackup : data.settings;
-        if (isCustomizedSettings(data.settings)) {
-          writeLocalSettingsBackup(data.settings);
-        }
-        const tombstones = pendingDeletesRef.current;
-        const safeProducts = data.products.filter(
-          (p) => !tombstones.products.has(p.id) && !tombstones.products.has(safeDocId(p.id))
-        );
-        const serverIsDemoOnly =
-          safeProducts.length === 0 || safeProducts.every((p) => DEMO_PRODUCT_IDS.has(p.id));
-        const existingHasRealProducts = Boolean(
-          latestSnapshotRef.current?.products.some((p) => !DEMO_PRODUCT_IDS.has(p.id))
-        );
-        const shouldSkipServerProducts =
-          isBackground && cloudVerifiedRef.current && serverIsDemoOnly && existingHasRealProducts;
-        if (!shouldSkipServerProducts) {
-          setProducts(safeProducts);
-        }
-        setSettings((prev) => {
-          const prevCustom = isCustomizedSettings(prev);
-          const nextCustom = isCustomizedSettings(effectiveSettings);
-          if (prevCustom && !nextCustom) return prev;
-          if (
-            prev.updatedAt &&
-            effectiveSettings.updatedAt &&
-            prev.updatedAt > effectiveSettings.updatedAt
-          ) {
-            return prev;
-          }
-          return effectiveSettings;
-        });
-        setLogs(data.logs);
-        const safeOrders = Array.isArray(data.orders)
-          ? data.orders.filter(
-              (o) => !tombstones.orders.has(o.id) && !tombstones.orders.has(safeDocId(o.id))
-            )
-          : [];
-        if (Array.isArray(data.orders)) {
-          setOrders(safeOrders);
-        }
-        const safeEscalations = Array.isArray(data.escalations)
-          ? data.escalations.filter(
-              (e) =>
-                !tombstones.escalations.has(e.id) && !tombstones.escalations.has(safeDocId(e.id))
-            )
-          : [];
-        if (Array.isArray(data.escalations)) {
-          setEscalations(safeEscalations);
-        }
-        if (Array.isArray(data.customers)) {
-          setCustomers(data.customers);
-        }
-        setReadiness(data.readiness);
-        if (data.phoneBridge) {
-          setPhoneBridge(data.phoneBridge);
-        }
-        if (data.ownerUid && typeof data.ownerUid === 'string') {
-          setShopOwnerUid(data.ownerUid);
-        }
-        if (data.userRole) {
-          setUserRole(data.userRole);
-          setUserRoleLoaded(true);
-          if (data.userRole === 'owner' && authUser?.uid && !data.ownerUid) {
-            setShopOwnerUid(authUser.uid);
-          }
-        }
-        if (Array.isArray(data.teamMembers)) {
-          setTeamMembers(data.teamMembers);
-        }
-        if (Array.isArray(data.workspaces)) {
-          setWorkspaces(data.workspaces);
-        }
-        if (Array.isArray(data.aiProviders)) {
-          setAiProviders(data.aiProviders);
-        }
-        if (data.replyStats) {
-          setReplyStats(data.replyStats);
-        }
-        if (data.wholesaleConfig) {
-          const incomingWs = normalizeWholesaleConfig(data.wholesaleConfig);
-          setWholesaleConfig((prev) => {
-            if (
-              isBackground &&
-              prev.updatedAt &&
-              incomingWs.updatedAt &&
-              prev.updatedAt > incomingWs.updatedAt
-            ) {
-              return prev;
-            }
-            if (
-              isBackground &&
-              prev.items.length > 0 &&
-              incomingWs.items.length === 0 &&
-              !incomingWs.updatedAt
-            ) {
-              return prev;
-            }
-            return incomingWs;
-          });
-        }
-        if (data.inventoryConfig) {
-          const incomingInv = normalizeInventoryConfig(data.inventoryConfig);
-          setInventoryConfig((prev) => {
-            if (
-              isBackground &&
-              prev.updatedAt &&
-              incomingInv.updatedAt &&
-              prev.updatedAt > incomingInv.updatedAt
-            ) {
-              return prev;
-            }
-            const prevHasData =
-              prev.suppliers.length > 0 ||
-              prev.purchases.length > 0 ||
-              prev.movements.length > 0 ||
-              prev.returns.length > 0 ||
-              prev.itemStates.length > 0 ||
-              (prev.orderPurchases?.length || 0) > 0;
-            const nextHasData =
-              incomingInv.suppliers.length > 0 ||
-              incomingInv.purchases.length > 0 ||
-              incomingInv.movements.length > 0 ||
-              incomingInv.returns.length > 0 ||
-              incomingInv.itemStates.length > 0 ||
-              (incomingInv.orderPurchases?.length || 0) > 0;
-            if (isBackground && prevHasData && !nextHasData && !incomingInv.updatedAt) {
-              return prev;
-            }
-            return incomingInv;
-          });
-        }
-        if (data.financeConfig) {
-          const incomingFinance = normalizeProfitLossConfig(data.financeConfig);
-          setFinanceConfig((prev) => {
-            if (
-              isBackground &&
-              prev.updatedAt &&
-              incomingFinance.updatedAt &&
-              prev.updatedAt > incomingFinance.updatedAt
-            ) {
-              return prev;
-            }
-            return incomingFinance;
-          });
-        }
-        if (Array.isArray(data.auditLogs)) {
-          setAuditLogs(data.auditLogs);
-        }
-        const nextCounter = typeof data.orderCounter === 'number' ? data.orderCounter : 1001;
-        setOrderCounter(nextCounter);
-        const nextRev = typeof data.revision === 'number' ? data.revision : 0;
-        setServerRevision(nextRev);
-        latestSnapshotRef.current = {
-          products:
-            shouldSkipServerProducts && latestSnapshotRef.current
-              ? latestSnapshotRef.current.products
-              : safeProducts,
-          settings: effectiveSettings,
-          orders: safeOrders,
-          escalations: safeEscalations,
-          customers: Array.isArray(data.customers) ? data.customers : [],
-          logs: data.logs,
-          phoneBridge: data.phoneBridge,
-          orderCounter: nextCounter,
-          workspaces: Array.isArray(data.workspaces) ? data.workspaces : [],
-          teamMembers: Array.isArray(data.teamMembers) ? data.teamMembers : [],
-        };
+        applyBootstrapPayload(data);
         if (!isBackground) setError(null);
       } catch (err) {
         if (!active || isBackground) return;
@@ -801,860 +503,86 @@ export default function App() {
         if (active && !isBackground) setLoading(false);
       }
     }
-    load(false);
-    // Real-time two-way sync: pull updates made from the Android app or teammates every 6s
-    const timer = setInterval(() => load(true), 6000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [authReady, authUser, shopSession?.workspaceId]);
 
-  const runCloudPush = useCallback(async (uid: string, force = false): Promise<boolean> => {
-    const snap = latestSnapshotRef.current;
-    if (!snap) return true;
-    if (pushInFlightRef.current) {
-      pendingPushRef.current = true;
-      return true;
-    }
-    if (!cloudVerifiedRef.current || !uid) return false;
-
-    // Never push an empty/demo snapshot to create/overwrite permanent cloud storage!
-    if (!hasRealShopData(snap) && !syncHashesRef.current.shopExists) {
-      return true;
+    function scheduleSilentRefresh() {
+      if (!active) return;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        void loadBootstrap(true);
+      }, 150);
     }
 
-    const digest = JSON.stringify({
-      products: snap.products,
-      settings: snap.settings,
-      orders: snap.orders,
-      escalations: snap.escalations,
-      customers: snap.customers,
-      phoneBridge: snap.phoneBridge,
-      orderCounter: snap.orderCounter,
-      workspaces: snap.workspaces || [],
-      teamMembers: snap.teamMembers || [],
-    });
-    if (!force && digest === lastPushedDigestRef.current && syncHashesRef.current.shopExists) {
-      return true;
-    }
-    pushInFlightRef.current = true;
-    setCloudSyncing(true);
-    setCloudError(null);
-    try {
-      const { wroteCount, nextHashes, failedSubs } = await pushSnapshotDiffToFirestore(
-        uid,
-        snap,
-        syncHashesRef.current,
-        {
-          products: pendingDeletesRef.current.products,
-          orders: pendingDeletesRef.current.orders,
-          escalations: pendingDeletesRef.current.escalations,
-        }
-      );
-      syncHashesRef.current = nextHashes;
-      lastPushedRevRef.current = serverRevision;
-      if (failedSubs.length > 0) {
-        const subLabels: Record<string, string> = {
-          shop: 'সেটিংস ও AI নির্দেশনা',
-          products: 'প্রোডাক্ট',
-          orders: 'অর্ডার',
-          escalations: 'এস্কেলেশন',
-          customers: 'কাস্টমার/CRM',
-          logs: 'রিপ্লাই লগ',
-        };
-        const labelList = failedSubs.map((s) => subLabels[s] || s).join(', ');
-        setPendingCloudAreas((prev) => Array.from(new Set([...prev, ...failedSubs])));
-        setCloudError(`এখনো ক্লাউডে সেভ হয়নি: ${labelList} — অনুগ্রহ করে আবার চেষ্টা করুন।`);
-      } else {
-        lastPushedDigestRef.current = digest;
-        setPendingCloudAreas((prev) =>
-          prev.filter(
-            (a) =>
-              !['shop', 'products', 'orders', 'escalations', 'customers', 'logs'].includes(a)
-          )
-        );
-        if (wroteCount > 0 || !lastSyncedLabel) {
-          setLastSyncedLabel(
-            new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-          );
-        }
-        return true;
-      }
-      return false;
-    } catch (err) {
-      setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'shop'])));
-      setCloudError(
-        err instanceof Error && err.message.includes('permission')
-          ? 'ক্লাউড অনুমতি পাওয়া যায়নি — ইমেইল ভেরিফাইড মালিক অ্যাকাউন্ট ব্যবহার করুন।'
-          : 'ক্লাউডে সেভ করতে সমস্যা হয়েছে — এখনো ক্লাউডে ব্যাকআপ নিশ্চিত হয়নি।'
-      );
-      return false;
-    } finally {
-      pushInFlightRef.current = false;
-      setCloudSyncing(false);
-      if (pendingPushRef.current) {
-        pendingPushRef.current = false;
-        void runCloudPush(uid, true);
-      }
-    }
-  }, [serverRevision, lastSyncedLabel]);
-
-  const pushAllToCloud = useCallback(
-    async (uid: string, silentIfClean = false) => {
-      if (isShopLinkSession || !uid) {
-        return;
-      }
-      setCloudSyncing(true);
+    async function connectLiveEvents(backoffMs = 1500) {
+      if (!active) return;
+      sseAbort = new AbortController();
       try {
-        const coreOk = await runCloudPush(uid, true);
-        const canManage = ROLE_RANK[userRole] >= ROLE_RANK.admin;
-        const [wsR, invR, finR] = canManage
-          ? await Promise.all([
-              saveWholesaleToFirestoreDetailed(uid, latestWholesaleRef.current),
-              saveInventoryToFirestoreDetailed(uid, latestInventoryRef.current),
-              saveFinanceToFirestoreDetailed(uid, latestFinanceRef.current),
-            ])
-          : [{ ok: true as const }, { ok: true as const }, { ok: true as const }];
-        const fails: string[] = [];
-        const nextPending: string[] = [];
-        if (!coreOk) {
-          fails.push('মূল শপ/অর্ডার');
-          nextPending.push('shop');
+        const res = await apiFetch('/api/events', { signal: sseAbort.signal });
+        if (!active) return;
+        if (!res.ok || !res.body) {
+          throw new Error(`SSE status ${res.status}`);
         }
-        if (!wsR.ok) {
-          fails.push(`পাইকারি (${wsR.error || 'ত্রুটি'})`);
-          nextPending.push('wholesale');
-        }
-        if (!invR.ok) {
-          fails.push(`ইনভেন্টরি (${invR.error || 'ত্রুটি'})`);
-          nextPending.push('inventory');
-        }
-        if (!finR.ok) {
-          fails.push(`লাভ-ক্ষতি (${finR.error || 'ত্রুটি'})`);
-          nextPending.push('finance');
-        }
-        const unsyncedAudits = auditLogs
-          .filter((a) => a.id && !syncedAuditIdsRef.current.has(a.id))
-          .slice(0, 30);
-        if (unsyncedAudits.length > 0 && ROLE_RANK[userRole] >= ROLE_RANK.moderator) {
-          const audR = await saveAuditLogsToFirestore(uid, unsyncedAudits);
-          if (!audR.ok) {
-            fails.push('পরিবর্তন লগ');
-            nextPending.push('auditLogs');
-          } else {
-            for (const entry of unsyncedAudits) {
-              syncedAuditIdsRef.current.add(entry.id);
-            }
-          }
-        }
-        if (fails.length > 0) {
-          setPendingCloudAreas(nextPending);
-          setCloudError(`এখনো ক্লাউডে সেভ হয়নি: ${fails.join(', ')}`);
-        } else {
-          setPendingCloudAreas([]);
-          setCloudError(null);
-          if (!silentIfClean) {
-            setCloudNotice('সব তথ্য লাইভ Firebase ক্লাউডে সেভ হয়েছে!');
-          }
-          setLastSyncedLabel(
-            new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-          );
-        }
-      } finally {
-        setCloudSyncing(false);
-      }
-    },
-    [isShopLinkSession, userRole, runCloudPush, auditLogs]
-  );
-
-  // Automatic background retry every 15s whenever any module is waiting to sync to Firebase
-  useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) return;
-    if (pendingCloudAreas.length === 0) return;
-    const retryTimer = setInterval(() => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      if (pushInFlightRef.current) return;
-      void pushAllToCloud(effectiveOwnerUid, true);
-    }, 15000);
-    return () => clearInterval(retryTimer);
-  }, [authReady, authUser, isShopLinkSession, effectiveOwnerUid, pendingCloudAreas.length, pushAllToCloud]);
-
-  const backupIntegrationsToCloud = useCallback(
-    async (uid: string, onlyIfConfigured = false): Promise<boolean> => {
-      try {
-        const res = await apiFetch('/api/integrations/export-for-cloud');
-        if (!res.ok) return false;
-        const data = (await res.json()) as {
-          couriers?: Record<string, unknown>;
-          telegram?: Record<string, unknown>;
-          updatedAt?: string;
-          hasConfigured?: boolean;
-        };
-        if (!data?.couriers || !data?.telegram) return false;
-        if (onlyIfConfigured && !data.hasConfigured) return false;
-        return await saveIntegrationsToFirestore(uid, {
-          couriers: data.couriers,
-          telegram: data.telegram,
-          updatedAt: data.updatedAt,
-        });
-      } catch {
-        return false;
-      }
-    },
-    []
-  );
-
-  const hydrateFromCloud = useCallback(
-    async (uid: string, mode: 'merge' | 'restore', showSuccessNotice = false) => {
-      hydratingRef.current = true;
-      setCloudSyncing(true);
-      setCloudError(null);
-      if (showSuccessNotice) setCloudNotice(null);
-
-      try {
-        if (mode === 'restore') {
-          pendingDeletesRef.current = createEmptyTombstones();
-          writeDeletedTombstones(uid, pendingDeletesRef.current);
-        } else {
-          pendingDeletesRef.current = readDeletedTombstones(uid);
-        }
-        const activeTombstones = pendingDeletesRef.current;
-
-        const canManage = ROLE_RANK[userRole] >= ROLE_RANK.admin;
-        const isPrimaryOwner = userRole === 'owner';
-
-        const [res, cloudWs, cloudInv, cloudFin, cloudAudit, cloudInt] = await Promise.all([
-          loadShopFromFirestore(uid),
-          loadWholesaleFromFirestore(uid),
-          loadInventoryFromFirestore(uid),
-          canManage ? loadFinanceFromFirestore(uid) : Promise.resolve(null),
-          canManage ? loadAuditLogsFromFirestore(uid) : Promise.resolve([]),
-          isPrimaryOwner ? loadIntegrationsFromFirestore(uid) : Promise.resolve(null),
-        ]);
-        for (const a of cloudAudit) {
-          if (a.id) syncedAuditIdsRef.current.add(a.id);
-        }
-        const cloudHasData = res.exists && hasRealShopData(res.snapshot);
-
-        if (cloudHasData && res.snapshot) {
-          // Clean any tombstoned items that may still linger in Firestore from an interrupted delete before Publish
-          const filteredCloudProducts = res.snapshot.products.filter((p) => {
-            const isDeleted =
-              activeTombstones.products.has(p.id) ||
-              activeTombstones.products.has(safeDocId(p.id));
-            if (isDeleted) void deleteFirestoreDoc(uid, 'products', p.id).catch(() => {});
-            return !isDeleted;
-          });
-          const filteredCloudOrders = res.snapshot.orders.filter((o) => {
-            const isDeleted =
-              activeTombstones.orders.has(o.id) || activeTombstones.orders.has(safeDocId(o.id));
-            if (isDeleted) void deleteFirestoreDoc(uid, 'orders', o.id).catch(() => {});
-            return !isDeleted;
-          });
-          const filteredCloudEscalations = res.snapshot.escalations.filter((e) => {
-            const isDeleted =
-              activeTombstones.escalations.has(e.id) ||
-              activeTombstones.escalations.has(safeDocId(e.id));
-            if (isDeleted) void deleteFirestoreDoc(uid, 'escalations', e.id).catch(() => {});
-            return !isDeleted;
-          });
-          const cleanedCloudSnap: ShopSnapshot = {
-            ...res.snapshot,
-            products: filteredCloudProducts,
-            orders: filteredCloudOrders,
-            escalations: filteredCloudEscalations,
-          };
-
-          // ALWAYS restore cloud products authoritatively & send tombstones — guarantees deleted products NEVER come back after Publish!
-          const hydrateRes = await apiFetch('/api/sync/hydrate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              ...cleanedCloudSnap,
-              mode,
-              replaceProducts: true,
-              deletedProductIds: Array.from(activeTombstones.products),
-              deletedOrderIds: Array.from(activeTombstones.orders),
-              ...(cloudWs ? { wholesaleConfig: cloudWs } : {}),
-              ...(cloudInv ? { inventoryConfig: cloudInv } : {}),
-              ...(cloudFin ? { financeConfig: cloudFin } : {}),
-              ...(cloudAudit.length > 0 ? { auditLogs: cloudAudit } : {}),
-              ...(cloudInt ? { integrations: cloudInt } : {}),
-            }),
-          });
-          if (!hydrateRes.ok) {
-            throw new Error('ক্লাউড ডাটা সার্ভারে রিস্টোর করা যায়নি।');
-          }
-          setIntegrationsReloadKey((k) => k + 1);
-          if (!cloudInt) {
-            void backupIntegrationsToCloud(uid, true);
-          }
-          const hydrated = (await hydrateRes.json()) as BootstrapPayload;
-          if (isCustomizedSettings(hydrated.settings)) {
-            writeLocalSettingsBackup(hydrated.settings);
-          }
-          setProducts(hydrated.products);
-          setSettings(hydrated.settings);
-          setLogs(hydrated.logs);
-          if (Array.isArray(hydrated.orders)) setOrders(hydrated.orders);
-          if (Array.isArray(hydrated.escalations)) setEscalations(hydrated.escalations);
-          if (Array.isArray(hydrated.customers)) setCustomers(hydrated.customers);
-          if (Array.isArray(hydrated.workspaces)) setWorkspaces(hydrated.workspaces);
-          if (Array.isArray(hydrated.teamMembers)) setTeamMembers(hydrated.teamMembers);
-          if (hydrated.phoneBridge) setPhoneBridge(hydrated.phoneBridge);
-          if (hydrated.wholesaleConfig) {
-            const normWs = normalizeWholesaleConfig(hydrated.wholesaleConfig);
-            setWholesaleConfig(normWs);
-            if (!cloudWs && (normWs.items.length > 0 || normWs.updatedAt)) {
-              void saveWholesaleToFirestoreDetailed(uid, normWs).then((r) => {
-                if (!r.ok) {
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
-                  setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let currentBackoff = 1500;
+        while (active) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            const line = frame
+              .split('\n')
+              .find((l) => l.startsWith('data:'));
+            if (!line) continue;
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) continue;
+            try {
+              const parsed = JSON.parse(rawJson) as { type?: string; revision?: number };
+              if (
+                typeof parsed.revision === 'number' &&
+                parsed.revision > serverRevisionRef.current
+              ) {
+                serverRevisionRef.current = parsed.revision;
+                if (parsed.type === 'revision') {
+                  scheduleSilentRefresh();
                 }
-              });
-            }
-          } else if (cloudWs) {
-            setWholesaleConfig(cloudWs);
-          }
-          if (hydrated.inventoryConfig) {
-            const normInv = normalizeInventoryConfig(hydrated.inventoryConfig);
-            setInventoryConfig(normInv);
-            const hasInvData =
-              normInv.suppliers.length > 0 ||
-              normInv.purchases.length > 0 ||
-              normInv.movements.length > 0 ||
-              normInv.returns.length > 0 ||
-              normInv.itemStates.length > 0 ||
-              (normInv.orderPurchases?.length || 0) > 0 ||
-              Boolean(normInv.updatedAt);
-            if (!cloudInv && hasInvData) {
-              void saveInventoryToFirestoreDetailed(uid, normInv).then((r) => {
-                if (!r.ok) {
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
-                  setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
-                }
-              });
-            }
-          } else if (cloudInv) {
-            setInventoryConfig(cloudInv);
-          }
-          if (hydrated.financeConfig) {
-            const normFin = normalizeProfitLossConfig(hydrated.financeConfig);
-            setFinanceConfig(normFin);
-            const hasFinData =
-              Object.keys(normFin.dailyEntries || {}).length > 0 ||
-              Object.keys(normFin.orderOverrides || {}).length > 0 ||
-              Object.keys(normFin.productCostOverrides || {}).length > 0 ||
-              Boolean(normFin.updatedAt);
-            if (!cloudFin && hasFinData) {
-              void saveFinanceToFirestoreDetailed(uid, normFin).then((r) => {
-                if (!r.ok) {
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
-                  setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
-                }
-              });
-            }
-          } else if (cloudFin) {
-            setFinanceConfig(cloudFin);
-          }
-          if (Array.isArray(hydrated.auditLogs)) {
-            setAuditLogs(hydrated.auditLogs);
-          } else if (cloudAudit.length > 0) {
-            setAuditLogs(cloudAudit);
-          }
-          const nextC = typeof hydrated.orderCounter === 'number' ? hydrated.orderCounter : 1001;
-          setOrderCounter(nextC);
-          const nextR = typeof hydrated.revision === 'number' ? hydrated.revision : 0;
-          setServerRevision(nextR);
-          const mergedSnap: ShopSnapshot = {
-            products: hydrated.products,
-            settings: hydrated.settings,
-            orders: Array.isArray(hydrated.orders) ? hydrated.orders : [],
-            escalations: Array.isArray(hydrated.escalations) ? hydrated.escalations : [],
-            customers: Array.isArray(hydrated.customers) ? hydrated.customers : [],
-            logs: hydrated.logs,
-            phoneBridge: hydrated.phoneBridge,
-            orderCounter: nextC,
-            workspaces: Array.isArray(hydrated.workspaces) ? hydrated.workspaces : [],
-            teamMembers: Array.isArray(hydrated.teamMembers) ? hydrated.teamMembers : [],
-          };
-          latestSnapshotRef.current = mergedSnap;
-          // Seed additive diff hashes from verified cloud snapshot — never let defaults overwrite saved cloud settings!
-          syncHashesRef.current = computeHashesFromSnapshot(cleanedCloudSnap);
-          const cloudDigest = JSON.stringify({
-            products: cleanedCloudSnap.products,
-            settings: cleanedCloudSnap.settings,
-            orders: cleanedCloudSnap.orders,
-            escalations: cleanedCloudSnap.escalations,
-            customers: cleanedCloudSnap.customers,
-            phoneBridge: cleanedCloudSnap.phoneBridge,
-            orderCounter: cleanedCloudSnap.orderCounter,
-            workspaces: cleanedCloudSnap.workspaces || [],
-            teamMembers: cleanedCloudSnap.teamMembers || [],
-          });
-          const mergedDigest = JSON.stringify({
-            products: mergedSnap.products,
-            settings: mergedSnap.settings,
-            orders: mergedSnap.orders,
-            escalations: mergedSnap.escalations,
-            customers: mergedSnap.customers,
-            phoneBridge: mergedSnap.phoneBridge,
-            orderCounter: mergedSnap.orderCounter,
-            workspaces: mergedSnap.workspaces || [],
-            teamMembers: mergedSnap.teamMembers || [],
-          });
-          lastPushedDigestRef.current = mergedDigest;
-          cloudVerifiedRef.current = true;
-          hydrateRetryCountRef.current = 0;
-          lastPushedRevRef.current = nextR;
-          // If server had strictly newer items OR user edited something while hydrating, save cleanly once
-          if (pendingPushRef.current || (mode === 'merge' && mergedDigest !== cloudDigest)) {
-            pendingPushRef.current = false;
-            void runCloudPush(uid, true);
-          }
-          setLastSyncedLabel(
-            new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-          );
-          if (showSuccessNotice) {
-            setCloudNotice(
-              `ফিরিয়ে আনা হয়েছে: ${hydrated.products.length} টি পণ্য, ${(hydrated.orders || []).length} টি অর্ডার, ${(hydrated.customers || []).length} টি চ্যাট`
-            );
-          }
-        } else {
-          // Brand-new empty Firestore account — only push when real shop data exists!
-          cloudVerifiedRef.current = true;
-          hydrateRetryCountRef.current = 0;
-          syncHashesRef.current.shopExists = res.exists;
-          if (latestSnapshotRef.current && hasRealShopData(latestSnapshotRef.current)) {
-            await runCloudPush(uid, true);
-          }
-          if (!cloudWs && latestWholesaleRef.current.items.length > 0) {
-            void saveWholesaleToFirestoreDetailed(uid, latestWholesaleRef.current).then((r) => {
-              if (!r.ok) {
-                setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
-                setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
               }
-            });
-          } else if (cloudWs) {
-            setWholesaleConfig(cloudWs);
+            } catch {
+              // ignore malformed SSE frame
+            }
           }
-          const localInv = latestInventoryRef.current;
-          const localHasInv =
-            localInv.suppliers.length > 0 ||
-            localInv.purchases.length > 0 ||
-            localInv.movements.length > 0 ||
-            localInv.returns.length > 0 ||
-            localInv.itemStates.length > 0 ||
-            (localInv.orderPurchases?.length || 0) > 0;
-          if (!cloudInv && localHasInv) {
-            void saveInventoryToFirestoreDetailed(uid, localInv).then((r) => {
-              if (!r.ok) {
-                setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
-                setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
-              }
-            });
-          } else if (cloudInv) {
-            setInventoryConfig(cloudInv);
-          }
-          const localFin = latestFinanceRef.current;
-          const localHasFin =
-            Object.keys(localFin.dailyEntries || {}).length > 0 ||
-            Object.keys(localFin.orderOverrides || {}).length > 0 ||
-            Object.keys(localFin.productCostOverrides || {}).length > 0 ||
-            Boolean(localFin.updatedAt);
-          if (!cloudFin && localHasFin) {
-            void saveFinanceToFirestoreDetailed(uid, localFin).then((r) => {
-              if (!r.ok) {
-                setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
-                setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${r.error || ''}`);
-              }
-            });
-          } else if (cloudFin) {
-            setFinanceConfig(cloudFin);
-          }
-          if (cloudAudit.length > 0) {
-            setAuditLogs(cloudAudit);
-          }
-          if (cloudInt) {
-            await apiFetch('/api/sync/hydrate', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ mode, integrations: cloudInt }),
-            }).catch(() => {});
-            setIntegrationsReloadKey((k) => k + 1);
-          } else if (syncHashesRef.current.shopExists) {
-            void backupIntegrationsToCloud(uid, true);
-          }
-          if (showSuccessNotice) {
-            setCloudNotice('ক্লাউডে এখনো কোনো পুরোনো ব্যাকআপ পাওয়া যায়নি — নতুন ডাটা যোগ করলেই অটো-সেভ হবে।');
-          }
+        }
+        if (active) {
+          reconnectTimer = window.setTimeout(() => void connectLiveEvents(currentBackoff), currentBackoff);
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
-          setCloudError('ক্লাউড অনুমতি পাওয়া যায়নি — অনুগ্রহ করে সঠিক Google ইমেইল দিয়ে লগইন করুন।');
-        } else if (hydrateRetryCountRef.current < 3) {
-          // Auto-retry transient errors after Publish so real data always comes back automatically
-          const attempt = hydrateRetryCountRef.current + 1;
-          hydrateRetryCountRef.current = attempt;
-          const delayMs = attempt === 1 ? 1200 : attempt === 2 ? 2500 : 5000;
-          setCloudError(`ক্লাউড থেকে ডাটা পুনরুদ্ধারের চেষ্টা চলছে (${attempt}/3)...`);
-          setTimeout(() => {
-            void hydrateFromCloud(uid, mode, showSuccessNotice);
-          }, delayMs);
-        } else {
-          setCloudError('ক্লাউড ডাটা লোড করা যায়নি — ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।');
-        }
-      } finally {
-        hydratingRef.current = false;
-        setCloudSyncing(false);
+        if (!active) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        const nextBackoff = Math.min(15000, backoffMs * 2);
+        reconnectTimer = window.setTimeout(() => void connectLiveEvents(nextBackoff), backoffMs);
       }
-    },
-    [userRole, runCloudPush, backupIntegrationsToCloud]
-  );
+    }
 
-  // Initial safe live cloud restore/merge on verified sign-in — wait for userRoleLoaded & effectiveOwnerUid FIRST!
-  useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || loading || accessDeniedMessage) return;
-    if (!effectiveOwnerUid) return;
-    if (hydratedForUidRef.current === effectiveOwnerUid) return;
-    hydratedForUidRef.current = effectiveOwnerUid;
-    void hydrateFromCloud(effectiveOwnerUid, 'merge', false);
-  }, [authReady, authUser, userRoleLoaded, loading, accessDeniedMessage, effectiveOwnerUid, hydrateFromCloud]);
-
-  // Sync team members list to /shops/{ownerId}/members/{email} so Firestore rules enforce roles live
-  useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || isShopLinkSession) return;
-    if (userRole !== 'owner' || !effectiveOwnerUid || !cloudVerifiedRef.current) return;
-    if (teamMembers.length === 0) return;
-    void syncTeamMembersToFirestore(effectiveOwnerUid, teamMembers);
-  }, [authReady, authUser, isShopLinkSession, userRole, effectiveOwnerUid, teamMembers]);
-
-  // Real-time live Firebase listener (onSnapshot) for ALL shop data across devices
-  useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || isShopLinkSession || accessDeniedMessage) return;
-    if (!effectiveOwnerUid || !userRoleLoaded) return;
-    const canReadFinance = ROLE_RANK[userRole] >= ROLE_RANK.admin;
-    const stampLive = () =>
-      setLastSyncedLabel(
-        new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-      );
-    const unsub = subscribeToLiveShopUpdates(effectiveOwnerUid, canReadFinance, {
-      onShopRoot: (incoming) => {
-        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
-        setSettings((prev) => {
-          if (
-            prev.updatedAt &&
-            incoming.settings.updatedAt &&
-            prev.updatedAt > incoming.settings.updatedAt
-          ) {
-            return prev;
-          }
-          if (isCustomizedSettings(incoming.settings)) {
-            writeLocalSettingsBackup(incoming.settings);
-          }
-          return incoming.settings;
-        });
-        setPhoneBridge((prev) => {
-          if (
-            prev.updatedAt &&
-            incoming.phoneBridge.updatedAt &&
-            prev.updatedAt > incoming.phoneBridge.updatedAt
-          ) {
-            return prev;
-          }
-          return incoming.phoneBridge;
-        });
-        setOrderCounter((prev) => Math.max(prev, incoming.orderCounter));
-        if (incoming.workspaces.length > 0) setWorkspaces(incoming.workspaces);
-        if (incoming.teamMembers.length > 0) setTeamMembers(incoming.teamMembers);
-        syncHashesRef.current.shop = JSON.stringify({
-          settings: incoming.settings,
-          phoneBridge: incoming.phoneBridge,
-          orderCounter: incoming.orderCounter,
-          workspaces: incoming.workspaces,
-          teamMembers: incoming.teamMembers,
-        });
-        stampLive();
-      },
-      onProducts: (incomingProducts) => {
-        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
-        const tomb = pendingDeletesRef.current.products;
-        const filtered = incomingProducts.filter(
-          (p) => !tomb.has(p.id) && !tomb.has(safeDocId(p.id))
-        );
-        if (filtered.length === 0) return;
-        setProducts((prev) => {
-          const prevJson = JSON.stringify(prev);
-          const nextJson = JSON.stringify(filtered);
-          if (prevJson === nextJson) return prev;
-          return filtered;
-        });
-        const nextMap = new Map<string, string>();
-        for (const p of filtered) {
-          nextMap.set(safeDocId(p.id), JSON.stringify(p));
-        }
-        syncHashesRef.current.products = nextMap;
-        stampLive();
-      },
-      onOrders: (incomingOrders) => {
-        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
-        const tomb = pendingDeletesRef.current.orders;
-        const filtered = incomingOrders.filter(
-          (o) => !tomb.has(o.id) && !tomb.has(safeDocId(o.id))
-        );
-        setOrders((prev) => {
-          const prevJson = JSON.stringify(prev);
-          const nextJson = JSON.stringify(filtered);
-          if (prevJson === nextJson) return prev;
-          return filtered;
-        });
-        const nextMap = new Map<string, string>();
-        for (const o of filtered) {
-          nextMap.set(safeDocId(o.id), JSON.stringify(o));
-        }
-        syncHashesRef.current.orders = nextMap;
-        stampLive();
-      },
-      onEscalations: (incomingEsc) => {
-        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
-        const tomb = pendingDeletesRef.current.escalations;
-        const filtered = incomingEsc.filter(
-          (e) => !tomb.has(e.id) && !tomb.has(safeDocId(e.id))
-        );
-        setEscalations((prev) => {
-          const prevJson = JSON.stringify(prev);
-          const nextJson = JSON.stringify(filtered);
-          if (prevJson === nextJson) return prev;
-          return filtered;
-        });
-        const nextMap = new Map<string, string>();
-        for (const e of filtered) {
-          nextMap.set(safeDocId(e.id), JSON.stringify(e));
-        }
-        syncHashesRef.current.escalations = nextMap;
-      },
-      onCustomers: (incomingCust) => {
-        if (!cloudVerifiedRef.current || pushInFlightRef.current || hydratingRef.current) return;
-        setCustomers((prev) => {
-          const prevJson = JSON.stringify(prev);
-          const nextJson = JSON.stringify(incomingCust);
-          if (prevJson === nextJson) return prev;
-          return incomingCust;
-        });
-        const nextMap = new Map<string, string>();
-        for (const c of incomingCust) {
-          nextMap.set(safeDocId(c.key), JSON.stringify(c));
-        }
-        syncHashesRef.current.customers = nextMap;
-      },
-      onWholesale: (incomingWs) => {
-        setWholesaleConfig((prev) => {
-          if (prev.updatedAt && incomingWs.updatedAt && prev.updatedAt > incomingWs.updatedAt) {
-            return prev;
-          }
-          return incomingWs;
-        });
-        stampLive();
-      },
-      onInventory: (incomingInv) => {
-        setInventoryConfig((prev) => {
-          if (prev.updatedAt && incomingInv.updatedAt && prev.updatedAt > incomingInv.updatedAt) {
-            return prev;
-          }
-          return incomingInv;
-        });
-        stampLive();
-      },
-      onFinance: (incomingFin) => {
-        setFinanceConfig((prev) => {
-          if (prev.updatedAt && incomingFin.updatedAt && prev.updatedAt > incomingFin.updatedAt) {
-            return prev;
-          }
-          return incomingFin;
-        });
-      },
-      onAuditLogs: (rows) => {
-        for (const r of rows) {
-          if (r.id) syncedAuditIdsRef.current.add(r.id);
-        }
-        setAuditLogs((prev) => {
-          const map = new Map<string, AuditLogEntry>();
-          for (const item of [...rows, ...prev]) {
-            if (item.id && !map.has(item.id)) map.set(item.id, item);
-          }
-          return Array.from(map.values())
-            .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')))
-            .slice(0, 300);
-        });
-      },
-    });
-    return unsub;
-  }, [authReady, authUser, isShopLinkSession, accessDeniedMessage, effectiveOwnerUid, userRoleLoaded, userRole]);
-
-  // Automatic background re-sync whenever internet reconnects (zero manual clicks)
-  useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || !effectiveOwnerUid) return;
     const onOnline = () => {
-      void hydrateFromCloud(effectiveOwnerUid, 'merge', false);
+      void loadBootstrap(true);
     };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [authReady, authUser, userRoleLoaded, effectiveOwnerUid, hydrateFromCloud]);
 
-  // Flush pending cloud save immediately before tab closes / publishes / hides
-  useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || !effectiveOwnerUid) return;
-    if (ROLE_RANK[userRole] < ROLE_RANK.moderator) return;
-    const flushNow = () => {
-      if (cloudVerifiedRef.current && latestSnapshotRef.current) {
-        void runCloudPush(effectiveOwnerUid, false);
-      }
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flushNow();
-    };
-    window.addEventListener('pagehide', flushNow);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.removeEventListener('pagehide', flushNow);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [authReady, authUser, userRoleLoaded, effectiveOwnerUid, userRole, runCloudPush]);
-
-  // Keep latestSnapshotRef synced with immediate local UI mutations too
-  useEffect(() => {
-    if (loading) return;
-    latestSnapshotRef.current = {
-      products,
-      settings,
-      orders,
-      escalations,
-      customers,
-      logs,
-      phoneBridge,
-      orderCounter,
-      workspaces,
-      teamMembers,
-    };
-  }, [loading, products, settings, orders, escalations, customers, logs, phoneBridge, orderCounter, workspaces, teamMembers]);
-
-  // Flush explicit user edits immediately (0ms wait!) so Publishing right after saving NEVER loses anything
-  const flushSnapshotPatchNow = useCallback(
-    (patch: Partial<ShopSnapshot>) => {
-      const base = latestSnapshotRef.current || {
-        products,
-        settings,
-        orders,
-        escalations,
-        customers,
-        logs,
-        phoneBridge,
-        orderCounter,
-        workspaces,
-        teamMembers,
-      };
-      latestSnapshotRef.current = { ...base, ...patch };
-      if (authUser?.emailVerified && effectiveOwnerUid && ROLE_RANK[userRole] >= ROLE_RANK.moderator) {
-        if (cloudVerifiedRef.current) {
-          void runCloudPush(effectiveOwnerUid, true);
-        } else {
-          // Queue instead of dropping edits made during initial hydration right after Publish!
-          pendingPushRef.current = true;
-        }
-      }
-    },
-    [
-      authUser,
-      effectiveOwnerUid,
-      userRole,
-      products,
-      settings,
-      orders,
-      escalations,
-      customers,
-      logs,
-      phoneBridge,
-      orderCounter,
-      workspaces,
-      teamMembers,
-      runCloudPush,
-    ]
-  );
-
-  // Instant debounced auto-push (500ms) on ANY real content change — never waits for 6s polling!
-  useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || !userRoleLoaded || loading || accessDeniedMessage) return;
-    if (!effectiveOwnerUid || ROLE_RANK[userRole] < ROLE_RANK.moderator) return;
-    if (!cloudVerifiedRef.current) return;
-    if (hydratedForUidRef.current !== effectiveOwnerUid) return;
-    const digest = JSON.stringify({
-      products,
-      settings,
-      orders,
-      escalations,
-      customers,
-      phoneBridge,
-      orderCounter,
-      workspaces,
-      teamMembers,
+    void loadBootstrap(false).then(() => {
+      if (active) void connectLiveEvents();
     });
-    if (digest === lastPushedDigestRef.current && lastPushedRevRef.current === serverRevision) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      void runCloudPush(effectiveOwnerUid, false);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [
-    authReady,
-    authUser,
-    userRoleLoaded,
-    loading,
-    accessDeniedMessage,
-    effectiveOwnerUid,
-    userRole,
-    serverRevision,
-    products,
-    settings,
-    orders,
-    escalations,
-    customers,
-    phoneBridge,
-    orderCounter,
-    workspaces,
-    teamMembers,
-    runCloudPush,
-  ]);
 
-  const handleExplicitCloudDelete = useCallback(
-    async (sub: 'products' | 'orders' | 'escalations', id: string): Promise<boolean> => {
-      if (!authUser?.emailVerified || !effectiveOwnerUid) return true;
-      const hashedId = safeDocId(id);
-      // 1. Register persistent tombstone & clear hash SYNCHRONOUSLY before any push can fire
-      pendingDeletesRef.current[sub].add(id);
-      pendingDeletesRef.current[sub].add(hashedId);
-      writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
-      syncHashesRef.current[sub].delete(hashedId);
-      try {
-        await deleteFirestoreDoc(effectiveOwnerUid, sub, id);
-        return true;
-      } catch {
-        try {
-          await new Promise((r) => setTimeout(r, 700));
-          await deleteFirestoreDoc(effectiveOwnerUid, sub, id);
-          return true;
-        } catch {
-          setCloudError(
-            'ক্লাউড ডাটাবেস থেকে স্থায়ীভাবে মুছতে সমস্যা হয়েছে — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।'
-          );
-          return false;
-        }
-      }
-    },
-    [authUser, effectiveOwnerUid]
-  );
+    return () => {
+      active = false;
+      window.removeEventListener('online', onOnline);
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      sseAbort?.abort();
+    };
+  }, [authReady, authUser, shopSession?.workspaceId, applyBootstrapPayload]);
 
   const visibleNavItems = NAV_ITEMS.filter(
     (item) => ROLE_RANK[userRole] >= ROLE_RANK[item.minRole]
@@ -1835,7 +763,7 @@ export default function App() {
           <div className="space-y-2">
             <h1 className="font-display text-lg font-semibold text-white">ইমেইল যাচাই করুন</h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              নিরাপদ লাইভ Firebase অ্যাক্সেসের জন্য আপনার ইমেইলে পাঠানো যাচাই লিংকে ক্লিক করুন।
+              নিরাপদ অ্যাকাউন্ট যাচাইয়ের জন্য আপনার ইমেইলে পাঠানো যাচাই লিংকে ক্লিক করুন।
             </p>
             {activeEmailLabel && (
               <p className="text-xs font-mono text-teal-200 bg-white/[0.04] border border-white/[0.08] rounded-xl py-2.5 px-3 break-all">
@@ -2016,69 +944,6 @@ export default function App() {
         </nav>
 
         <div className="p-3.5 border-t border-white/[0.06] space-y-2.5">
-          {authUser && !isShopLinkSession && (
-            <div className="px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`h-2 w-2 rounded-full shrink-0 ${
-                      cloudError || pendingCloudAreas.length > 0
-                        ? 'bg-amber-400'
-                        : cloudSyncing
-                          ? 'bg-teal-300 animate-pulse'
-                          : 'bg-emerald-400'
-                    }`}
-                  />
-                  <span className="text-[11px] font-medium text-slate-200 truncate">
-                    {cloudError || pendingCloudAreas.length > 0
-                      ? 'সিঙ্ক বাকি আছে'
-                      : cloudSyncing
-                        ? 'লাইভ সেভ হচ্ছে...'
-                        : 'লাইভ Firebase চালু'}
-                  </span>
-                </div>
-                {lastSyncedLabel && !cloudError && pendingCloudAreas.length === 0 && (
-                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                    {lastSyncedLabel}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5">
-                {(cloudError || pendingCloudAreas.length > 0) && effectiveOwnerUid && (
-                  <button
-                    type="button"
-                    disabled={cloudSyncing}
-                    onClick={() => void pushAllToCloud(effectiveOwnerUid)}
-                    className="flex-1 h-7 px-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 text-[11px] font-medium cursor-pointer disabled:opacity-60"
-                  >
-                    এখনই সেভ
-                  </button>
-                )}
-                {ROLE_RANK[userRole] >= ROLE_RANK.admin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuditLogOpen(true);
-                      setAuditLogsLoading(true);
-                      void apiFetch('/api/audit-logs')
-                        .then((r) => (r.ok ? r.json() : null))
-                        .then((d) => {
-                          if (d && Array.isArray(d.auditLogs)) {
-                            setAuditLogs(d.auditLogs);
-                          }
-                        })
-                        .catch(() => {})
-                        .finally(() => setAuditLogsLoading(false));
-                    }}
-                    className="flex-1 h-7 px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <History className="h-3 w-3 shrink-0" />
-                    পরিবর্তন লগ
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
           <PWAInstallButton variant="dark" />
           <div className="pt-1 px-1 flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -2185,38 +1050,6 @@ export default function App() {
               })}
             </nav>
             <div className="p-4 border-t border-white/[0.06] space-y-3">
-              {authUser && !isShopLinkSession && (
-                <div className="px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`h-2 w-2 rounded-full shrink-0 ${
-                        cloudError || pendingCloudAreas.length > 0
-                          ? 'bg-amber-400'
-                          : cloudSyncing
-                            ? 'bg-teal-300 animate-pulse'
-                            : 'bg-emerald-400'
-                      }`}
-                    />
-                    <span className="text-[11px] font-medium text-slate-200 truncate">
-                      {cloudError || pendingCloudAreas.length > 0
-                        ? 'সিঙ্ক বাকি আছে'
-                        : cloudSyncing
-                          ? 'লাইভ সেভ হচ্ছে...'
-                          : 'লাইভ Firebase চালু'}
-                    </span>
-                  </div>
-                  {(cloudError || pendingCloudAreas.length > 0) && effectiveOwnerUid && (
-                    <button
-                      type="button"
-                      disabled={cloudSyncing}
-                      onClick={() => void pushAllToCloud(effectiveOwnerUid)}
-                      className="h-7 px-2.5 rounded-lg bg-amber-500/20 border border-amber-400/30 text-amber-200 text-[11px] font-medium cursor-pointer shrink-0"
-                    >
-                      এখনই সেভ
-                    </button>
-                  )}
-                </div>
-              )}
               <PWAInstallButton variant="dark" />
               {authUser && !isShopLinkSession && (
                 <button
@@ -2317,34 +1150,6 @@ export default function App() {
         </header>
 
         <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-28 lg:pb-24">
-          {(cloudError || pendingCloudAreas.length > 0) && (
-            <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-amber-50 border border-amber-300 rounded-xl text-sm text-amber-950 shadow-2xs">
-              <div className="flex items-start gap-2.5 min-w-0">
-                <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600" />
-                <div className="min-w-0">
-                  <p className="font-bold text-amber-900">
-                    ক্লাউড ব্যাকআপ সতর্কবার্তা — কিছু তথ্য এখনো ক্লাউডে সেভ হয়নি!
-                  </p>
-                  <p className="text-xs text-amber-800 mt-0.5 break-words">
-                    {cloudError || `বাকি অংশ: ${pendingCloudAreas.join(', ')}`}
-                  </p>
-                </div>
-              </div>
-              {authUser?.emailVerified && !isShopLinkSession && effectiveOwnerUid && (
-                <button
-                  type="button"
-                  disabled={cloudSyncing}
-                  onClick={() => {
-                    void pushAllToCloud(effectiveOwnerUid);
-                  }}
-                  className="shrink-0 h-9 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                >
-                  {cloudSyncing ? 'সেভ হচ্ছে...' : 'এখনই ক্লাউডে সেভ করুন'}
-                </button>
-              )}
-            </div>
-          )}
-
           {error && (
             <div className="mb-6 flex items-start gap-2.5 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">
               <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-red-600" />
@@ -2376,24 +1181,14 @@ export default function App() {
               settings={settings}
               onNavigate={(tab) => handleSelectTab(tab)}
               onOpenCommandPalette={() => setCommandOpen(true)}
-              onSettingsChange={(nextSettings) => {
-                setSettings(nextSettings);
-                writeLocalSettingsBackup(nextSettings);
-                flushSnapshotPatchNow({ settings: nextSettings });
-              }}
-              onPhoneBridgeChange={(nextPb) => {
-                setPhoneBridge(nextPb);
-                flushSnapshotPatchNow({ phoneBridge: nextPb });
-              }}
+              onSettingsChange={(nextSettings) => setSettings(nextSettings)}
+              onPhoneBridgeChange={(nextPb) => setPhoneBridge(nextPb)}
             />
           ) : activeTab === 'phone' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <PhoneBridgeView
               phoneBridge={phoneBridge}
               logs={logs}
-              onPhoneBridgeChange={(nextPb) => {
-                setPhoneBridge(nextPb);
-                flushSnapshotPatchNow({ phoneBridge: nextPb });
-              }}
+              onPhoneBridgeChange={(nextPb) => setPhoneBridge(nextPb)}
               onLogAdded={(log) =>
                 setLogs((prev) =>
                   prev.some((existing) => existing.id === log.id) ? prev : [log, ...prev]
@@ -2406,11 +1201,7 @@ export default function App() {
               products={products}
               customers={customers}
               settings={settings}
-              onOrdersChange={(nextOrders) => {
-                setOrders(nextOrders);
-                flushSnapshotPatchNow({ orders: nextOrders });
-              }}
-              onDeleteOrder={(id) => handleExplicitCloudDelete('orders', id)}
+              onOrdersChange={(nextOrders) => setOrders(nextOrders)}
             />
           ) : activeTab === 'reports' ? (
             <ReportsView
@@ -2435,28 +1226,7 @@ export default function App() {
                 if (auditEntry) {
                   setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
                 }
-                if (!authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) {
-                  const errMsg = 'ক্লাউডে সেভ করতে ভেরিফাইড ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।';
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
-                  setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
-                  return { ok: false, error: errMsg };
-                }
-                const res = await saveFinanceToFirestoreDetailed(effectiveOwnerUid, norm);
-                if (auditEntry) {
-                  void saveAuditLogsToFirestore(effectiveOwnerUid, [auditEntry]).then((ar) => {
-                    if (ar.ok && auditEntry.id) syncedAuditIdsRef.current.add(auditEntry.id);
-                  });
-                }
-                if (!res.ok) {
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'finance'])));
-                  setCloudError(`লাভ-ক্ষতির হিসাব এখনো ক্লাউডে সেভ হয়নি: ${res.error || ''}`);
-                } else {
-                  setPendingCloudAreas((prev) => prev.filter((a) => a !== 'finance'));
-                  setLastSyncedLabel(
-                    new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-                  );
-                }
-                return res;
+                return { ok: true };
               }}
             />
           ) : activeTab === 'crm' ? (
@@ -2478,48 +1248,18 @@ export default function App() {
                 setCustomers(nextCustomers);
               }}
               onBackupRestored={(payload) => {
-                if (authUser) {
-                  for (const p of payload.products) {
-                    pendingDeletesRef.current.products.delete(p.id);
-                    pendingDeletesRef.current.products.delete(safeDocId(p.id));
-                  }
-                  for (const o of payload.orders) {
-                    pendingDeletesRef.current.orders.delete(o.id);
-                    pendingDeletesRef.current.orders.delete(safeDocId(o.id));
-                  }
-                  for (const e of payload.escalations) {
-                    pendingDeletesRef.current.escalations.delete(e.id);
-                    pendingDeletesRef.current.escalations.delete(safeDocId(e.id));
-                  }
-                  if (effectiveOwnerUid) {
-                    writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
-                  }
-                }
                 setProducts(payload.products);
                 setSettings(payload.settings);
-                writeLocalSettingsBackup(payload.settings);
                 setOrders(payload.orders);
                 setEscalations(payload.escalations);
                 setCustomers(payload.customers);
-                flushSnapshotPatchNow({
-                  products: payload.products,
-                  settings: payload.settings,
-                  orders: payload.orders,
-                  escalations: payload.escalations,
-                  customers: payload.customers,
-                });
-                setServerRevision((r) => r + 1);
               }}
             />
           ) : activeTab === 'escalations' ? (
             <EscalationsView
               escalations={escalations}
               settings={settings}
-              onEscalationsChange={(nextEsc) => {
-                setEscalations(nextEsc);
-                flushSnapshotPatchNow({ escalations: nextEsc });
-              }}
-              onDeleteEscalation={(id) => handleExplicitCloudDelete('escalations', id)}
+              onEscalationsChange={(nextEsc) => setEscalations(nextEsc)}
             />
           ) : activeTab === 'wholesale' ? (
             <WholesaleView
@@ -2532,28 +1272,7 @@ export default function App() {
                 if (auditEntry) {
                   setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
                 }
-                if (!authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) {
-                  const errMsg = 'ক্লাউডে সেভ করতে ভেরিফাইড ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।';
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
-                  setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
-                  return { ok: false, error: errMsg };
-                }
-                const res = await saveWholesaleToFirestoreDetailed(effectiveOwnerUid, next);
-                if (auditEntry) {
-                  void saveAuditLogsToFirestore(effectiveOwnerUid, [auditEntry]).then((ar) => {
-                    if (ar.ok && auditEntry.id) syncedAuditIdsRef.current.add(auditEntry.id);
-                  });
-                }
-                if (!res.ok) {
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'wholesale'])));
-                  setCloudError(`পাইকারি তালিকা এখনো ক্লাউডে সেভ হয়নি: ${res.error || ''}`);
-                } else {
-                  setPendingCloudAreas((prev) => prev.filter((a) => a !== 'wholesale'));
-                  setLastSyncedLabel(
-                    new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-                  );
-                }
-                return res;
+                return { ok: true };
               }}
             />
           ) : activeTab === 'inventory' ? (
@@ -2565,39 +1284,7 @@ export default function App() {
               shopName={settings.shopName}
               shopPhone={settings.orderPhone}
               onInventorySaved={async (next) => {
-                const prevInv = inventoryConfig;
                 setInventoryConfig(next);
-                const auditEntry: AuditLogEntry = {
-                  id: `aud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-                  timestamp: new Date().toISOString(),
-                  area: 'inventory',
-                  action: 'updated',
-                  actorEmail: activeEmailLabel,
-                  actorRole: userRole,
-                  summary: 'ইনভেন্টরি ও সাপ্লায়ার তথ্য আপডেট হয়েছে',
-                  beforeSummary: `সাপ্লায়ার: ${prevInv.suppliers.length}, ক্রয়: ${prevInv.purchases.length}, পেমেন্ট: ${prevInv.payments.length}, অর্ডার-ক্রয়: ${(prevInv.orderPurchases || []).length}`,
-                  afterSummary: `সাপ্লায়ার: ${next.suppliers.length}, ক্রয়: ${next.purchases.length}, পেমেন্ট: ${next.payments.length}, অর্ডার-ক্রয়: ${(next.orderPurchases || []).length}`,
-                };
-                setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
-                if (!authUser?.emailVerified || isShopLinkSession || !effectiveOwnerUid) {
-                  const errMsg = 'ক্লাউডে সেভ করতে ভেরিফাইড ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।';
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
-                  setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${errMsg}`);
-                  return false;
-                }
-                const res = await saveInventoryToFirestoreDetailed(effectiveOwnerUid, next);
-                void saveAuditLogsToFirestore(effectiveOwnerUid, [auditEntry]).then((ar) => {
-                  if (ar.ok && auditEntry.id) syncedAuditIdsRef.current.add(auditEntry.id);
-                });
-                if (!res.ok) {
-                  setPendingCloudAreas((prev) => Array.from(new Set([...prev, 'inventory'])));
-                  setCloudError(`ইনভেন্টরি এখনো ক্লাউডে সেভ হয়নি: ${res.error || ''}`);
-                  return false;
-                }
-                setPendingCloudAreas((prev) => prev.filter((a) => a !== 'inventory'));
-                setLastSyncedLabel(
-                  new Date().toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })
-                );
                 return true;
               }}
             />
@@ -2614,23 +1301,10 @@ export default function App() {
           ) : activeTab === 'catalog' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <CatalogView
               products={products}
-              onProductsChange={(nextProducts) => {
-                setProducts(nextProducts);
-                flushSnapshotPatchNow({ products: nextProducts });
-              }}
-              onDeleteProduct={(id) => handleExplicitCloudDelete('products', id)}
+              onProductsChange={(nextProducts) => setProducts(nextProducts)}
               onKnowledgeImported={(nextProducts, nextSettings) => {
-                if (effectiveOwnerUid) {
-                  for (const p of nextProducts) {
-                    pendingDeletesRef.current.products.delete(p.id);
-                    pendingDeletesRef.current.products.delete(safeDocId(p.id));
-                  }
-                  writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
-                }
                 setProducts(nextProducts);
                 setSettings(nextSettings);
-                writeLocalSettingsBackup(nextSettings);
-                flushSnapshotPatchNow({ products: nextProducts, settings: nextSettings });
               }}
               onNavigateAiPolicy={() => handleSelectTab('ai-policy')}
             />
@@ -2638,35 +1312,15 @@ export default function App() {
             <AiPolicyView
               products={products}
               settings={settings}
-              onSettingsSaved={(nextSettings) => {
-                setSettings(nextSettings);
-                writeLocalSettingsBackup(nextSettings);
-                flushSnapshotPatchNow({ settings: nextSettings });
-              }}
+              onSettingsSaved={(nextSettings) => setSettings(nextSettings)}
               onKnowledgeImported={(nextProducts, nextSettings) => {
-                if (effectiveOwnerUid) {
-                  for (const p of nextProducts) {
-                    pendingDeletesRef.current.products.delete(p.id);
-                    pendingDeletesRef.current.products.delete(safeDocId(p.id));
-                  }
-                  writeDeletedTombstones(effectiveOwnerUid, pendingDeletesRef.current);
-                }
                 setProducts(nextProducts);
                 setSettings(nextSettings);
-                writeLocalSettingsBackup(nextSettings);
-                flushSnapshotPatchNow({ products: nextProducts, settings: nextSettings });
               }}
               onNavigateCatalog={() => handleSelectTab('catalog')}
             />
           ) : activeTab === 'integrations' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
-            <IntegrationsView
-              reloadKey={integrationsReloadKey}
-              onIntegrationsSaved={
-                authUser?.emailVerified && !isShopLinkSession && userRole === 'owner' && effectiveOwnerUid
-                  ? () => backupIntegrationsToCloud(effectiveOwnerUid, false)
-                  : undefined
-              }
-            />
+            <IntegrationsView reloadKey={integrationsReloadKey} />
           ) : activeTab === 'team' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <TeamSaasView
               settings={settings}
@@ -2676,24 +1330,13 @@ export default function App() {
               replyStats={replyStats}
               currentRole={userRole}
               isShopLinkSession={isShopLinkSession}
-              onSettingsSaved={(nextSettings) => {
-                setSettings(nextSettings);
-                writeLocalSettingsBackup(nextSettings);
-                flushSnapshotPatchNow({ settings: nextSettings });
-              }}
-              onTeamMembersChange={(nextTeam) => {
-                setTeamMembers(nextTeam);
-                flushSnapshotPatchNow({ teamMembers: nextTeam });
-              }}
+              onSettingsSaved={(nextSettings) => setSettings(nextSettings)}
+              onTeamMembersChange={(nextTeam) => setTeamMembers(nextTeam)}
               onWorkspacesChange={(nextWs, nextTeam) => {
                 setWorkspaces(nextWs);
-                const patch: Partial<ShopSnapshot> = { workspaces: nextWs };
                 if (Array.isArray(nextTeam)) {
                   setTeamMembers(nextTeam);
-                  patch.teamMembers = nextTeam;
                 }
-                flushSnapshotPatchNow(patch);
-                setServerRevision((r) => r + 1);
               }}
             />
           ) : activeTab === 'logs' ? (
@@ -2702,11 +1345,7 @@ export default function App() {
             <SetupGuideView
               settings={settings}
               readiness={readiness}
-              onSettingsSaved={(nextSettings) => {
-                setSettings(nextSettings);
-                writeLocalSettingsBackup(nextSettings);
-                flushSnapshotPatchNow({ settings: nextSettings });
-              }}
+              onSettingsSaved={(nextSettings) => setSettings(nextSettings)}
             />
           ) : (
             <OrdersView

@@ -9,6 +9,12 @@ import { GoogleGenAI } from '@google/genai';
 import { buildAndroidProjectZip } from './server-android-template';
 import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from './server-auth';
 import {
+  loadStoreFromPostgres,
+  persistStoreToPostgres,
+  upsertAuthUser,
+  type PersistedStorePayload,
+} from './src/db/storeRepo.ts';
+import {
   DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS,
   GEMINI_TEXT_FALLBACK_MODELS,
   bnDigitsToAscii,
@@ -725,7 +731,112 @@ const senderLastReplyAt = new Map<string, number>();
 const conversationMemory = new Map<string, { lastAt: number; turns: ConversationTurn[] }>();
 const recentAutoOrderKeys = new Map<string, number>();
 
+const sseClients = new Set<Response>();
 let storeRevision = 1;
+let dbHydrated = false;
+let dbHydratePromise: Promise<void> | null = null;
+let dbDirtyPending = false;
+let dbPersistChain: Promise<void> = Promise.resolve();
+const syncedUserKeys = new Set<string>();
+
+function buildPersistedPayload(): PersistedStorePayload {
+  return {
+    products: store.products,
+    settings: store.settings,
+    logs: store.logs,
+    orders: store.orders,
+    escalations: store.escalations,
+    customers: store.customers,
+    orderCounter: store.orderCounter,
+    phoneBridge: store.phoneBridge,
+    teamMembers: store.teamMembers,
+    workspaces: store.workspaces,
+    replyStats: store.replyStats,
+    metaCloud: store.metaCloud as unknown as Record<string, unknown>,
+    integrations: store.integrations as unknown as Record<string, unknown>,
+    deletedProductIds: Array.isArray(store.deletedProductIds) ? store.deletedProductIds : [],
+    deletedOrderIds: Array.isArray(store.deletedOrderIds) ? store.deletedOrderIds : [],
+    wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
+    inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
+    financeConfig: normalizeProfitLossConfig(store.financeConfig),
+    auditLogs: Array.isArray(store.auditLogs) ? store.auditLogs.slice(0, MAX_AUDIT_LOGS) : [],
+    ownerUid: store.ownerUid || '',
+  };
+}
+
+function broadcastLiveRevision(revision: number): void {
+  const payload = `data: ${JSON.stringify({ type: 'revision', revision })}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+async function ensureDbLoaded(): Promise<void> {
+  if (dbHydrated) return;
+  if (dbHydratePromise) return dbHydratePromise;
+  dbHydratePromise = (async () => {
+    const dbRes = await loadStoreFromPostgres();
+    if (dbRes.exists) {
+      const p = dbRes.payload;
+      if (Array.isArray(p.products)) store.products = p.products;
+      if (p.settings) store.settings = { ...DEFAULT_STORE.settings, ...p.settings };
+      if (Array.isArray(p.logs)) store.logs = p.logs;
+      if (Array.isArray(p.orders)) store.orders = p.orders;
+      if (Array.isArray(p.escalations)) store.escalations = p.escalations;
+      if (p.customers && typeof p.customers === 'object') store.customers = p.customers;
+      if (typeof p.orderCounter === 'number' && p.orderCounter >= 1001) {
+        store.orderCounter = p.orderCounter;
+      }
+      if (p.phoneBridge) store.phoneBridge = { ...createDefaultPhoneBridge(), ...p.phoneBridge };
+      if (Array.isArray(p.teamMembers) && p.teamMembers.length > 0) {
+        store.teamMembers = p.teamMembers;
+      }
+      if (!store.teamMembers.some((m) => m.email.toLowerCase() === PRIMARY_OWNER_EMAIL)) {
+        store.teamMembers.unshift(createDefaultTeamMembers()[0]);
+      }
+      if (Array.isArray(p.workspaces) && p.workspaces.length > 0) {
+        store.workspaces = p.workspaces.map((w) => normalizeWorkspace(w));
+      }
+      if (p.replyStats) store.replyStats = { ...createDefaultReplyStats(), ...p.replyStats };
+      if (p.metaCloud && typeof p.metaCloud === 'object') {
+        store.metaCloud = {
+          ...createDefaultMetaCloud(),
+          ...(p.metaCloud as unknown as Partial<MetaCloudStore>),
+        };
+      }
+      if (p.integrations) {
+        store.integrations = normalizeExternalIntegrations(
+          p.integrations as unknown as Partial<ExternalIntegrationsStore>
+        );
+      }
+      if (Array.isArray(p.deletedProductIds)) store.deletedProductIds = p.deletedProductIds;
+      if (Array.isArray(p.deletedOrderIds)) store.deletedOrderIds = p.deletedOrderIds;
+      if (p.wholesaleConfig) store.wholesaleConfig = normalizeWholesaleConfig(p.wholesaleConfig);
+      if (p.inventoryConfig) store.inventoryConfig = normalizeInventoryConfig(p.inventoryConfig);
+      if (p.financeConfig) store.financeConfig = normalizeProfitLossConfig(p.financeConfig);
+      if (Array.isArray(p.auditLogs)) store.auditLogs = p.auditLogs.slice(0, MAX_AUDIT_LOGS);
+      if (typeof p.ownerUid === 'string' && p.ownerUid) store.ownerUid = p.ownerUid;
+      storeRevision = Math.max(storeRevision, dbRes.revision);
+      syncOrderCounterAndDeduplicateCodes();
+    } else {
+      await persistStoreToPostgres(buildPersistedPayload(), storeRevision);
+    }
+    dbHydrated = true;
+  })().catch((err) => {
+    dbHydratePromise = null;
+    throw err;
+  });
+  return dbHydratePromise;
+}
+
+async function flushStoreToDb(): Promise<void> {
+  if (!dbDirtyPending) return;
+  await dbPersistChain;
+}
 
 let lastDailyBackupDate = '';
 
@@ -759,6 +870,20 @@ function writeDailySnapshot(serialized: string, forceNewName = false): string {
 
 function saveStore(): void {
   storeRevision += 1;
+  const targetRevision = storeRevision;
+  broadcastLiveRevision(targetRevision);
+
+  if (dbHydrated) {
+    dbDirtyPending = true;
+    const snapshot = buildPersistedPayload();
+    dbPersistChain = dbPersistChain
+      .catch(() => {})
+      .then(async () => {
+        await persistStoreToPostgres(snapshot, targetRevision);
+        dbDirtyPending = false;
+      });
+  }
+
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -767,7 +892,6 @@ function saveStore(): void {
     const tmpFile = `${STORE_FILE}.tmp`;
     fs.writeFileSync(tmpFile, serialized, 'utf-8');
     fs.renameSync(tmpFile, STORE_FILE);
-    // Always maintain a synchronized backup copy on disk
     const tmpBackup = `${STORE_BACKUP_FILE}.tmp`;
     fs.writeFileSync(tmpBackup, serialized, 'utf-8');
     fs.renameSync(tmpBackup, STORE_BACKUP_FILE);
@@ -776,7 +900,7 @@ function saveStore(): void {
       writeDailySnapshot(serialized, false);
     }
   } catch (err) {
-    console.error('Failed to persist store.json:', err);
+    console.error('Failed to persist local store fallback:', err);
   }
 }
 
@@ -5245,6 +5369,13 @@ function requireDashboardAuth(minRole: UserRole = 'staff', blockShopLink = false
       store.ownerUid = verified.uid;
       saveStore();
     }
+    const userSyncKey = `${verified.uid}:${verified.email}:${role}:${verified.name}`;
+    if (!syncedUserKeys.has(userSyncKey)) {
+      syncedUserKeys.add(userSyncKey);
+      void upsertAuthUser(verified.uid, verified.email, verified.name, role).catch(() => {
+        syncedUserKeys.delete(userSyncKey);
+      });
+    }
     req.authUser = verified;
     req.authRole = role;
     req.authViaShopLink = false;
@@ -5339,8 +5470,36 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
 
-  // Gate every dashboard API route with verified Firebase ID token OR active shop magic link + RBAC
-  app.use('/api', (req: AuthedRequest, res: Response, next) => {
+  // Ensure PostgreSQL is hydrated before any API route runs, and flush pending DB writes on mutations before responding
+  app.use('/api', async (req: AuthedRequest, res: Response, next) => {
+    try {
+      await ensureDbLoaded();
+    } catch (err) {
+      console.error('Initial PostgreSQL load failed:', err);
+      res.status(503).json({ error: 'ডাটাবেস সংযোগ প্রস্তুত নয় — একটু পরে আবার চেষ্টা করুন।' });
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.path !== '/events') {
+      const origJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        if (!dbDirtyPending) {
+          return origJson(body);
+        }
+        void flushStoreToDb()
+          .then(() => {
+            if (!res.headersSent) origJson(body);
+          })
+          .catch((err) => {
+            console.error('PostgreSQL commit failed before HTTP response:', err);
+            if (!res.headersSent) {
+              res.status(500).json({ error: 'ডাটাবেসে সেভ করতে সমস্যা হয়েছে — আবার চেষ্টা করুন।' });
+            }
+          });
+        return res;
+      }) as typeof res.json;
+    }
+
     const p = req.path;
     const isPublicOrTokenAuth =
       p.startsWith('/webhooks/') ||
@@ -5376,8 +5535,8 @@ async function startServer() {
       p === '/ai/apply-advanced-options' ||
       p === '/ai/reset-memory' ||
       p === '/ai/debug-moq' ||
-      p === '/wholesale' && req.method !== 'GET' ||
-      p.startsWith('/inventory') && req.method !== 'GET' ||
+      (p === '/wholesale' && req.method !== 'GET') ||
+      (p.startsWith('/inventory') && req.method !== 'GET') ||
       p.startsWith('/finance') ||
       p.startsWith('/integrations') ||
       (p.startsWith('/products') && req.method !== 'GET')
@@ -5395,6 +5554,28 @@ async function startServer() {
     void requireDashboardAuth(minRole, blockShopLink)(req, res, next);
   });
 
+  // Live SSE revision stream so all logged-in devices stay synced without polling
+  app.get('/api/events', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    sseClients.add(res);
+    res.write(`data: ${JSON.stringify({ type: 'hello', revision: storeRevision })}\n\n`);
+    const keepalive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(keepalive);
+        sseClients.delete(res);
+      }
+    }, 25000);
+    res.on('close', () => {
+      clearInterval(keepalive);
+      sseClients.delete(res);
+    });
+  });
+
   // Team & Role Management (Owner / Admin only)
   app.get('/api/team', (_req: Request, res: Response) => {
     res.json({ teamMembers: store.teamMembers });
@@ -5407,7 +5588,7 @@ async function startServer() {
     const allowedRoles: UserRole[] = ['admin', 'moderator', 'staff'];
     const role: UserRole = allowedRoles.includes(b.role) ? b.role : 'moderator';
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      res.status(400).json({ error: 'সঠিক Google ইমেইল ঠিকানা দিন।' });
+      res.status(400).json({ error: 'সঠিক ইমেইল ঠিকানা দিন।' });
       return;
     }
     if (email === PRIMARY_OWNER_EMAIL) {
@@ -5415,19 +5596,30 @@ async function startServer() {
       return;
     }
     const existingIdx = store.teamMembers.findIndex((m) => m.email.toLowerCase() === email);
+    const prevMember = existingIdx >= 0 ? store.teamMembers[existingIdx] : null;
     const member: TeamMember = {
       email,
-      displayName: displayName || email.split('@')[0],
+      displayName: displayName || prevMember?.displayName || email.split('@')[0],
       role,
       active: b.active !== false,
       addedBy: req.authUser?.email || PRIMARY_OWNER_EMAIL,
-      createdAt: new Date().toISOString(),
+      createdAt: prevMember?.createdAt || new Date().toISOString(),
     };
     if (existingIdx >= 0) {
       store.teamMembers[existingIdx] = member;
     } else {
       store.teamMembers.push(member);
     }
+    appendAuditLog({
+      area: 'settings',
+      action: prevMember ? 'team_update' : 'team_add',
+      req,
+      summary: prevMember
+        ? `টিম মেম্বার আপডেট: ${member.displayName} (${member.role})`
+        : `নতুন টিম মেম্বার যুক্ত: ${member.displayName} (${member.role})`,
+      beforeSummary: prevMember ? `${prevMember.displayName} · ${prevMember.role}` : undefined,
+      afterSummary: `${member.displayName} · ${member.role} (${email})`,
+    });
     saveStore();
     res.status(201).json({ teamMembers: store.teamMembers });
   });
@@ -5438,7 +5630,17 @@ async function startServer() {
       res.status(400).json({ error: 'মূল অ্যাডমিনকে মুছে ফেলা যাবে না।' });
       return;
     }
+    const removed = store.teamMembers.find((m) => m.email.toLowerCase() === email);
     store.teamMembers = store.teamMembers.filter((m) => m.email.toLowerCase() !== email);
+    if (removed) {
+      appendAuditLog({
+        area: 'settings',
+        action: 'team_remove',
+        req,
+        summary: `টিম মেম্বার অপসারণ: ${removed.displayName}`,
+        beforeSummary: `${removed.displayName} · ${removed.role} (${email})`,
+      });
+    }
     saveStore();
     res.json({ teamMembers: store.teamMembers });
   });
@@ -8181,6 +8383,13 @@ class BartaNotificationService : NotificationListenerService() {
     }
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: 'inventory',
+      action: existingIdx >= 0 ? 'supplier_update' : 'supplier_add',
+      req,
+      summary: existingIdx >= 0 ? `সাপ্লায়ার আপডেট: ${name}` : `নতুন সাপ্লায়ার যুক্ত: ${name}`,
+      afterSummary: `${name}${phone ? ` (${phone})` : ''}`,
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -8188,9 +8397,18 @@ class BartaNotificationService : NotificationListenerService() {
   app.delete('/api/inventory/suppliers/:id', (req: Request, res: Response) => {
     const targetId = String(req.params.id || '').trim();
     const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const target = inv.suppliers.find((s) => s.id === targetId);
     inv.suppliers = inv.suppliers.filter((s) => s.id !== targetId);
     inv.updatedAt = new Date().toISOString();
     store.inventoryConfig = inv;
+    if (target) {
+      appendAuditLog({
+        area: 'inventory',
+        action: 'supplier_delete',
+        req,
+        summary: `সাপ্লায়ার মুছে ফেলা হয়েছে: ${target.name}`,
+      });
+    }
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -8279,6 +8497,13 @@ class BartaNotificationService : NotificationListenerService() {
     inv.updatedAt = nowIso;
 
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'purchase_add',
+      req,
+      summary: `স্টক ক্রয়: ${product.name} (${quantity} ${unit}, ৳${totalCost})`,
+      afterSummary: `মোট ৳${totalCost}, পরিশোধ ৳${paidAmount}, বাকি ৳${dueAmount}`,
+    });
     saveStore();
     res.status(201).json({ ok: true, inventoryConfig: inv });
   });
@@ -8313,6 +8538,12 @@ class BartaNotificationService : NotificationListenerService() {
     inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'purchase_delete',
+      req,
+      summary: `ক্রয় এন্ট্রি বাতিল: ${found.productName} (${found.quantity} ${found.unit})`,
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -8347,6 +8578,12 @@ class BartaNotificationService : NotificationListenerService() {
     inv.payments = inv.payments.slice(0, MAX_INVENTORY_PAYMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'supplier_payment',
+      req,
+      summary: `সাপ্লায়ার পেমেন্ট: ${supplier.name} — ৳${amount}`,
+    });
     saveStore();
     res.status(201).json({ ok: true, inventoryConfig: inv });
   });
@@ -8354,9 +8591,18 @@ class BartaNotificationService : NotificationListenerService() {
   app.delete('/api/inventory/payments/:id', (req: Request, res: Response) => {
     const targetId = String(req.params.id || '').trim();
     const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const removed = inv.payments.find((p) => p.id === targetId);
     inv.payments = inv.payments.filter((p) => p.id !== targetId);
     inv.updatedAt = new Date().toISOString();
     store.inventoryConfig = inv;
+    if (removed) {
+      appendAuditLog({
+        area: 'inventory',
+        action: 'payment_delete',
+        req,
+        summary: `সাপ্লায়ার পেমেন্ট বাতিল: ${removed.supplierName} — ৳${removed.amount}`,
+      });
+    }
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -8428,6 +8674,12 @@ class BartaNotificationService : NotificationListenerService() {
     inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'return_record',
+      req,
+      summary: `রিটার্ন রেকর্ড: ${product.name} (${quantity} ${unit}, ${condition === 'good' ? 'ভালো' : 'নষ্ট'})`,
+    });
     saveStore();
     res.status(201).json({ ok: true, inventoryConfig: inv });
   });
@@ -8443,6 +8695,8 @@ class BartaNotificationService : NotificationListenerService() {
     const inv = normalizeInventoryConfig(store.inventoryConfig);
     const nowIso = new Date().toISOString();
     const state = getOrCreateItemState(inv, product);
+    const prevStock = state.currentStock;
+    const prevCost = state.avgCostPrice;
 
     if (b.unit !== undefined) {
       state.unit = sanitizeInventoryUnit(b.unit);
@@ -8482,6 +8736,14 @@ class BartaNotificationService : NotificationListenerService() {
     state.updatedAt = nowIso;
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'item_update',
+      req,
+      summary: `স্টক/খরচ আপডেট: ${product.name}`,
+      beforeSummary: `স্টক: ${prevStock}, গড় খরচ: ৳${prevCost}`,
+      afterSummary: `স্টক: ${state.currentStock}, গড় খরচ: ৳${state.avgCostPrice}`,
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -8500,6 +8762,12 @@ class BartaNotificationService : NotificationListenerService() {
     }
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'bulk_stock_mode',
+      req,
+      summary: `সব পণ্যের স্টক মোড পরিবর্তন (${mode === 'supplier' ? 'সাপ্লায়ার' : 'নিজস্ব স্টক'})`,
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -8548,6 +8816,12 @@ class BartaNotificationService : NotificationListenerService() {
       store.products
     );
     store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'order_purchase_save',
+      req,
+      summary: `অর্ডার সাপ্লায়ার হিসাব (${order.orderCode || orderId}): ৳${nextInv.orderPurchases?.find((op) => op.orderId === orderId)?.totalCost ?? 0}`,
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
   });
@@ -8594,6 +8868,12 @@ class BartaNotificationService : NotificationListenerService() {
       store.products
     );
     store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'order_purchase_pay',
+      req,
+      summary: `অর্ডার সাপ্লায়ার পেমেন্ট (${order.orderCode || orderId}): ${status}`,
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
   });
@@ -8602,6 +8882,12 @@ class BartaNotificationService : NotificationListenerService() {
     const orderId = String(req.params.orderId || '').trim();
     const nextInv = deleteOrderPurchaseAtomic(store.inventoryConfig, orderId, store.products);
     store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'order_purchase_delete',
+      req,
+      summary: `অর্ডার সাপ্লায়ার হিসাব বাতিল (${orderId})`,
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
   });
@@ -11627,19 +11913,22 @@ class BartaNotificationService : NotificationListenerService() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Barta Auto server running on http://0.0.0.0:${PORT}`);
 
-    // Background automatic courier tracking sync (every 10 minutes when enabled; webhooks update instantly)
-    const runBackgroundCourierSync = () => {
-      if (store.integrations?.couriers?.autoTrackSync === false) return;
-      void syncActiveCourierOrdersBatch({
-        limit: 20,
-        minStaleMs: 540_000,
-        force: false,
-      }).catch((err) => {
+    // Background automatic courier tracking sync (every 10 minutes when enabled; only after DB is hydrated or on timer)
+    const runBackgroundCourierSync = async () => {
+      try {
+        await ensureDbLoaded();
+        if (store.integrations?.couriers?.autoTrackSync === false) return;
+        await syncActiveCourierOrdersBatch({
+          limit: 20,
+          minStaleMs: 540_000,
+          force: false,
+        });
+      } catch (err) {
         console.error('Background courier sync failed:', err);
-      });
+      }
     };
-    setTimeout(runBackgroundCourierSync, 45_000).unref();
-    setInterval(runBackgroundCourierSync, 600_000).unref();
+    setTimeout(() => void runBackgroundCourierSync(), 45_000).unref();
+    setInterval(() => void runBackgroundCourierSync(), 600_000).unref();
   });
 }
 

@@ -239,7 +239,7 @@ export function AccountPasswordModal({
           ) : (
             <div className="space-y-3">
               <p className="text-xs text-slate-600 leading-relaxed">
-                আপনি বর্তমানে Google দিয়ে লগইন আছেন। এই ইমেইলের জন্য নিজের আলাদা পাসওয়ার্ড সেট করতে নিচের বাটনে ক্লিক করুন — Firebase সরাসরি আপনার ইমেইলে একটি নিরাপদ লিংক পাঠাবে।
+                আপনি বর্তমানে Google দিয়ে লগইন আছেন। এই ইমেইলের জন্য নিজের আলাদা পাসওয়ার্ড সেট করতে নিচের বাটনে ক্লিক করুন — আপনার ইমেইলে একটি নিরাপদ লিংক পাঠানো হবে।
               </p>
               <button
                 type="button"
@@ -255,7 +255,7 @@ export function AccountPasswordModal({
                 পাসওয়ার্ড সেট লিংক ইমেইলে পাঠান
               </button>
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                লিংক না এলে Firebase Console → Authentication → Sign-in method → Email/Password চালু আছে কি না নিশ্চিত করুন।
+                লিংক না পেলে ইমেইলের Spam বা Promotions ফোল্ডার চেক করুন।
               </p>
             </div>
           )}

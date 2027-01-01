@@ -167,11 +167,9 @@ export function ProfitLossView({
           typeof cloudRes === 'object' && cloudRes !== null && cloudRes.error
             ? ` (${cloudRes.error})`
             : '';
-        setErrorMsg(
-          `সতর্কবার্তা: লাভ-ক্ষতির হিসাব সার্ভারে সেভ হয়েছে, কিন্তু এখনো ক্লাউডে ব্যাকআপ হয়নি!${reason} — উপরে “এখনই ক্লাউডে সেভ করুন” বাটনে ক্লিক করুন।`
-        );
+        setErrorMsg(`লাভ-ক্ষতির হিসাব সেভ করতে সমস্যা হয়েছে${reason}`);
       } else {
-        setStatusMsg(message || 'লাভ-ক্ষতির সব হিসাব ক্লাউডে স্থায়ীভাবে সেভ হয়েছে।');
+        setStatusMsg(message || 'লাভ-ক্ষতির সব হিসাব সরাসরি লাইভ সার্ভারে স্থায়ীভাবে সেভ হয়েছে।');
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'সেভ করতে সমস্যা হয়েছে।');

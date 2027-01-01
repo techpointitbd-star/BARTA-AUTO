@@ -213,10 +213,7 @@ export function InventoryView({
   async function commitInventory(next: InventoryConfig, successText: string) {
     const cloudOk = await onInventorySaved(next);
     if (cloudOk === false) {
-      showMsg(
-        'হিসাব সার্ভারে সেভ হয়েছে, তবে ক্লাউডে ব্যাকআপ নিশ্চিত হয়নি — ইন্টারনেট দেখে আবার সেভ করুন।',
-        true
-      );
+      showMsg('হিসাব সেভ করা যায়নি — আবার চেষ্টা করুন।', true);
       return;
     }
     showMsg(successText);
