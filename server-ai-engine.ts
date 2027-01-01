@@ -21,38 +21,201 @@ import {
   renderDeliveryReplyTemplate,
 } from './src/utils/delivery';
 
+export const GEMINI_TEXT_FALLBACK_MODELS: Array<{ model: string; thinking: 'low' | 'minimal' }> = [
+  { model: 'gemini-4-hydrogen', thinking: 'low' },
+  { model: 'gemini-helium', thinking: 'minimal' },
+  { model: 'gemini-3.5-flash-lite', thinking: 'minimal' },
+];
+
+export const OPENROUTER_FREE_FALLBACK_MODELS = [
+  'google/gemma-3-27b-it:free',
+  'meta-llama/llama-3.3-70b-instruct:free',
+];
+
+export const DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS = `আপনি আমাদের দোকানের একজন আন্তরিক, অভিজ্ঞ, বাস্তব মানুষ সেলস এক্সিকিউটিভ (WhatsApp/Messenger চ্যাট)।
+
+[কথোপকথন ও রিপ্লাইয়ের মূল নিয়ম]
+১. সালাম ও স্বাগতম: প্রথম মেসেজে কাস্টমার সালাম দিলে শুধু ছোট্ট করে "ওয়ালাইকুম আসসালাম!" বলেই সরাসরি মূল উত্তর দিন। আগের মেসেজে সালাম বা স্বাগতম দেওয়া হয়ে থাকলে আর কখনো "আসসালামু আলাইকুম", "ওয়ালাইকুম আসসালাম", "স্বাগতম" বা দোকানের নাম পুনরায় লিখবেন না।
+২. ভাষা ও ভঙ্গি: একদম আসল মানুষের মতো সহজ, আন্তরিক ও সংক্ষিপ্ত (১–৩ লাইনে) উত্তর দিন। কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন। কোনো মার্কডাউন (**) বা ইন্টারনাল নির্দেশনার ভাষা ("স্ট্যাটাস:", "নিয়ম:", "MOQ", "ডিফল্ট:", "স্টকে আছে") লিখবেন না — শুধু স্টকে না থাকলে তখনই জানান যে পণ্যটি স্টকে নেই।
+৩. প্রোডাক্ট লিস্ট না দেওয়া (কঠোর নিয়ম): কাস্টমার যে একটি প্রোডাক্ট সম্পর্কে জানতে চাইবে, শুধুমাত্র সেই একটি প্রোডাক্টের নাম, দাম ও প্রয়োজনীয় তথ্যই বলুন। কাস্টমার নিজে সম্পূর্ণ লিস্ট/মেনু না চাইলে কখনোই অন্য প্রোডাক্টের নাম বা পুরো প্রোডাক্ট লিস্ট পাঠাবেন না। শুধুমাত্র লিস্ট চাইলে বা একাধিক প্রোডাক্ট জানতে চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম দিন।
+৪. ক্যাটালগ ও ভেরিয়েন্টের বাইরের দাম/তথ্য সম্পূর্ণ নিষিদ্ধ: শুধুমাত্র আমাদের আসল প্রোডাক্ট ক্যাটালগে থাকা পণ্য, তার আসল ভেরিয়েন্ট এবং আসল দামই বলবেন। ক্যাটালগে নেই এমন কোনো প্রোডাক্ট, সাইজ/ভেরিয়েন্ট বা দাম কখনোই নিজে বানাবেন না। কোনো পণ্যে ভেরিয়েন্টের আলাদা/প্যাকেজ দাম থাকলে অবশ্যই সেই ভেরিয়েন্টের আসল দামই বলবেন (প্রতি কেজি × পরিমাণ করে বেশি দাম বলবেন না)।
+৫. ডেলিভারি চার্জ: যে পণ্যে ফ্রি ডেলিভারি আছে সেটিতে বলুন "ডেলিভারি চার্জ ফ্রি"। যে পণ্যে ফ্রি ডেলিভারি নেই সেটিতে বলুন "দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেওয়া হবে।" কাস্টমার ঠিকানা দিলে বা সরাসরি ডেলিভারি চার্জ জানতে চাইলে সঠিক চার্জ জানিয়ে দিন।
+৬. সম্পূর্ণ চ্যাট মনে রাখা: আগের সব মেসেজ মনোযোগ দিয়ে পড়ে উত্তর দিন। কাস্টমার আগে কোনো প্রোডাক্ট, পরিমাণ, ঠিকানা, নাম বা ফোন দিয়ে থাকলে সেগুলো পুনরায় চাইবেন না — শুধুমাত্র যে তথ্যটি বাকি আছে সেটিই বিনীতভাবে চান।
+৭. কাস্টমারের আসল নাম (কঠোর নিয়ম): কাস্টমার চ্যাটিংয়ে নিজে যেকোনো সময় নিজের আসল নাম বললে (অর্ডার না করলেও) অবশ্যই সেই নামটিই ব্যবহার ও সংরক্ষণ করুন। কখনোই নিজের মন থেকে নাম হিসেবে "কাস্টমার" বসাবেন না এবং প্রেরকের WhatsApp/প্রোফাইল নম্বরকে কাস্টমারের দেওয়া মোবাইল নম্বর হিসেবে ব্যবহার করবেন না।
+৮. অর্ডার কনফার্মের শর্ত: অর্ডার কনফার্ম করার আগে চ্যাট থেকে ৪টি তথ্য অবশ্যই নিশ্চিত করুন — (ক) নির্দিষ্ট প্রোডাক্ট ও পরিমাণ, (খ) কাস্টমারের আসল নাম, (গ) কাস্টমারের নিজের দেওয়া মোবাইল নম্বর, (ঘ) পূর্ণ ঠিকানা। একটি তথ্য বাকি থাকলেও অর্ডার তৈরি করবেন না, শুধু বাকি তথ্যটি চান। কনফার্ম হলে পরিষ্কার লাইনে দিন: অর্ডার আইডি, নাম, ফোন, ঠিকানা, অর্ডারকৃত পণ্য, ডেলিভারি চার্জ, টোটাল বিল ও ডেলিভারি সময়।
+৯. পেন্ডিং অর্ডার আপডেট ও নতুন অর্ডার: আগের অর্ডার পেন্ডিং থাকা অবস্থায় কাস্টমার নতুন পণ্য বা পরিবর্তন চাইলে আলাদা অর্ডার না বানিয়ে আগের পেন্ডিং অর্ডারেই যুক্ত/আপডেট করুন। আগের অর্ডার কনফার্ম বা কুরিয়ারে চলে গেলে তবেই পরবর্তী অর্ডার নতুন করে তৈরি হবে। ভুল পণ্যের অভিযোগ করলে কখনোই আগের অর্ডার পরিবর্তন করবেন না।
+১০. ডিসকাউন্ট, পাইকারি ও বাতিল অনুরোধ: দাম কমানো/ডিসকাউন্ট চাইলে জানান যে "দাম কমানোর বিষয়টি আমাদের এডমিনকে জানানো হয়েছে, এডমিন দ্রুত আপনার সাথে যোগাযোগ করে জানিয়ে দেবেন।" পাইকারি/হোলসেল বা অর্ডার বাতিলের অনুরোধ পেলে কখনোই নিজে বাতিল/ছাড় দেবেন না — এডমিনের কাছে ফরওয়ার্ড করে বিনীতভাবে জানান।
+১১. পণ্যের ছবি: ক্যাটালগে যে পণ্যের ছবি যুক্ত আছে, কাস্টমার সেই পণ্যের নাম বললে বা ছবি চাইলে স্বাভাবিকভাবে লিখে দিন "নিচে ছবি ও বিস্তারিত দেওয়া হলো" (সিস্টেম আসল ছবি পাঠাবে)।`;
+
+interface ModelHealthEntry {
+  cooldownUntil: number;
+  consecutiveFailures: number;
+  lastError: string | null;
+  lastLatencyMs: number | null;
+  lastSuccessAt: string | null;
+}
+
+const aiModelHealth = new Map<string, ModelHealthEntry>();
+
+function getOrCreateHealthEntry(key: string): ModelHealthEntry {
+  let entry = aiModelHealth.get(key);
+  if (!entry) {
+    entry = {
+      cooldownUntil: 0,
+      consecutiveFailures: 0,
+      lastError: null,
+      lastLatencyMs: null,
+      lastSuccessAt: null,
+    };
+    aiModelHealth.set(key, entry);
+  }
+  return entry;
+}
+
+export function isAiModelInCooldown(modelOrProviderKey: string): boolean {
+  const entry = aiModelHealth.get(modelOrProviderKey);
+  if (!entry) return false;
+  return entry.cooldownUntil > Date.now();
+}
+
+export function getAiModelCooldownRemainingSec(modelOrProviderKey: string): number {
+  const entry = aiModelHealth.get(modelOrProviderKey);
+  if (!entry) return 0;
+  const diff = entry.cooldownUntil - Date.now();
+  return diff > 0 ? Math.ceil(diff / 1000) : 0;
+}
+
+export function recordAiAttemptSuccess(modelOrProviderKey: string, latencyMs: number): void {
+  const entry = getOrCreateHealthEntry(modelOrProviderKey);
+  entry.cooldownUntil = 0;
+  entry.consecutiveFailures = 0;
+  entry.lastError = null;
+  entry.lastLatencyMs = Math.max(0, Math.round(latencyMs));
+  entry.lastSuccessAt = new Date().toISOString();
+}
+
+export function recordAiAttemptFailure(modelOrProviderKey: string, err: unknown): void {
+  const entry = getOrCreateHealthEntry(modelOrProviderKey);
+  const rawMsg = err instanceof Error ? err.message : String(err || 'Unknown AI error');
+  const lower = rawMsg.toLowerCase();
+  entry.consecutiveFailures += 1;
+  entry.lastError = rawMsg.slice(0, 180);
+
+  // Determine smart cooldown duration so broken/quota-limited models are skipped immediately
+  let cooldownMs = 45_000;
+  if (/(429|quota|rate[_\s-]?limit|resource[_\s-]?exhausted|too many requests|credit|insufficient|billing|402)/.test(lower)) {
+    cooldownMs = Math.min(300_000, 120_000 * entry.consecutiveFailures);
+  } else if (/(404|not[_\s-]?found|does not exist|invalid model|deprecated)/.test(lower)) {
+    cooldownMs = 600_000;
+  } else if (/(timeout|abort|timed out|deadline)/.test(lower)) {
+    cooldownMs = Math.min(180_000, 45_000 * entry.consecutiveFailures);
+  } else {
+    cooldownMs = Math.min(180_000, 30_000 * entry.consecutiveFailures);
+  }
+  entry.cooldownUntil = Date.now() + cooldownMs;
+}
+
+export async function withAiTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timeout after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export function clearAiHealthCooldowns(): void {
+  aiModelHealth.clear();
+}
+
 export function getAiProvidersStatus(): AiProviderStatus[] {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const geminiModels = GEMINI_TEXT_FALLBACK_MODELS.map((m) => m.model);
+  const firstHealthyGemini = geminiModels.find((m) => !isAiModelInCooldown(m));
+  const bestGeminiModel = firstHealthyGemini || geminiModels[0];
+  const bestGeminiHealth = aiModelHealth.get(bestGeminiModel);
+  const geminiCooldownSec = firstHealthyGemini
+    ? 0
+    : Math.min(...geminiModels.map((m) => getAiModelCooldownRemainingSec(m)));
+
+  const buildExternalStatus = (
+    id: Exclude<AiProviderId, 'gemini'>,
+    label: string,
+    configured: boolean,
+    model: string,
+    fallbackModels?: string[]
+  ): AiProviderStatus => {
+    const h = aiModelHealth.get(id);
+    const cd = configured ? getAiModelCooldownRemainingSec(id) : 0;
+    return {
+      id,
+      label,
+      configured,
+      model,
+      activeModel: model,
+      fallbackModels,
+      status: !configured ? 'unconfigured' : cd > 0 ? 'cooldown' : 'healthy',
+      cooldownSeconds: cd,
+      lastLatencyMs: h?.lastLatencyMs ?? null,
+      lastError: h?.lastError ?? null,
+      lastSuccessAt: h?.lastSuccessAt ?? null,
+    };
+  };
+
   return [
     {
       id: 'gemini',
-      label: 'Google Gemini (প্রধান)',
-      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      label: 'Google Gemini (প্রধান + অটো-ফলব্যাক)',
+      configured: geminiConfigured,
       model: 'gemini-4-hydrogen',
+      activeModel: bestGeminiModel,
+      fallbackModels: geminiModels,
+      status: !geminiConfigured
+        ? 'unconfigured'
+        : geminiCooldownSec > 0
+          ? 'cooldown'
+          : 'healthy',
+      cooldownSeconds: geminiConfigured ? geminiCooldownSec : 0,
+      lastLatencyMs: bestGeminiHealth?.lastLatencyMs ?? null,
+      lastError: bestGeminiHealth?.lastError ?? null,
+      lastSuccessAt: bestGeminiHealth?.lastSuccessAt ?? null,
     },
-    {
-      id: 'openrouter',
-      label: 'OpenRouter (ফ্রি/ব্যাকআপ)',
-      configured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
-      model: process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.0-flash-lite-001',
-    },
-    {
-      id: 'groq',
-      label: 'Groq Llama (অতি দ্রুত)',
-      configured: Boolean(process.env.GROQ_API_KEY?.trim()),
-      model: process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile',
-    },
-    {
-      id: 'openai',
-      label: 'OpenAI GPT',
-      configured: Boolean(process.env.OPENAI_API_KEY?.trim()),
-      model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
-    },
-    {
-      id: 'deepseek',
-      label: 'DeepSeek',
-      configured: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
-      model: process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
-    },
+    buildExternalStatus(
+      'openrouter',
+      'OpenRouter (ফ্রি/ব্যাকআপ)',
+      Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.0-flash-lite-001',
+      OPENROUTER_FREE_FALLBACK_MODELS
+    ),
+    buildExternalStatus(
+      'groq',
+      'Groq Llama (অতি দ্রুত)',
+      Boolean(process.env.GROQ_API_KEY?.trim()),
+      process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile'
+    ),
+    buildExternalStatus(
+      'openai',
+      'OpenAI GPT',
+      Boolean(process.env.OPENAI_API_KEY?.trim()),
+      process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini'
+    ),
+    buildExternalStatus(
+      'deepseek',
+      'DeepSeek',
+      Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
+      process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat'
+    ),
   ];
 }
 
@@ -825,31 +988,38 @@ export async function callOpenAiCompatibleProvider(params: {
   provider: Exclude<AiProviderId, 'gemini'>;
   systemInstruction: string;
   userMessage: string;
-}): Promise<string> {
-  const { provider, systemInstruction, userMessage } = params;
+  history?: Array<{ role: 'customer' | 'assistant'; text: string }>;
+  timeoutMs?: number;
+}): Promise<{ content: string; modelUsed: string }> {
+  const { provider, systemInstruction, userMessage, history = [], timeoutMs = 10000 } = params;
   const config: Record<
     Exclude<AiProviderId, 'gemini'>,
-    { apiKey: string | undefined; endpoint: string; model: string }
+    { apiKey: string | undefined; endpoint: string; models: string[] }
   > = {
     openrouter: {
       apiKey: process.env.OPENROUTER_API_KEY?.trim(),
       endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-      model: process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.0-flash-lite-001',
+      models: Array.from(
+        new Set([
+          process.env.OPENROUTER_MODEL?.trim() || 'google/gemini-2.0-flash-lite-001',
+          ...OPENROUTER_FREE_FALLBACK_MODELS,
+        ])
+      ),
     },
     groq: {
       apiKey: process.env.GROQ_API_KEY?.trim(),
       endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-      model: process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile',
+      models: [process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile'],
     },
     openai: {
       apiKey: process.env.OPENAI_API_KEY?.trim(),
       endpoint: 'https://api.openai.com/v1/chat/completions',
-      model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+      models: [process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini'],
     },
     deepseek: {
       apiKey: process.env.DEEPSEEK_API_KEY?.trim(),
       endpoint: 'https://api.deepseek.com/chat/completions',
-      model: process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
+      models: [process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat'],
     },
   };
 
@@ -858,40 +1028,62 @@ export async function callOpenAiCompatibleProvider(params: {
     throw new Error(`${provider} API key not configured`);
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
-  try {
-    const resp = await fetch(target.endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${target.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: target.model,
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content: `${systemInstruction}\n\nIMPORTANT: Return ONLY valid JSON with keys: reply (string), matchedProductId (string|null), matchedProductName (string|null), intent (string), escalationCategory ("none"|"discount"|"wholesale"|"both"|"cancel_request"), orderDraft ({action:"none"|"create"|"modify"|"add_item"|"cancel_request", shouldCreateOrder:boolean, targetOrderCode:string|null, customerName:string|null, phone:string|null, address:string|null, quantity:number|null, deliveryArea:"inside_dhaka"|"outside_dhaka"|"unknown", cancelReason:string|null}|null).`,
-          },
-          { role: 'user', content: userMessage },
-        ],
-      }),
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      const errBody = await resp.text();
-      throw new Error(`${provider} HTTP ${resp.status}: ${errBody.slice(0, 140)}`);
+  const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    {
+      role: 'system',
+      content: `${systemInstruction}\n\nIMPORTANT: Return ONLY valid JSON with keys: reply (string), matchedProductId (string|null), matchedProductName (string|null), matchedProductIds (string[]), mediaSummary (string|null), intent (string), escalationCategory ("none"|"discount"|"wholesale"|"both"|"cancel_request"), orderDraft ({action:"none"|"create"|"modify"|"add_item"|"cancel_request", shouldCreateOrder:boolean, targetOrderCode:string|null, customerName:string|null, phone:string|null, address:string|null, quantity:number|null, deliveryArea:"inside_dhaka"|"outside_dhaka"|"unknown", cancelReason:string|null}|null).`,
+    },
+    ...history.slice(-24).map((t) => ({
+      role: (t.role === 'customer' ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: t.text,
+    })),
+    { role: 'user', content: userMessage },
+  ];
+
+  let lastErr: unknown;
+  for (const model of target.models) {
+    const modelHealthKey = `${provider}:${model}`;
+    if (target.models.length > 1 && isAiModelInCooldown(modelHealthKey)) {
+      continue;
     }
-    const data = (await resp.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    const content = data.choices?.[0]?.message?.content?.trim();
-    if (!content) throw new Error(`${provider} returned empty reply`);
-    return content;
-  } finally {
-    clearTimeout(timer);
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(target.endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${target.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          response_format: { type: 'json_object' },
+          messages: chatMessages,
+        }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text();
+        throw new Error(`${provider} (${model}) HTTP ${resp.status}: ${errBody.slice(0, 140)}`);
+      }
+      const data = (await resp.json()) as {
+        choices?: { message?: { content?: string } }[];
+      };
+      const content = data.choices?.[0]?.message?.content?.trim();
+      if (!content) throw new Error(`${provider} (${model}) returned empty reply`);
+      const latency = Date.now() - startedAt;
+      recordAiAttemptSuccess(modelHealthKey, latency);
+      recordAiAttemptSuccess(provider, latency);
+      return { content, modelUsed: `${provider}/${model}` };
+    } catch (err) {
+      lastErr = err;
+      recordAiAttemptFailure(modelHealthKey, err);
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  recordAiAttemptFailure(provider, lastErr);
+  throw lastErr instanceof Error ? lastErr : new Error(`${provider} failed`);
 }

@@ -404,20 +404,31 @@ export function TeamSaasView({
                       {info?.label || id}
                     </p>
                     <p className="text-[11px] text-slate-500 font-mono truncate">
-                      {info?.model || 'default'}
+                      {info?.activeModel || info?.model || 'default'}
+                      {Array.isArray(info?.fallbackModels) && info.fallbackModels.length > 1
+                        ? ` (+${info.fallbackModels.length - 1} অটো-ফলব্যাক)`
+                        : ''}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span
-                    className={`px-2 py-0.5 text-[11px] font-medium rounded-md border ${
-                      configured
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-slate-100 text-slate-500 border-slate-200'
-                    }`}
-                  >
-                    {configured ? 'সার্ভারে যুক্ত আছে' : 'সার্ভারে যুক্ত নেই'}
-                  </span>
+                  {info?.status === 'cooldown' ? (
+                    <span className="px-2 py-0.5 text-[11px] font-medium rounded-md border bg-amber-50 text-amber-900 border-amber-200 tabular-nums">
+                      কুলডাউন ({info.cooldownSeconds || 0}s)
+                    </span>
+                  ) : (
+                    <span
+                      className={`px-2 py-0.5 text-[11px] font-medium rounded-md border ${
+                        configured
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-slate-100 text-slate-500 border-slate-200'
+                      }`}
+                    >
+                      {configured
+                        ? `সক্রিয়${typeof info?.lastLatencyMs === 'number' ? ` · ${Math.round(info.lastLatencyMs)}ms` : ''}`
+                        : 'সার্ভারে যুক্ত নেই'}
+                    </span>
+                  )}
                   <button
                     type="button"
                     disabled={idx === 0}

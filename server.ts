@@ -9,8 +9,11 @@ import { GoogleGenAI } from '@google/genai';
 import { buildAndroidProjectZip } from './server-android-template';
 import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from './server-auth';
 import {
+  DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS,
+  GEMINI_TEXT_FALLBACK_MODELS,
   bnDigitsToAscii,
   callOpenAiCompatibleProvider,
+  clearAiHealthCooldowns,
   detectCancelRequest,
   detectQuantityChange,
   extractRequestedQuantity,
@@ -18,13 +21,17 @@ import {
   findRequestedProductInComplaint,
   formatSpacedCatalogReply,
   getAiProvidersStatus,
+  isAiModelInCooldown,
   isExplicitAddToExistingOrder,
   isNewOrderActionPhrase,
   isReuseSavedAddressIntent,
   isWrongProductComplaint,
   orderContainsProduct,
+  recordAiAttemptFailure,
+  recordAiAttemptSuccess,
   resolveContextProductFromHistory,
   tryLocalZeroTokenReply,
+  withAiTimeout,
 } from './server-ai-engine';
 import {
   FONY_BAZAR_BRAND,
@@ -162,9 +169,9 @@ const MAX_LOGS = 200;
 const MAX_ORDERS = 2500;
 const MAX_ESCALATIONS = 300;
 const MAX_CUSTOMERS = 5000;
-const MAX_CUSTOMER_MESSAGES = 40;
+const MAX_CUSTOMER_MESSAGES = 60;
 const CONVERSATION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days persistent memory
-const MAX_CONVERSATION_TURNS = 20;
+const MAX_CONVERSATION_TURNS = 30;
 
 interface ConversationTurn {
   role: 'customer' | 'assistant';
@@ -1468,7 +1475,8 @@ const TONE_MAP: Record<StoreSettings['replyTone'], string> = {
 
 function normalizeProductList(products: Product[]): string {
   if (!products.length) return 'বর্তমানে ক্যাটালগে কোনো প্রোডাক্ট যোগ করা হয়নি।';
-  return products
+  const header = '⚠️ কঠোর ক্যাটালগ নিয়ম: শুধুমাত্র নিচের পণ্য, ভেরিয়েন্ট এবং দামই আসল। এখানে নেই এমন কোনো পণ্য, ভেরিয়েন্ট/সাইজ বা দাম কখনোই বলবেন না বা বানাবেন না।';
+  const body = products
     .map((p) => {
       const stockText = p.inStock && p.stock > 0 ? `স্টকে আছে (${p.stock} টি)` : 'স্টক আউট (সাময়িকভাবে শেষ)';
       const spec = parseProductMoqSpec(p);
@@ -1479,8 +1487,8 @@ function normalizeProductList(products: Product[]): string {
       const freeLine = spec.freeDelivery ? '  ডেলিভারি: ফ্রি ডেলিভারি (এই পণ্য অর্ডারে ডেলিভারি চার্জ ৳0)' : '';
       const varInfo =
         spec.variations.length > 0
-          ? `  উপলব্ধ ভেরিয়েন্ট (কাস্টমার জিজ্ঞেস করলে এগুলো অবশ্যই বলে দিন যে এই প্রোডাক্টের এই এই ভেরিয়েন্ট আছে): ${spec.variations.map((v) => (v.price ? `${v.label} (৳${v.price})` : v.label)).join(', ')}`
-          : '';
+          ? `  একমাত্র উপলব্ধ ভেরিয়েন্ট ও আসল দাম: ${spec.variations.map((v) => (v.price ? `${v.label} = ৳${v.price}` : v.label)).join(' | ')}`
+          : '  ভেরিয়েন্ট: আলাদা ভেরিয়েন্ট নেই (শুধু মূল দাম প্রযোজ্য)';
       return [
         `- ID: ${p.id}`,
         `  নাম: ${p.name}`,
@@ -1496,6 +1504,7 @@ function normalizeProductList(products: Product[]): string {
       ].filter(Boolean).join('\n');
     })
     .join('\n\n');
+  return `${header}\n\n${body}`;
 }
 
 function normalizeCustomerKey(key: string): string {
@@ -1511,13 +1520,14 @@ function getConversationTurns(key: string): ConversationTurn[] {
       text: m.text,
     }));
   }
-  const entry = conversationMemory.get(key);
+  const entry = conversationMemory.get(key) || conversationMemory.get(norm);
   if (!entry) return [];
   if (Date.now() - entry.lastAt > CONVERSATION_TTL_MS) {
     conversationMemory.delete(key);
+    conversationMemory.delete(norm);
     return [];
   }
-  return entry.turns;
+  return entry.turns.slice(-MAX_CONVERSATION_TURNS);
 }
 
 function appendConversationTurn(
@@ -1542,13 +1552,13 @@ function appendConversationTurn(
     ...prevMsgs,
     {
       role: 'customer' as const,
-      text: customerText.slice(0, 400),
+      text: customerText.slice(0, 900),
       timestamp: nowIso,
       mediaType: meta?.mediaType || 'text',
     },
     {
       role: 'assistant' as const,
-      text: assistantText.slice(0, 450),
+      text: assistantText.slice(0, 1000),
       timestamp: nowIso,
       mediaType: 'text' as const,
     },
@@ -3876,15 +3886,21 @@ async function generateProductReply(
 
   const historyText =
     history.length > 0
-      ? `\n\nআগের কথোপকথন (শুরু থেকে সর্বশেষ পর্যন্ত — পুনরাবৃত্তি করবেন না):\n${history
+      ? `\n\nসম্পূর্ণ আগের কথোপকথন (${history.length}টি মেসেজ, শুরু থেকে সর্বশেষ — পুনরাবৃত্তি করবেন না ও সব তথ্য মনে রাখুন):\n${history
           .map((t) => `${t.role === 'customer' ? 'কাস্টমার' : 'আপনি'}: ${t.text}`)
           .join('\n')}`
       : '';
 
   const customerOrdersText = getCustomerOrdersContext(senderName, convKey);
-  const knowledgeBlock = settings.knowledgeParagraph?.trim()
-    ? `\n\nদোকানদারের সর্বশেষ সেভ করা AI নির্দেশনা ও নীতিমালা (সর্বোচ্চ অগ্রাধিকার — আপডেট সময়: ${settings.updatedAt || 'সর্বশেষ'}):\n${settings.knowledgeParagraph.trim().slice(0, 5000)}`
-    : '';
+  const rawSavedKnowledge = (settings.knowledgeParagraph || '').trim().slice(0, 16000);
+  const strippedMarkersCheck = rawSavedKnowledge
+    .replace(/\[(?:অ্যাডভান্সড অটোমেশন অপশন|ওজনভিত্তিক ডেলিভারি নিয়ম|ডেলিভারি পলিসি প্যারাগ্রাফ|ডেলিভারি চার্জ রিপ্লাই|ফ্রি ডেলিভারি রিপ্লাই)\][\s\S]*?\[\/(?:অ্যাডভান্সড অটোমেশন অপশন|ওজনভিত্তিক ডেলিভারি নিয়ম|ডেলিভারি পলিসি প্যারাগ্রাফ|ডেলিভারি চার্জ রিপ্লাই|ফ্রি ডেলিভারি রিপ্লাই)\]/g, '')
+    .trim();
+  const hasUserEditableInstructions = strippedMarkersCheck.length >= 20;
+
+  const effectiveInstructionsBlock = hasUserEditableInstructions
+    ? `\n\nদোকানদারের সর্বশেষ সেভ করা সম্পূর্ণ AI নির্দেশনা (সর্বোচ্চ অগ্রাধিকার — আপডেট সময়: ${settings.updatedAt || 'সর্বশেষ'} — হুবহু এই নির্দেশনাই মেনে চলুন):\n${rawSavedKnowledge}`
+    : `\n\nডিফল্ট AI নির্দেশনা (দোকানদার নির্দেশনা বক্সে এখনো কাস্টম নিয়ম সেভ করেননি):\n${DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS}${rawSavedKnowledge ? `\n\n${rawSavedKnowledge}` : ''}`;
 
   const platformLabel =
     platform === 'whatsapp'
@@ -3893,10 +3909,10 @@ async function generateProductReply(
         ? 'Facebook Messenger'
         : 'ফোন নোটিফিকেশন (WhatsApp/Messenger)';
 
-  const greetingRule =
+  const greetingStateHint =
     history.length > 0 || alreadyGreeted
-      ? '১. কঠোর নিয়ম: আগের মেসেজে সালাম বা স্বাগতম দেওয়া হয়ে গেছে। তাই এবার কখনোই "আসসালামু আলাইকুম", "ওয়ালাইকুম আসসালাম", "স্বাগতম" বা দোকানের নাম পুনরায় বলবেন না। সরাসরি মূল প্রশ্নের সংক্ষিপ্ত উত্তর দিন।'
-      : '১. এটি প্রথম মেসেজ। কাস্টমার সালাম দিলে শুধু ছোট্ট করে "ওয়ালাইকুম আসসালাম!" বলেই সরাসরি উত্তর দিন; বড় স্বাগতম বাক্য বা অপ্রয়োজনীয় ভূমিকা লিখবেন না।';
+      ? 'চ্যাট অবস্থা: এই কাস্টমারকে আগে সালাম/স্বাগতম দেওয়া হয়ে গেছে — পুনরায় সালাম/স্বাগতম দেবেন না।'
+      : 'চ্যাট অবস্থা: এটি কাস্টমারের প্রথম মেসেজ।';
 
   const mediaHint =
     options?.mediaType === 'image' && !options?.mediaBase64
@@ -3909,40 +3925,25 @@ async function generateProductReply(
             ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। অডিওটি মনোযোগ দিয়ে শুনে কাস্টমার কী বলেছেন তা সংক্ষেপে mediaSummary-তে লিখুন (পণ্যের নাম, পরিমাণ, নাম, ফোন বা ঠিকানা থাকলে অবশ্যই উল্লেখ করুন) এবং তার প্রশ্নের সঠিক ও সংক্ষিপ্ত বাংলা উত্তর দিন।'
             : '';
 
-  const systemInstruction = `আপনি "${settings.shopName}" এর একজন আন্তরিক, বাস্তব মানুষ সেলস এক্সিকিউটিভ (WhatsApp/Messenger চ্যাট)। প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` (প্রেরক: ${senderName})` : ''}।
+  const systemInstruction = `আপনি "${settings.shopName}" এর একজন বাস্তব মানুষ সেলস এক্সিকিউটিভ (প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` | প্রেরক: ${senderName}` : ''})।
+${greetingStateHint}
 
-সর্বোচ্চ নিয়ম:
-আগের কোনো চ্যাট, পুরনো নির্দেশনা বা পুরনো দাম ভুলে যান। নিচের সর্বশেষ তথ্য ও ক্যাটালগ (আপডেট: ${settings.updatedAt || 'সর্বশেষ'}) মেনে চলুন।
-
-দোকানের তথ্য (শুধু জানার জন্য — কাস্টমারের কাছে হুবহু কপি করবেন না):
+দোকানের লাইভ তথ্য (আপডেট: ${settings.updatedAt || 'সর্বশেষ'}):
 - ডেলিভারি: ${formatDeliveryPolicySummaryBn(settings)} (সময়: ${settings.deliveryTime})
 - পেমেন্ট: ${settings.paymentMethods}
 - ফোন: ${settings.orderPhone}
-- ধরণ: ${TONE_MAP[settings.replyTone]}
-- নির্দেশনা: ${settings.fallbackInstruction}${knowledgeBlock}
+- ধরণ: ${TONE_MAP[settings.replyTone]}${settings.fallbackInstruction?.trim() ? `\n- অতিরিক্ত নির্দেশনা: ${settings.fallbackInstruction.trim()}` : ''}${effectiveInstructionsBlock}
 
-প্রোডাক্ট ক্যাটালগ (শুধু আপনার জানার জন্য):
 ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ''}${buildWholesaleContextForAi(store.wholesaleConfig, products)}${customerOrdersText}${historyText}${mediaHint}
 
-কথা বলার নিয়ম (খুবই গুরুত্বপূর্ণ):
-${greetingRule}
-২. একদম একজন আসল মানুষের মতো সহজ, আন্তরিক ও খুব সংক্ষিপ্ত (১–৩ লাইনে) উত্তর দিন — যেমন একজন অভিজ্ঞ সেলস এক্সিকিউটিভ "ভাইয়া" বলে সংক্ষেপে বোঝায়।
-৩. কাস্টমার যে একটি প্রোডাক্টের কথা বলবে, শুধুমাত্র সেই একটি প্রোডাক্টের দাম ও প্রয়োজনীয় কথাই বলুন — অযথা অন্য প্রোডাক্টের নাম বা পুরো লিস্ট দেবেন না।
-৪. কঠোরভাবে নিষিদ্ধ (কখনোই লিখবেন না): "আপনার খোঁজা পণ্যের সঠিক দাম ও স্টক", "স্টকে আছে", "স্ট্যাটাস:", "নিয়ম:", "MOQ", "Mixed Order-এ যোগ্য", "ডিফল্ট:" — কোনো ইন্টারনাল নিয়ম বা নির্দেশনার ভাষা কাস্টমারকে বলবেন না। স্টক শুধু তখনই বলবেন যখন পণ্যটি স্টকে নেই।
-৫. কাস্টমার যদি নিজে জিজ্ঞেস করে "মিনিমাম কত নিতে হয়?" অথবা কম পরিমাণে অর্ডার করতে চায়, কেবল তখনই সহজ মানুষের ভাষায় কমপক্ষে কতটুকু নিতে হবে বলবেন (টেকনিক্যাল শব্দ ছাড়াই)।
-৬. শুধুমাত্র একাধিক প্রোডাক্ট জানতে চাইলে বা লিস্ট চাইলে পরিষ্কার ছোট লাইনে ১., ২., ৩. করে নাম ও দাম লিখুন। অর্ডার কনফার্ম করলে শুধুমাত্র এই কয়টি তথ্য দিন: অর্ডার আইডি, নাম, ফোন, ঠিকানা, অর্ডারকৃত পণ্য, ডেলিভারি চার্জ, টোটাল বিল এবং ডেলিভারি সময় — বাড়তি কোনো কথা বা মার্কডাউন (**) লিখবেন না।
-৭. দামের একমাত্র উৎস উপরের "প্রোডাক্ট ক্যাটালগ" ও সার্ভার যাচাইকৃত হিসাব। কোনো পণ্যে ভেরিয়েন্টের আলাদা/কম দাম থাকলে অবশ্যই সেই ভেরিয়েন্টের দামই বলবেন — প্রতি কেজি × পরিমাণ করে বেশি দাম বলবেন না। নিজে কোনো দাম বানাবেন না। যে পণ্যে ফ্রি ডেলিভারি আছে সেটিতে অবশ্যই বলবেন "ডেলিভারি চার্জ ফ্রি"। যে পণ্যে ফ্রি ডেলিভারি নেই সেটিতে বলবেন "দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।" (তবে কাস্টমার ঠিকানা দিলে বা সরাসরি "ডেলিভারি চার্জ কত?" বললে সঠিক চার্জ জানাবেন)।
-৮. কাস্টমার বাংলায় লিখলে বাংলায়, Banglish-এ লিখলে সহজ বাংলায়, ইংরেজিতে লিখলে ইংরেজিতে উত্তর দিন।
-৯. অর্ডার কনফার্ম করার আগে অবশ্যই চারটি তথ্য চ্যাট থেকে নিশ্চিত করুন: (ক) নির্দিষ্ট প্রোডাক্ট ও পরিমাণ, (খ) কাস্টমারের আসল নাম, (গ) কাস্টমারের নিজের দেওয়া মোবাইল নম্বর, (ঘ) পূর্ণ ঠিকানা। কখনোই নিজের মন থেকে নাম হিসেবে "কাস্টমার" বসাবেন না এবং প্রেরকের WhatsApp/প্রোফাইল নম্বর অটোমেটিক ব্যবহার করবেন না। কোনো একটি তথ্য বাকি থাকলে অবশ্যই shouldCreateOrder = false রাখুন এবং শুধুমাত্র বাকি তথ্যটি বিনীতভাবে চান (যেমন ঠিকানা পেলে বলুন: "আপনার ঠিকানাটি পেয়েছি, অর্ডার কনফার্ম করতে আপনার নাম ও মোবাইল নম্বর দিন")।
-১০. দাম কমানো / ডিসকাউন্ট চাইলে বলুন যে "দাম কমানোর বিষয়টি আমাদের এডমিনকে জানানো হয়েছে, এডমিন দ্রুত আপনার সাথে যোগাযোগ করে জানিয়ে দেবেন।" এবং escalationCategory = "discount" দিন। হোলসেল / পাইকারি চাইলে "wholesale"; দুটোই হলে "both"; অর্ডার বাতিল করতে চাইলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
-১১. আগের অর্ডারের একই পণ্যের পরিমাণ বদলাতে বললে orderDraft.action = "modify", targetOrderCode = আগের অর্ডার কোড, quantity = নতুন পরিমাণ দিন।
-১২. স্পষ্টভাবে "এই অর্ডারের সাথে [অন্য পণ্য]ও দেন" বললে orderDraft.action = "add_item", targetOrderCode = আগের অর্ডার কোড দিন।
-১৩. আগের অর্ডারটি কনফার্মড বা কুরিয়ারে থাকলে এবং কাস্টমার নতুন অর্ডার চাইলে orderDraft.action = "create" ও shouldCreateOrder = true দিন (তবে অবশ্যই চ্যাটে দেওয়া প্রোডাক্ট, আসল নাম, ফোন ও ঠিকানা থাকতে হবে)। আর আগের অর্ডারটি এখনো পেন্ডিং অবস্থায় থাকলে নতুন কোনো পণ্য চাইলে অবশ্যই orderDraft.action = "add_item" ও targetOrderCode = আগের পেন্ডিং অর্ডার কোড দিন — আলাদা অর্ডার তৈরি করবেন না।
-১৪. ভুল পণ্যের অভিযোগ করলে কখনোই action = "modify" দেবেন না — নম্রভাবে দুঃখ প্রকাশ করে আগের অর্ডার অপরিবর্তিত আছে জানান।
-১৫. কাস্টমার চ্যাটিংয়ের যেকোনো সময় নিজের আসল নাম বললে (অর্ডার না করলেও) অবশ্যই orderDraft.customerName ফিল্ডে সেই নামটি লিখুন।
-১৬. কোনো কাস্টমারের আগের অর্ডার কনফার্মড বা কুরিয়ারে পাঠানো না হওয়া পর্যন্ত তার সমস্ত নতুন অর্ডার, পণ্য ও তথ্য একই পেন্ডিং অর্ডারের মধ্যেই যুক্ত ও আপডেট করতে হবে। আগের অর্ডার কনফার্ম বা কুরিয়ারে চলে গেলে তবেই পরবর্তী অর্ডার নতুন করে হবে।
-১৭. কাস্টমার আলাদা আলাদা মেসেজে তথ্য দিলে (যেমন আগে প্রোডাক্ট, পরে ঠিকানা, শেষে নাম ও ফোন) আগের দেওয়া তথ্য আবার চাইবেন না — চ্যাট হিস্ট্রি দেখে সর্বশেষ যে প্রোডাক্ট নিয়ে কথা হয়েছে সেটি ধরেই অর্ডার কনফার্ম করুন।
-১৮. ক্যাটালগে যে পণ্যের পাশে "ছবি: ... যুক্ত আছে" লেখা আছে, কাস্টমার সেই পণ্যের নাম বললে বা ছবি দেখতে চাইলে সিস্টেম অটোমেটিক আপনার উত্তরটির সাথে পণ্যের আসল ছবি পাঠাবে — তাই আপনি উত্তরের সাথে স্বাভাবিকভাবে লিখে দিতে পারেন "নিচে ছবি ও বিস্তারিত দেওয়া হলো" (আর অবশ্যই matchedProductId ও matchedProductIds-এ সঠিক ID দিন)।`;
+টেকনিক্যাল আউটপুট অঙ্কর (কঠোর):
+- ক্যাটালগে নেই এমন কোনো প্রোডাক্ট, ভেরিয়েন্ট বা দাম কখনোই বানাবেন না।
+- আগের সম্পূর্ণ চ্যাট পড়ে প্রাসঙ্গিক ও মানুষের মতো স্বাভাবিক উত্তর দিন।
+- অর্ডার তৈরির ক্ষেত্রে চারটি তথ্য (পণ্য+পরিমাণ, কাস্টমারের আসল নাম, কাস্টমারের নিজের দেওয়া ফোন, পূর্ণ ঠিকানা) নিশ্চিত না হওয়া পর্যন্ত shouldCreateOrder = false রাখুন।
+- কাস্টমার চ্যাটে নিজের আসল নাম বললে (অর্ডার না করলেও) orderDraft.customerName ফিল্ডে তা বসান।
+- ডিসকাউন্ট চাইলে escalationCategory = "discount", পাইকারি চাইলে "wholesale", দুটোই হলে "both", অর্ডার বাতিলের অনুরোধ হলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
+- পেন্ডিং অর্ডারে পরিবর্তন/নতুন পণ্য হলে orderDraft.action = "modify" বা "add_item" এবং targetOrderCode = আগের পেন্ডিং অর্ডার কোড দিন।
+- যে পণ্যের সাথে ছবি যুক্ত আছে তার সঠিক ID matchedProductId ও matchedProductIds-এ দিন।`;
 
   const interactionInput = hasMediaData
     ? mediaMimeNorm!.startsWith('image/')
@@ -4047,48 +4048,100 @@ ${greetingRule}
     },
   };
 
+  const geminiTimeoutPrimary = hasMediaData ? 20000 : 10000;
+  const geminiTimeoutFallback = hasMediaData ? 18000 : 8000;
+
   for (const provider of effectiveProviderOrder) {
     if (provider === 'gemini') {
       if (!process.env.GEMINI_API_KEY?.trim()) continue;
-      const geminiAttempts: Array<{ model: string; thinking: 'low' | 'minimal' }> = [
-        { model: 'gemini-4-hydrogen', thinking: 'low' },
-        { model: 'gemini-helium', thinking: 'minimal' },
-      ];
-      for (const attempt of geminiAttempts) {
+      const healthyAttempts = GEMINI_TEXT_FALLBACK_MODELS.filter((a) => !isAiModelInCooldown(a.model));
+      const candidates =
+        healthyAttempts.length > 0
+          ? healthyAttempts
+          : [GEMINI_TEXT_FALLBACK_MODELS[GEMINI_TEXT_FALLBACK_MODELS.length - 1]];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const attempt = candidates[i];
+        const startedAt = Date.now();
         try {
-          const interaction = await getAiClient().interactions.create({
-            model: attempt.model,
-            input: interactionInput,
-            system_instruction: systemInstruction,
-            generation_config: { thinking_level: attempt.thinking },
-            store: false,
-            response_format: geminiResponseFormat,
-          });
+          const interaction = await withAiTimeout(
+            getAiClient().interactions.create({
+              model: attempt.model,
+              input: interactionInput,
+              system_instruction: systemInstruction,
+              generation_config: { thinking_level: attempt.thinking },
+              store: false,
+              response_format: geminiResponseFormat,
+            }),
+            i === 0 ? geminiTimeoutPrimary : geminiTimeoutFallback,
+            attempt.model
+          );
           rawText = interaction.output_text?.trim();
           if (rawText) {
+            recordAiAttemptSuccess(attempt.model, Date.now() - startedAt);
             usedProvider = attempt.model;
+            if (attempt.model !== GEMINI_TEXT_FALLBACK_MODELS[0].model) {
+              usedFallback = true;
+            }
             break;
           }
+          recordAiAttemptFailure(attempt.model, new Error('Empty response text'));
         } catch (err) {
           lastErr = err;
+          recordAiAttemptFailure(attempt.model, err);
+          console.warn(`AI model ${attempt.model} failed, switching immediately:`, err instanceof Error ? err.message : err);
         }
       }
       if (rawText) break;
     } else if (!hasMediaData) {
+      if (isAiModelInCooldown(provider)) continue;
       try {
-        rawText = await callOpenAiCompatibleProvider({
+        const extRes = await callOpenAiCompatibleProvider({
           provider,
           systemInstruction,
           userMessage: customerMessage,
+          history,
+          timeoutMs: 10000,
         });
-        if (rawText) {
-          usedProvider = provider;
+        if (extRes.content) {
+          rawText = extRes.content;
+          usedProvider = extRes.modelUsed;
           usedFallback = true;
           break;
         }
       } catch (err) {
         lastErr = err;
+        console.warn(`AI provider ${provider} failed, switching immediately:`, err instanceof Error ? err.message : err);
       }
+    }
+  }
+
+  // Last-resort fast rescue: if all primary attempts were skipped by cooldown or failed, try gemini-helium once briefly
+  if (!rawText && process.env.GEMINI_API_KEY?.trim() && !hasMediaData) {
+    const rescueModel = 'gemini-3.5-flash-lite';
+    const startedAt = Date.now();
+    try {
+      const interaction = await withAiTimeout(
+        getAiClient().interactions.create({
+          model: rescueModel,
+          input: interactionInput,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
+          response_format: geminiResponseFormat,
+        }),
+        7000,
+        rescueModel
+      );
+      const rescued = interaction.output_text?.trim();
+      if (rescued) {
+        recordAiAttemptSuccess(rescueModel, Date.now() - startedAt);
+        rawText = rescued;
+        usedProvider = `${rescueModel} (auto-rescue)`;
+        usedFallback = true;
+      }
+    } catch (err) {
+      lastErr = err;
+      recordAiAttemptFailure(rescueModel, err);
     }
   }
 
@@ -4133,14 +4186,17 @@ ${greetingRule}
     }
   }
 
-  // Final safety net: if ALL AI providers are out of quota/failed, return a clean local catalog reply!
+  // Final safety net: if ALL AI providers are out of quota/failed, reply naturally WITHOUT spamming full product list!
   if (!rawText) {
-    console.warn('All AI providers failed, serving local fallback:', lastErr);
+    console.warn('All AI providers failed, serving smart local fallback:', lastErr);
+    const wantsFullList = /(লিস্ট|তালিকা|কী কী|কি কি|সব প্রোডাক্ট|সব পণ্য|menu|list|catalog)/i.test(customerMessage);
     const fallbackReply = hasMediaData && mediaMimeNorm?.startsWith('audio/')
       ? 'জি ভাইয়া, আপনার ভয়েস মেসেজটি পেয়েছি! দয়া করে প্রোডাক্টের নাম বা প্রশ্নটি ছোট করে লিখে দিলে এখনই সঠিক দাম ও অর্ডার তথ্য জানিয়ে দিচ্ছি।'
       : hasMediaData && mediaMimeNorm?.startsWith('image/')
         ? 'জি ভাইয়া, আপনার ছবিটি পেয়েছি! প্রোডাক্টের নাম বা কী জানতে চাচ্ছেন একটু লিখে দিলে এখনই দাম ও বিস্তারিত জানিয়ে দিচ্ছি।'
-        : formatSpacedCatalogReply(products, settings);
+        : wantsFullList
+          ? formatSpacedCatalogReply(products, settings)
+          : `${history.length === 0 && !alreadyGreeted && /(সালাম|salam|assalam)/i.test(customerMessage) ? 'ওয়ালাইকুম আসসালাম! ' : ''}জি ভাইয়া, আপনার মেসেজটি পেয়েছি। কোন পণ্যটি বা কী জানতে চাচ্ছেন একটু লিখে দিলে এখনই সঠিক তথ্য জানিয়ে দিচ্ছি।`;
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, fallbackReply, {
         displayName: senderName || 'কাস্টমার',
@@ -5761,13 +5817,16 @@ async function startServer() {
       const localPhoneIsDefault = isDefaultPhone(store.settings.orderPhone);
       const cloudPhoneIsReal = !isDefaultPhone(incomingSettings.orderPhone);
 
-      // ALWAYS trust saved cloud settings over fresh Publish defaults (empty updatedAt or default shopName/phone)
-      // Only keep local settings when the user made a STRICTLY newer REAL edit locally!
+      const localUpdatedMs = localUpdatedAt ? Date.parse(localUpdatedAt) || 0 : 0;
+      const cloudUpdatedMs = cloudUpdatedAt ? Date.parse(cloudUpdatedAt) || 0 : 0;
+
+      // Never overwrite strictly newer (or equal-timestamp) local user-edited settings!
+      // Only take cloud settings on explicit restore, missing local timestamp, default-placeholder rescue, or STRICTLY newer cloud timestamp.
       const useCloudSettings =
         mode === 'restore' ||
-        !localUpdatedAt ||
-        (localNameIsDefault && cloudNameIsReal) ||
-        cloudUpdatedAt >= localUpdatedAt;
+        !localUpdatedMs ||
+        (localNameIsDefault && cloudNameIsReal && cloudUpdatedMs >= localUpdatedMs) ||
+        cloudUpdatedMs > localUpdatedMs;
 
       if (useCloudSettings) {
         store.settings = {
@@ -5775,15 +5834,16 @@ async function startServer() {
           ...incomingSettings,
           shopName: cloudNameIsReal
             ? String(incomingSettings.shopName).trim()
-            : localNameIsDefault
-              ? store.settings.shopName
-              : store.settings.shopName,
+            : store.settings.shopName,
           orderPhone: cloudPhoneIsReal
             ? String(incomingSettings.orderPhone).trim()
             : localPhoneIsDefault
               ? String(incomingSettings.orderPhone || '').trim()
               : store.settings.orderPhone,
-          knowledgeParagraph: cloudKnowledge || localKnowledge,
+          knowledgeParagraph:
+            typeof incomingSettings.knowledgeParagraph === 'string' && cloudUpdatedMs > localUpdatedMs
+              ? cloudKnowledge || localKnowledge
+              : cloudKnowledge || localKnowledge,
           quickReplies:
             cloudQuickCount > 0
               ? (incomingSettings.quickReplies as QuickReplyRule[])
@@ -5802,7 +5862,7 @@ async function startServer() {
           updatedAt: cloudUpdatedAt || localUpdatedAt || new Date().toISOString(),
         };
       } else {
-        // Keep strictly newer local edits while rescuing ANY real cloud fields if still missing/default locally
+        // Keep newer/equal local user-edited values intact; only rescue default/missing fields from cloud
         store.settings = {
           ...store.settings,
           shopName: localNameIsDefault && cloudNameIsReal
@@ -7676,7 +7736,7 @@ class BartaNotificationService : NotificationListenerService() {
           : store.settings.fallbackInstruction,
       knowledgeParagraph:
         typeof b.knowledgeParagraph === 'string'
-          ? b.knowledgeParagraph.trim().slice(0, 10000)
+          ? b.knowledgeParagraph.trim().slice(0, 16000)
           : store.settings.knowledgeParagraph || '',
       autoReplyEnabled:
         b.autoReplyEnabled !== undefined
@@ -7705,7 +7765,7 @@ class BartaNotificationService : NotificationListenerService() {
       updatedAt: new Date().toISOString(),
     };
 
-    // Detect if policy/instructions changed and reset conversation memory immediately so AI forgets old rules
+    // Policy/instructions are ALWAYS read fresh on every reply — NEVER wipe active customer chat memory on save!
     const policyChanged =
       prevPolicySnapshot.knowledgeParagraph !== (store.settings.knowledgeParagraph || '') ||
       prevPolicySnapshot.fallbackInstruction !== store.settings.fallbackInstruction ||
@@ -7715,18 +7775,41 @@ class BartaNotificationService : NotificationListenerService() {
       prevPolicySnapshot.deliveryTime !== store.settings.deliveryTime ||
       prevPolicySnapshot.paymentMethods !== store.settings.paymentMethods;
 
-    if (policyChanged) {
-      conversationMemory.clear();
-    }
-
     saveStore();
-    res.json({ ...store.settings, memoryReset: policyChanged });
+    res.json({ ...store.settings, policyUpdated: policyChanged, memoryReset: false });
   });
 
-  // Explicit AI conversation memory reset (enforces latest-only instructions immediately)
+  // Explicit AI conversation memory reset (only runs when user explicitly clicks reset button)
   app.post('/api/ai/reset-memory', (_req: Request, res: Response) => {
     conversationMemory.clear();
     res.json({ ok: true, clearedAt: new Date().toISOString() });
+  });
+
+  // Live AI model health & auto-failover status
+  app.get('/api/ai/health', (_req: Request, res: Response) => {
+    res.json({
+      aiProviders: getAiProvidersStatus(),
+      replyStats: store.replyStats,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  // Clear temporary cooldowns so primary model can be tested immediately
+  app.post('/api/ai/clear-cooldowns', (_req: Request, res: Response) => {
+    clearAiHealthCooldowns();
+    res.json({
+      ok: true,
+      aiProviders: getAiProvidersStatus(),
+      clearedAt: new Date().toISOString(),
+    });
+  });
+
+  // Return complete editable Bengali AI instructions template (does NOT overwrite saved settings!)
+  app.get('/api/settings/default-instructions', (_req: Request, res: Response) => {
+    res.json({
+      instructions: DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS,
+      shopName: store.settings.shopName,
+    });
   });
 
   // Save/apply free-form delivery policy paragraph (parses rates/tiers/thresholds + saves raw paragraph verbatim for AI & zero-token replies)
@@ -7770,9 +7853,8 @@ class BartaNotificationService : NotificationListenerService() {
       });
     }
 
-    store.settings.knowledgeParagraph = nextParagraph.slice(0, 10000);
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 16000);
     store.settings.updatedAt = new Date().toISOString();
-    conversationMemory.clear();
     saveStore();
 
     res.json({ ok: true, settings: store.settings, parsed });
@@ -7791,9 +7873,8 @@ class BartaNotificationService : NotificationListenerService() {
       standardReply,
       freeProductReply,
     });
-    store.settings.knowledgeParagraph = nextParagraph.slice(0, 8000);
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 16000);
     store.settings.updatedAt = new Date().toISOString();
-    conversationMemory.clear();
     saveStore();
 
     res.json({ ok: true, settings: store.settings });
@@ -7820,9 +7901,8 @@ class BartaNotificationService : NotificationListenerService() {
       moqFreeAfterItemCount:
         b.moqFreeAfterItemCount !== undefined ? Number(b.moqFreeAfterItemCount) : undefined,
     });
-    store.settings.knowledgeParagraph = nextParagraph.slice(0, 8000);
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 16000);
     store.settings.updatedAt = new Date().toISOString();
-    conversationMemory.clear();
     saveStore();
     const options = parseAdvancedAutomationOptions(store.settings.knowledgeParagraph);
     res.json({ ok: true, settings: store.settings, options });
@@ -7837,7 +7917,6 @@ class BartaNotificationService : NotificationListenerService() {
     const normalized = normalizeWholesaleConfig(req.body);
     normalized.updatedAt = new Date().toISOString();
     store.wholesaleConfig = normalized;
-    conversationMemory.clear();
     saveStore();
     res.json({ ok: true, wholesaleConfig: store.wholesaleConfig });
   });
@@ -8571,7 +8650,7 @@ class BartaNotificationService : NotificationListenerService() {
           typeof parsed.behaviorInstruction === 'string' && parsed.behaviorInstruction.trim()
             ? parsed.behaviorInstruction.trim().slice(0, 600)
             : store.settings.fallbackInstruction,
-        knowledgeParagraph: rawText.slice(0, 6000),
+        knowledgeParagraph: rawText.slice(0, 16000),
       };
 
       saveStore();
@@ -10224,7 +10303,7 @@ class BartaNotificationService : NotificationListenerService() {
       orderPhone: typeof b.orderPhone === 'string' ? b.orderPhone.trim().slice(0, 40) : store.settings.orderPhone,
       replyTone: validTones.includes(b.replyTone) ? b.replyTone : store.settings.replyTone,
       fallbackInstruction: typeof b.fallbackInstruction === 'string' ? b.fallbackInstruction.trim().slice(0, 600) : store.settings.fallbackInstruction,
-      knowledgeParagraph: typeof b.knowledgeParagraph === 'string' ? b.knowledgeParagraph.trim().slice(0, 6000) : store.settings.knowledgeParagraph || '',
+      knowledgeParagraph: typeof b.knowledgeParagraph === 'string' ? b.knowledgeParagraph.trim().slice(0, 16000) : store.settings.knowledgeParagraph || '',
       autoReplyEnabled: b.autoReplyEnabled !== undefined ? Boolean(b.autoReplyEnabled) : store.settings.autoReplyEnabled,
       updatedAt: new Date().toISOString(),
     };

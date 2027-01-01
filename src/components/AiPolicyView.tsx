@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   CheckCircle2,
+  FileText,
   FlaskConical,
   PhoneCall,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Scale,
@@ -15,7 +18,7 @@ import {
   Truck,
   Upload,
 } from 'lucide-react';
-import type { Product, StoreSettings } from '../types';
+import type { AiProviderStatus, Product, ReplyStats, StoreSettings } from '../types';
 import { apiFetch } from '../utils/api';
 import { normalizeBdPhoneLocal } from '../utils/contact';
 import {
@@ -266,10 +269,39 @@ export function AiPolicyView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [aiProvidersHealth, setAiProvidersHealth] = useState<AiProviderStatus[]>([]);
+  const [aiReplyStats, setAiReplyStats] = useState<ReplyStats | null>(null);
+  const [loadingHealth, setLoadingHealth] = useState(false);
+  const [loadingDefaultTpl, setLoadingDefaultTpl] = useState(false);
+  const [lastSavedAtLabel, setLastSavedAtLabel] = useState<string | null>(null);
+
   const [debugInput, setDebugInput] = useState('');
   const [debugLoading, setDebugLoading] = useState(false);
   const [debugError, setDebugError] = useState<string | null>(null);
   const [debugResult, setDebugResult] = useState<DebugMoqResult | null>(null);
+
+  async function fetchAiHealth() {
+    setLoadingHealth(true);
+    try {
+      const res = await apiFetch('/api/ai/health');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.aiProviders)) {
+        setAiProvidersHealth(data.aiProviders as AiProviderStatus[]);
+      }
+      if (data.replyStats) {
+        setAiReplyStats(data.replyStats as ReplyStats);
+      }
+    } catch {
+      // silent refresh failure
+    } finally {
+      setLoadingHealth(false);
+    }
+  }
+
+  useEffect(() => {
+    void fetchAiHealth();
+  }, []);
 
   useEffect(() => {
     if (!isDirty) {
@@ -532,8 +564,13 @@ export function AiPolicyView({
       setDeliveryParagraph(extractDeliveryPolicyParagraph(data.knowledgeParagraph));
       setPolicyForm((prev) => ({ ...prev, orderPhone: data.orderPhone || normalizedHotline }));
       onSettingsSaved(data as StoreSettings);
+      const nowLabel = new Date().toLocaleTimeString('bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setLastSavedAtLabel(nowLabel);
       setStatusMsg(
-        'সব ডেলিভারি চার্জ, ওজনভিত্তিক নিয়ম ও সর্বশেষ AI নির্দেশনা সফলভাবে সেভ হয়েছে! আগের চ্যাট মেমরি রিসেট করে নতুন নিয়ম কার্যকর করা হয়েছে।'
+        `আপডেট হয়েছে (${nowLabel})! সব ডেলিভারি চার্জ ও সর্বশেষ AI নির্দেশনা সাথে সাথে চালু হয়েছে। চালু চ্যাট হিস্ট্রি অক্ষত রাখা হয়েছে।`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
@@ -560,13 +597,68 @@ export function AiPolicyView({
       setParagraphText(data.knowledgeParagraph || '');
       setDeliveryParagraph(extractDeliveryPolicyParagraph(data.knowledgeParagraph));
       onSettingsSaved(data as StoreSettings);
+      const nowLabel = new Date().toLocaleTimeString('bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setLastSavedAtLabel(nowLabel);
       setStatusMsg(
-        'সর্বশেষ AI নির্দেশনা সেভ হয়েছে! এখন থেকে অটো-রিপ্লাই ও অর্ডার যাচাইয়ে ঠিক এই নিয়মটিই কার্যকর হবে।'
+        `আপডেট হয়েছে (${nowLabel})! এখন থেকে AI সাথে সাথে আপনার সর্বশেষ নির্দেশনাই অনুসরণ করবে। আগের কথোপকথনের মেমরি নিরাপদ আছে।`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
     } finally {
       setSavingInstruction(false);
+    }
+  }
+
+  async function handleLoadDefaultInstructionsToEditor() {
+    setLoadingDefaultTpl(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await apiFetch('/api/settings/default-instructions');
+      const data = await res.json();
+      if (!res.ok || typeof data?.instructions !== 'string') {
+        throw new Error(data?.error || 'ডিফল্ট নির্দেশনা লোড করা যায়নি।');
+      }
+      const markerRegex =
+        /\[(?:অ্যাডভান্সড অটোমেশন অপশন|ওজনভিত্তিক ডেলিভারি নিয়ম|ডেলিভারি পলিসি প্যারাগ্রাফ|ডেলিভারি চার্জ রিপ্লাই|ফ্রি ডেলিভারি রিপ্লাই)\][\s\S]*?\[\/(?:অ্যাডভান্সড অটোমেশন অপশন|ওজনভিত্তিক ডেলিভারি নিয়ম|ডেলিভারি পলিসি প্যারাগ্রাফ|ডেলিভারি চার্জ রিপ্লাই|ফ্রি ডেলিভারি রিপ্লাই)\]/g;
+      const existingMarkers = (paragraphText || '').match(markerRegex) || [];
+      const existingPlain = (paragraphText || '').replace(markerRegex, '').trim();
+      const mergedText = [
+        data.instructions.trim(),
+        existingPlain ? `\n\n[আপনার আগের সংরক্ষিত নোট]\n${existingPlain}` : '',
+        existingMarkers.length > 0 ? `\n\n${existingMarkers.join('\n\n')}` : '',
+      ]
+        .filter(Boolean)
+        .join('')
+        .trim();
+      setParagraphText(mergedText);
+      setIsDirty(true);
+      setStatusMsg(
+        'সব বর্তমান নির্দেশনা বক্সে আনা হয়েছে! (কোনো কিছু অটো-ওভাররাইট হয়নি) — ইচ্ছামতো পরিবর্তন করে "আপডেট ও চালু করুন" বাটনে ক্লিক করুন।'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'সার্ভার ত্রুটি হয়েছে।');
+    } finally {
+      setLoadingDefaultTpl(false);
+    }
+  }
+
+  async function handleClearCooldowns() {
+    setLoadingHealth(true);
+    try {
+      const res = await apiFetch('/api/ai/clear-cooldowns', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.aiProviders)) {
+        setAiProvidersHealth(data.aiProviders as AiProviderStatus[]);
+        setStatusMsg('AI মডেলের কুলডাউন রিসেট হয়েছে — এখন প্রধান মডেল আবার চেষ্টা করবে।');
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingHealth(false);
     }
   }
 
@@ -694,8 +786,90 @@ export function AiPolicyView({
           </div>
         </div>
 
+        {/* Live AI Model Health & Auto-Failover Strip */}
+        {aiProvidersHealth.length > 0 && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <Activity className="h-3.5 w-3.5 text-teal-700" />
+                <span>অটো AI মডেল ফেইলওভার ও লাইভ স্ট্যাটাস</span>
+                {aiReplyStats?.lastProvider && (
+                  <span className="px-2 py-0.5 text-[10px] font-medium bg-white border border-slate-200 rounded text-slate-700">
+                    সর্বশেষ: {aiReplyStats.lastProvider}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {aiProvidersHealth.some((p) => p.status === 'cooldown') && (
+                  <button
+                    type="button"
+                    disabled={loadingHealth}
+                    onClick={handleClearCooldowns}
+                    className="h-7 px-2.5 text-[11px] font-medium bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-md cursor-pointer"
+                  >
+                    কুলডাউন রিসেট
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={loadingHealth}
+                  onClick={() => void fetchAiHealth()}
+                  className="h-7 px-2.5 text-[11px] font-medium bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingHealth ? 'animate-spin' : ''}`} />
+                  চেক
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {aiProvidersHealth.map((p) => {
+                const isHealthy = p.status === 'healthy';
+                const isCooldown = p.status === 'cooldown';
+                return (
+                  <span
+                    key={p.id}
+                    title={p.lastError || p.activeModel || p.model}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] border ${
+                      isCooldown
+                        ? 'bg-amber-50 text-amber-900 border-amber-200'
+                        : isHealthy
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-slate-100 text-slate-500 border-slate-200'
+                    }`}
+                  >
+                    <span className="font-semibold">{p.id.toUpperCase()}</span>
+                    <span className="opacity-80 truncate max-w-[140px]">
+                      {p.activeModel || p.model}
+                    </span>
+                    {isCooldown && (
+                      <span className="tabular-nums font-medium">
+                        ({p.cooldownSeconds || 0}s বিরতি)
+                      </span>
+                    )}
+                    {isHealthy && typeof p.lastLatencyMs === 'number' && (
+                      <span className="tabular-nums opacity-80">
+                        {Math.round(p.lastLatencyMs)}ms
+                      </span>
+                    )}
+                    {!p.configured && <span>(বন্ধ)</span>}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Quick 1-click instruction snippets */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={loadingDefaultTpl}
+            onClick={handleLoadDefaultInstructionsToEditor}
+            className="px-2.5 py-1 text-[11px] font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+          >
+            <FileText className="h-3 w-3" />
+            {loadingDefaultTpl ? 'আনা হচ্ছে...' : 'সব বর্তমান নির্দেশনা বক্সে আনুন'}
+          </button>
           {INSTRUCTION_SNIPPETS.map((snip) => (
             <button
               key={snip.label}
@@ -715,37 +889,43 @@ export function AiPolicyView({
         </div>
 
         <textarea
-          rows={9}
+          rows={11}
           value={paragraphText}
           onChange={(e) => {
             setParagraphText(e.target.value);
             setIsDirty(true);
             setStatusMsg(null);
           }}
-          placeholder="এখানে লিখুন AI কীভাবে কাস্টমারের সাথে কথা বলবে, দাম-MOQ-ডেলিভারি নিয়ম কী হবে, কখন অর্ডার কনফার্ম করবে..."
+          placeholder="এখানে লিখুন AI কীভাবে কাস্টমারের সাথে কথা বলবে, দাম-MOQ-ডেলিভারি নিয়ম কী হবে, কখন অর্ডার কনফার্ম করবে... (সব বর্তমান নির্দেশনা একসাথে দেখতে উপরের 'সব বর্তমান নির্দেশনা বক্সে আনুন' বাটনে ক্লিক করুন)"
           className="w-full p-3.5 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 resize-y leading-relaxed"
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <button
-            type="button"
-            disabled={resettingMemory}
-            onClick={handleResetMemory}
-            className="h-9 px-3.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 disabled:opacity-50 text-amber-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            {resettingMemory ? 'রিসেট হচ্ছে...' : 'আগের চ্যাট মেমরি ভুলে নতুন নিয়ম চালু'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={resettingMemory}
+              onClick={handleResetMemory}
+              className="h-9 px-3.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 disabled:opacity-50 text-amber-900 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {resettingMemory ? 'রিসেট হচ্ছে...' : 'র‍্যাম চ্যাট ক্যাশ রিসেট'}
+            </button>
+            <span className="text-[11px] text-slate-500 tabular-nums">
+              {paragraphText.length.toLocaleString('bn-BD')} / ১৬,০০০ অক্ষর
+              {lastSavedAtLabel ? ` · আপডেট: ${lastSavedAtLabel}` : ''}
+            </span>
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={savingInstruction}
               onClick={handleSaveInstructionOnly}
-              className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" />
-              {savingInstruction ? 'সেভ হচ্ছে...' : 'শুধু নির্দেশনা সেভ'}
+              {savingInstruction ? 'আপডেট হচ্ছে...' : 'আপডেট ও চালু করুন'}
             </button>
             <button
               type="button"

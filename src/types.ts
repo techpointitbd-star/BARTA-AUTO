@@ -25,6 +25,13 @@ export interface AiProviderStatus {
   label: string;
   configured: boolean;
   model: string;
+  activeModel?: string;
+  fallbackModels?: string[];
+  status?: 'healthy' | 'cooldown' | 'unconfigured';
+  cooldownSeconds?: number;
+  lastLatencyMs?: number | null;
+  lastError?: string | null;
+  lastSuccessAt?: string | null;
 }
 
 export interface ReplyStats {
