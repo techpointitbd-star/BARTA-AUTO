@@ -51,6 +51,8 @@ import {
   computeWholesaleCourierCharge,
   formatBdtInt,
   formatCourierRateLabel,
+  resolveWholesaleBaseUnitCost,
+  resolveWholesaleBaseUnitPrice,
   unitLabelBn,
 } from '../utils/wholesale';
 
@@ -80,6 +82,7 @@ interface WholesaleCalcItem {
   defaultUnitPrice: number;
   costPrice?: number;
   isCustom?: boolean;
+  isLoose?: boolean;
 }
 
 interface WholesaleCalcEntry {
@@ -87,6 +90,12 @@ interface WholesaleCalcEntry {
   name: string;
   category: string;
   subtitle: string;
+  unit: MoqUnit;
+  unitLabel: string;
+  baseUnitPrice: number;
+  baseUnitCost: number;
+  allowLooseQty: boolean;
+  minQty: number;
   retailUnitPrice: number | null;
   retailUnitLabel: string;
   packs: WholesalePackOption[];
@@ -403,16 +412,26 @@ export function ProductCalculator({
                 },
               ]
             : [];
-      if (activePacks.length === 0) continue;
+      const baseUnitPrice = resolveWholesaleBaseUnitPrice(r);
+      const baseUnitCost = resolveWholesaleBaseUnitCost(r);
+      const allowLooseQty = r.allowLooseQty !== false && baseUnitPrice > 0;
+      if (activePacks.length === 0 && baseUnitPrice <= 0) continue;
       const name = (r.productName || prod?.name || '').trim();
       if (!name) continue;
+      const effUnit: MoqUnit = activePacks[0]?.unit || r.unit || spec?.unit || 'kg';
       out.push({
         productId: r.productId,
         name,
         category: (r.category || prod?.category || 'অন্যান্য পণ্য').trim(),
         subtitle: (r.subtitle || '').trim(),
+        unit: effUnit,
+        unitLabel: unitLabelBn(effUnit),
+        baseUnitPrice,
+        baseUnitCost,
+        allowLooseQty,
+        minQty: Math.max(0.5, Number(r.minQty) || 1),
         retailUnitPrice: spec ? spec.unitPrice : null,
-        retailUnitLabel: spec ? spec.unitLabelBn : unitLabelBn(r.unit),
+        retailUnitLabel: spec ? spec.unitLabelBn : unitLabelBn(effUnit),
         packs: activePacks,
       });
     }
@@ -529,13 +548,26 @@ export function ProductCalculator({
         : Math.min(subtotal, Math.round(rawDisc));
     const afterDisc = Math.max(0, subtotal - discountAmount);
 
+    const isHomeInside = wsCourierId === 'home_inside';
+    const isHomeOutside = wsCourierId === 'home_outside';
+    const isHomeWeightMode = isHomeInside || isHomeOutside;
     const activeCourier =
-      wsCourierId === 'none'
+      wsCourierId === 'none' || isHomeWeightMode
         ? null
         : enabledWsCouriers.find((c) => c.id === wsCourierId) || null;
-    const autoCourierCharge = activeCourier
-      ? computeWholesaleCourierCharge(activeCourier, totalWeightKg)
-      : 0;
+    const homeRules = financeConfig?.courierRules || DEFAULT_PROFIT_LOSS_COURIER_RULES;
+    const homeRateInfo = isHomeWeightMode && wholesaleItems.length > 0
+      ? computeSteadfastHomeRate(
+          isHomeInside ? 'inside_dhaka' : 'outside_dhaka',
+          homeRules,
+          totalWeightKg
+        )
+      : null;
+    const autoCourierCharge = isHomeWeightMode
+      ? homeRateInfo?.cost || 0
+      : activeCourier
+        ? computeWholesaleCourierCharge(activeCourier, totalWeightKg)
+        : 0;
     const deliveryCharge =
       wsCourierOverride.trim() !== ''
         ? Math.max(0, Math.round(Number(wsCourierOverride) || 0))
@@ -545,11 +577,13 @@ export function ProductCalculator({
     const advance = Math.max(0, Math.min(grandTotal, Math.round(Number(wsAdvance) || 0)));
     const dueAmount = Math.max(0, grandTotal - advance);
     // Real courier subsidy when merchant lowers/waives courier charge below the active courier's actual rate
-    const actualCourierCost = activeCourier ? autoCourierCharge : 0;
+    const actualCourierCost = isHomeWeightMode || activeCourier ? autoCourierCharge : 0;
     const courierSubsidy = Math.max(0, actualCourierCost - deliveryCharge);
-    const courierFormulaText = activeCourier
-      ? `${activeCourier.label}${totalWeightKg > 0 ? ` · ${formatNumberBn(totalWeightKg)} কেজি` : ''}`
-      : '';
+    const courierFormulaText = isHomeWeightMode
+      ? `${isHomeInside ? 'হোম (ঢাকার ভেতরে)' : 'হোম (ঢাকার বাইরে)'}${homeRateInfo?.formulaText ? ` · ${homeRateInfo.formulaText}` : ''}`
+      : activeCourier
+        ? `${activeCourier.label}${totalWeightKg > 0 ? ` · ${formatNumberBn(totalWeightKg)} কেজি` : ''}`
+        : '';
     const revBaseBeforeDisc = hasAllCosts ? subtotal : Math.round(knownCostRev);
     const revBaseAfterDisc = hasAllCosts ? afterDisc : Math.round(knownCostRev) - discountAmount;
     const netProfit = hasAnyCost
@@ -572,6 +606,9 @@ export function ProductCalculator({
       discountAmount,
       afterDisc,
       activeCourier,
+      isHomeWeightMode,
+      isHomeInside,
+      isHomeOutside,
       autoCourierCharge,
       deliveryCharge,
       actualCourierCost,
@@ -614,7 +651,19 @@ export function ProductCalculator({
     const lines: string[] = [`${brand} — পাইকারি কোটেশন:`, ''];
     wholesaleItems.forEach((it, idx) => {
       const lineTotal = Math.round(it.qty * it.unitPrice);
-      if (quoteStyle === 'detailed') {
+      const isLoose = Boolean(it.isLoose || it.packId.startsWith('loose-'));
+      if (isLoose) {
+        const uBn = unitLabelBn(it.unit);
+        if (quoteStyle === 'detailed') {
+          lines.push(
+            `${idx + 1}. ${it.productName} (লুজ)\n   ${formatNumberBn(it.qty)} ${uBn} × ${formatBdtInt(it.unitPrice)}/${uBn} = ${formatBdtInt(lineTotal)}`
+          );
+        } else {
+          lines.push(
+            `${idx + 1}. ${it.productName} — ${formatNumberBn(it.qty)} ${uBn} × ${formatBdtInt(it.unitPrice)} = ${formatBdtInt(lineTotal)}`
+          );
+        }
+      } else if (quoteStyle === 'detailed') {
         lines.push(
           `${idx + 1}. ${it.productName} (${it.packLabel})\n   ${formatNumberBn(it.qty)} × ${formatBdtInt(it.unitPrice)} = ${formatBdtInt(lineTotal)}`
         );
@@ -628,19 +677,24 @@ export function ProductCalculator({
     lines.push('');
     lines.push(`পণ্যের মোট: ${formatBdtInt(wsTotals.subtotal)}`);
     if (wsTotals.totalWeightKg > 0) {
-      lines.push(`আনুমানিক ওজন/পরিমাণ: ${formatNumberBn(wsTotals.totalWeightKg)} কেজি/লিটার`);
+      lines.push(`মোট ওজন/পরিমাণ: ${formatNumberBn(wsTotals.totalWeightKg)} কেজি/লিটার`);
     }
     if (wsTotals.discountAmount > 0) {
       lines.push(
         `বিশেষ ছাড়${wsDiscountType === 'percent' ? ` (${wsDiscountValue}%)` : ''}: -${formatBdtInt(wsTotals.discountAmount)}`
       );
     }
-    if (wsTotals.activeCourier) {
+    if (wsTotals.isHomeWeightMode) {
+      const zoneLabel = wsTotals.isHomeInside ? 'ঢাকার ভেতরে' : 'ঢাকার বাইরে';
       lines.push(
-        `কুরিয়ার (${wsTotals.activeCourier.label}): ${wsTotals.deliveryCharge > 0 ? formatBdtInt(wsTotals.deliveryCharge) : 'আলোচনা সাপেক্ষে'}`
+        `হোম ডেলিভারি (${zoneLabel}${wsTotals.totalWeightKg > 0 ? `, ${formatNumberBn(wsTotals.totalWeightKg)} কেজি` : ''}): ${wsTotals.deliveryCharge === 0 ? 'ফ্রি (৳0)' : formatBdtInt(wsTotals.deliveryCharge)}`
+      );
+    } else if (wsTotals.activeCourier) {
+      lines.push(
+        `কুরিয়ার (${wsTotals.activeCourier.label}): ${wsTotals.deliveryCharge === 0 && wsCourierOverride.trim() === '0' ? 'ফ্রি (৳0)' : wsTotals.deliveryCharge > 0 ? formatBdtInt(wsTotals.deliveryCharge) : 'আলোচনা সাপেক্ষে'}`
       );
     } else if (wsTotals.deliveryCharge > 0) {
-      lines.push(`কুরিয়ার চার্জ: ${formatBdtInt(wsTotals.deliveryCharge)}`);
+      lines.push(`ডেলিভারি চার্জ: ${formatBdtInt(wsTotals.deliveryCharge)}`);
     } else {
       lines.push('ডেলিভারি: নিজস্ব পিকআপ / কুরিয়ার চার্জ প্রযোজ্য');
     }
@@ -654,10 +708,14 @@ export function ProductCalculator({
       lines.push(wsNote.trim());
     }
     lines.push('');
-    lines.push('সব পাইকারি ডেলিভারি পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ করতে হবে।');
+    lines.push(
+      wsTotals.isHomeWeightMode
+        ? 'হোম ডেলিভারি — আপনার ঠিকানায় পৌঁছে দেওয়া হবে।'
+        : 'সব পাইকারি পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ করতে হবে।'
+    );
     lines.push(`অর্ডার কনফার্ম করতে যোগাযোগ: ${localPhone} | WhatsApp: https://wa.me/${waNum}`);
     return lines.join('\n');
-  }, [wholesaleItems, settings.shopName, settings.orderPhone, quoteStyle, wsTotals, wsDiscountType, wsDiscountValue, wsNote]);
+  }, [wholesaleItems, settings.shopName, settings.orderPhone, quoteStyle, wsTotals, wsDiscountType, wsDiscountValue, wsCourierOverride, wsNote]);
 
   // Compute every line item with exact shared variant, MOQ pricing & private cost lookup
   const computedItems = useMemo(() => {
@@ -1178,22 +1236,75 @@ export function ProductCalculator({
     });
   }
 
+  function addWholesaleLoose(entry: WholesaleCalcEntry, qty = 5) {
+    const safeQty = Math.max(0.5, Math.round(qty * 100) / 100);
+    const loosePackId = `loose-${entry.productId}`;
+    setWholesaleItems((prev) => {
+      const idx = prev.findIndex(
+        (it) => !it.isCustom && it.productId === entry.productId && it.packId === loosePackId
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = {
+          ...next[idx],
+          qty: safeQty,
+        };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: `ws-loose-${entry.productId}-${Date.now()}`,
+          productId: entry.productId,
+          packId: loosePackId,
+          productName: entry.name,
+          packLabel: `লুজ / প্রতি ${entry.unitLabel}`,
+          qty: safeQty,
+          unit: entry.unit,
+          packQty: 1,
+          unitPrice: entry.baseUnitPrice,
+          defaultUnitPrice: entry.baseUnitPrice,
+          costPrice: entry.baseUnitCost > 0 ? entry.baseUnitCost : undefined,
+          isLoose: true,
+        },
+      ];
+    });
+  }
+
   function updateWholesaleItem(id: string, patch: Partial<WholesaleCalcItem>) {
     setWholesaleItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   }
 
   function switchWholesaleItemPack(item: WholesaleCalcItem, nextPackId: string) {
     const entry = wsEntryMap.get(item.productId);
-    const pk = entry?.packs.find((p) => p.id === nextPackId);
+    if (!entry) return;
+    if (nextPackId === `loose-${entry.productId}` && entry.baseUnitPrice > 0) {
+      const prevTotalUnits = Math.max(1, item.qty * (item.packQty || 1));
+      updateWholesaleItem(item.id, {
+        packId: `loose-${entry.productId}`,
+        packLabel: `লুজ / প্রতি ${entry.unitLabel}`,
+        unit: entry.unit,
+        packQty: 1,
+        qty: Math.round(prevTotalUnits * 100) / 100,
+        unitPrice: entry.baseUnitPrice,
+        defaultUnitPrice: entry.baseUnitPrice,
+        costPrice: entry.baseUnitCost > 0 ? entry.baseUnitCost : undefined,
+        isLoose: true,
+      });
+      return;
+    }
+    const pk = entry.packs.find((p) => p.id === nextPackId);
     if (!pk) return;
     updateWholesaleItem(item.id, {
       packId: pk.id,
       packLabel: pk.label,
       unit: pk.unit,
       packQty: pk.packQty,
+      qty: 1,
       unitPrice: pk.sellingPrice,
       defaultUnitPrice: pk.sellingPrice,
       costPrice: pk.costPrice,
+      isLoose: false,
     });
   }
 
@@ -1763,6 +1874,16 @@ export function ProductCalculator({
                           (it) => !it.isCustom && it.productId === entry.productId
                         ).length;
                         const firstPack = entry.packs[0];
+                        const loosePresets =
+                          entry.unit === 'pcs'
+                            ? [1, 2, 5, 10, 20, 50]
+                            : [2, 3, 5, 10, 15, 20, 25, 50];
+                        const activeLoose = wholesaleItems.find(
+                          (it) =>
+                            !it.isCustom &&
+                            it.productId === entry.productId &&
+                            (it.isLoose || it.packId === `loose-${entry.productId}`)
+                        );
                         return (
                           <div
                             key={entry.productId}
@@ -1777,19 +1898,26 @@ export function ProductCalculator({
                                 <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
                                   {entry.name}
                                 </p>
-                                <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                                  <span>{entry.category}</span>
+                                <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                  {entry.baseUnitPrice > 0 && (
+                                    <span className="font-semibold text-teal-800">
+                                      বেস ৳{formatNumberBn(entry.baseUnitPrice)}/{entry.unitLabel}
+                                    </span>
+                                  )}
                                   {entry.retailUnitPrice !== null && (
-                                    <>
-                                      <span aria-hidden="true"> · </span>
-                                      <span>খুচরা ৳{formatNumberBn(entry.retailUnitPrice)}/{entry.retailUnitLabel}</span>
-                                    </>
+                                    <span className="text-slate-400">
+                                      · খুচরা ৳{formatNumberBn(entry.retailUnitPrice)}/{entry.retailUnitLabel}
+                                    </span>
                                   )}
                                 </p>
                               </div>
                               <button
                                 type="button"
-                                onClick={() => addWholesalePack(entry, firstPack)}
+                                onClick={() =>
+                                  entry.allowLooseQty && entry.baseUnitPrice > 0
+                                    ? addWholesaleLoose(entry, activeLoose ? activeLoose.qty + 1 : 5)
+                                    : firstPack && addWholesalePack(entry, firstPack)
+                                }
                                 className="shrink-0 h-8 px-2.5 rounded-lg bg-slate-900 hover:bg-teal-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
                               >
                                 <Plus className="h-3.5 w-3.5" />
@@ -1797,36 +1925,68 @@ export function ProductCalculator({
                               </button>
                             </div>
 
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              {entry.packs.map((pk) => {
-                                const perUnit =
-                                  pk.packQty > 0
-                                    ? Math.round((pk.sellingPrice / pk.packQty) * 100) / 100
-                                    : pk.sellingPrice;
-                                const active = wholesaleItems.find(
-                                  (it) =>
-                                    !it.isCustom &&
-                                    it.productId === entry.productId &&
-                                    it.packId === pk.id
-                                );
-                                return (
-                                  <button
-                                    key={pk.id}
-                                    type="button"
-                                    onClick={() => addWholesalePack(entry, pk)}
-                                    className={`px-2 py-1 rounded-md text-[10px] font-medium tabular-nums cursor-pointer transition-colors border ${
-                                      active
-                                        ? 'bg-teal-700 border-teal-700 text-white'
-                                        : 'bg-slate-100 border-transparent hover:bg-teal-100 text-slate-700 hover:text-teal-900'
-                                    }`}
-                                    title={`৳${formatNumberBn(perUnit)}/${unitLabelBn(pk.unit)}`}
-                                  >
-                                    {pk.label} · {formatBdtInt(pk.sellingPrice)}
-                                    {active ? ` (${formatNumberBn(active.qty)})` : ''}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            {/* Quick Loose Weight Chips (2/3/5/10/15/20/25/50 kg etc.) */}
+                            {entry.allowLooseQty && entry.baseUnitPrice > 0 && (
+                              <div className="mt-2 space-y-1">
+                                <span className="block text-[10px] font-medium text-slate-500">
+                                  যেকোনো পরিমাণ (লুজ রেট):
+                                </span>
+                                <div className="flex flex-wrap gap-1">
+                                  {loosePresets.map((q) => {
+                                    const isActiveQty = activeLoose?.qty === q;
+                                    return (
+                                      <button
+                                        key={q}
+                                        type="button"
+                                        onClick={() => addWholesaleLoose(entry, q)}
+                                        title={`${formatNumberBn(q)} ${entry.unitLabel} = ${formatBdtInt(q * entry.baseUnitPrice)}`}
+                                        className={`h-6 px-2 rounded-md text-[10px] font-semibold tabular-nums cursor-pointer border transition-colors ${
+                                          isActiveQty
+                                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                                            : 'bg-indigo-50/70 border-indigo-200/70 text-indigo-900 hover:bg-indigo-100'
+                                        }`}
+                                      >
+                                        {formatNumberBn(q)} {entry.unitLabel}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Fixed Packs / Sacks (25kg/30kg/50kg/jar etc.) */}
+                            {entry.packs.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {entry.packs.map((pk) => {
+                                  const perUnit =
+                                    pk.packQty > 0
+                                      ? Math.round((pk.sellingPrice / pk.packQty) * 100) / 100
+                                      : pk.sellingPrice;
+                                  const active = wholesaleItems.find(
+                                    (it) =>
+                                      !it.isCustom &&
+                                      it.productId === entry.productId &&
+                                      it.packId === pk.id
+                                  );
+                                  return (
+                                    <button
+                                      key={pk.id}
+                                      type="button"
+                                      onClick={() => addWholesalePack(entry, pk)}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-medium tabular-nums cursor-pointer transition-colors border ${
+                                        active
+                                          ? 'bg-teal-700 border-teal-700 text-white'
+                                          : 'bg-slate-100 border-transparent hover:bg-teal-100 text-slate-700 hover:text-teal-900'
+                                      }`}
+                                      title={`৳${formatNumberBn(perUnit)}/${unitLabelBn(pk.unit)}`}
+                                    >
+                                      {pk.label} · {formatBdtInt(pk.sellingPrice)}
+                                      {active ? ` (${formatNumberBn(active.qty)})` : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         );
                       })
@@ -1971,15 +2131,24 @@ export function ProductCalculator({
                                     >
                                       <Plus className="h-3.5 w-3.5" />
                                     </button>
-                                    <span className="text-[11px] text-slate-500 px-1">লট/প্যাক</span>
+                                    <span className="text-[11px] text-slate-500 px-1">
+                                      {it.isLoose || it.packId.startsWith('loose-')
+                                        ? `${unitLabelBn(it.unit)} (৳${formatNumberBn(it.unitPrice)}/${unitLabelBn(it.unit)})`
+                                        : 'লট/প্যাক'}
+                                    </span>
                                   </div>
 
-                                  {entry && entry.packs.length > 1 && (
+                                  {entry && (entry.packs.length > 0 || entry.allowLooseQty) && (
                                     <select
                                       value={it.packId}
                                       onChange={(e) => switchWholesaleItemPack(it, e.target.value)}
-                                      className="h-8 px-2 text-[11px] bg-slate-50 border border-slate-200 rounded-lg"
+                                      className="h-8 px-2 text-[11px] bg-slate-50 border border-slate-200 rounded-lg max-w-[200px]"
                                     >
+                                      {entry.allowLooseQty && entry.baseUnitPrice > 0 && (
+                                        <option value={`loose-${entry.productId}`}>
+                                          লুজ / প্রতি {entry.unitLabel} — {formatBdtInt(entry.baseUnitPrice)}
+                                        </option>
+                                      )}
                                       {entry.packs.map((pk) => (
                                         <option key={pk.id} value={pk.id}>
                                           {pk.label} — {formatBdtInt(pk.sellingPrice)}
@@ -1989,15 +2158,38 @@ export function ProductCalculator({
                                   )}
                                 </div>
 
+                                {/* Inline quick weight presets for loose wholesale items */}
+                                {(it.isLoose || it.packId.startsWith('loose-')) && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {(it.unit === 'pcs' ? [1, 2, 5, 10, 20, 50] : [2, 3, 5, 10, 15, 20, 25, 50]).map((q) => (
+                                      <button
+                                        key={q}
+                                        type="button"
+                                        onClick={() => updateWholesaleItem(it.id, { qty: q })}
+                                        className={`h-6 px-2 rounded-md text-[10px] font-semibold tabular-nums cursor-pointer border transition-colors ${
+                                          it.qty === q
+                                            ? 'bg-slate-900 border-slate-900 text-white'
+                                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {formatNumberBn(q)} {unitLabelBn(it.unit)}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+
                                 {wsEditingPriceId === it.id && (
                                   <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded-lg flex flex-wrap items-end gap-2">
                                     <div className="flex-1 min-w-[140px]">
                                       <label className="block text-[10px] font-medium text-amber-900 mb-1">
-                                        প্রতি লটের দাম (৳)
+                                        {it.isLoose || it.packId.startsWith('loose-')
+                                          ? `প্রতি ${unitLabelBn(it.unit)} দাম (৳)`
+                                          : 'প্রতি লটের দাম (৳)'}
                                       </label>
                                       <input
                                         type="number"
                                         min="0"
+                                        step="any"
                                         value={it.unitPrice}
                                         onChange={(e) =>
                                           updateWholesaleItem(it.id, {
@@ -2027,15 +2219,20 @@ export function ProductCalculator({
                           })}
                         </div>
 
-                        {/* Courier Point Delivery, Discount & Advance */}
+                        {/* Courier Point & Weight-Based Home Delivery, Discount & Advance */}
                         <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
                                 <Truck className="h-3.5 w-3.5 text-teal-700" />
-                                কুরিয়ার চার্জ (পয়েন্ট ডেলিভারি)
+                                ডেলিভারি চার্জ
+                                {wsTotals.totalWeightKg > 0 && (
+                                  <span className="text-[10px] font-medium text-slate-500 tabular-nums">
+                                    ({formatNumberBn(wsTotals.totalWeightKg)} কেজি)
+                                  </span>
+                                )}
                               </span>
-                              {wsTotals.activeCourier && wsTotals.autoCourierCharge > 0 && (
+                              {(wsTotals.activeCourier || wsTotals.isHomeWeightMode) && wsTotals.autoCourierCharge > 0 && (
                                 <div className="flex items-center gap-1.5">
                                   {wsCourierOverride.trim() !== '' && (
                                     <button
@@ -2073,9 +2270,15 @@ export function ProductCalculator({
                                 }}
                                 className="col-span-8 h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
                               >
+                                <option value="home_outside">
+                                  হোম ডেলিভারি — ঢাকার বাইরে (ওজন অনুযায়ী)
+                                </option>
+                                <option value="home_inside">
+                                  হোম ডেলিভারি — ঢাকার ভেতরে (ওজন অনুযায়ী)
+                                </option>
                                 {enabledWsCouriers.map((c) => (
                                   <option key={c.id} value={c.id}>
-                                    {c.label} ({formatCourierRateLabel(c)})
+                                    পয়েন্ট: {c.label} ({formatCourierRateLabel(c)})
                                   </option>
                                 ))}
                                 <option value="none">নিজস্ব পিকআপ / কুরিয়ার ছাড়া</option>
@@ -2090,7 +2293,7 @@ export function ProductCalculator({
                                 }
                                 onChange={(e) => setWsCourierOverride(e.target.value)}
                                 className="col-span-4 h-9 px-2.5 text-right text-xs font-semibold tabular-nums border border-slate-200 rounded-lg"
-                                title="প্রয়োজনে কুরিয়ার চার্জ বদলান"
+                                title="প্রয়োজনে ডেলিভারি চার্জ বদলান"
                               />
                             </div>
                             {showProfitBar && wsTotals.courierSubsidy > 0 && (

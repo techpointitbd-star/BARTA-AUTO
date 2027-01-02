@@ -391,6 +391,10 @@ export interface WholesaleProductRule {
   wholesalePrice: number;
   minQty: number;
   unit: 'kg' | 'l' | 'pcs';
+  /** Base wholesale price per 1 kg / 1 L / 1 pcs for flexible loose quantity orders */
+  baseUnitPrice?: number;
+  /** Whether buyers can order arbitrary quantities (2/3/5/10/15/20 kg etc.) at baseUnitPrice (default true) */
+  allowLooseQty?: boolean;
   deliveryNote?: string;
   packs?: WholesalePackOption[];
   /** Merchant-private fallback cost/profit fields when packs array is empty */

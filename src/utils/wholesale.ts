@@ -208,6 +208,10 @@ export function normalizeWholesaleConfig(raw: unknown): WholesaleConfig {
         ? r.subtitle.trim().slice(0, 140)
         : undefined;
 
+    const baseUnitPrice = sanitizeOptionalPositive(r.baseUnitPrice);
+    const allowLooseQty =
+      typeof r.allowLooseQty === 'boolean' ? r.allowLooseQty : true;
+
     items.push({
       productId: pid,
       ...(productName ? { productName } : {}),
@@ -217,6 +221,8 @@ export function normalizeWholesaleConfig(raw: unknown): WholesaleConfig {
       wholesalePrice,
       minQty,
       unit,
+      ...(baseUnitPrice !== undefined ? { baseUnitPrice } : {}),
+      allowLooseQty,
       deliveryNote: typeof r.deliveryNote === 'string' ? r.deliveryNote.trim().slice(0, 180) : '',
       ...(packs.length > 0 ? { packs } : {}),
       ...(costPrice !== undefined ? { costPrice } : {}),
@@ -247,6 +253,50 @@ export function unitLabelBn(unit: MoqUnit): string {
 export function formatBdtInt(amount: number): string {
   const rounded = Math.round(Number(amount) || 0);
   return `৳${rounded.toLocaleString('en-US')}`;
+}
+
+/**
+ * Resolves the effective per-unit (1 kg / 1 L / 1 pcs) wholesale selling rate.
+ * Priority: explicit baseUnitPrice > smallest enabled pack's (sellingPrice / packQty) > rule.wholesalePrice / minQty.
+ */
+export function resolveWholesaleBaseUnitPrice(rule: WholesaleProductRule): number {
+  if (typeof rule.baseUnitPrice === 'number' && Number.isFinite(rule.baseUnitPrice) && rule.baseUnitPrice > 0) {
+    return Math.round(rule.baseUnitPrice * 100) / 100;
+  }
+  const activePacks = Array.isArray(rule.packs)
+    ? rule.packs
+        .filter((pk) => pk.enabled !== false && pk.sellingPrice > 0 && pk.packQty > 0)
+        .sort((a, b) => a.packQty - b.packQty)
+    : [];
+  if (activePacks.length > 0) {
+    const p = activePacks[0];
+    return Math.round((p.sellingPrice / p.packQty) * 100) / 100;
+  }
+  if (rule.wholesalePrice > 0) {
+    const divisor = rule.minQty > 1 ? rule.minQty : 1;
+    return Math.round((rule.wholesalePrice / divisor) * 100) / 100;
+  }
+  return 0;
+}
+
+/**
+ * Resolves merchant-private per-unit wholesale buying cost (if saved on packs or rule).
+ */
+export function resolveWholesaleBaseUnitCost(rule: WholesaleProductRule): number {
+  const activePacks = Array.isArray(rule.packs)
+    ? rule.packs
+        .filter((pk) => pk.enabled !== false && typeof pk.costPrice === 'number' && pk.costPrice > 0 && pk.packQty > 0)
+        .sort((a, b) => a.packQty - b.packQty)
+    : [];
+  if (activePacks.length > 0) {
+    const p = activePacks[0];
+    return Math.round(((p.costPrice || 0) / p.packQty) * 100) / 100;
+  }
+  if (typeof rule.costPrice === 'number' && rule.costPrice > 0) {
+    const divisor = rule.minQty > 1 ? rule.minQty : 1;
+    return Math.round((rule.costPrice / divisor) * 100) / 100;
+  }
+  return 0;
 }
 
 export interface WholesaleMarginResult {

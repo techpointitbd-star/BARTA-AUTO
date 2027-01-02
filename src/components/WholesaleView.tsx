@@ -35,6 +35,7 @@ import {
   computeWholesaleMargin,
   formatBdtInt,
   normalizeWholesaleConfig,
+  resolveWholesaleBaseUnitPrice,
   unitLabelBn,
 } from '../utils/wholesale';
 
@@ -83,6 +84,10 @@ const QUICK_PACK_PRESETS: Array<{
   packQty: number;
   unit: MoqUnit;
 }> = [
+  { label: '৫ কেজি', packType: 'kg', packQty: 5, unit: 'kg' },
+  { label: '১০ কেজি', packType: 'kg', packQty: 10, unit: 'kg' },
+  { label: '১৫ কেজি', packType: 'kg', packQty: 15, unit: 'kg' },
+  { label: '২০ কেজি', packType: 'kg', packQty: 20, unit: 'kg' },
   { label: '২৫ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 25, unit: 'kg' },
   { label: '৩০ কেজি লুজ বস্তা', packType: 'loose_sack', packQty: 30, unit: 'kg' },
   { label: '৫০ কেজি বস্তা', packType: 'sack', packQty: 50, unit: 'kg' },
@@ -1163,19 +1168,33 @@ export function WholesaleView({
                                   )}
                                 </div>
 
-                                {!isExpanded && (
-                                  <p className="mt-0.5 text-xs text-slate-500 tabular-nums truncate">
-                                    {activePacks.length > 0 ? (
-                                      activePacks
-                                        .map((pk) => `${pk.label} ${formatBdtInt(pk.sellingPrice)}`)
-                                        .join('  ·  ')
-                                    ) : row.rule.wholesalePrice > 0 ? (
-                                      `ডিফল্ট ${formatBdtInt(row.rule.wholesalePrice)}/${unitLabelBn(row.rule.unit)} · মিনিমাম ${formatNumberBn(row.rule.minQty)}`
-                                    ) : (
-                                      'দাম ও লট সেট করতে ক্লিক করুন'
-                                    )}
-                                  </p>
-                                )}
+                                {!isExpanded && (() => {
+                                  const derivedBaseRate = resolveWholesaleBaseUnitPrice(row.rule);
+                                  const allowLoose = row.rule.allowLooseQty !== false;
+                                  return (
+                                    <p className="mt-0.5 text-xs text-slate-500 tabular-nums truncate">
+                                      {derivedBaseRate > 0 && (
+                                        <span className="font-semibold text-teal-800 mr-2">
+                                          বেস ৳{formatNumberBn(derivedBaseRate)}/{unitLabelBn(row.rule.unit)}
+                                          {!allowLoose && (
+                                            <span className="ml-1 text-[10px] font-medium text-amber-700">
+                                              (লুজ বন্ধ)
+                                            </span>
+                                          )}
+                                        </span>
+                                      )}
+                                      {activePacks.length > 0 ? (
+                                        activePacks
+                                          .map((pk) => `${pk.label} ${formatBdtInt(pk.sellingPrice)}`)
+                                          .join('  ·  ')
+                                      ) : row.rule.wholesalePrice > 0 ? (
+                                        `ডিফল্ট ${formatBdtInt(row.rule.wholesalePrice)}/${unitLabelBn(row.rule.unit)} · মিনিমাম ${formatNumberBn(row.rule.minQty)}`
+                                      ) : derivedBaseRate <= 0 ? (
+                                        'দাম ও লট সেট করতে ক্লিক করুন'
+                                      ) : null}
+                                    </p>
+                                  );
+                                })()}
                               </button>
                             </div>
 
@@ -1237,13 +1256,127 @@ export function WholesaleView({
                           {/* Expanded Flat Pack Editor */}
                           {isExpanded && (
                             <div className="px-4 pb-4 pt-2 bg-slate-50/70 border-t border-slate-100 space-y-3">
+                              {/* Main Base Wholesale Rate & Flexible Loose Sale Controls */}
+                              {(() => {
+                                const smallestPack = activePacks
+                                  .filter((pk) => pk.packQty > 0 && pk.sellingPrice > 0)
+                                  .slice()
+                                  .sort((a, b) => a.packQty - b.packQty)[0];
+                                const packUnitRate = smallestPack
+                                  ? Math.round((smallestPack.sellingPrice / smallestPack.packQty) * 100) / 100
+                                  : 0;
+                                const autoBaseRate = resolveWholesaleBaseUnitPrice({
+                                  ...row.rule,
+                                  baseUnitPrice: undefined,
+                                });
+                                const unitBn = unitLabelBn(row.rule.unit);
+                                const allowLoose = row.rule.allowLooseQty !== false;
+                                return (
+                                  <div className="rounded-lg border border-teal-200/80 bg-white px-3 py-2.5 flex flex-wrap items-end gap-3">
+                                    <div className="min-w-[165px]">
+                                      <label className="block text-[10px] font-semibold text-teal-900 mb-1">
+                                        মূল পাইকারি রেট (প্রতি {unitBn}, ৳)
+                                      </label>
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="number"
+                                          inputMode="decimal"
+                                          min="0"
+                                          step="any"
+                                          disabled={!canEdit}
+                                          value={
+                                            typeof row.rule.baseUnitPrice === 'number' &&
+                                            row.rule.baseUnitPrice > 0
+                                              ? row.rule.baseUnitPrice
+                                              : ''
+                                          }
+                                          onChange={(e) => {
+                                            const raw = e.target.value.trim();
+                                            if (!raw) {
+                                              updateRule(row, { baseUnitPrice: undefined });
+                                              return;
+                                            }
+                                            const val = Number(raw);
+                                            if (Number.isFinite(val) && val >= 0) {
+                                              updateRule(row, {
+                                                baseUnitPrice: val > 0 ? val : undefined,
+                                              });
+                                            }
+                                          }}
+                                          placeholder={
+                                            autoBaseRate > 0
+                                              ? `অটো: ${autoBaseRate}`
+                                              : 'যেমন: 70'
+                                          }
+                                          className="w-28 h-8 px-2.5 text-xs font-semibold tabular-nums text-slate-900 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 disabled:opacity-60"
+                                        />
+                                        {canEdit && packUnitRate > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateRule(row, { baseUnitPrice: packUnitRate })
+                                            }
+                                            title={`${smallestPack.label} (${formatBdtInt(smallestPack.sellingPrice)}) থেকে প্রতি ${unitBn} দাম নিন`}
+                                            className="h-8 px-2 text-[11px] font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap cursor-pointer"
+                                          >
+                                            প্যাক থেকে নিন (৳{formatNumberBn(packUnitRate)})
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="w-24">
+                                      <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                                        ন্যূনতম ({unitBn})
+                                      </label>
+                                      <input
+                                        type="number"
+                                        inputMode="decimal"
+                                        min="1"
+                                        step="any"
+                                        disabled={!canEdit}
+                                        value={row.rule.minQty || 1}
+                                        onChange={(e) => {
+                                          const val = Number(e.target.value);
+                                          if (Number.isFinite(val) && val > 0) {
+                                            updateRule(row, { minQty: val });
+                                          }
+                                        }}
+                                        className="w-full h-8 px-2.5 text-xs font-semibold tabular-nums text-slate-900 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 disabled:opacity-60"
+                                      />
+                                    </div>
+
+                                    <label
+                                      className={`flex items-center gap-2 h-8 px-2.5 rounded-md border text-xs font-medium select-none ${
+                                        allowLoose
+                                          ? 'border-teal-200 bg-teal-50/70 text-teal-900'
+                                          : 'border-slate-200 bg-slate-50 text-slate-600'
+                                      } ${canEdit ? 'cursor-pointer' : 'opacity-70'}`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        disabled={!canEdit}
+                                        checked={allowLoose}
+                                        onChange={(e) =>
+                                          updateRule(row, { allowLooseQty: e.target.checked })
+                                        }
+                                        className="h-3.5 w-3.5 accent-teal-700 rounded cursor-pointer"
+                                      />
+                                      <span className="whitespace-nowrap">
+                                        লুজ (যেকোনো {unitBn}) বিক্রয়
+                                      </span>
+                                    </label>
+                                  </div>
+                                );
+                              })()}
+
                               {/* Quick 1-click Pack Presets */}
                               {canEdit && (
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="text-[11px] text-slate-500 mr-1">
                                     দ্রুত লট যোগ:
                                   </span>
-                                  {QUICK_PACK_PRESETS.slice(0, 5).map((preset) => (
+                                  {QUICK_PACK_PRESETS.map((preset) => (
                                     <button
                                       key={preset.label}
                                       type="button"
@@ -1876,9 +2009,21 @@ export function WholesaleView({
                     if (bulkPriceMode === 'fix_add') return Math.round(n + v);
                     return Math.max(0, Math.round(n - v));
                   };
+                  const adjustUnit = (n: number) => {
+                    if (n <= 0) return n;
+                    let next = n;
+                    if (bulkPriceMode === 'pct_add') next = n * (1 + v / 100);
+                    else if (bulkPriceMode === 'pct_sub') next = Math.max(0, n * (1 - v / 100));
+                    else if (bulkPriceMode === 'fix_add') next = n + v;
+                    else next = Math.max(0, n - v);
+                    return Math.round(next * 100) / 100;
+                  };
                   return {
                     ...rule,
                     wholesalePrice: adjust(rule.wholesalePrice),
+                    ...(typeof rule.baseUnitPrice === 'number' && rule.baseUnitPrice > 0
+                      ? { baseUnitPrice: adjustUnit(rule.baseUnitPrice) }
+                      : {}),
                     packs: (rule.packs || []).map((pk) => ({
                       ...pk,
                       sellingPrice: adjust(pk.sellingPrice),
