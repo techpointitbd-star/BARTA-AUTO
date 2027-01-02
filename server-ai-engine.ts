@@ -755,17 +755,136 @@ export interface LocalReplyMatch {
   intent: string;
 }
 
-export function isDeliveryChargeQuestion(raw: string): boolean {
-  const lower = (raw || '').toLowerCase().trim();
+export function classifyNonReplyableSystemEvent(raw: string): {
+  reason: string;
+  isMissedCall?: boolean;
+  isReaction?: boolean;
+} | null {
+  const s = String(raw || '').replace(/[\u200B-\u200F\uFEFF]/g, '').trim();
+  if (!s) return { reason: 'খালি মেসেজ' };
+
+  // Emoji reactions from WhatsApp / Messenger notifications (e.g., Reacted 👍 to "Fony Bazar থেকে অর্ডার (ORD-1037)...")
+  if (
+    /^(?:reacted\s+.{1,12}\s+to\s+["“‘'']|removed\s+(?:a\s+)?reaction|you\s+reacted\s+)/i.test(s) ||
+    /(?:^|\n)\s*reacted\s+(?:[^\w\s]{1,8}|heart|like|thumbs?\s*up|laugh)\s+to\s+/i.test(s) ||
+    /রিঅ্যাক্ট\s+করেছেন/.test(s)
+  ) {
+    return { reason: 'মেসেজ রিঅ্যাকশন (👍/❤️)', isReaction: true };
+  }
+
+  // Missed / voice / video call system banners
+  if (
+    /^(?:missed\s+(?:voice|video|group)\s+call|incoming\s+(?:voice|video)\s+call|ongoing\s+(?:voice|video)\s+call|voice\s+call|video\s+call|group\s+(?:voice|video)\s+call|no\s+answer|declined\s+call|call\s+ended|you\s+started\s+a\s+call|started\s+a\s+video\s+chat|মিসড\s*(?:ভয়েস|ভিডিও)?\s*কল)(?:\s*\n?\s*tap\s+to\s+call\s+back)?[!.\s]*$/i.test(
+      s
+    ) ||
+    /\btap\s+to\s+call\s+back\b/i.test(s)
+  ) {
+    return { reason: 'মিসড কল / কল নোটিফিকেশন', isMissedCall: true };
+  }
+
+  // Deleted / placeholder / encryption / unread-counter banners
+  if (
+    /^(?:you\s+deleted\s+this\s+message|this\s+message\s+was\s+deleted|এই\s+মেসেজটি\s+মুছে\s+ফেলা\s+হয়েছে|waiting\s+for\s+this\s+message|checking\s+for\s+new\s+messages|messages\s+and\s+calls\s+are\s+end-to-end\s+encrypted|\d+\s+new\s+messages?|draft\s*:?)$/i.test(
+      s
+    )
+  ) {
+    return { reason: 'সিস্টেম নোটিফিকেশন' };
+  }
+
+  // Pure punctuation / single reaction emoji with zero text
+  if (/^[\s👍👎❤️❤🙏😊😍🔥💯👌✅❌?!.,;:'"…।\-+*#]+$/.test(s) && s.length <= 10) {
+    if (!/[?؟]/.test(s)) {
+      return { reason: 'শুধু ইমোজি / চিহ্ন', isReaction: true };
+    }
+  }
+
+  return null;
+}
+
+export function isQuestionOrChitchatMessage(raw: string): boolean {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  if (/[?؟]/.test(s)) return true;
+  if (
+    /(?:^|\s)(কি|কী|কত|কোথায়|কোথায়|কই|কেমন|কেন|কবে|কোন|কারা|কে|কাহা|জানো|জানেন|বলো|বলুন|বলেন|সম্পর্কে|বন্ধ|খোলা|কোয়ালিটি|মান|বাসা\s*কোথায়|ঠিকানা\s*কোথায়|শোরুম\s*কোথায়|কোথা\s*থেকে|তোমার\s*(নাম|বাসা|ঠিকানা)|আমার\s*(নাম|ঠিকানা).*(না|নয়|নয়)|তুমি\s*কি|আপনি\s*কি|আপনারা\s*কি|আপনাদের\s*(ঠিকানা|শোরুম|অফিস|বাসা)|কি\s*আছে|কী\s*আছে|রিপ্লাই\s*দিচ্ছ|উত্তর\s*দিচ্ছ|পাওয়া\s*যায়|পাওয়া\s*যায়|কত\s*টাকা|koto|kothay|kemon|keno|kobe|ki\s*ache|ki\s*na|available|quality|showroom|where\s+are|what\s+is|who\s+are|how\s+much)(?=$|[\s,!।?.;:]+)/i.test(
+      s
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isAckOrClosingMessage(raw: string): boolean {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 60) return false;
+  return /^(?:ok+|okay|okk|oky|k|yes|yup|sure|alright|fine|done|thanks?|thank\s*you|tnx|thnx|good|great|nice|ওকে|ওঁকে|অকে|ঠিক\s*আছে|আচ্ছা|হুম+|হুঁ|জ্বি|জি|হ্যাঁ|হ্যা|ধন্যবাদ|অনেক\s*ধন্যবাদ|ভালো\s*থাকবেন|কনফার্ম\s*করে\s*জানাবো?|জানাবো|পরে\s*জানাবো?)(?:[\s!.,।😊🙏👍❤❤️ভাইয়াভাইআপুস্যার]+)*$/i.test(
+    s
+  );
+}
+
+export function isCodOrPaymentQuestion(raw: string): boolean {
+  const lower = String(raw || '').toLowerCase().trim();
   if (!lower) return false;
+  return /(ক্যাশ\s*অন|cash\s*on\s*delivery|cash\s*on\b|\bcod\b|পেমেন্ট|বিকাশ|নগদ|রকেট|অগ্রিম|advance|payment|bkash|nagad|rocket|prepaid)/i.test(
+    lower
+  );
+}
+
+export function isDeliveryChargeQuestion(raw: string): boolean {
+  const lower = String(raw || '').toLowerCase().trim();
+  if (!lower) return false;
+  // Strip "cash on delivery" / "ক্যাশ অন ডেলিভারি" so COD questions are NEVER hijacked as delivery-charge replies!
+  const cleaned = lower
+    .replace(/cash\s*on\s*delivery/gi, ' ')
+    .replace(/ক্যাশ\s*অন\s*ডেলিভারি/gi, ' ')
+    .trim();
+  if (!cleaned) return false;
   return (
-    /(ডেলিভারি|ডেলিভারী|ডিলেভারি|ডেলিবারি|শিপিং|কুরিয়ার\s*চার্জ|delivery|shipping)\s*(চার্জ|ফি|খরচ|কত|টাকা|হবে|লাগবে|লাগে|সময়|সময়|চার্জে|ফ্রি|charge|fee|cost|koto|taka|time|free)?/i.test(
-      lower
+    /(ডেলিভারি|ডেলিভারী|ডিলেভারি|ডেলিবারি|শিপিং|কুরিয়ার\s*চার্জ|delivery|shipping)\s*(চার্জ|ফি|খরচ|কত|টাকা|হবে|লাগবে|লাগে|সময়|সময়|চার্জে|ফ্রি|charge|fee|cost|koto|kata|taka|time|free)?/i.test(
+      cleaned
     ) ||
     /(কত\s*(টাকা\s*)?(ডেলিভারি|শিপিং)|ঢাকার\s*(ভেতরে|ভিতরে|বাইরে)|inside\s*dhaka|outside\s*dhaka|কবে\s*পাব)/i.test(
-      lower
+      cleaned
     )
   );
+}
+
+export function isMultiIntentMessage(raw: string): boolean {
+  const lower = String(raw || '').toLowerCase();
+  let intents = 0;
+  if (/(সব\s*প্রোডাক্ট|সব\s*পণ্য|লিস্ট|তালিকা|price\s*list|sabgula|sobgula|all\s*product|কি\s*কি\s*(পণ্য|চাল|আছে))/i.test(lower)) {
+    intents += 1;
+  }
+  if (isCodOrPaymentQuestion(lower)) intents += 1;
+  if (isDeliveryChargeQuestion(lower)) intents += 1;
+  if (/(কত\s*টাকা|দাম|প্রাইস|price|dam)/i.test(lower)) intents += 1;
+  if (/(ছবি|ফটো|photo|pic|image)/i.test(lower)) intents += 1;
+  if (/(কবে\s*পাব|সময়|সময়|কয়দিন|কয়দিন|time|days)/i.test(lower)) intents += 1;
+  if (/(কোয়ালিটি|খাঁটি|অর্গানিক|মান|quality|pure|original)/i.test(lower)) intents += 1;
+  if (/(শোরুম|ঠিকানা\s*কোথায়|বাসা\s*কোথায়|অফিস|showroom|location)/i.test(lower)) intents += 1;
+  return intents >= 2;
+}
+
+export function isExplicitWholesaleProductRecord(p: Product): boolean {
+  const hay = `${p.name || ''} ${p.category || ''}`.toLowerCase();
+  return /(?:পাইকারি|পাইকারী|হোলসেল|wholesale|paikari)/i.test(hay);
+}
+
+export function filterRetailSafeProducts(products: Product[]): Product[] {
+  return products.filter((p) => !isExplicitWholesaleProductRecord(p));
+}
+
+export function formatProductNamesOnlyReply(products: Product[]): string {
+  if (products.length === 0) return 'এখন কোনো পণ্য যুক্ত নেই।';
+  const lines = products.slice(0, 30).map((p, i) => `${i + 1}. ${p.name}`);
+  return [
+    'আমাদের কাছে যেসব পণ্য রয়েছে:',
+    '',
+    lines.join('\n'),
+    '',
+    'কোন পণ্যটির দাম বা বিস্তারিত জানতে চান?',
+  ].join('\n');
 }
 
 export function resolveContextProductFromHistory(
@@ -815,6 +934,30 @@ export function tryLocalZeroTokenReply(params: {
   if (!raw || raw.length > 260) return null;
   const lower = raw.toLowerCase();
 
+  // Never run canned shortcuts on system events/reactions/missed calls
+  if (classifyNonReplyableSystemEvent(raw)) return null;
+
+  // Keep retail replies strictly free of any wholesale-named catalog items
+  const retailProducts = filterRetailSafeProducts(products);
+
+  // Never hijack multi-line burst messages, compound multi-intent questions, or contextual follow-ups
+  if (raw.includes('\n')) return null;
+  if (isMultiIntentMessage(raw)) return null;
+  if (/(বুঝেছি|বুঝছি|bujchi|bujhsi|উপরে|upore|বললাম|bollam|কি\s*না|ki\s*na|কিন্তু|kintu|তবে|tobe|আগের|ager|ভুলভাল|ভুল\s*উত্তর|এটা\s*না|এটা\s*নয়|এটা\s*নয়|রিপ্লাই\s*দিচ্ছ|উত্তর\s*দিচ্ছ)/i.test(lower)) {
+    return null;
+  }
+  // Never hijack "শুধু নাম দিন" with a full price list — return clean names-only list instead!
+  if (/(শুধু\s*নাম|shudhu\s*nam|only\s*names?|just\s*names?|নাম\s*লিস্ট)/i.test(lower)) {
+    return {
+      reply: formatProductNamesOnlyReply(retailProducts),
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: 'পণ্যের নাম তালিকা (০ টোকেন)',
+    };
+  }
+  // Never hijack acknowledgments or closings with canned price/order prompts — let AI reply naturally once
+  if (isAckOrClosingMessage(raw)) return null;
+
   // Do NOT intercept messages with a phone number (even Bangla/spaced/messy!), cancel requests, quantity updates, complaints, add-to-order, saved-address orders, or bargaining/wholesale
   if (extractBdPhoneFromText(raw).length >= 10) return null;
   if (detectCancelRequest(raw)) return null;
@@ -825,16 +968,23 @@ export function tryLocalZeroTokenReply(params: {
   if (/(কমান|ডিসকাউন্ট|discount|দামাদামি|দরদাম|হোলসেল|পাইকারি|wholesale|paikari|bulk|কম\s*দাম|kom\s*dam|last\s*price)/i.test(lower)) {
     return null;
   }
-  // Do NOT intercept explicit order-placement intent containing address keywords
-  if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address)/i.test(lower)) {
+  // Do NOT intercept explicit order-placement intent containing address keywords or follow-up price asks
+  if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address|কত\s*টাকা\s*লাগবে|নিতে\s*চাই)/i.test(lower)) {
     return null;
   }
   // Let Smart MOQ Engine handle MOQ policy FAQs, ambiguous variants, and quantity-specific price calculations cleanly
-  if (tryMoqPolicyFaqReply(raw, products)) return null;
-  if (detectProductAmbiguity(raw, products)) return null;
-  if (extractOrderItemsFromText(raw, products).length > 0) return null;
+  if (tryMoqPolicyFaqReply(raw, retailProducts)) return null;
+  if (detectProductAmbiguity(raw, retailProducts)) return null;
+  if (extractOrderItemsFromText(raw, retailProducts).length > 0) return null;
 
-  // 1. Custom Merchant Quick-Reply FAQs (highest priority, 0 AI tokens)
+  const lastAssistantText =
+    Array.isArray(history) && history.length > 0
+      ? ([...history].reverse().find((t) => t.role === 'assistant')?.text || '').trim()
+      : '';
+  const avoidRepeat = (candidate: string) =>
+    lastAssistantText && lastAssistantText.replace(/\s+/g, ' ') === candidate.replace(/\s+/g, ' ');
+
+  // 1. Custom Merchant Quick-Reply FAQs (ONLY for clear single-intent matches; avoid repeating identical reply!)
   const rules = Array.isArray(settings.quickReplies) ? settings.quickReplies : [];
   for (const rule of rules) {
     if (!rule.enabled || !rule.keywords?.trim() || !rule.reply?.trim()) continue;
@@ -843,8 +993,10 @@ export function tryLocalZeroTokenReply(params: {
       .map((t) => t.trim().toLowerCase())
       .filter((t) => t.length >= 2);
     if (tokens.some((t) => lower.includes(t))) {
+      const candidate = rule.reply.trim();
+      if (avoidRepeat(candidate)) return null;
       return {
-        reply: rule.reply.trim(),
+        reply: candidate,
         matchedProductId: null,
         matchedProductName: null,
         intent: 'অটো FAQ (০ টোকেন)',
@@ -888,12 +1040,17 @@ export function tryLocalZeroTokenReply(params: {
     }
   }
 
-  // 3. Simple pure greeting (only when message is purely a greeting)
+  // 3. Simple pure greeting (only when there's NO unanswered prior question!)
   if (
     /^(hi+|hello+|hey+|hlw|assalamu?\s*alaikum|salam|আসসালামু\s*আলাইকুম|সালাম|হ্যালো|হাই|হেলো|কেমন\s*আছেন)[!.,?\s।]*$/i.test(
       raw
     )
   ) {
+    const hasRecentUnanswered =
+      Array.isArray(history) &&
+      history.length > 0 &&
+      history[history.length - 1]?.role === 'customer';
+    if (hasRecentUnanswered) return null;
     if (alreadyGreeted) {
       return {
         reply: 'জি, বলুন — কোন প্রোডাক্ট সম্পর্কে জানতে চান বা অর্ডার করবেন?',
@@ -913,38 +1070,56 @@ export function tryLocalZeroTokenReply(params: {
     };
   }
 
-  // 4. Full catalog / price list request
+  // 4. Full catalog / price list request (only standalone)
   if (
     /(সব\s*প্রোডাক্ট|প্রোডাক্ট\s*লিস্ট|লিস্ট\s*দেন|দামের?\s*তালিকা|ক্যাটালগ|কি\s*কি\s*আছে|কি\s*কি\s*পণ্য|price\s*list|catalog|all\s*products?|list\s*den|ki\s*ki\s*ache)/i.test(
       lower
-    )
+    ) &&
+    !isCodOrPaymentQuestion(lower)
   ) {
+    const candidate = formatSpacedCatalogReply(retailProducts, settings);
+    if (avoidRepeat(candidate)) return null;
     return {
-      reply: formatSpacedCatalogReply(products, settings),
+      reply: candidate,
       matchedProductId: null,
       matchedProductName: null,
       intent: 'প্রোডাক্ট লিস্ট (০ টোকেন)',
     };
   }
 
-  // 5. Delivery charge / time (checked BEFORE generic price lookup so "ডেলিভারি চার্জ কত" NEVER matches a product!)
+  // 5. Payment / Cash on Delivery check (BEFORE delivery charge so COD questions NEVER return delivery charge!)
+  const isCodAsk = isCodOrPaymentQuestion(raw);
   const isDeliveryAsk = isDeliveryChargeQuestion(raw);
+  if (isCodAsk && !isDeliveryAsk) {
+    const pmText = (settings.paymentMethods || '').trim() || 'ক্যাশ অন ডেলিভারি (পণ্য হাতে পেয়ে টাকা পরিশোধ), বিকাশ ও নগদ';
+    const hasCod = /(ক্যাশ\s*অন|cash\s*on|cod|হাতে\s*পেয়ে|হাতে\s*পেয়ে)/i.test(pmText);
+    const candidate = hasCod
+      ? `জি, আমাদের এখানে ক্যাশ অন ডেলিভারি সুবিধা আছে—পণ্য হাতে পেয়ে টাকা পরিশোধ করতে পারবেন। পেমেন্ট পদ্ধতি: ${pmText}।`
+      : `পেমেন্ট পদ্ধতি: ${pmText}।`;
+    if (avoidRepeat(candidate)) return null;
+    return {
+      reply: candidate,
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: 'পেমেন্ট / COD তথ্য (০ টোকেন)',
+    };
+  }
+
+  // 6. Delivery charge / time (ONLY when purely about delivery and not repeating same text!)
   const alsoAsksProductPrice = /(দাম|প্রাইস|price|dam)/i.test(lower);
-  if (isDeliveryAsk && !alsoAsksProductPrice) {
-    const contextProduct = resolveContextProductFromHistory(raw, history, products);
+  if (isDeliveryAsk && !alsoAsksProductPrice && !isCodAsk) {
+    const contextProduct = resolveContextProductFromHistory(raw, history, retailProducts);
     const contextSpec = contextProduct ? parseProductMoqSpec(contextProduct) : null;
-    const isSpecificAreaAsk = /(গাজীপুর|সাভার|কেরানীগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|সাব|অগ্রিম|advance|শুক্রবার|রিটার্ন|চেক)/i.test(
+    const isSpecificAreaAsk = /(গাজীপুর|সাভার|কেরানীগঞ্জ|নারায়ণগঞ্জ|মিরপুর|উত্তরা|ধানমন্ডি|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|সাব|অগ্রিম|advance|শুক্রবার|রিটার্ন|চেক)/i.test(
       lower
     );
     const templates = extractDeliveryReplyTemplates(settings.knowledgeParagraph);
     const freePara = extractDeliveryPolicyParagraph(settings.knowledgeParagraph);
 
-    // If customer asks a nuanced area/condition question and a rich policy paragraph exists, let AI answer naturally
     if (isSpecificAreaAsk && freePara && !contextSpec?.freeDelivery) {
       return null;
     }
 
-    // Compute accurate charges (product-aware if a product was previously viewed/mentioned!)
     const chargePair = contextProduct && contextSpec
       ? computeDeliveryChargePair({
           items: [
@@ -955,7 +1130,7 @@ export function tryLocalZeroTokenReply(params: {
               unitPrice: contextSpec.unitPrice,
             },
           ],
-          products,
+          products: retailProducts,
           settings,
         })
       : null;
@@ -997,6 +1172,7 @@ export function tryLocalZeroTokenReply(params: {
         : `ডেলিভারি ${summary}। সময় লাগে ${timeStr}।`;
     }
 
+    if (avoidRepeat(reply)) return null;
     return {
       reply,
       matchedProductId: contextProduct ? contextProduct.id : null,
@@ -1007,7 +1183,7 @@ export function tryLocalZeroTokenReply(params: {
     };
   }
 
-  // 6. Specific product name / SKU / photo lookup — list matching sizes/products with EXACT catalog prices & auto-attach photos!
+  // 7. Specific product name / SKU / photo lookup — retail-safe catalog only!
   const isPriceOrStockQuery =
     /(দাম|প্রাইস|কত|price|dam|koto|স্টক|আছে|stock|ache|available|বিস্তারিত|ডিটেইল|details)/i.test(
       lower
@@ -1016,14 +1192,15 @@ export function tryLocalZeroTokenReply(params: {
     /(ছবি|পিক|পিকচার|ফটো|ইমেজ|pic|pics|picture|photo|photos|image|images|দেখান|দেখি|দেখতে\s*চাই|পাঠান)/i.test(
       lower
     );
-  if (products.length > 0) {
-    const matches = findAllMatchingProducts(lower, products, 5);
+  if (retailProducts.length > 0) {
+    const matches = findAllMatchingProducts(lower, retailProducts, 5);
     const isStandaloneProductName =
       matches.length > 0 &&
       matches[0].score >= 7 &&
       raw.length <= 60 &&
       !isNewOrderActionPhrase(raw) &&
-      !isDeliveryAsk;
+      !isDeliveryAsk &&
+      !isQuestionOrChitchatMessage(raw);
     if (matches.length > 0 && (isPriceOrStockQuery || isPhotoQuery || isStandaloneProductName)) {
       const topScore = matches[0].score;
       const hasMultiConnector =
@@ -1035,7 +1212,6 @@ export function tryLocalZeroTokenReply(params: {
       const closeMatches = matches
         .filter((m) => m.score >= Math.max(5, topScore - 2))
         .map((m) => m.product);
-      // When customer asks about 2+ products (with connector or multiple strong distinct hits), return ALL of them cleanly!
       const selected =
         (hasMultiConnector && strongDistinctMatches.length >= 2) ||
         (isPluralAsk && strongDistinctMatches.length >= 2)
@@ -1052,23 +1228,15 @@ export function tryLocalZeroTokenReply(params: {
       if (isPhotoQuery && anyPhotoAttached && !replyText.includes('ছবি')) {
         replyText = `${selected.length === 1 ? `${selected[0].name}-এর ছবি ও বিস্তারিত নিচে দেওয়া হলো:\n\n` : 'নিচে ছবি ও বিস্তারিত দেওয়া হলো:\n\n'}${replyText}`;
       }
+      if (avoidRepeat(replyText)) return null;
       return {
         reply: replyText,
-        matchedProductId: selected.length === 1 ? selected[0].id : selected[0].id,
-        matchedProductName: selected.length === 1 ? selected[0].name : selected[0].name,
+        matchedProductId: selected[0].id,
+        matchedProductName: selected[0].name,
         matchedProductIds: selected.map((p) => p.id),
         intent: isPhotoQuery ? 'পণ্যের ছবি ও দাম (০ টোকেন)' : 'দাম ও স্টক (০ টোকেন)',
       };
     }
-  }
-
-  if (/(পেমেন্ট|বিকাশ|নগদ|ক্যাশ\s*অন|payment|bkash|nagad|cod|cash\s*on)/i.test(lower)) {
-    return {
-      reply: `পেমেন্ট পদ্ধতি: ${settings.paymentMethods}।`,
-      matchedProductId: null,
-      matchedProductName: null,
-      intent: 'পেমেন্ট তথ্য (০ টোকেন)',
-    };
   }
 
   if (/(ফোন\s*নম্বর|নাম্বার\s*দেন|কল\s*করব|phone\s*number|contact\s*number|number\s*den)/i.test(lower)) {

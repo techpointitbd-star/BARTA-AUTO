@@ -1230,6 +1230,7 @@ var INVALID_NAME_TOKENS = /* @__PURE__ */ new Set([
   "\u0995\u09CB\u09A8",
   "\u0995\u09AC\u09C7",
   "\u0995\u09CB\u09A5\u09BE\u09AF\u09BC",
+  "\u0995\u09CB\u09A5\u09BE\u09DF",
   "\u0995\u09C7\u09AE\u09A8",
   "\u0995\u09C7\u09A8",
   "\u09B9\u09AC\u09C7",
@@ -1271,6 +1272,30 @@ var INVALID_NAME_TOKENS = /* @__PURE__ */ new Set([
   "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
   "\u0986\u09AE\u09BF",
   "\u0986\u09AE\u09BE\u09B0",
+  "\u09A4\u09CB\u09AE\u09BE\u09B0",
+  "\u0986\u09AA\u09A8\u09BE\u09B0",
+  "\u0986\u09AA\u09A8\u09BE\u09B0\u09BE",
+  "\u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995\u09C7",
+  "\u099C\u09BE\u09A8\u09CB",
+  "\u099C\u09BE\u09A8\u09C7\u09A8",
+  "\u09AC\u09A8\u09CD\u09A7",
+  "\u0996\u09CB\u09B2\u09BE",
+  "\u09AC\u09BE\u09B8\u09BE",
+  "\u0995\u09CB\u09AF\u09BC\u09BE\u09B2\u09BF\u099F\u09BF",
+  "\u09A7\u09A8\u09CD\u09AF\u09AC\u09BE\u09A6",
+  "\u0993\u0995\u09C7",
+  "\u0993\u0981\u0995\u09C7",
+  "\u0986\u099A\u09CD\u099B\u09BE",
+  "\u098F\u099F\u09BE",
+  "\u09A8\u09AF\u09BC",
+  "\u09A8\u09DF",
+  "\u09A8\u09BE",
+  "\u09B9\u09CD\u09AF\u09BE\u0981",
+  "\u09B9\u09CD\u09AF\u09BE",
+  "\u099C\u09BF",
+  "\u099C\u09CD\u09AC\u09BF",
+  "\u09AD\u09C1\u09B2",
+  "\u09B8\u09A0\u09BF\u0995",
   "phone",
   "mobile",
   "number",
@@ -1306,11 +1331,23 @@ var INVALID_NAME_TOKENS = /* @__PURE__ */ new Set([
   "dhaka",
   "customer",
   "name",
-  "nam"
+  "nam",
+  "missed",
+  "voice",
+  "video",
+  "call",
+  "reacted",
+  "deleted",
+  "message",
+  "thanks",
+  "thank"
 ]);
 function extractCustomerNameFromText(text2) {
   const raw = (text2 || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   if (!raw || raw.length < 4 || raw.length > 400) return "";
+  if (/(?:আমার\s+নাম\s*(?:তো|টা)?\s*এটা\s*(?:না|নয়|নয়)|missed\s+(?:voice|video)\s+call|reacted\s+.+\s+to\s+)/i.test(raw)) {
+    return "";
+  }
   const patterns = [
     /(?:^|[\s,;|।!?\n])(?:আমার\s+নাম|amr\s+nam|amar\s+nam|amar\s+name|my\s+name(?:\s+is)?)\s*[:=\-–—]?\s*([^\n,;।|!?]{2,60})/i,
     /(?:^|[\s,;|।!?\n])(?:নাম|nam|name)\s*[:=\-–—]\s*([^\n,;।|!?]{2,60})/i,
@@ -1327,14 +1364,14 @@ function extractCustomerNameFromText(text2) {
     candidate = candidate.replace(/^[\s:.,;\-–—"'`()[\]{}]+|[\s:.,;\-–—"'`()[\]{}]+$/g, "").replace(/\s{2,}/g, " ").trim();
     if (candidate.length < 2 || candidate.length > 50) continue;
     if (/\d|[০-৯]/.test(candidate)) continue;
-    if (/[?!@#$%^*+=<>~\\/]/.test(candidate)) continue;
+    if (/[?!؟@#$%^*+=<>~\\/]/.test(candidate)) continue;
     const words = candidate.split(/\s+/).filter(Boolean);
     if (words.length < 1 || words.length > 5) continue;
     const lowerWords = words.map((w) => w.toLowerCase());
     if (lowerWords.every((w) => INVALID_NAME_TOKENS.has(w))) continue;
     if (words.length === 1 && INVALID_NAME_TOKENS.has(lowerWords[0])) continue;
-    if (/(হবে|দেন|দিন|দাও|কত|কোথায়|বলুন|বলেন|কেন|কবে)\s*$/.test(candidate)) continue;
-    if (/^(কি|কী|কোন|কত|হয়|না|হ্যাঁ|হ্যা|জি|জ্বি)$/i.test(lowerWords[0])) continue;
+    if (/(হবে|দেন|দিন|দাও|কত|কোথায়|কোথায়|বলুন|বলেন|কেন|কবে|জানো|জানেন|আছে|নয়|নয়)\s*$/.test(candidate)) continue;
+    if (/^(কি|কী|কোন|কত|হয়|না|হ্যাঁ|হ্যা|জি|জ্বি|তো|আমার|তোমার|আপনার)$/i.test(lowerWords[0])) continue;
     return candidate;
   }
   return "";
@@ -3780,14 +3817,97 @@ var ORDER_STATUS_BN = {
   delivered: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09CD\u09A1",
   cancelled: "\u09AC\u09BE\u09A4\u09BF\u09B2"
 };
-function isDeliveryChargeQuestion(raw) {
-  const lower = (raw || "").toLowerCase().trim();
+function classifyNonReplyableSystemEvent(raw) {
+  const s = String(raw || "").replace(/[\u200B-\u200F\uFEFF]/g, "").trim();
+  if (!s) return { reason: "\u0996\u09BE\u09B2\u09BF \u09AE\u09C7\u09B8\u09C7\u099C" };
+  if (/^(?:reacted\s+.{1,12}\s+to\s+["“‘'']|removed\s+(?:a\s+)?reaction|you\s+reacted\s+)/i.test(s) || /(?:^|\n)\s*reacted\s+(?:[^\w\s]{1,8}|heart|like|thumbs?\s*up|laugh)\s+to\s+/i.test(s) || /রিঅ্যাক্ট\s+করেছেন/.test(s)) {
+    return { reason: "\u09AE\u09C7\u09B8\u09C7\u099C \u09B0\u09BF\u0985\u09CD\u09AF\u09BE\u0995\u09B6\u09A8 (\u{1F44D}/\u2764\uFE0F)", isReaction: true };
+  }
+  if (/^(?:missed\s+(?:voice|video|group)\s+call|incoming\s+(?:voice|video)\s+call|ongoing\s+(?:voice|video)\s+call|voice\s+call|video\s+call|group\s+(?:voice|video)\s+call|no\s+answer|declined\s+call|call\s+ended|you\s+started\s+a\s+call|started\s+a\s+video\s+chat|মিসড\s*(?:ভয়েস|ভিডিও)?\s*কল)(?:\s*\n?\s*tap\s+to\s+call\s+back)?[!.\s]*$/i.test(
+    s
+  ) || /\btap\s+to\s+call\s+back\b/i.test(s)) {
+    return { reason: "\u09AE\u09BF\u09B8\u09A1 \u0995\u09B2 / \u0995\u09B2 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8", isMissedCall: true };
+  }
+  if (/^(?:you\s+deleted\s+this\s+message|this\s+message\s+was\s+deleted|এই\s+মেসেজটি\s+মুছে\s+ফেলা\s+হয়েছে|waiting\s+for\s+this\s+message|checking\s+for\s+new\s+messages|messages\s+and\s+calls\s+are\s+end-to-end\s+encrypted|\d+\s+new\s+messages?|draft\s*:?)$/i.test(
+    s
+  )) {
+    return { reason: "\u09B8\u09BF\u09B8\u09CD\u099F\u09C7\u09AE \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8" };
+  }
+  if (/^[\s👍👎❤️❤🙏😊😍🔥💯👌✅❌?!.,;:'"…।\-+*#]+$/.test(s) && s.length <= 10) {
+    if (!/[?؟]/.test(s)) {
+      return { reason: "\u09B6\u09C1\u09A7\u09C1 \u0987\u09AE\u09CB\u099C\u09BF / \u099A\u09BF\u09B9\u09CD\u09A8", isReaction: true };
+    }
+  }
+  return null;
+}
+function isQuestionOrChitchatMessage(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return false;
+  if (/[?؟]/.test(s)) return true;
+  if (/(?:^|\s)(কি|কী|কত|কোথায়|কোথায়|কই|কেমন|কেন|কবে|কোন|কারা|কে|কাহা|জানো|জানেন|বলো|বলুন|বলেন|সম্পর্কে|বন্ধ|খোলা|কোয়ালিটি|মান|বাসা\s*কোথায়|ঠিকানা\s*কোথায়|শোরুম\s*কোথায়|কোথা\s*থেকে|তোমার\s*(নাম|বাসা|ঠিকানা)|আমার\s*(নাম|ঠিকানা).*(না|নয়|নয়)|তুমি\s*কি|আপনি\s*কি|আপনারা\s*কি|আপনাদের\s*(ঠিকানা|শোরুম|অফিস|বাসা)|কি\s*আছে|কী\s*আছে|রিপ্লাই\s*দিচ্ছ|উত্তর\s*দিচ্ছ|পাওয়া\s*যায়|পাওয়া\s*যায়|কত\s*টাকা|koto|kothay|kemon|keno|kobe|ki\s*ache|ki\s*na|available|quality|showroom|where\s+are|what\s+is|who\s+are|how\s+much)(?=$|[\s,!।?.;:]+)/i.test(
+    s
+  )) {
+    return true;
+  }
+  return false;
+}
+function isAckOrClosingMessage(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 60) return false;
+  return /^(?:ok+|okay|okk|oky|k|yes|yup|sure|alright|fine|done|thanks?|thank\s*you|tnx|thnx|good|great|nice|ওকে|ওঁকে|অকে|ঠিক\s*আছে|আচ্ছা|হুম+|হুঁ|জ্বি|জি|হ্যাঁ|হ্যা|ধন্যবাদ|অনেক\s*ধন্যবাদ|ভালো\s*থাকবেন|কনফার্ম\s*করে\s*জানাবো?|জানাবো|পরে\s*জানাবো?)(?:[\s!.,।😊🙏👍❤❤️ভাইয়াভাইআপুস্যার]+)*$/i.test(
+    s
+  );
+}
+function isCodOrPaymentQuestion(raw) {
+  const lower = String(raw || "").toLowerCase().trim();
   if (!lower) return false;
-  return /(ডেলিভারি|ডেলিভারী|ডিলেভারি|ডেলিবারি|শিপিং|কুরিয়ার\s*চার্জ|delivery|shipping)\s*(চার্জ|ফি|খরচ|কত|টাকা|হবে|লাগবে|লাগে|সময়|সময়|চার্জে|ফ্রি|charge|fee|cost|koto|taka|time|free)?/i.test(
-    lower
-  ) || /(কত\s*(টাকা\s*)?(ডেলিভারি|শিপিং)|ঢাকার\s*(ভেতরে|ভিতরে|বাইরে)|inside\s*dhaka|outside\s*dhaka|কবে\s*পাব)/i.test(
+  return /(ক্যাশ\s*অন|cash\s*on\s*delivery|cash\s*on\b|\bcod\b|পেমেন্ট|বিকাশ|নগদ|রকেট|অগ্রিম|advance|payment|bkash|nagad|rocket|prepaid)/i.test(
     lower
   );
+}
+function isDeliveryChargeQuestion(raw) {
+  const lower = String(raw || "").toLowerCase().trim();
+  if (!lower) return false;
+  const cleaned = lower.replace(/cash\s*on\s*delivery/gi, " ").replace(/ক্যাশ\s*অন\s*ডেলিভারি/gi, " ").trim();
+  if (!cleaned) return false;
+  return /(ডেলিভারি|ডেলিভারী|ডিলেভারি|ডেলিবারি|শিপিং|কুরিয়ার\s*চার্জ|delivery|shipping)\s*(চার্জ|ফি|খরচ|কত|টাকা|হবে|লাগবে|লাগে|সময়|সময়|চার্জে|ফ্রি|charge|fee|cost|koto|kata|taka|time|free)?/i.test(
+    cleaned
+  ) || /(কত\s*(টাকা\s*)?(ডেলিভারি|শিপিং)|ঢাকার\s*(ভেতরে|ভিতরে|বাইরে)|inside\s*dhaka|outside\s*dhaka|কবে\s*পাব)/i.test(
+    cleaned
+  );
+}
+function isMultiIntentMessage(raw) {
+  const lower = String(raw || "").toLowerCase();
+  let intents = 0;
+  if (/(সব\s*প্রোডাক্ট|সব\s*পণ্য|লিস্ট|তালিকা|price\s*list|sabgula|sobgula|all\s*product|কি\s*কি\s*(পণ্য|চাল|আছে))/i.test(lower)) {
+    intents += 1;
+  }
+  if (isCodOrPaymentQuestion(lower)) intents += 1;
+  if (isDeliveryChargeQuestion(lower)) intents += 1;
+  if (/(কত\s*টাকা|দাম|প্রাইস|price|dam)/i.test(lower)) intents += 1;
+  if (/(ছবি|ফটো|photo|pic|image)/i.test(lower)) intents += 1;
+  if (/(কবে\s*পাব|সময়|সময়|কয়দিন|কয়দিন|time|days)/i.test(lower)) intents += 1;
+  if (/(কোয়ালিটি|খাঁটি|অর্গানিক|মান|quality|pure|original)/i.test(lower)) intents += 1;
+  if (/(শোরুম|ঠিকানা\s*কোথায়|বাসা\s*কোথায়|অফিস|showroom|location)/i.test(lower)) intents += 1;
+  return intents >= 2;
+}
+function isExplicitWholesaleProductRecord(p) {
+  const hay = `${p.name || ""} ${p.category || ""}`.toLowerCase();
+  return /(?:পাইকারি|পাইকারী|হোলসেল|wholesale|paikari)/i.test(hay);
+}
+function filterRetailSafeProducts(products2) {
+  return products2.filter((p) => !isExplicitWholesaleProductRecord(p));
+}
+function formatProductNamesOnlyReply(products2) {
+  if (products2.length === 0) return "\u098F\u0996\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4 \u09A8\u09C7\u0987\u0964";
+  const lines = products2.slice(0, 30).map((p, i) => `${i + 1}. ${p.name}`);
+  return [
+    "\u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u0995\u09BE\u099B\u09C7 \u09AF\u09C7\u09B8\u09AC \u09AA\u09A3\u09CD\u09AF \u09B0\u09AF\u09BC\u09C7\u099B\u09C7:",
+    "",
+    lines.join("\n"),
+    "",
+    "\u0995\u09CB\u09A8 \u09AA\u09A3\u09CD\u09AF\u099F\u09BF\u09B0 \u09A6\u09BE\u09AE \u09AC\u09BE \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u09A8?"
+  ].join("\n");
 }
 function resolveContextProductFromHistory(currentMessage, history, products2) {
   if (products2.length === 0) return null;
@@ -3818,6 +3938,22 @@ function tryLocalZeroTokenReply(params) {
   const raw = (message || "").trim();
   if (!raw || raw.length > 260) return null;
   const lower = raw.toLowerCase();
+  if (classifyNonReplyableSystemEvent(raw)) return null;
+  const retailProducts = filterRetailSafeProducts(products2);
+  if (raw.includes("\n")) return null;
+  if (isMultiIntentMessage(raw)) return null;
+  if (/(বুঝেছি|বুঝছি|bujchi|bujhsi|উপরে|upore|বললাম|bollam|কি\s*না|ki\s*na|কিন্তু|kintu|তবে|tobe|আগের|ager|ভুলভাল|ভুল\s*উত্তর|এটা\s*না|এটা\s*নয়|এটা\s*নয়|রিপ্লাই\s*দিচ্ছ|উত্তর\s*দিচ্ছ)/i.test(lower)) {
+    return null;
+  }
+  if (/(শুধু\s*নাম|shudhu\s*nam|only\s*names?|just\s*names?|নাম\s*লিস্ট)/i.test(lower)) {
+    return {
+      reply: formatProductNamesOnlyReply(retailProducts),
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: "\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u09A4\u09BE\u09B2\u09BF\u0995\u09BE (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
+    };
+  }
+  if (isAckOrClosingMessage(raw)) return null;
   if (extractBdPhoneFromText(raw).length >= 10) return null;
   if (detectCancelRequest(raw)) return null;
   if (detectQuantityChange(raw) !== null) return null;
@@ -3827,19 +3963,23 @@ function tryLocalZeroTokenReply(params) {
   if (/(কমান|ডিসকাউন্ট|discount|দামাদামি|দরদাম|হোলসেল|পাইকারি|wholesale|paikari|bulk|কম\s*দাম|kom\s*dam|last\s*price)/i.test(lower)) {
     return null;
   }
-  if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address)/i.test(lower)) {
+  if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address|কত\s*টাকা\s*লাগবে|নিতে\s*চাই)/i.test(lower)) {
     return null;
   }
-  if (tryMoqPolicyFaqReply(raw, products2)) return null;
-  if (detectProductAmbiguity(raw, products2)) return null;
-  if (extractOrderItemsFromText(raw, products2).length > 0) return null;
+  if (tryMoqPolicyFaqReply(raw, retailProducts)) return null;
+  if (detectProductAmbiguity(raw, retailProducts)) return null;
+  if (extractOrderItemsFromText(raw, retailProducts).length > 0) return null;
+  const lastAssistantText = Array.isArray(history) && history.length > 0 ? ([...history].reverse().find((t) => t.role === "assistant")?.text || "").trim() : "";
+  const avoidRepeat = (candidate) => lastAssistantText && lastAssistantText.replace(/\s+/g, " ") === candidate.replace(/\s+/g, " ");
   const rules = Array.isArray(settings.quickReplies) ? settings.quickReplies : [];
   for (const rule of rules) {
     if (!rule.enabled || !rule.keywords?.trim() || !rule.reply?.trim()) continue;
     const tokens = rule.keywords.split(",").map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
     if (tokens.some((t) => lower.includes(t))) {
+      const candidate = rule.reply.trim();
+      if (avoidRepeat(candidate)) return null;
       return {
-        reply: rule.reply.trim(),
+        reply: candidate,
         matchedProductId: null,
         matchedProductName: null,
         intent: "\u0985\u099F\u09CB FAQ (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
@@ -3875,6 +4015,8 @@ function tryLocalZeroTokenReply(params) {
   if (/^(hi+|hello+|hey+|hlw|assalamu?\s*alaikum|salam|আসসালামু\s*আলাইকুম|সালাম|হ্যালো|হাই|হেলো|কেমন\s*আছেন)[!.,?\s।]*$/i.test(
     raw
   )) {
+    const hasRecentUnanswered = Array.isArray(history) && history.length > 0 && history[history.length - 1]?.role === "customer";
+    if (hasRecentUnanswered) return null;
     if (alreadyGreeted) {
       return {
         reply: "\u099C\u09BF, \u09AC\u09B2\u09C1\u09A8 \u2014 \u0995\u09CB\u09A8 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995\u09C7 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u09A8 \u09AC\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09AC\u09C7\u09A8?",
@@ -3893,20 +4035,35 @@ function tryLocalZeroTokenReply(params) {
   }
   if (/(সব\s*প্রোডাক্ট|প্রোডাক্ট\s*লিস্ট|লিস্ট\s*দেন|দামের?\s*তালিকা|ক্যাটালগ|কি\s*কি\s*আছে|কি\s*কি\s*পণ্য|price\s*list|catalog|all\s*products?|list\s*den|ki\s*ki\s*ache)/i.test(
     lower
-  )) {
+  ) && !isCodOrPaymentQuestion(lower)) {
+    const candidate = formatSpacedCatalogReply(retailProducts, settings);
+    if (avoidRepeat(candidate)) return null;
     return {
-      reply: formatSpacedCatalogReply(products2, settings),
+      reply: candidate,
       matchedProductId: null,
       matchedProductName: null,
       intent: "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B2\u09BF\u09B8\u09CD\u099F (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
     };
   }
+  const isCodAsk = isCodOrPaymentQuestion(raw);
   const isDeliveryAsk = isDeliveryChargeQuestion(raw);
+  if (isCodAsk && !isDeliveryAsk) {
+    const pmText = (settings.paymentMethods || "").trim() || "\u0995\u09CD\u09AF\u09BE\u09B6 \u0985\u09A8 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09AA\u09A3\u09CD\u09AF \u09B9\u09BE\u09A4\u09C7 \u09AA\u09C7\u09AF\u09BC\u09C7 \u099F\u09BE\u0995\u09BE \u09AA\u09B0\u09BF\u09B6\u09CB\u09A7), \u09AC\u09BF\u0995\u09BE\u09B6 \u0993 \u09A8\u0997\u09A6";
+    const hasCod = /(ক্যাশ\s*অন|cash\s*on|cod|হাতে\s*পেয়ে|হাতে\s*পেয়ে)/i.test(pmText);
+    const candidate = hasCod ? `\u099C\u09BF, \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u098F\u0996\u09BE\u09A8\u09C7 \u0995\u09CD\u09AF\u09BE\u09B6 \u0985\u09A8 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE \u0986\u099B\u09C7\u2014\u09AA\u09A3\u09CD\u09AF \u09B9\u09BE\u09A4\u09C7 \u09AA\u09C7\u09AF\u09BC\u09C7 \u099F\u09BE\u0995\u09BE \u09AA\u09B0\u09BF\u09B6\u09CB\u09A7 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964 \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09AA\u09A6\u09CD\u09A7\u09A4\u09BF: ${pmText}\u0964` : `\u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09AA\u09A6\u09CD\u09A7\u09A4\u09BF: ${pmText}\u0964`;
+    if (avoidRepeat(candidate)) return null;
+    return {
+      reply: candidate,
+      matchedProductId: null,
+      matchedProductName: null,
+      intent: "\u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F / COD \u09A4\u09A5\u09CD\u09AF (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
+    };
+  }
   const alsoAsksProductPrice = /(দাম|প্রাইস|price|dam)/i.test(lower);
-  if (isDeliveryAsk && !alsoAsksProductPrice) {
-    const contextProduct = resolveContextProductFromHistory(raw, history, products2);
+  if (isDeliveryAsk && !alsoAsksProductPrice && !isCodAsk) {
+    const contextProduct = resolveContextProductFromHistory(raw, history, retailProducts);
     const contextSpec = contextProduct ? parseProductMoqSpec(contextProduct) : null;
-    const isSpecificAreaAsk = /(গাজীপুর|সাভার|কেরানীগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|সাব|অগ্রিম|advance|শুক্রবার|রিটার্ন|চেক)/i.test(
+    const isSpecificAreaAsk = /(গাজীপুর|সাভার|কেরানীগঞ্জ|নারায়ণগঞ্জ|মিরপুর|উত্তরা|ধানমন্ডি|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|সাব|অগ্রিম|advance|শুক্রবার|রিটার্ন|চেক)/i.test(
       lower
     );
     const templates = extractDeliveryReplyTemplates(settings.knowledgeParagraph);
@@ -3923,7 +4080,7 @@ function tryLocalZeroTokenReply(params) {
           unitPrice: contextSpec.unitPrice
         }
       ],
-      products: products2,
+      products: retailProducts,
       settings
     }) : null;
     const isFreeForContext = Boolean(contextSpec?.freeDelivery || chargePair?.isFree);
@@ -3958,6 +4115,7 @@ ${freePara}` : freePara;
       const summary = formatDeliveryPolicySummaryBn(settings);
       reply = contextProduct ? `${contextProduct.name}-\u098F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C: ${summary}\u0964 \u09B8\u09AE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7 ${timeStr}\u0964` : `\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF ${summary}\u0964 \u09B8\u09AE\u09AF\u09BC \u09B2\u09BE\u0997\u09C7 ${timeStr}\u0964`;
     }
+    if (avoidRepeat(reply)) return null;
     return {
       reply,
       matchedProductId: contextProduct ? contextProduct.id : null,
@@ -3971,9 +4129,9 @@ ${freePara}` : freePara;
   const isPhotoQuery = /(ছবি|পিক|পিকচার|ফটো|ইমেজ|pic|pics|picture|photo|photos|image|images|দেখান|দেখি|দেখতে\s*চাই|পাঠান)/i.test(
     lower
   );
-  if (products2.length > 0) {
-    const matches = findAllMatchingProducts(lower, products2, 5);
-    const isStandaloneProductName = matches.length > 0 && matches[0].score >= 7 && raw.length <= 60 && !isNewOrderActionPhrase(raw) && !isDeliveryAsk;
+  if (retailProducts.length > 0) {
+    const matches = findAllMatchingProducts(lower, retailProducts, 5);
+    const isStandaloneProductName = matches.length > 0 && matches[0].score >= 7 && raw.length <= 60 && !isNewOrderActionPhrase(raw) && !isDeliveryAsk && !isQuestionOrChitchatMessage(raw);
     if (matches.length > 0 && (isPriceOrStockQuery || isPhotoQuery || isStandaloneProductName)) {
       const topScore = matches[0].score;
       const hasMultiConnector = /(?:\s+(?:আর|এবং|ও|সাথে|and|ar|evong|plus)\s+|[,+/&])/i.test(lower);
@@ -3992,22 +4150,15 @@ ${freePara}` : freePara;
 
 ` : "\u09A8\u09BF\u099A\u09C7 \u099B\u09AC\u09BF \u0993 \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09B2\u09CB:\n\n"}${replyText}`;
       }
+      if (avoidRepeat(replyText)) return null;
       return {
         reply: replyText,
-        matchedProductId: selected.length === 1 ? selected[0].id : selected[0].id,
-        matchedProductName: selected.length === 1 ? selected[0].name : selected[0].name,
+        matchedProductId: selected[0].id,
+        matchedProductName: selected[0].name,
         matchedProductIds: selected.map((p) => p.id),
         intent: isPhotoQuery ? "\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF \u0993 \u09A6\u09BE\u09AE (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)" : "\u09A6\u09BE\u09AE \u0993 \u09B8\u09CD\u099F\u0995 (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
       };
     }
-  }
-  if (/(পেমেন্ট|বিকাশ|নগদ|ক্যাশ\s*অন|payment|bkash|nagad|cod|cash\s*on)/i.test(lower)) {
-    return {
-      reply: `\u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09AA\u09A6\u09CD\u09A7\u09A4\u09BF: ${settings.paymentMethods}\u0964`,
-      matchedProductId: null,
-      matchedProductName: null,
-      intent: "\u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09A4\u09A5\u09CD\u09AF (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
-    };
   }
   if (/(ফোন\s*নম্বর|নাম্বার\s*দেন|কল\s*করব|phone\s*number|contact\s*number|number\s*den)/i.test(lower)) {
     return {
@@ -5495,6 +5646,8 @@ function normalizeWholesaleConfig(raw) {
     const productName = typeof r.productName === "string" && r.productName.trim() ? r.productName.trim().slice(0, 160) : void 0;
     const category = typeof r.category === "string" && r.category.trim() ? r.category.trim().slice(0, 80) : void 0;
     const subtitle = typeof r.subtitle === "string" && r.subtitle.trim() ? r.subtitle.trim().slice(0, 140) : void 0;
+    const baseUnitPrice = sanitizeOptionalPositive(r.baseUnitPrice);
+    const allowLooseQty = typeof r.allowLooseQty === "boolean" ? r.allowLooseQty : true;
     items.push({
       productId: pid,
       ...productName ? { productName } : {},
@@ -5504,6 +5657,8 @@ function normalizeWholesaleConfig(raw) {
       wholesalePrice,
       minQty,
       unit,
+      ...baseUnitPrice !== void 0 ? { baseUnitPrice } : {},
+      allowLooseQty,
       deliveryNote: typeof r.deliveryNote === "string" ? r.deliveryNote.trim().slice(0, 180) : "",
       ...packs.length > 0 ? { packs } : {},
       ...costPrice !== void 0 ? { costPrice } : {},
@@ -5529,6 +5684,21 @@ function formatBdtInt(amount) {
   const rounded = Math.round(Number(amount) || 0);
   return `\u09F3${rounded.toLocaleString("en-US")}`;
 }
+function resolveWholesaleBaseUnitPrice(rule) {
+  if (typeof rule.baseUnitPrice === "number" && Number.isFinite(rule.baseUnitPrice) && rule.baseUnitPrice > 0) {
+    return Math.round(rule.baseUnitPrice * 100) / 100;
+  }
+  const activePacks = Array.isArray(rule.packs) ? rule.packs.filter((pk) => pk.enabled !== false && pk.sellingPrice > 0 && pk.packQty > 0).sort((a, b) => a.packQty - b.packQty) : [];
+  if (activePacks.length > 0) {
+    const p = activePacks[0];
+    return Math.round(p.sellingPrice / p.packQty * 100) / 100;
+  }
+  if (rule.wholesalePrice > 0) {
+    const divisor = rule.minQty > 1 ? rule.minQty : 1;
+    return Math.round(rule.wholesalePrice / divisor * 100) / 100;
+  }
+  return 0;
+}
 function computeWholesaleCourierCharge(courier, totalWeightQty = 0) {
   if (courier.chargeType === "per_kg") {
     const qty = totalWeightQty > 0 ? totalWeightQty : 1;
@@ -5552,7 +5722,7 @@ function getActiveWholesaleEntries(config, products2) {
     const prod = pMap.get(r.productId);
     const activePacks = Array.isArray(r.packs) ? r.packs.filter((pk) => pk.enabled !== false && pk.sellingPrice > 0) : [];
     if (activePacks.length === 0 && r.wholesalePrice <= 0) continue;
-    const name = (r.productName || prod?.name || "").trim();
+    const name = (prod?.name || r.productName || "").trim();
     if (!name) continue;
     const spec = prod ? parseProductMoqSpec(prod) : null;
     const fallbackPacks = activePacks.length > 0 ? activePacks : [
@@ -5687,19 +5857,74 @@ function formatPublicPackLine(pack, isSinglePack) {
   const perUnit = pack.packQty > 1 ? ` (\u09F3${formatNumberBn(Math.round(pack.sellingPrice / pack.packQty * 100) / 100)}/${unitLabelBn(pack.unit)})` : "";
   return `${icon} ${pack.label} \u2014 ${formatBdtInt(pack.sellingPrice)}${perUnit}`;
 }
-function buildPublicContactFooter(shopName, orderPhone) {
+function normalizeHotlinePhone(orderPhone) {
   const cleanPhone = (orderPhone || "01855663845").replace(/[^\d+]/g, "") || "01855663845";
   const localPhone = cleanPhone.startsWith("880") ? `0${cleanPhone.slice(3)}` : cleanPhone;
   const waNum = localPhone.startsWith("01") ? `88${localPhone}` : cleanPhone;
+  return { localPhone, waNum };
+}
+function isExplicitWholesaleIntent(message) {
+  const text2 = String(message || "").trim().toLowerCase();
+  if (!text2) return false;
+  return /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|পাইকার|পাইকারি\s*রেট|পাইকারি\s*দাম|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বস্তা|মণ|কার্টন|ডজন|লট\s*দাম|লট\s*রেট|wholesale|whole\s*sale|paikari|paikar|bulk\s*order|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i.test(
+    text2
+  );
+}
+function buildRetailWholesaleMentionNotice(orderPhone) {
+  const { localPhone } = normalizeHotlinePhone(orderPhone);
+  return `\u2139\uFE0F \u0986\u09AE\u09B0\u09BE \u0996\u09C1\u099A\u09B0\u09BE \u0993 \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF\u2014\u09A6\u09C1\u0987\u09AD\u09BE\u09AC\u09C7\u0987 \u09AC\u09BF\u0995\u09CD\u09B0\u09BF \u0995\u09B0\u09BF\u0964 \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B0\u09C7\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u09AE\u09C7\u09B8\u09C7\u099C \u0995\u09B0\u09C1\u09A8 \u201C\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B0\u09C7\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u201D \u0985\u09A5\u09AC\u09BE \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0995\u09B2 \u0995\u09B0\u09C1\u09A8: ${localPhone}`;
+}
+function formatWholesaleEntryTierLines(entry) {
+  const lines = [];
+  const baseUnitRate = resolveWholesaleBaseUnitPrice(entry.rule);
+  const allowLoose = entry.rule.allowLooseQty !== false;
+  const baseUnit = entry.packs[0]?.unit || entry.rule.unit || "kg";
+  const lotPacks = entry.packs.filter(
+    (pk) => pk.packType === "loose_sack" || pk.packType === "sack" || pk.packType === "jar_loose"
+  );
+  const packetPacks = entry.packs.filter((pk) => pk.packType === "packet");
+  const otherPacks = entry.packs.filter(
+    (pk) => pk.packType !== "loose_sack" && pk.packType !== "sack" && pk.packType !== "jar_loose" && pk.packType !== "packet"
+  );
+  if (allowLoose && baseUnitRate > 0) {
+    lines.push(
+      `\u2022 \u09B2\u09C1\u099C: ${formatBdtInt(baseUnitRate)}/\u09AA\u09CD\u09B0\u09A4\u09BF ${unitLabelBn(baseUnit)}${entry.rule.minQty > 1 ? ` (\u09A8\u09CD\u09AF\u09C2\u09A8\u09A4\u09AE ${formatNumberBn(entry.rule.minQty)} ${unitLabelBn(baseUnit)})` : ""}`
+    );
+  }
+  if (lotPacks.length > 0) {
+    lines.push("\u2022 \u09B2\u099F / \u09AC\u09B8\u09CD\u09A4\u09BE / \u099C\u09BE\u09B0:");
+    for (const pk of lotPacks) {
+      lines.push(`  - ${formatPublicPackLine(pk, false).replace(/^\*\s*/, "")}`);
+    }
+  }
+  if (packetPacks.length > 0) {
+    lines.push("\u2022 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F:");
+    for (const pk of packetPacks) {
+      lines.push(`  - ${formatPublicPackLine(pk, false).replace(/^\*\s*/, "")}`);
+    }
+  }
+  for (const pk of otherPacks) {
+    lines.push(`\u2022 ${formatPublicPackLine(pk, false).replace(/^\*\s*/, "")}`);
+  }
+  if (lines.length === 0) {
+    const isSingle = entry.packs.length === 1;
+    for (const pk of entry.packs) {
+      lines.push(formatPublicPackLine(pk, isSingle));
+    }
+  }
+  return lines.join("\n");
+}
+function buildPublicContactFooter(shopName, orderPhone) {
+  const { localPhone, waNum } = normalizeHotlinePhone(orderPhone);
   const brand = (shopName || "FONY BAZAR").trim().toUpperCase();
   return [
     "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
     "\u2728 \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u0995\u09CD\u09B0\u09C7\u09A4\u09BE\u09A6\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AC\u09BF\u09B6\u09C7\u09B7 \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE",
     "\u2705 \u0986\u0995\u09B0\u09CD\u09B7\u09A3\u09C0\u09AF\u09BC \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09AE\u09C2\u09B2\u09CD\u09AF",
-    "\u2705 \u09B2\u09C1\u099C \u0993 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F\u099C\u09BE\u09A4 \u09AA\u09A3\u09CD\u09AF",
+    "\u2705 \u09B2\u09C1\u099C, \u09B2\u099F/\u09AC\u09B8\u09CD\u09A4\u09BE \u0993 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F\u099C\u09BE\u09A4 \u09AA\u09A3\u09CD\u09AF",
     "\u2705 \u09AE\u09BE\u09A8\u09B8\u09AE\u09CD\u09AE\u09A4 \u09AA\u09A3\u09CD\u09AF \u09B8\u09B0\u09AC\u09B0\u09BE\u09B9\u09C7\u09B0 \u09AA\u09CD\u09B0\u09A4\u09BF\u09B6\u09CD\u09B0\u09C1\u09A4\u09BF",
     "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
-    `\u{1F4DE} \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0993 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997: ${localPhone}`,
+    `\u{1F4DE} \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B9\u099F\u09B2\u09BE\u0987\u09A8 \u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0: ${localPhone}`,
     `\u{1F4AC} WhatsApp: https://wa.me/${waNum}`,
     "",
     `\u{1F49C} ${brand}`,
@@ -5731,13 +5956,12 @@ ${rows.join("\n")}`;
   };
   if (matchedList.length >= 2) {
     const blocks = matchedList.map((item) => {
-      const isSingle = item.packs.length === 1;
       const stockTag = item.inStock ? "" : " [\u09B8\u09CD\u099F\u0995 \u09B6\u09C7\u09B7]";
       const subLine = item.subtitle ? `
 ${item.subtitle}` : "";
       const noteLine = item.rule.deliveryNote?.trim() ? `
 \u09A8\u09CB\u099F: ${item.rule.deliveryNote.trim()}` : "";
-      const packLines = item.packs.map((pk) => formatPublicPackLine(pk, isSingle)).join("\n");
+      const packLines = formatWholesaleEntryTierLines(item);
       return `\u{1F539} *${item.name}*${stockTag}${subLine}
 ${packLines}${noteLine}`;
     });
@@ -5746,24 +5970,23 @@ ${packLines}${noteLine}`;
       0
     );
     return [
-      "\u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0993\u09AF\u09BC\u09BE \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A6\u09B0:",
+      "\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A6\u09B0 (\u09B2\u09C1\u099C / \u09B2\u099F / \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7):",
       "",
       blocks.join("\n\n"),
       buildCourierLines(combinedKg).trimStart(),
       "",
-      "\u098F\u0995\u09B8\u09BE\u09A5\u09C7 \u0995\u09CB\u09A8 \u0995\u09CB\u09A8 \u09AA\u09CD\u09AF\u09BE\u0995 \u0995\u09A4\u099F\u09BF \u09B2\u09BE\u0997\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u09AE\u09CB\u099F \u09B9\u09BF\u09B8\u09BE\u09AC \u0993 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u099A\u09BE\u09B0\u09CD\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964",
-      `\u{1F4DE} \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0: ${localPhone} | WhatsApp: https://wa.me/${waNum}`
+      "\u098F\u0995\u09B8\u09BE\u09A5\u09C7 \u0995\u09CB\u09A8 \u09AA\u09A3\u09CD\u09AF \u0995\u09A4\u099F\u09C1\u0995\u09C1 (\u09B2\u09C1\u099C \u0995\u09C7\u099C\u09BF / \u09AC\u09B8\u09CD\u09A4\u09BE / \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F) \u09B2\u09BE\u0997\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u09AE\u09CB\u099F \u09B9\u09BF\u09B8\u09BE\u09AC \u0993 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u099A\u09BE\u09B0\u09CD\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964",
+      `\u{1F4DE} \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B9\u099F\u09B2\u09BE\u0987\u09A8: ${localPhone} | WhatsApp: https://wa.me/${waNum}`
     ].filter((s) => s !== void 0 && s !== null && s !== "").join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
   if (matchedList.length === 1) {
     const matched = matchedList[0];
-    const isSingle = matched.packs.length === 1;
     const stockTag = matched.inStock ? "" : " [\u09B8\u09CD\u099F\u0995 \u09B6\u09C7\u09B7]";
     const subLine = matched.subtitle ? `
 ${matched.subtitle}` : "";
     const noteLine = matched.rule.deliveryNote?.trim() ? `
 \u09A8\u09CB\u099F: ${matched.rule.deliveryNote.trim()}` : "";
-    const packLines = matched.packs.map((pk) => formatPublicPackLine(pk, isSingle)).join("\n");
+    const packLines = formatWholesaleEntryTierLines(matched);
     let calcSection = "";
     let calcWeight = 0;
     if (reqLot && reqLot.qty > 0) {
@@ -5812,13 +6035,10 @@ ${matched.subtitle}` : "";
   for (const [catName, list] of grouped.entries()) {
     const catIcon = /অন্যান্য/.test(catName) ? "\u{1F33F}" : "\u{1F33E}";
     const blocks = list.map((entry) => {
-      const isSingle = entry.packs.length === 1;
       const stockTag = entry.inStock ? "" : " [\u09B8\u09CD\u099F\u0995 \u09B6\u09C7\u09B7]";
       const lines = [`\u{1F539} ${entry.name}${stockTag}`];
       if (entry.subtitle) lines.push(entry.subtitle);
-      for (const pk of entry.packs) {
-        lines.push(formatPublicPackLine(pk, isSingle));
-      }
+      lines.push(formatWholesaleEntryTierLines(entry));
       if (entry.rule.deliveryNote?.trim()) {
         lines.push(`(${entry.rule.deliveryNote.trim()})`);
       }
@@ -5843,18 +6063,24 @@ function buildWholesaleContextForAi(config, products2) {
   const entries = getActiveWholesaleEntries(config, products2);
   if (!config || entries.length === 0) return "";
   const rows = entries.map((e, i) => {
-    const packsStr = e.packs.map((pk) => {
-      const perUnit = pk.packQty > 1 ? ` (\u09F3${formatNumberBn(Math.round(pk.sellingPrice / pk.packQty * 100) / 100)}/${unitLabelBn(pk.unit)})` : "";
-      return `${pk.label} = ${formatBdtInt(pk.sellingPrice)}${perUnit}`;
-    }).join(" | ");
+    const baseUnit = resolveWholesaleBaseUnitPrice(e.rule);
+    const unitBn = unitLabelBn(e.packs[0]?.unit || e.rule.unit || "kg");
+    const loosePart = e.rule.allowLooseQty !== false && baseUnit > 0 ? `\u09B2\u09C1\u099C = \u09F3${formatNumberBn(baseUnit)}/${unitBn}` : "";
+    const lotsPart = e.packs.filter((pk) => pk.packType !== "packet").map((pk) => `${pk.label} = ${formatBdtInt(pk.sellingPrice)}`).join(", ");
+    const packetsPart = e.packs.filter((pk) => pk.packType === "packet").map((pk) => `${pk.label} = ${formatBdtInt(pk.sellingPrice)}`).join(", ");
+    const parts = [
+      loosePart,
+      lotsPart ? `\u09B2\u099F/\u09AC\u09B8\u09CD\u09A4\u09BE: ${lotsPart}` : "",
+      packetsPart ? `\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F: ${packetsPart}` : ""
+    ].filter(Boolean);
     const sub = e.subtitle ? ` [${e.subtitle}]` : "";
     const note = e.rule.deliveryNote ? ` | \u09A8\u09CB\u099F: ${e.rule.deliveryNote}` : "";
-    return `${i + 1}. ${e.name}${sub} (${e.category}): ${packsStr}${note}`;
+    return `${i + 1}. ${e.name}${sub} (${e.category}): ${parts.join(" | ")}${note}`;
   });
   const couriers = (config.couriers || []).filter((c) => c.enabled).map((c) => `${c.label}: ${formatCourierRateLabel(c)} (${c.note})`).join(" | ");
   return `
 
-[\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF / \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 \u099A\u09C2\u09A1\u09BC\u09BE\u09A8\u09CD\u09A4 \u09AC\u09BF\u0995\u09CD\u09B0\u09AF\u09BC \u09AE\u09C2\u09B2\u09CD\u09AF \u09A4\u09BE\u09B2\u09BF\u0995\u09BE \u2014 \u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE: \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0987 \u09B2\u09C1\u099C/\u09AC\u09B8\u09CD\u09A4\u09BE/\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F/\u099C\u09BE\u09B0 \u09AC\u09BF\u0995\u09CD\u09B0\u09AF\u09BC \u09A6\u09BE\u09AE\u0997\u09C1\u09B2\u09CB\u0987 \u09AC\u09B2\u09C1\u09A8\u0964 \u0995\u09CB\u09A8\u09CB \u0995\u09C7\u09A8\u09BE \u09A6\u09BE\u09AE, \u0989\u09CE\u09AA\u09BE\u09A6\u09A8 \u0996\u09B0\u099A, \u09B2\u09BE\u09AD, \u09AC\u09BE \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09A6\u09BE\u09AE\u09C7\u09B0 \u0995\u09A5\u09BE \u0995\u0996\u09A8\u09CB \u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u09AC\u09BE \u0985\u09A8\u09C1\u09AE\u09BE\u09A8 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE]:
+[\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF / \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 \u099A\u09C2\u09A1\u09BC\u09BE\u09A8\u09CD\u09A4 \u09AC\u09BF\u0995\u09CD\u09B0\u09AF\u09BC \u09AE\u09C2\u09B2\u09CD\u09AF \u09A4\u09BE\u09B2\u09BF\u0995\u09BE \u2014 \u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE: \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0987 \u09B2\u09C1\u099C, \u09B2\u099F/\u09AC\u09B8\u09CD\u09A4\u09BE \u0993 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09A6\u09BE\u09AE\u0997\u09C1\u09B2\u09CB \u0986\u09B2\u09BE\u09A6\u09BE \u0995\u09B0\u09C7 \u09AC\u09B2\u09C1\u09A8\u0964 \u0995\u09CB\u09A8\u09CB \u0996\u09C1\u099A\u09B0\u09BE/\u09B0\u09BF\u099F\u09C7\u09B2 \u09A6\u09BE\u09AE, \u0995\u09C7\u09A8\u09BE \u09A6\u09BE\u09AE, \u0989\u09CE\u09AA\u09BE\u09A6\u09A8 \u0996\u09B0\u099A, \u09B2\u09BE\u09AD, \u09AC\u09BE \u09B8\u09B0\u09CD\u09AC\u09A8\u09BF\u09AE\u09CD\u09A8 \u09A6\u09BE\u09AE\u09C7\u09B0 \u0995\u09A5\u09BE \u0995\u0996\u09A8\u09CB \u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE]:
 ${rows.join("\n")}
 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 (\u09B8\u09AC\u0997\u09C1\u09B2\u09CB \u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u2014 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u0985\u09AB\u09BF\u09B8 \u09A5\u09C7\u0995\u09C7 \u09B8\u0982\u0997\u09CD\u09B0\u09B9): ${couriers}
 ${config.headerNote || ""}`;
@@ -6031,6 +6257,64 @@ function normalizeProfitLossConfig(raw) {
     updatedAt: typeof src.updatedAt === "string" ? src.updatedAt.slice(0, 60) : void 0
   };
 }
+function getDhakaDateKey(value = /* @__PURE__ */ new Date()) {
+  const ms = typeof value === "string" ? Date.parse(value) : value.getTime();
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms + 6 * 60 * 60 * 1e3).toISOString().slice(0, 10);
+}
+function getUniversalCostHistory(costHistory, keys) {
+  if (!costHistory) return [];
+  for (const rawKey of keys) {
+    if (!rawKey) continue;
+    const list = costHistory[rawKey];
+    if (Array.isArray(list) && list.length > 0) {
+      return [...list].sort(
+        (a, b) => a.effectiveDate === b.effectiveDate ? a.updatedAt.localeCompare(b.updatedAt) : a.effectiveDate.localeCompare(b.effectiveDate)
+      );
+    }
+  }
+  return [];
+}
+function getUniversalCostAtDate(config, productId, productName, targetDate) {
+  if (!config) return null;
+  const cleanName = normKey(productName || "");
+  const lookupKeys = [productId || "", cleanName];
+  const history = getUniversalCostHistory(config.costHistory, lookupKeys);
+  if (history.length > 0) {
+    const cleanTarget = targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.slice(0, 10)) ? targetDate.slice(0, 10) : getDhakaDateKey(/* @__PURE__ */ new Date());
+    let chosen = null;
+    for (const entry of history) {
+      if (entry.effectiveDate <= cleanTarget) {
+        chosen = entry;
+      } else {
+        break;
+      }
+    }
+    if (chosen) {
+      return {
+        unitCost: chosen.unitCost,
+        effectiveDate: chosen.effectiveDate,
+        matchedHistory: true
+      };
+    }
+    return {
+      unitCost: history[0].unitCost,
+      effectiveDate: history[0].effectiveDate,
+      matchedHistory: true
+    };
+  }
+  for (const k of lookupKeys) {
+    if (!k) continue;
+    const ov = config.productCostOverrides?.[k];
+    if (typeof ov === "number" && ov > 0) {
+      return { unitCost: ov, effectiveDate: "", matchedHistory: false };
+    }
+  }
+  return null;
+}
+function normKey(s) {
+  return String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
 
 // src/utils/inventory.ts
 var DEFAULT_INVENTORY_CONFIG = {
@@ -6107,6 +6391,12 @@ function sanitizeStockMode(raw) {
 }
 function sanitizeSourcingSource(raw) {
   return raw === "own_stock" ? "own_stock" : "supplier";
+}
+function getOrderPurchaseItemSource(item, fallbackOrderSource) {
+  if (item.source === "own_stock" || item.source === "supplier") {
+    return item.source;
+  }
+  return fallbackOrderSource;
 }
 function sanitizeReturnDisposition(raw) {
   if (raw === "restock_good" || raw === "damaged" || raw === "returned_to_supplier") {
@@ -6417,6 +6707,29 @@ function restoreCancelledOrder(rawConfig, order, products2) {
   config.movements = config.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
   config.updatedAt = nowIso;
   return { config, changed: true };
+}
+function suggestProductBuyCost(config, productId, supplierId) {
+  const orderPurchases = config.orderPurchases || [];
+  if (supplierId) {
+    for (const op of orderPurchases) {
+      if (op.source !== "supplier" || op.supplierId !== supplierId) continue;
+      const hit = op.items.find(
+        (it) => it.productId === productId && getOrderPurchaseItemSource(it, op.source) === "supplier" && it.unitCost > 0
+      );
+      if (hit) return hit.unitCost;
+    }
+  }
+  for (const op of orderPurchases) {
+    if (op.source !== "supplier") continue;
+    const hit = op.items.find(
+      (it) => it.productId === productId && getOrderPurchaseItemSource(it, op.source) === "supplier" && it.unitCost > 0
+    );
+    if (hit) return hit.unitCost;
+  }
+  const bulkHit = config.purchases.find((p) => p.productId === productId && p.unitCost > 0);
+  if (bulkHit) return bulkHit.unitCost;
+  const st = config.itemStates.find((it) => it.productId === productId);
+  return st && st.avgCostPrice > 0 ? st.avgCostPrice : 0;
 }
 function upsertOrderPurchaseAtomic(rawConfig, input, order, products2) {
   const config = normalizeInventoryConfig(rawConfig);
@@ -7025,6 +7338,44 @@ var NOTIFICATION_BURST_DEBOUNCE_MS = 3200;
 var pendingNotificationBursts = /* @__PURE__ */ new Map();
 var conversationMemory = /* @__PURE__ */ new Map();
 var recentAutoOrderKeys = /* @__PURE__ */ new Map();
+var recentBotReplyFingerprints = /* @__PURE__ */ new Map();
+var inFlightSenderLocks = /* @__PURE__ */ new Map();
+function normalizeEchoFingerprint(text2) {
+  return String(text2 || "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 90);
+}
+function recordOutgoingBotReplyFingerprint(senderKey, replyText) {
+  const fp = normalizeEchoFingerprint(replyText);
+  if (!fp || fp.length < 6) return;
+  if (recentBotReplyFingerprints.size > 600) recentBotReplyFingerprints.clear();
+  recentBotReplyFingerprints.set(`${senderKey}|${fp}`, Date.now());
+}
+function isRecentOutgoingBotEcho(senderKey, incomingText) {
+  const fp = normalizeEchoFingerprint(incomingText);
+  if (!fp || fp.length < 6) return false;
+  const ts = recentBotReplyFingerprints.get(`${senderKey}|${fp}`);
+  return Boolean(ts && Date.now() - ts < 45e3);
+}
+function findRecentDuplicateOrder(params) {
+  const windowMs = params.windowMs ?? 30 * 60 * 1e3;
+  const now = Date.now();
+  const phoneKey = normalizeOrderPhoneKey(params.phone);
+  const senderLow = (params.senderName || "").trim().toLowerCase();
+  const targetNameLow = (params.productName || "").trim().toLowerCase();
+  for (const o of store.orders) {
+    if (!o || o.status === "cancelled") continue;
+    const createdMs = Date.parse(o.createdAt || "") || 0;
+    if (!createdMs || now - createdMs > windowMs) continue;
+    const orderPhoneKey = normalizeOrderPhoneKey(o.phone);
+    const samePhone = phoneKey.length >= 10 && orderPhoneKey.length >= 10 && phoneKey === orderPhoneKey;
+    const sameSender = senderLow.length >= 2 && senderLow !== "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" && (o.senderName || "").trim().toLowerCase() === senderLow;
+    if (!samePhone && !sameSender) continue;
+    const oNameLow = (o.productName || "").trim().toLowerCase();
+    const sameProduct = params.productId && o.productId && params.productId === o.productId || targetNameLow && oNameLow === targetNameLow;
+    const sameQty = Math.abs((Number(o.quantity) || 1) - (Number(params.quantity) || 1)) < 0.01;
+    if (sameProduct && sameQty) return o;
+  }
+  return null;
+}
 function logSkippedNotification(params) {
   const dedupKey = `${params.platform}|${params.senderName}|${params.intent}|${params.customerMessage.slice(0, 60)}`;
   const now = Date.now();
@@ -7622,7 +7973,7 @@ function resolveReplyImages(params) {
 function detectEscalationCategory(message) {
   const lower = (message || "").toLowerCase();
   const discountRe = /(দাম\s*কমা|কমানো|কমাতে|কমান|কমে\s*দেন|কমে\s*হবে|কমে\s*রাখ|কম\s*দাম|কম\s*রাখ|দরদাম|ডিসকাউন্ট|ছাড়|অফার\s*দাম|discount|bargain|negotiate|reduce\s*price|lower\s*price|best\s*price|last\s*price|kom\s*dam|koman|kome\s*den|kome\s*hobe|kom\s*rakh|char\s*den)/i;
-  const wholesaleRe = /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|পাইকার|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বেশি\s*পিস|অনেক\s*পিস|কার্টন|ডজন|wholesale|paikari|bulk\s*order|reseller|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i;
+  const wholesaleRe = /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|পাইকার|পাইকারি\s*রেট|পাইকারি\s*দাম|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বস্তা|মণ|লট\s*দাম|লট\s*রেট|বেশি\s*পিস|অনেক\s*পিস|কার্টন|ডজন|wholesale|whole\s*sale|paikari|paikar|bulk\s*order|reseller|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i;
   const isDiscount = discountRe.test(lower);
   const isWholesale = wholesaleRe.test(lower);
   if (isDiscount && isWholesale) return "both";
@@ -7846,8 +8197,8 @@ function isPauseValueActive(val) {
   return Number.isFinite(ts) && ts > Date.now();
 }
 function isCustomerAiPaused(convKey, senderName, phone) {
-  const normKey = normalizeCustomerKey(convKey || "");
-  const exact = normKey ? store.customers[normKey] : void 0;
+  const normKey2 = normalizeCustomerKey(convKey || "");
+  const exact = normKey2 ? store.customers[normKey2] : void 0;
   if (exact && isPauseValueActive(exact.aiPausedUntil)) {
     return { paused: true, until: exact.aiPausedUntil || null, key: exact.key };
   }
@@ -7925,8 +8276,8 @@ function setCustomerAiPause(params) {
       rawKey = `manual:${crypto.randomUUID().slice(0, 8)}`;
     }
   }
-  const normKey = normalizeCustomerKey(rawKey);
-  const existing = store.customers[normKey];
+  const normKey2 = normalizeCustomerKey(rawKey);
+  const existing = store.customers[normKey2];
   let aiPausedUntil = "";
   if (params.mode === "resume") {
     aiPausedUntil = "";
@@ -7951,7 +8302,7 @@ function setCustomerAiPause(params) {
   );
   const updated = {
     ...existing,
-    key: normKey,
+    key: normKey2,
     displayName: existingClean && !existingClean.nameIsPlaceholder ? existingClean.displayName : incomingClean.displayName,
     whatsappProfileName: incomingClean.whatsappProfileName || existingClean?.whatsappProfileName || "",
     platform: existing?.platform || platform,
@@ -7963,7 +8314,7 @@ function setCustomerAiPause(params) {
     messages: existing?.messages || [],
     aiPausedUntil
   };
-  store.customers[normKey] = updated;
+  store.customers[normKey2] = updated;
   saveStore();
   return updated;
 }
@@ -8289,10 +8640,16 @@ function getCustomerSavedContact(senderName, convKey, customerOrders) {
 }
 function isUsableOrderCustomerName(name) {
   const n = String(name || "").trim();
-  if (!n || n.length < 2) return false;
+  if (!n || n.length < 2 || n.length > 48) return false;
   if (isPlaceholderCustomerName(n) || isPhoneLikeName(n)) return false;
+  if (classifyNonReplyableSystemEvent(n)) return false;
+  if (isAckOrClosingMessage(n)) return false;
+  if (/[0-9০-৯?؟!৳"“”'`]/.test(n)) return false;
+  if (/(?:ord-\d+|missed|voice\s*call|video\s*call|reacted|deleted|tap\s*to\s*call|কি\s*আছে|কী\s*আছে|কোথায়|কোথায়|কেমন|জানো|জানেন|সম্পর্কে|বন্ধ|খোলা|বাসা|ঠিকানা|কোয়ালিটি|দাম|চার্জ|অর্ডার|এটা\s*না|এটা\s*নয়|এটা\s*নয়)/i.test(n)) {
+    return false;
+  }
   const low = n.toLowerCase();
-  if (/^(কাস্টমার|গ্রাহক|ক্রেতা|customer|user|guest|unknown|ভাই|ভাইয়া|ভাইয়া|আপা|স্যার|ম্যাম|ok|okay|yes|no|জি|জ্বি|হ্যাঁ|হ্যা|না|ওকে)$/i.test(
+  if (/^(কাস্টমার|গ্রাহক|ক্রেতা|customer|user|guest|unknown|ভাই|ভাইয়া|ভাইয়া|আপা|আপু|স্যার|ম্যাম|ok|okay|yes|no|জি|জ্বি|হ্যাঁ|হ্যা|না|ওকে|ওঁকে|ধন্যবাদ|আচ্ছা|কি|কী|কত|কেন|কবে)$/i.test(
     low
   )) {
     return false;
@@ -8302,7 +8659,12 @@ function isUsableOrderCustomerName(name) {
 function looksLikeAddressText(text2) {
   const s = String(text2 || "").trim();
   if (s.length < 6) return false;
-  return /(?:ঠিকানা|গ্রাম|বাড়ি|বাড়ি|বাসা|হোল্ডিং|রোড|রাস্তা|ব্লক|সেক্টর|পাড়া|পাড়া|মহল্লা|থানা|উপজেলা|জেলা|পোস্ট|ডাকঘর|মার্কেট|বাজার|মসজিদ|মোড়|মোড়|মিরপুর|উত্তরা|ধানমন্ডি|মোহাম্মদপুর|বনানী|গুলশান|বাড্ডা|রামপুরা|খিলগাঁও|যাত্রাবাড়ী|যাত্রাবাড়ি|ডেমরা|কেরানীগঞ্জ|সাভার|আশুলিয়া|গাজীপুর|টঙ্গী|নারায়ণগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|কুমিল্লা|বগুড়া|বগুড়া|ফরিদপুর|টাঙ্গাইল|নরসিংদী|address|house|road|village|thana|district|sector|block|mirpur|uttara|dhanmondi|mohammadpur|banani|gulshan|dhaka|chattogram|chittagong|sylhet|rajshahi|khulna|barishal|rangpur|mymensingh)/i.test(
+  if (classifyNonReplyableSystemEvent(s)) return false;
+  if (isQuestionOrChitchatMessage(s)) return false;
+  if (/(?:ord-\d+|থেকে\s*অর্ডার|সর্বমোট\s*:|ডেলিভারি\s*চার্জ\s*:|আপনার\s*ঠিকানা|ঠিকানা\s*কোথায়|ঠিকানা\s*কোথায়|বাসা\s*কোথায়|বাসা\s*কোথায়|শোরুম\s*কোথায়|শোরুম\s*কোথায়|এটা\s*নয়|এটা\s*নয়|এটা\s*না|কোথা\s*থেকে\s*কাজ)/i.test(s)) {
+    return false;
+  }
+  return /(?:গ্রাম|বাড়ি|বাড়ি|হোল্ডিং|রোড|রাস্তা|ব্লক|সেক্টর|পাড়া|পাড়া|মহল্লা|থানা|উপজেলা|জেলা|পোস্ট|ডাকঘর|মার্কেট|বাজার|মসজিদ|মোড়|মোড়|মিরপুর|উত্তরা|ধানমন্ডি|মোহাম্মদপুর|বনানী|গুলশান|বাড্ডা|রামপুরা|খিলগাঁও|যাত্রাবাড়ী|যাত্রাবাড়ি|ডেমরা|কেরানীগঞ্জ|সাভার|আশুলিয়া|গাজীপুর|টঙ্গী|নারায়ণগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|কুমিল্লা|বগুড়া|বগুড়া|ফরিদপুর|টাঙ্গাইল|নরসিংদী|house|road|village|thana|district|sector|block|mirpur|uttara|dhanmondi|mohammadpur|banani|gulshan|dhaka|chattogram|chittagong|sylhet|rajshahi|khulna|barishal|rangpur|mymensingh)/i.test(
     s
   );
 }
@@ -8310,10 +8672,13 @@ function looksLikeShortStandaloneName(text2) {
   const s = String(text2 || "").trim();
   if (s.length < 2 || s.length > 45) return false;
   if (/[0-9০-৯?؟!৳]/.test(s)) return false;
+  if (classifyNonReplyableSystemEvent(s) || isQuestionOrChitchatMessage(s) || isAckOrClosingMessage(s)) {
+    return false;
+  }
   const words = s.split(/\s+/).filter(Boolean);
   if (words.length < 1 || words.length > 4) return false;
   if (looksLikeAddressText(s)) return false;
-  if (/(দাম|কত|টাকা|কেজি|গ্রাম|লিটার|পিস|অর্ডার|order|price|koto|delivery|ডেলিভারি|চার্জ|ফ্রি|চাই|দাও|দেন|দিন|নিব|নেব|কনফার্ম|বাতিল|হ্যাঁ|হ্যা|জ্বি|জি|ওকে|ঠিক|ধন্যবাদ|আসসালামু|সালাম|hello|hi)/i.test(s)) {
+  if (/(দাম|কত|টাকা|কেজি|গ্রাম|লিটার|পিস|অর্ডার|order|price|koto|delivery|ডেলিভারি|চার্জ|ফ্রি|চাই|দাও|দেন|দিন|নিব|নেব|কনফার্ম|বাতিল|হ্যাঁ|হ্যা|জ্বি|জি|ওকে|ঠিক|ধন্যবাদ|আসসালামু|সালাম|hello|hi|কি\s*আছে|বন্ধ|জানো|সম্পর্কে)/i.test(s)) {
     return false;
   }
   return isUsableOrderCustomerName(s);
@@ -8420,29 +8785,26 @@ function collectVerifiedOrderDetailsFromChat(params) {
   }
   if (!realAddress && looksLikeAddressText(customerMessage)) {
     const stripped = cleanParsedAddress(stripBdPhonesFromText(customerMessage)).replace(/(?:নাম|name|কাস্টমার(?:ের)?\s*নাম)\s*[:\-–=]?\s*[^\n,;]+/gi, "").trim();
-    if (stripped.length >= 6) {
+    if (stripped.length >= 6 && looksLikeAddressText(stripped)) {
       realAddress = stripped;
       justGotAddress = true;
     }
-  }
-  if (!realAddress && cleanedDraftAddr.length >= 6) {
-    realAddress = cleanedDraftAddr;
   }
   if (!realAddress) {
     for (const t of recentCustomerTurns) {
       if (looksLikeAddressText(t.text)) {
         const stripped = cleanParsedAddress(stripBdPhonesFromText(t.text));
-        if (stripped.length >= 6) {
+        if (stripped.length >= 6 && looksLikeAddressText(stripped)) {
           realAddress = stripped;
           break;
         }
       }
     }
   }
-  if (!realAddress && profile?.address && profile.address.trim().length >= 6) {
+  if (!realAddress && profile?.address && looksLikeAddressText(profile.address)) {
     realAddress = profile.address.trim();
   }
-  if (!realAddress && reuseSavedAddr && savedContact.address && savedContact.address.trim().length >= 6) {
+  if (!realAddress && reuseSavedAddr && savedContact.address && looksLikeAddressText(savedContact.address)) {
     realAddress = savedContact.address.trim();
   }
   return {
@@ -8794,9 +9156,22 @@ function flagOrderCancelRequest(params) {
   });
 }
 async function generateProductReply(customerMessage, platform, senderName, options) {
-  const { settings, products: products2 } = store;
+  const { settings } = store;
+  const isWholesaleTurnInit = isExplicitWholesaleIntent(customerMessage);
+  const products2 = isWholesaleTurnInit ? store.products : filterRetailSafeProducts(store.products);
   const convKey = options?.conversationKey || "";
   const history = convKey ? getConversationTurns(convKey) : [];
+  const sysEvent = !options?.mediaBase64 ? classifyNonReplyableSystemEvent(customerMessage) : null;
+  if (sysEvent) {
+    return {
+      reply: "",
+      matchedProductId: null,
+      matchedProductName: null,
+      matchedProductIds: [],
+      replyImages: [],
+      intent: `\u09B8\u09CD\u0995\u09BF\u09AA\u09A1: ${sysEvent.reason}`
+    };
+  }
   const alreadyGreeted = history.some(
     (t) => t.role === "assistant" && /(আসসালামু|ওয়ালাইকুম|স্বাগতম|welcome|hello|hi\b)/i.test(t.text)
   );
@@ -9514,9 +9889,15 @@ ${formatOrderInvoice(mergedOrder)}`;
       store.replyStats.lastProvider = "zero-token-local";
       saveStore();
       const localIds = localHit.matchedProductIds?.length ? localHit.matchedProductIds : localHit.matchedProductId ? [localHit.matchedProductId] : [];
-      const sanitizedLocalReply = enforceFonyBazarReplyPolicy(localHit.reply, {
+      let sanitizedLocalReply = enforceFonyBazarReplyPolicy(localHit.reply, {
         alreadyGreeted: history.length > 0 || alreadyGreeted
       });
+      const localLooksLikeProductInfo = Boolean(localHit.matchedProductId || localIds.length > 0) || /(?:৳|\d+\s*টাকা|দাম|রেট)/.test(sanitizedLocalReply);
+      if (localLooksLikeProductInfo && !isExplicitWholesaleIntent(customerMessage) && !sanitizedLocalReply.includes("\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B0\u09C7\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987")) {
+        sanitizedLocalReply = `${sanitizedLocalReply}
+
+${buildRetailWholesaleMentionNotice(settings.orderPhone)}`;
+      }
       return {
         reply: sanitizedLocalReply,
         matchedProductId: localHit.matchedProductId,
@@ -9552,6 +9933,9 @@ ${rawSavedKnowledge}` : ""}`;
   const platformLabel = platform === "whatsapp" ? "WhatsApp" : platform === "messenger" ? "Facebook Messenger" : "\u09AB\u09CB\u09A8 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 (WhatsApp/Messenger)";
   const greetingStateHint = history.length > 0 || alreadyGreeted ? "\u099A\u09CD\u09AF\u09BE\u099F \u0985\u09AC\u09B8\u09CD\u09A5\u09BE: \u098F\u0987 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u0995\u09C7 \u0986\u0997\u09C7 \u09B8\u09BE\u09B2\u09BE\u09AE/\u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u09C7 \u0997\u09C7\u099B\u09C7 \u2014 \u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u09B8\u09BE\u09B2\u09BE\u09AE/\u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964" : "\u099A\u09CD\u09AF\u09BE\u099F \u0985\u09AC\u09B8\u09CD\u09A5\u09BE: \u098F\u099F\u09BF \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09AA\u09CD\u09B0\u09A5\u09AE \u09AE\u09C7\u09B8\u09C7\u099C\u0964";
   const mediaHint = options?.mediaType === "image" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u099B\u09AC\u09BF\u099F\u09BF\u09B0 \u09AA\u09C2\u09B0\u09CD\u09A3 \u09AB\u09BE\u0987\u09B2 \u09A6\u09C7\u0996\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u099B\u09AC\u09BF\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A6\u09C7\u0996\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE/\u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A6\u09BE\u09AE \u0993 \u09A4\u09A5\u09CD\u09AF \u099C\u09BE\u09A8\u09BE\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : options?.mediaType === "voice" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09B6\u09CB\u09A8\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u09AD\u09AF\u09BC\u09C7\u09B8\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09B6\u09C1\u09A8\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09B2\u09BF\u0996\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A4\u09A5\u09CD\u09AF \u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : hasMediaData && mediaMimeNorm?.startsWith("image/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u099B\u09AC\u09BF\u099F\u09BF \u0996\u09C1\u09AC \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u0996\u09C1\u09A8 \u2014 \u09AF\u09A6\u09BF \u098F\u099F\u09BF \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF \u09B9\u09AF\u09BC \u09A4\u09AC\u09C7 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 ID matchedProductId \u0993 matchedProductIds-\u098F \u09A6\u09BF\u09A8 \u098F\u09AC\u0982 \u09A6\u09BE\u09AE/\u09AC\u09BF\u09AC\u09B0\u09A3 \u09AC\u09B2\u09C1\u09A8; \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8\u09B6\u099F \u09AC\u09BE \u09B9\u09BE\u09A4\u09C7 \u09B2\u09C7\u0996\u09BE \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09B9\u09B2\u09C7 \u09B8\u09AC \u09A4\u09A5\u09CD\u09AF mediaSummary-\u09A4\u09C7 \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09A8 \u098F\u09AC\u0982 orderDraft-\u098F \u09A8\u09BE\u09AE/\u09AB\u09CB\u09A8/\u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AC\u09B8\u09BE\u09A8\u0964" : hasMediaData && mediaMimeNorm?.startsWith("audio/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09B6\u09C1\u09A8\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0995\u09C0 \u09AC\u09B2\u09C7\u099B\u09C7\u09A8 \u09A4\u09BE \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 mediaSummary-\u09A4\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8 (\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u09A8\u09BE\u09AE, \u09AB\u09CB\u09A8 \u09AC\u09BE \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u0995\u09B0\u09C1\u09A8) \u098F\u09AC\u0982 \u09A4\u09BE\u09B0 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u0993 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u09AC\u09BE\u0982\u09B2\u09BE \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964" : "";
+  const isWholesaleTurn = isExplicitWholesaleIntent(customerMessage);
+  const channelCatalogContext = isWholesaleTurn ? `${buildWholesaleContextForAi(store.wholesaleConfig, store.products) || normalizeProductList(store.products)}` : `${normalizeProductList(products2)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ""}`;
+  const channelIsolationRule = isWholesaleTurn ? "- \u099A\u09CD\u09AF\u09BE\u09A8\u09C7\u09B2 \u09A8\u09BF\u09B0\u09BE\u09AA\u09A4\u09CD\u09A4\u09BE (\u0995\u09A0\u09CB\u09B0): \u098F\u0987 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u0995\u09CD\u09B0\u09C7\u09A4\u09BE \u2014 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B2\u09C1\u099C, \u09B2\u099F/\u09AC\u09B8\u09CD\u09A4\u09BE \u0993 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F \u09B0\u09C7\u099F \u0986\u09B2\u09BE\u09A6\u09BE \u0986\u09B2\u09BE\u09A6\u09BE \u0995\u09B0\u09C7 \u09AC\u09B2\u09C1\u09A8\u0964 \u0995\u09CB\u09A8\u09CB \u09B8\u09BE\u09A7\u09BE\u09B0\u09A3/\u0996\u09C1\u099A\u09B0\u09BE/\u09B0\u09BF\u099F\u09C7\u09B2 \u09A6\u09BE\u09AE \u0995\u0996\u09A8\u09CB\u0987 \u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964" : "- \u099A\u09CD\u09AF\u09BE\u09A8\u09C7\u09B2 \u09A8\u09BF\u09B0\u09BE\u09AA\u09A4\u09CD\u09A4\u09BE (\u0995\u09A0\u09CB\u09B0): \u098F\u0987 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09B8\u09BE\u09A7\u09BE\u09B0\u09A3/\u0996\u09C1\u099A\u09B0\u09BE \u0995\u09CD\u09B0\u09C7\u09A4\u09BE \u2014 \u0995\u0996\u09A8\u09CB\u0987 \u0995\u09CB\u09A8\u09CB \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF, \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2, \u09AC\u09B8\u09CD\u09A4\u09BE \u09AC\u09BE \u09B2\u099F \u09A6\u09BE\u09AE \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE \u09AC\u09BE \u0985\u09A8\u09C1\u09AE\u09BE\u09A8 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09B6\u09C1\u09A7\u09C1 \u0996\u09C1\u099A\u09B0\u09BE \u09A6\u09BE\u09AE\u0987 \u09AC\u09B2\u09C1\u09A8 \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u0986\u09AE\u09B0\u09BE \u0996\u09C1\u099A\u09B0\u09BE \u0993 \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09A6\u09C1\u0987\u09AD\u09BE\u09AC\u09C7\u0987 \u09AC\u09BF\u0995\u09CD\u09B0\u09BF \u0995\u09B0\u09BF\u0964";
   const systemInstruction = `\u0986\u09AA\u09A8\u09BF "${settings.shopName}" \u098F\u09B0 \u098F\u0995\u099C\u09A8 \u09AC\u09BE\u09B8\u09CD\u09A4\u09AC \u09AE\u09BE\u09A8\u09C1\u09B7 \u09B8\u09C7\u09B2\u09B8 \u098F\u0995\u09CD\u09B8\u09BF\u0995\u09BF\u0989\u099F\u09BF\u09AD (\u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE: ${platformLabel}${senderName ? ` | \u09AA\u09CD\u09B0\u09C7\u09B0\u0995: ${senderName}` : ""})\u0964
 ${greetingStateHint}
 
@@ -9562,11 +9946,16 @@ ${greetingStateHint}
 - \u09A7\u09B0\u09A3: ${TONE_MAP[settings.replyTone]}${settings.fallbackInstruction?.trim() ? `
 - \u0985\u09A4\u09BF\u09B0\u09BF\u0995\u09CD\u09A4 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE: ${settings.fallbackInstruction.trim()}` : ""}${effectiveInstructionsBlock}
 
-${normalizeProductList(products2)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ""}${buildWholesaleContextForAi(store.wholesaleConfig, products2)}${customerOrdersText}${historyText}${mediaHint}
+${channelCatalogContext}${customerOrdersText}${historyText}${mediaHint}
 
 \u099F\u09C7\u0995\u09A8\u09BF\u0995\u09CD\u09AF\u09BE\u09B2 \u0986\u0989\u099F\u09AA\u09C1\u099F \u0985\u0999\u09CD\u0995\u09B0 (\u0995\u09A0\u09CB\u09B0):
+${channelIsolationRule}
 - \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u09A8\u09C7\u0987 \u098F\u09AE\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F, \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09AC\u09BE \u09A6\u09BE\u09AE \u0995\u0996\u09A8\u09CB\u0987 \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
-- \u0986\u0997\u09C7\u09B0 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u099A\u09CD\u09AF\u09BE\u099F \u09AA\u09A1\u09BC\u09C7 \u09AA\u09CD\u09B0\u09BE\u09B8\u0999\u09CD\u0997\u09BF\u0995 \u0993 \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AE\u09A4\u09CB \u09B8\u09CD\u09AC\u09BE\u09AD\u09BE\u09AC\u09BF\u0995 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964
+- \u0986\u0997\u09C7\u09B0 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u099A\u09CD\u09AF\u09BE\u099F \u09AA\u09A1\u09BC\u09C7 \u09AA\u09CD\u09B0\u09BE\u09B8\u0999\u09CD\u0997\u09BF\u0995 \u0993 \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AE\u09A4\u09CB \u09B8\u09CD\u09AC\u09BE\u09AD\u09BE\u09AC\u09BF\u0995 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8 \u2014 \u098F\u0995\u0987 \u0989\u09A4\u09CD\u09A4\u09B0 \u0995\u0996\u09A8\u09CB\u0987 \u09B9\u09C1\u09AC\u09B9\u09C1 \u09AA\u09C1\u09A8\u09B0\u09BE\u09AC\u09C3\u09A4\u09CD\u09A4\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+- \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u0987 \u09AE\u09C7\u09B8\u09C7\u099C\u09C7 \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u0995\u09B0\u09B2\u09C7 (\u09AF\u09C7\u09AE\u09A8: \u09AA\u09CD\u09B0\u09BE\u0987\u09B8 \u09B2\u09BF\u09B8\u09CD\u099F + \u0995\u09CD\u09AF\u09BE\u09B6 \u0985\u09A8 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF + \u09A2\u09BE\u0995\u09BE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C) \u09AA\u09CD\u09B0\u09A4\u09BF\u099F\u09BF \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0\u0987 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u0993 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8; \u098F\u0995\u099F\u09BF\u0993 \u09AC\u09BE\u09A6 \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+- \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 "\u09B6\u09C1\u09A7\u09C1 \u09A8\u09BE\u09AE \u09A6\u09BF\u09A8" \u099A\u09BE\u0987\u09B2\u09C7 \u09B6\u09C1\u09A7\u09C1 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE\u09C7\u09B0 \u09A4\u09BE\u09B2\u09BF\u0995\u09BE \u09A6\u09BF\u09A8 (\u09A6\u09BE\u09AE \u099B\u09BE\u09A1\u09BC\u09BE)\u0964
+- \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B0 \u09AA\u09B0\u09C7 "ok" / "\u0993\u0995\u09C7" / "\u09A0\u09BF\u0995 \u0986\u099B\u09C7" / "\u09A7\u09A8\u09CD\u09AF\u09AC\u09BE\u09A6" \u09AC\u09B2\u09B2\u09C7 \u0986\u09A8\u09CD\u09A4\u09B0\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 \u09E7 \u09B2\u09BE\u0987\u09A8\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8 \u2014 \u0995\u0996\u09A8\u09CB\u0987 \u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u09A8\u09BE\u09AE/\u09AB\u09CB\u09A8/\u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u099A\u09BE\u0987\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+- \u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8, \u0986\u09A1\u09CD\u09A1\u09BE, "\u09A4\u09CB\u09AE\u09BE\u09B0 \u09AC\u09BE\u09B8\u09BE \u0995\u09CB\u09A5\u09BE\u09AF\u09BC", "\u0986\u09AE\u09BE\u09B0 \u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995\u09C7 \u0995\u09BF \u099C\u09BE\u09A8\u09CB", "\u0995\u09CB\u09AF\u09BC\u09BE\u09B2\u09BF\u099F\u09BF \u0995\u09C7\u09AE\u09A8" \u09AC\u09BE "\u0986\u09AE\u09BE\u09B0 \u09A8\u09BE\u09AE \u09A4\u09CB \u098F\u099F\u09BE \u09A8\u09BE" \u09A7\u09B0\u09A8\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C\u0995\u09C7 \u0995\u0996\u09A8\u09CB\u0987 \u09A8\u09BE\u09AE \u09AC\u09BE \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AD\u09BE\u09AC\u09AC\u09C7\u09A8 \u09A8\u09BE \u098F\u09AC\u0982 shouldCreateOrder = false \u09B0\u09BE\u0996\u09C1\u09A8\u0964
 - \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09C8\u09B0\u09BF\u09B0 \u0995\u09CD\u09B7\u09C7\u09A4\u09CD\u09B0\u09C7 \u099A\u09BE\u09B0\u099F\u09BF \u09A4\u09A5\u09CD\u09AF (\u09AA\u09A3\u09CD\u09AF+\u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE, \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BF\u099C\u09C7\u09B0 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AB\u09CB\u09A8, \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE) \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u09A8\u09BE \u09B9\u0993\u09AF\u09BC\u09BE \u09AA\u09B0\u09CD\u09AF\u09A8\u09CD\u09A4 shouldCreateOrder = false \u09B0\u09BE\u0996\u09C1\u09A8\u0964
 - \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09C7 \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 (\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u0995\u09B0\u09B2\u09C7\u0993) orderDraft.customerName \u09AB\u09BF\u09B2\u09CD\u09A1\u09C7 \u09A4\u09BE \u09AC\u09B8\u09BE\u09A8\u0964
 - \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 escalationCategory = "discount", \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u099A\u09BE\u0987\u09B2\u09C7 "wholesale", \u09A6\u09C1\u099F\u09CB\u0987 \u09B9\u09B2\u09C7 "both", \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2\u09C7\u09B0 \u0985\u09A8\u09C1\u09B0\u09CB\u09A7 \u09B9\u09B2\u09C7 "cancel_request" \u0993 orderDraft.action = "cancel_request" \u09A6\u09BF\u09A8\u0964
@@ -9985,7 +10374,7 @@ ${formatOrderInvoice(createdOrder)}`;
 
 ${formatOrderInvoice(updatedOrder)}`;
     }
-  } else if (options?.autoCreateOrder && !wrongProductComplaint && (draft?.shouldCreateOrder || draft?.action === "create" || (verifiedChat.justGotAddress || verifiedChat.justGotPhone || verifiedChat.justGotName) && !/(ডেলিভারি\s*চার্জ|কত\s*টাকা|দাম\s*কত|\?|؟)/i.test(customerMessage) && !detectEscalationCategory(customerMessage))) {
+  } else if (options?.autoCreateOrder && !wrongProductComplaint && !isQuestionOrChitchatMessage(customerMessage) && !isAckOrClosingMessage(customerMessage) && !classifyNonReplyableSystemEvent(customerMessage) && (draft?.shouldCreateOrder === true || draft?.action === "create")) {
     const hasRealName = verifiedChat.hasName;
     const hasRealPhone = verifiedChat.hasPhone;
     const hasRealAddress = verifiedChat.hasAddress;
@@ -9994,14 +10383,16 @@ ${formatOrderInvoice(updatedOrder)}`;
       resolvedMatched || !isGenericPlaceholderProductName(candidateProductName)
     );
     if (!hasRealProduct || !hasRealName || !hasRealPhone || !hasRealAddress) {
-      cleanReply = buildMissingOrderInfoReply({
-        hasName: hasRealName,
-        hasPhone: hasRealPhone,
-        hasAddress: hasRealAddress,
-        hasProduct: hasRealProduct,
-        knownName: effectiveCustomerName,
-        productName: hasRealProduct ? candidateProductName : ""
-      });
+      if (/ORD-\d{3,}/i.test(cleanReply) || /অর্ডারটি?\s*কনফার্ম\s*(?:হয়েছে|হয়েছে|করা\s*হয়েছে|করা\s*হয়েছে)/i.test(cleanReply)) {
+        cleanReply = buildMissingOrderInfoReply({
+          hasName: hasRealName,
+          hasPhone: hasRealPhone,
+          hasAddress: hasRealAddress,
+          hasProduct: hasRealProduct,
+          knownName: effectiveCustomerName,
+          productName: hasRealProduct ? candidateProductName : ""
+        });
+      }
     } else {
       const orderQty = Math.max(
         0.05,
@@ -10017,14 +10408,25 @@ ${formatOrderInvoice(updatedOrder)}`;
           unitPrice: computedUnitPrice
         }
       ];
-      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
+      const existingRecentDup = findRecentDuplicateOrder({
+        phone: effectivePhone,
+        senderName,
+        productId: resolvedMatched?.id ?? null,
+        productName: candidateProductName,
+        quantity: orderQty
+      });
+      const pendingMergeTarget = existingRecentDup ? null : findRecentPendingOrderForConsolidation(openOrders, {
         customerMessage,
         phone: effectivePhone,
         senderName,
         incomingProduct: resolvedMatched,
         incomingProductName: candidateProductName
       });
-      if (pendingMergeTarget) {
+      if (existingRecentDup) {
+        cleanReply = `\u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF (${existingRecentDup.orderCode}) \u0987\u09A4\u09BF\u09AE\u09A7\u09CD\u09AF\u09C7\u0987 \u09B0\u09C7\u0995\u09B0\u09CD\u09A1 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7!
+
+${formatOrderInvoice(existingRecentDup)}`;
+      } else if (pendingMergeTarget) {
         updatedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
           customerName: effectiveCustomerName,
           phone: effectivePhone,
@@ -10098,7 +10500,7 @@ ${formatOrderInvoice(updatedOrder)}`;
   });
   if (convKey && options?.recordMemory !== false) {
     const aiDraftName = cleanProfileNameText(draft?.customerName || "").slice(0, 80);
-    const confirmedNameForTurn = explicitChatName || (advOpts.autoUpdateCustomerNameFromChat && aiDraftName && !isPhoneLikeName(aiDraftName) && !isPlaceholderCustomerName(aiDraftName) && aiDraftName.toLowerCase() !== effectiveSenderDisplay.trim().toLowerCase() ? aiDraftName : "");
+    const confirmedNameForTurn = (explicitChatName && isUsableOrderCustomerName(explicitChatName) ? explicitChatName : "") || (advOpts.autoUpdateCustomerNameFromChat && aiDraftName && isUsableOrderCustomerName(aiDraftName) && aiDraftName.toLowerCase() !== effectiveSenderDisplay.trim().toLowerCase() && effectiveCustomerText.includes(aiDraftName) ? aiDraftName : "");
     const turnTextForMemory = mediaSummaryText ? `${customerMessage}
 [\u09AE\u09BF\u09A1\u09BF\u09AF\u09BC\u09BE \u09A5\u09C7\u0995\u09C7 \u09AA\u09CD\u09B0\u09BE\u09AA\u09CD\u09A4: ${mediaSummaryText}]` : customerMessage;
     appendConversationTurn(convKey, turnTextForMemory, cleanReply, {
@@ -10111,9 +10513,15 @@ ${formatOrderInvoice(updatedOrder)}`;
       mediaType: options?.mediaType || "text"
     });
   }
-  const finalPolicyReply = enforceFonyBazarReplyPolicy(cleanReply, {
+  let finalPolicyReply = enforceFonyBazarReplyPolicy(cleanReply, {
     alreadyGreeted: history.length > 0 || alreadyGreeted
   });
+  const aiLooksLikeProductInfo = Boolean(matched || resolvedMatched) || /(?:৳|\d+\s*টাকা|দাম|রেট)/.test(finalPolicyReply);
+  if (!isWholesaleTurn && aiLooksLikeProductInfo && !finalPolicyReply.includes("\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B0\u09C7\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987") && !/(ক্যানসেল|বাতিল|অর্ডার কনফার্ম)/i.test(finalPolicyReply)) {
+    finalPolicyReply = `${finalPolicyReply}
+
+${buildRetailWholesaleMentionNotice(settings.orderPhone)}`;
+  }
   const needsAdminPolicyReview = wrongProductComplaint || /(?:^|\D)(?:3|4|৩|৪)\s*(?:কেজি|kg)/i.test(effectiveCustomerText) && /(ডেলিভারি|delivery|চার্জ|charge|খরচ)/i.test(effectiveCustomerText) && !/(আমন|গাঞ্জিয়া|ganjia)/i.test(effectiveCustomerText);
   if (!createdEscalation && needsAdminPolicyReview && options?.recordMemory !== false) {
     createdEscalation = recordEscalation({
@@ -11348,11 +11756,11 @@ async function startServer() {
       const nextCustomers = mode === "restore" ? {} : { ...store.customers };
       for (const c of b.customers.slice(0, MAX_CUSTOMERS)) {
         if (!c || typeof c !== "object" || typeof c.key !== "string" || !c.key.trim()) continue;
-        const normKey = normalizeCustomerKey(c.key);
+        const normKey2 = normalizeCustomerKey(c.key);
         const cloudProfile = sanitizeCustomerProfile(c).profile;
-        const existingLocal = nextCustomers[normKey] ? sanitizeCustomerProfile(nextCustomers[normKey]).profile : void 0;
+        const existingLocal = nextCustomers[normKey2] ? sanitizeCustomerProfile(nextCustomers[normKey2]).profile : void 0;
         if (!existingLocal || mode === "restore") {
-          nextCustomers[normKey] = cloudProfile;
+          nextCustomers[normKey2] = cloudProfile;
           continue;
         }
         const msgMap = /* @__PURE__ */ new Map();
@@ -11369,7 +11777,7 @@ async function startServer() {
           cloudProfile.phone || existingLocal.phone || "",
           cloudProfile.whatsappProfileName || existingLocal.whatsappProfileName || ""
         );
-        nextCustomers[normKey] = {
+        nextCustomers[normKey2] = {
           ...existingLocal,
           ...cloudProfile,
           phone: mergedClean.phone,
@@ -12034,6 +12442,16 @@ class BartaNotificationService : NotificationListenerService() {
             const senderClean = cleanCustomerNameAndPhone(waProfileName || senderPhone, senderPhone, waProfileName);
             const senderName = senderClean.displayName;
             const waConvKey = `wa-cloud:${senderPhone}`;
+            const waSysEvent = !mediaIdToDownload ? classifyNonReplyableSystemEvent(textBody) : null;
+            if (waSysEvent) {
+              logSkippedNotification({
+                platform: "whatsapp",
+                senderName,
+                customerMessage: textBody,
+                intent: `\u09B8\u09CD\u0995\u09BF\u09AA\u09A1: ${waSysEvent.reason}`
+              });
+              continue;
+            }
             const pauseState = isCustomerAiPaused(waConvKey, senderName, senderPhone);
             if (pauseState.paused) {
               appendCustomerOnlyMessage(waConvKey, textBody, {
@@ -12085,6 +12503,15 @@ class BartaNotificationService : NotificationListenerService() {
                 mediaMimeType,
                 mediaType
               });
+              if (!generated.reply || !generated.reply.trim()) {
+                logSkippedNotification({
+                  platform: "whatsapp",
+                  senderName,
+                  customerMessage: textBody,
+                  intent: generated.intent || "\u09B8\u09CD\u0995\u09BF\u09AA\u09A1"
+                });
+                continue;
+              }
               const sendRes = await sendWhatsAppReply(
                 senderPhone,
                 generated.reply,
@@ -12227,6 +12654,16 @@ class BartaNotificationService : NotificationListenerService() {
           const customerName = effectivePageToken ? await fetchMetaSenderName(senderId, effectivePageToken) : `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 ${senderId.slice(-4)}`;
           const displaySender = connectedPage ? `${customerName} (${connectedPage.name})` : customerName;
           const pageConvKey = `meta-page:${entryPageId || "default"}:${senderId}`;
+          const msgSysEvent = !mediaAttachment?.payload?.url ? classifyNonReplyableSystemEvent(textBody) : null;
+          if (msgSysEvent) {
+            logSkippedNotification({
+              platform: "messenger",
+              senderName: displaySender,
+              customerMessage: textBody,
+              intent: `\u09B8\u09CD\u0995\u09BF\u09AA\u09A1: ${msgSysEvent.reason}`
+            });
+            continue;
+          }
           const pauseState = isCustomerAiPaused(pageConvKey, customerName);
           if (pauseState.paused) {
             appendCustomerOnlyMessage(pageConvKey, textBody, {
@@ -12273,6 +12710,15 @@ class BartaNotificationService : NotificationListenerService() {
               mediaMimeType,
               mediaType: detectedMediaType
             });
+            if (!generated.reply || !generated.reply.trim()) {
+              logSkippedNotification({
+                platform: "messenger",
+                senderName: displaySender,
+                customerMessage: textBody,
+                intent: generated.intent || "\u09B8\u09CD\u0995\u09BF\u09AA\u09A1"
+              });
+              continue;
+            }
             recentBotEchoKeys.set(`${senderId}|${generated.reply.trim().slice(0, 60)}`, Date.now());
             const sendRes = await sendMessengerReply(
               senderId,
@@ -12495,12 +12941,12 @@ class BartaNotificationService : NotificationListenerService() {
     if (!isTestPing && (body?.isFromMe === true || body?.direction === "outgoing")) {
       const pauseMins = getAdvancedOptionsFromSettings(store.settings).humanTakeoverPauseMinutes;
       if (pauseMins > 0) {
-        const normKey = normalizeCustomerKey(senderKey);
-        const existing = store.customers[normKey];
+        const normKey2 = normalizeCustomerKey(senderKey);
+        const existing = store.customers[normKey2];
         const existingClean = existing ? cleanCustomerNameAndPhone(existing.displayName, existing.phone, existing.whatsappProfileName) : null;
-        store.customers[normKey] = {
+        store.customers[normKey2] = {
           ...existing,
-          key: normKey,
+          key: normKey2,
           displayName: existingClean && !existingClean.nameIsPlaceholder ? existingClean.displayName : notificationDisplayName.slice(0, 80),
           whatsappProfileName: notificationProfileName || existingClean?.whatsappProfileName || "",
           platform: existing?.platform || platform,
@@ -12521,6 +12967,47 @@ class BartaNotificationService : NotificationListenerService() {
         replies: []
       });
       return;
+    }
+    if (!isTestPing) {
+      const sysEvent = classifyNonReplyableSystemEvent(message);
+      if (sysEvent) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: `\u09B8\u09CD\u0995\u09BF\u09AA\u09A1: ${sysEvent.reason}`
+        });
+        if (format === "text") {
+          res.type("text/plain").send("");
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: sysEvent.reason,
+          reply: "",
+          replies: []
+        });
+        return;
+      }
+      if (isRecentOutgoingBotEcho(senderKey, message)) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: "\u09B8\u09CD\u0995\u09BF\u09AA\u09A1: \u09A8\u09BF\u099C\u09B8\u09CD\u09AC \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u0987\u0995\u09CB"
+        });
+        if (format === "text") {
+          res.type("text/plain").send("");
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: "Outgoing bot reply echo ignored.",
+          reply: "",
+          replies: []
+        });
+        return;
+      }
     }
     if (!isTestPing) {
       const pauseState = isCustomerAiPaused(senderKey, notificationDisplayName, notificationPhone);
@@ -12654,21 +13141,50 @@ class BartaNotificationService : NotificationListenerService() {
     const detectedMediaType = mediaMimeType.startsWith("image/") || body?.mediaType === "image" || /📷|photo|image|sent a photo|একটি ছবি|ছবি পাঠিয়েছেন/.test(lowerMsg) ? "image" : mediaMimeType.startsWith("audio/") || body?.mediaType === "voice" || /🎤|voice message|audio message|ভয়েস মেসেজ|sent a voice/.test(lowerMsg) ? "voice" : body?.mediaType === "video" || /🎥|sent a video|ভিডিও/.test(lowerMsg) ? "video" : "text";
     const startedAt = Date.now();
     try {
-      const generated = await generateProductReply(effectiveMessage, platform, senderName, {
-        conversationKey: senderKey,
-        source: "phone_notification",
-        recordMemory: !isTestPing,
-        autoCreateOrder: !isTestPing,
-        mediaBase64: mediaBase64 || void 0,
-        mediaMimeType: mediaMimeType || void 0,
-        mediaType: detectedMediaType,
-        phone: notificationPhone || void 0,
-        profileName: notificationProfileName
-      });
+      const prevLock = inFlightSenderLocks.get(senderKey) || Promise.resolve();
+      const workPromise = prevLock.catch(() => void 0).then(
+        () => generateProductReply(effectiveMessage, platform, senderName, {
+          conversationKey: senderKey,
+          source: "phone_notification",
+          recordMemory: !isTestPing,
+          autoCreateOrder: !isTestPing,
+          mediaBase64: mediaBase64 || void 0,
+          mediaMimeType: mediaMimeType || void 0,
+          mediaType: detectedMediaType,
+          phone: notificationPhone || void 0,
+          profileName: notificationProfileName
+        })
+      );
+      inFlightSenderLocks.set(senderKey, workPromise.finally(() => {
+        if (inFlightSenderLocks.get(senderKey) === workPromise) {
+          inFlightSenderLocks.delete(senderKey);
+        }
+      }));
+      const generated = await workPromise;
+      if (!generated.reply || !generated.reply.trim()) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: effectiveMessage,
+          intent: generated.intent || "\u09B8\u09CD\u0995\u09BF\u09AA\u09A1"
+        });
+        if (format === "text") {
+          res.type("text/plain").send("");
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: generated.intent || "Skipped non-replyable event.",
+          reply: "",
+          replies: []
+        });
+        return;
+      }
       if (!isTestPing) {
         const doneAt = Date.now();
         recentNotificationHashes.set(dedupKey, doneAt);
         senderLastReplyAt.set(senderKey, doneAt);
+        recordOutgoingBotReplyFingerprint(senderKey, generated.reply);
       }
       appendLog({
         id: `log-${crypto.randomUUID().slice(0, 8)}`,
@@ -12764,6 +13280,23 @@ class BartaNotificationService : NotificationListenerService() {
       ...imgFields
     };
     store.products[idx] = updated;
+    if (existing.name !== updated.name && store.wholesaleConfig && Array.isArray(store.wholesaleConfig.items)) {
+      let wsSynced = 0;
+      const nextItems = store.wholesaleConfig.items.map((item) => {
+        if (item.productId === updated.id && item.productName !== updated.name) {
+          wsSynced++;
+          return { ...item, productName: updated.name };
+        }
+        return item;
+      });
+      if (wsSynced > 0) {
+        store.wholesaleConfig = {
+          ...store.wholesaleConfig,
+          items: nextItems,
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        };
+      }
+    }
     if (existing.price !== updated.price || existing.stock !== updated.stock || existing.inStock !== updated.inStock || existing.name !== updated.name) {
       appendAuditLog({
         area: "products",
@@ -12832,7 +13365,11 @@ class BartaNotificationService : NotificationListenerService() {
     const nextCategory = typeof req.body?.category === "string" && req.body.category.trim() ? req.body.category.trim().slice(0, 60) : null;
     const nextInStock = typeof req.body?.inStock === "boolean" ? req.body.inStock : null;
     const nextFreeDelivery = typeof req.body?.freeDelivery === "boolean" ? req.body.freeDelivery : null;
-    if (nextCategory === null && nextInStock === null && nextFreeDelivery === null) {
+    const priceAdjustMode = req.body?.priceAdjustMode === "percent" || req.body?.priceAdjustMode === "fixed" || req.body?.priceAdjustMode === "set" ? req.body.priceAdjustMode : null;
+    const priceAdjustValue = priceAdjustMode !== null && Number.isFinite(Number(req.body?.priceAdjustValue)) ? Number(req.body.priceAdjustValue) : null;
+    const stockAdjustMode = req.body?.stockAdjustMode === "add" || req.body?.stockAdjustMode === "subtract" || req.body?.stockAdjustMode === "set" ? req.body.stockAdjustMode : null;
+    const stockAdjustValue = stockAdjustMode !== null && Number.isFinite(Number(req.body?.stockAdjustValue)) ? Number(req.body.stockAdjustValue) : null;
+    if (nextCategory === null && nextInStock === null && nextFreeDelivery === null && (priceAdjustMode === null || priceAdjustValue === null) && (stockAdjustMode === null || stockAdjustValue === null)) {
       res.status(400).json({ error: "\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0995\u09CB\u09A8\u09CB \u0985\u09AA\u09B6\u09A8 \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09A8\u09BF\u0964" });
       return;
     }
@@ -12848,13 +13385,46 @@ class BartaNotificationService : NotificationListenerService() {
         }
         nextVariants = parts.join(" | ").slice(0, 200);
       }
+      let nextPrice = p.price;
+      if (priceAdjustMode !== null && priceAdjustValue !== null) {
+        if (priceAdjustMode === "set") {
+          nextPrice = Math.max(0, Math.round(priceAdjustValue));
+        } else if (priceAdjustMode === "fixed") {
+          nextPrice = Math.max(0, Math.round(p.price + priceAdjustValue));
+        } else if (priceAdjustMode === "percent") {
+          nextPrice = Math.max(0, Math.round(p.price * (1 + priceAdjustValue / 100)));
+        }
+      }
+      let nextStock = p.stock;
+      let resolvedInStock = nextInStock !== null ? nextInStock : p.inStock;
+      if (stockAdjustMode !== null && stockAdjustValue !== null) {
+        if (stockAdjustMode === "set") {
+          nextStock = Math.max(0, Math.round(stockAdjustValue));
+        } else if (stockAdjustMode === "add") {
+          nextStock = Math.max(0, Math.round(p.stock + Math.abs(stockAdjustValue)));
+        } else if (stockAdjustMode === "subtract") {
+          nextStock = Math.max(0, Math.round(p.stock - Math.abs(stockAdjustValue)));
+        }
+        if (nextInStock === null) {
+          resolvedInStock = nextStock > 0;
+        }
+      } else if (nextInStock === true && p.stock <= 0) {
+        nextStock = 5;
+      }
       return {
         ...p,
         category: nextCategory !== null ? nextCategory : p.category,
-        inStock: nextInStock !== null ? nextInStock : p.inStock,
-        stock: nextInStock === true && p.stock <= 0 ? 5 : p.stock,
+        inStock: resolvedInStock,
+        stock: nextStock,
+        price: nextPrice,
         variants: nextVariants
       };
+    });
+    appendAuditLog({
+      area: "products",
+      action: "bulk_update",
+      req,
+      summary: `\u09AC\u09BE\u09B2\u09CD\u0995 \u0986\u09AA\u09A1\u09C7\u099F: ${updatedCount}\u099F\u09BF \u09AA\u09A3\u09CD\u09AF`
     });
     saveStore();
     res.json({ ok: true, updatedCount, products: store.products });
@@ -13470,27 +14040,96 @@ class BartaNotificationService : NotificationListenerService() {
     res.json({ ok: true, inventoryConfig: inv });
   });
   app.post("/api/inventory/bulk-stock-mode", (req, res) => {
-    const mode = sanitizeStockMode(req.body?.stockMode);
+    const b = req.body ?? {};
+    const rawIds = Array.isArray(b.productIds) ? b.productIds : [];
+    const targetIdSet = new Set(
+      rawIds.map((id) => String(id || "").trim()).filter(Boolean)
+    );
+    const hasStockMode = b.stockMode === "supplier" || b.stockMode === "own";
+    const mode = hasStockMode ? sanitizeStockMode(b.stockMode) : null;
+    const hasDefaultSupplier = b.defaultSupplierId !== void 0;
+    const requestedSupId = hasDefaultSupplier ? String(b.defaultSupplierId || "").trim().slice(0, 80) : "";
+    const hasMarkedOutOfStock = typeof b.markedOutOfStock === "boolean";
+    const hasThreshold = b.lowStockThreshold !== void 0 && Number.isFinite(Number(b.lowStockThreshold));
+    const stockAdjustMode = b.stockAdjustMode === "add" || b.stockAdjustMode === "subtract" || b.stockAdjustMode === "set" ? b.stockAdjustMode : null;
+    const stockAdjustValue = stockAdjustMode !== null && Number.isFinite(Number(b.stockAdjustValue)) ? Math.max(0, roundQty(b.stockAdjustValue, 0)) : null;
+    if (!mode && !hasDefaultSupplier && !hasMarkedOutOfStock && !hasThreshold && (stockAdjustMode === null || stockAdjustValue === null)) {
+      res.status(400).json({ error: "\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u0995\u09CB\u09A8\u09CB \u0985\u09AA\u09B6\u09A8 \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09A8\u09BF\u0964" });
+      return;
+    }
     const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const validSupplier = requestedSupId ? inv.suppliers.some((s) => s.id === requestedSupId) : false;
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const todayStr = getDhakaDateStr(nowIso);
+    let updatedCount = 0;
     for (const product of store.products) {
+      if (targetIdSet.size > 0 && !targetIdSet.has(product.id)) continue;
       const state = getOrCreateItemState(inv, product);
-      state.stockMode = mode;
-      if (mode === "supplier" && req.body?.resetOutOfStock === true) {
-        state.markedOutOfStock = false;
+      if (mode) {
+        state.stockMode = mode;
+        if (mode === "supplier" && b.resetOutOfStock === true) {
+          state.markedOutOfStock = false;
+        }
+      }
+      if (hasDefaultSupplier) {
+        if (requestedSupId && validSupplier) {
+          state.defaultSupplierId = requestedSupId;
+        } else if (!requestedSupId) {
+          delete state.defaultSupplierId;
+        }
+      }
+      if (hasMarkedOutOfStock) {
+        state.markedOutOfStock = Boolean(b.markedOutOfStock);
+      }
+      if (hasThreshold) {
+        state.lowStockThreshold = Math.max(0, roundQty(b.lowStockThreshold, 0));
+      }
+      if (stockAdjustMode !== null && stockAdjustValue !== null) {
+        const nextStock = stockAdjustMode === "set" ? stockAdjustValue : stockAdjustMode === "add" ? roundQty(state.currentStock + stockAdjustValue, 0) : Math.max(0, roundQty(state.currentStock - stockAdjustValue, 0));
+        const diff = roundQty(nextStock - state.currentStock, 0);
+        if (diff !== 0) {
+          state.currentStock = nextStock;
+          inv.movements.unshift({
+            id: `adj-${crypto.randomUUID().slice(0, 8)}`,
+            createdAt: nowIso,
+            date: todayStr,
+            type: "manual_adjust",
+            productId: product.id,
+            productName: product.name,
+            qtyDelta: diff,
+            qtyAbs: Math.abs(diff),
+            unit: state.unit,
+            note: String(b.note || "\u09AC\u09BE\u09B2\u09CD\u0995 \u09B8\u09CD\u099F\u0995 \u09B8\u09AE\u09A8\u09CD\u09AC\u09AF\u09BC").trim().slice(0, 200)
+          });
+        }
       }
       state.updatedAt = nowIso;
+      updatedCount += 1;
     }
+    inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    const scopeLabel = targetIdSet.size > 0 ? `${updatedCount}\u099F\u09BF \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F\u09C7\u09A1 \u09AA\u09A3\u09CD\u09AF` : `\u09B8\u09AC (${updatedCount}\u099F\u09BF) \u09AA\u09A3\u09CD\u09AF`;
+    const parts = [];
+    if (mode) parts.push(mode === "supplier" ? "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B8\u09CD\u099F\u0995" : "\u09A8\u09BF\u099C\u09B8\u09CD\u09AC \u09B8\u09CD\u099F\u0995");
+    if (hasDefaultSupplier) {
+      parts.push(
+        requestedSupId && validSupplier ? `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0: ${inv.suppliers.find((s) => s.id === requestedSupId)?.name || ""}` : "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B8\u09B0\u09BE\u09A8\u09CB"
+      );
+    }
+    if (hasMarkedOutOfStock) parts.push(b.markedOutOfStock ? "\u09B6\u09C7\u09B7 \u09AE\u09BE\u09B0\u09CD\u0995" : "\u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u099A\u09BE\u09B2\u09C1");
+    if (hasThreshold) parts.push(`\u09B2\u09CB-\u09B8\u09CD\u099F\u0995 \u09B8\u09C0\u09AE\u09BE ${roundQty(b.lowStockThreshold, 0)}`);
+    if (stockAdjustMode !== null && stockAdjustValue !== null) {
+      parts.push(`\u09B8\u09CD\u099F\u0995 ${stockAdjustMode === "add" ? "+" : stockAdjustMode === "subtract" ? "-" : "="}${stockAdjustValue}`);
+    }
     appendAuditLog({
       area: "inventory",
       action: "bulk_stock_mode",
       req,
-      summary: `\u09B8\u09AC \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09CD\u099F\u0995 \u09AE\u09CB\u09A1 \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 (${mode === "supplier" ? "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0" : "\u09A8\u09BF\u099C\u09B8\u09CD\u09AC \u09B8\u09CD\u099F\u0995"})`
+      summary: `\u09AC\u09BE\u09B2\u09CD\u0995 \u0987\u09A8\u09AD\u09C7\u09A8\u09CD\u099F\u09B0\u09BF \u0986\u09AA\u09A1\u09C7\u099F (${scopeLabel}): ${parts.join(", ")}`
     });
     saveStore();
-    res.json({ ok: true, inventoryConfig: inv });
+    res.json({ ok: true, updatedCount, inventoryConfig: inv });
   });
   app.put("/api/inventory/order-purchases/:orderId", (req, res) => {
     const orderId = String(req.params.orderId || "").trim();
@@ -13586,6 +14225,159 @@ class BartaNotificationService : NotificationListenerService() {
     });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
+  });
+  app.post("/api/inventory/order-purchases/bulk-mark-paid", (req, res) => {
+    const b = req.body ?? {};
+    const rawIds = Array.isArray(b.orderIds) ? b.orderIds : [];
+    const idSet = new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: "\u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const paymentMethod = b.paymentMethod === "bkash" || b.paymentMethod === "nagad" || b.paymentMethod === "bank" ? b.paymentMethod : "cash";
+    let nextInv = normalizeInventoryConfig(store.inventoryConfig);
+    let updatedCount = 0;
+    for (const orderId of idSet) {
+      const order = store.orders.find((o) => o.id === orderId);
+      const existing = (nextInv.orderPurchases || []).find((op) => op.orderId === orderId);
+      if (!order || !existing || existing.source !== "supplier" || existing.dueAmount <= 0 || existing.returnDisposition === "returned_to_supplier") {
+        continue;
+      }
+      nextInv = upsertOrderPurchaseAtomic(
+        nextInv,
+        {
+          orderId,
+          source: existing.source,
+          supplierId: existing.supplierId,
+          supplierName: existing.supplierName,
+          items: existing.items.map((it) => ({
+            productId: it.productId || null,
+            productName: it.productName,
+            quantity: it.quantity,
+            unit: it.unit,
+            unitCost: it.unitCost,
+            source: it.source
+          })),
+          paymentStatus: "paid",
+          paymentMethod,
+          returnDisposition: existing.returnDisposition,
+          note: existing.note
+        },
+        order,
+        store.products
+      );
+      updatedCount += 1;
+    }
+    if (updatedCount === 0) {
+      res.status(400).json({ error: "\u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0997\u09C1\u09B2\u09CB\u09B0 \u09AE\u09A7\u09CD\u09AF\u09C7 \u09AC\u09BE\u0995\u09BF \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09AC\u09BF\u09B2 \u09A8\u09C7\u0987\u0964" });
+      return;
+    }
+    store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: "inventory",
+      action: "order_purchase_bulk_pay",
+      req,
+      summary: `\u098F\u0995\u09B8\u09BE\u09A5\u09C7 ${updatedCount}\u099F\u09BF \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AA\u09C7\u0987\u09A1 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7`
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, inventoryConfig: nextInv });
+  });
+  app.post("/api/inventory/order-purchases/bulk-source", (req, res) => {
+    const b = req.body ?? {};
+    const rawIds = Array.isArray(b.orderIds) ? b.orderIds : [];
+    const idSet = new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: "\u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    const source = sanitizeSourcingSource(b.source);
+    let nextInv = normalizeInventoryConfig(store.inventoryConfig);
+    const chosenSupplierId = typeof b.supplierId === "string" ? b.supplierId.trim().slice(0, 80) : "";
+    const chosenSupplier = chosenSupplierId ? nextInv.suppliers.find((s) => s.id === chosenSupplierId) : nextInv.suppliers[0];
+    if (source === "supplier" && !chosenSupplier) {
+      res.status(400).json({ error: "\u09AA\u09CD\u09B0\u09A5\u09AE\u09C7 \u098F\u0995\u099C\u09A8 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09AF\u09CB\u0997 \u09AC\u09BE \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    let updatedCount = 0;
+    for (const orderId of idSet) {
+      const order = store.orders.find((o) => o.id === orderId);
+      if (!order) continue;
+      const existing = (nextInv.orderPurchases || []).find((op) => op.orderId === orderId);
+      const effectiveSupId = source === "supplier" ? chosenSupplier?.id || existing?.supplierId || "" : existing?.supplierId || "";
+      const effectiveSupName = source === "supplier" ? chosenSupplier?.name || existing?.supplierName || "" : existing?.supplierName || "";
+      const baseItems = existing ? existing.items.map((it) => ({
+        productId: it.productId || null,
+        productName: it.productName,
+        quantity: it.quantity,
+        unit: it.unit,
+        unitCost: source === "supplier" && (!it.unitCost || it.unitCost <= 0) ? (() => {
+          const dk = getDhakaDateKey(order.createdAt);
+          const uni = getUniversalCostAtDate(
+            store.financeConfig,
+            it.productId || "",
+            it.productName,
+            dk
+          );
+          if (uni && uni.unitCost > 0) return uni.unitCost;
+          return it.productId ? suggestProductBuyCost(nextInv, it.productId, effectiveSupId) : 0;
+        })() : it.unitCost,
+        source
+      })) : getEffectiveOrderItems(order).map((it) => {
+        const matched = it.productId && store.products.find((p) => p.id === it.productId) || store.products.find(
+          (p) => p.name.trim().toLowerCase() === (it.productName || "").trim().toLowerCase() || (it.productName || "").toLowerCase().includes(p.name.trim().toLowerCase())
+        );
+        const pid = matched ? matched.id : it.productId || "";
+        const dk = getDhakaDateKey(order.createdAt);
+        const uni = getUniversalCostAtDate(
+          store.financeConfig,
+          pid,
+          matched ? matched.name : it.productName,
+          dk
+        );
+        const supCost = pid && effectiveSupId ? suggestProductBuyCost(nextInv, pid, effectiveSupId) : 0;
+        const unitCost = source === "supplier" ? uni?.matchedHistory && uni.unitCost > 0 ? uni.unitCost : supCost > 0 ? supCost : uni?.unitCost || 0 : 0;
+        return {
+          productId: pid || null,
+          productName: matched ? matched.name : it.productName,
+          quantity: Math.max(0, roundQty(it.quantity || 1, 1)),
+          unit: matched ? inferProductUnit(matched) : "kg",
+          unitCost,
+          source
+        };
+      });
+      if (baseItems.length === 0) continue;
+      nextInv = upsertOrderPurchaseAtomic(
+        nextInv,
+        {
+          orderId,
+          source,
+          supplierId: effectiveSupId,
+          supplierName: effectiveSupName,
+          items: baseItems,
+          paymentStatus: existing?.paymentStatus || "due",
+          paidAmount: existing?.paidAmount,
+          paymentMethod: existing?.paymentMethod || "cash",
+          returnDisposition: existing?.returnDisposition || "none",
+          note: existing?.note || ""
+        },
+        order,
+        store.products
+      );
+      updatedCount += 1;
+    }
+    if (updatedCount === 0) {
+      res.status(400).json({ error: "\u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09BE\u09B0 \u09AE\u09A4\u09CB \u0995\u09CB\u09A8\u09CB \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" });
+      return;
+    }
+    store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: "inventory",
+      action: "order_purchase_bulk_source",
+      req,
+      summary: `\u09AC\u09BE\u09B2\u09CD\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09CB\u09B0\u09CD\u09B8 (${updatedCount}\u099F\u09BF): ${source === "supplier" ? `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 (${chosenSupplier?.name || ""})` : "\u09A8\u09BF\u099C\u09C7\u09B0 \u09B8\u09CD\u099F\u0995"}`
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, inventoryConfig: nextInv });
   });
   app.delete("/api/inventory/order-purchases/:orderId", (req, res) => {
     const orderId = String(req.params.orderId || "").trim();

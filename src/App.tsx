@@ -1313,6 +1313,8 @@ export default function App() {
               wholesaleConfig={wholesaleConfig}
               financeConfig={financeConfig}
               userRole={userRole}
+              onUpdateUniversalCost={handleUpdateUniversalCost}
+              onNavigateCosting={() => handleSelectTab('costing')}
               onWholesaleSaved={async (next, auditEntry) => {
                 setWholesaleConfig(next);
                 if (auditEntry) {
@@ -1369,6 +1371,13 @@ export default function App() {
               inventoryConfig={inventoryConfig}
               wholesaleConfig={wholesaleConfig}
               userRole={userRole}
+              onProductsChange={(nextProducts) => setProducts(nextProducts)}
+              onWholesaleSaved={(nextWs, auditEntry) => {
+                setWholesaleConfig(nextWs);
+                if (auditEntry) {
+                  setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+                }
+              }}
               onFinanceSaved={async (next, auditEntry) => {
                 const norm = normalizeProfitLossConfig(next);
                 setFinanceConfig(norm);

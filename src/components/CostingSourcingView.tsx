@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUpRight,
   Calendar,
   Check,
@@ -38,6 +39,19 @@ import {
   recordUniversalCostUpdate,
   removeUniversalCostHistoryEntry,
 } from '../utils/profitLoss';
+import {
+  auditAllCostConflicts,
+  type CostAuditEntry,
+} from '../utils/costIntegrity';
+import {
+  auditProductNameMismatches,
+  findUnlinkedWholesaleItems,
+  getProductPackageInfo,
+} from '../utils/productIdentity';
+import {
+  normalizeWholesaleConfig,
+  resolveWholesaleBaseUnitPrice,
+} from '../utils/wholesale';
 import { BulkActionDock } from './BulkActionDock';
 
 interface CostingSourcingViewProps {
@@ -46,6 +60,8 @@ interface CostingSourcingViewProps {
   inventoryConfig: InventoryConfig;
   wholesaleConfig: WholesaleConfig;
   userRole: UserRole;
+  onProductsChange?: (nextProducts: Product[]) => void;
+  onWholesaleSaved?: (next: WholesaleConfig, auditEntry?: AuditLogEntry) => void;
   onFinanceSaved: (
     next: ProfitLossConfig,
     auditEntry?: AuditLogEntry
@@ -93,6 +109,8 @@ export function CostingSourcingView({
   inventoryConfig,
   wholesaleConfig,
   userRole,
+  onProductsChange,
+  onWholesaleSaved,
   onFinanceSaved,
   onInventorySaved,
   onNavigateTab,
@@ -113,6 +131,186 @@ export function CostingSourcingView({
   // Bulk selection & actions
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [showConflictsDetail, setShowConflictsDetail] = useState(false);
+  const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(null);
+  const [retailDrafts, setRetailDrafts] = useState<Record<string, string>>({});
+  const [wsBaseDrafts, setWsBaseDrafts] = useState<Record<string, string>>({});
+  const [savingPriceKey, setSavingPriceKey] = useState<string | null>(null);
+  const [syncingNames, setSyncingNames] = useState(false);
+
+  const nameMismatches = useMemo(
+    () => auditProductNameMismatches(products, wholesaleConfig),
+    [products, wholesaleConfig]
+  );
+
+  const unlinkedWholesaleItems = useMemo(
+    () => findUnlinkedWholesaleItems(products, wholesaleConfig),
+    [products, wholesaleConfig]
+  );
+
+  const costAudit = useMemo(
+    () =>
+      auditAllCostConflicts({
+        products,
+        financeConfig,
+        wholesaleConfig,
+        inventoryConfig,
+        targetDate: todayKey,
+      }),
+    [products, financeConfig, wholesaleConfig, inventoryConfig, todayKey]
+  );
+
+  async function handleSyncAllProductNames() {
+    if (!canEdit || nameMismatches.length === 0) return;
+    setSyncingNames(true);
+    try {
+      const catNameById = new Map(nameMismatches.map((m) => [m.productId, m.catalogName]));
+      const nextWs = normalizeWholesaleConfig({
+        ...wholesaleConfig,
+        updatedAt: new Date().toISOString(),
+        items: (wholesaleConfig.items || []).map((item) => {
+          const canon = catNameById.get(item.productId);
+          return canon ? { ...item, productName: canon } : item;
+        }),
+      });
+      const res = await apiFetch('/api/wholesale', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextWs),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'নাম সিঙ্ক হয়নি');
+      const savedWs = data?.wholesaleConfig
+        ? normalizeWholesaleConfig(data.wholesaleConfig)
+        : nextWs;
+      onWholesaleSaved?.(savedWs, data?.auditEntry);
+      showNotice(`${formatNumberBn(nameMismatches.length)}টি পণ্যের নাম ক্যাটালগের সাথে মিলানো হয়েছে`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'নাম সিঙ্ক হয়নি', true);
+    } finally {
+      setSyncingNames(false);
+    }
+  }
+
+  async function handleSaveRetailPrice(row: (typeof rows)[number]) {
+    if (!canEdit) return;
+    const raw = (retailDrafts[row.product.id] ?? '').trim();
+    const num = Number(raw);
+    if (!raw || !Number.isFinite(num) || num < 0) return;
+    const nextPrice = Math.round(num);
+    setSavingPriceKey(`r-${row.product.id}`);
+    try {
+      const res = await apiFetch(`/api/products/${encodeURIComponent(row.product.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price: nextPrice }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'খুচরা দাম সেভ হয়নি');
+      const nextProducts = products.map((p) => (p.id === row.product.id ? { ...p, ...data } : p));
+      onProductsChange?.(nextProducts);
+      setRetailDrafts((prev) => {
+        const next = { ...prev };
+        delete next[row.product.id];
+        return next;
+      });
+      showNotice(`${row.product.name} · খুচরা দাম ${fmtMoney(nextPrice)} আপডেট হয়েছে (পুরনো অর্ডার অপরিবর্তিত)`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'খুচরা দাম সেভ হয়নি', true);
+    } finally {
+      setSavingPriceKey(null);
+    }
+  }
+
+  async function handleSaveWholesaleBasePrice(row: (typeof rows)[number]) {
+    if (!canEdit) return;
+    const raw = (wsBaseDrafts[row.product.id] ?? '').trim();
+    const num = Number(raw);
+    if (!raw || !Number.isFinite(num) || num <= 0) return;
+    const nextRate = Math.round(num * 100) / 100;
+    setSavingPriceKey(`w-${row.product.id}`);
+    try {
+      const items = [...(wholesaleConfig.items || [])];
+      const idx = items.findIndex((it) => it.productId === row.product.id);
+      if (idx >= 0) {
+        items[idx] = {
+          ...items[idx],
+          productName: row.product.name,
+          baseUnitPrice: nextRate,
+          allowLooseQty: items[idx].allowLooseQty !== false,
+        };
+      } else {
+        items.push({
+          productId: row.product.id,
+          productName: row.product.name,
+          category: row.product.category || 'অন্যান্য পণ্য',
+          enabled: true,
+          wholesalePrice: nextRate,
+          baseUnitPrice: nextRate,
+          allowLooseQty: true,
+          minQty: 1,
+          unit: inferProductUnit(row.product) === 'l' ? 'l' : inferProductUnit(row.product) === 'pcs' ? 'pcs' : 'kg',
+          packs: [],
+        });
+      }
+      const nextWs = normalizeWholesaleConfig({
+        ...wholesaleConfig,
+        updatedAt: new Date().toISOString(),
+        items,
+      });
+      const res = await apiFetch('/api/wholesale', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextWs),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'পাইকারি দাম সেভ হয়নি');
+      const savedWs = data?.wholesaleConfig
+        ? normalizeWholesaleConfig(data.wholesaleConfig)
+        : nextWs;
+      onWholesaleSaved?.(savedWs, data?.auditEntry);
+      setWsBaseDrafts((prev) => {
+        const next = { ...prev };
+        delete next[row.product.id];
+        return next;
+      });
+      showNotice(`${row.product.name} · পাইকারি বেস দাম ${fmtMoney(nextRate)}/${row.unitBn} আপডেট হয়েছে`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'পাইকারি দাম সেভ হয়নি', true);
+    } finally {
+      setSavingPriceKey(null);
+    }
+  }
+
+  async function adoptAuditCostToUniversal(entry: CostAuditEntry) {
+    if (!canEdit || entry.localUnitCost <= 0) return;
+    setResolvingConflictId(entry.id);
+    try {
+      const nextFin = recordUniversalCostUpdate(financeConfig, {
+        costKey: entry.costKey,
+        unitCost: entry.localUnitCost,
+        effectiveDate: todayKey,
+        baselineCost: entry.universalUnitCost > 0 ? entry.universalUnitCost : undefined,
+        note: `${entry.localSourceLabel} থেকে ইউনিভার্সাল রেট আপডেট`,
+      });
+      const res = await apiFetch('/api/finance', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextFin),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'আপডেট হয়নি');
+      const saved = data?.financeConfig ? normalizeProfitLossConfig(data.financeConfig) : nextFin;
+      await onFinanceSaved(saved, data?.auditEntry);
+      showNotice(
+        `${entry.productName} · কস্টিং রেট ${fmtMoney(entry.localUnitCost)} আপডেট হয়েছে`
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'সমস্যা হয়েছে', true);
+    } finally {
+      setResolvingConflictId(null);
+    }
+  }
   const [bulkSupplierId, setBulkSupplierId] = useState('');
   const [bulkCostMode, setBulkCostMode] = useState<'set' | 'add' | 'sub' | 'pct_add' | 'pct_sub'>('set');
   const [bulkCostValue, setBulkCostValue] = useState('');
@@ -189,17 +387,11 @@ export function CostingSourcingView({
       const legacyInvCost = invState && invState.avgCostPrice > 0 ? invState.avgCostPrice : 0;
 
       const wsRule = wholesaleByProductId.get(product.id);
-      let wholesaleUnitPrice = 0;
-      if (wsRule) {
-        const pk = wsRule.packs?.find(
-          (p) => p.enabled !== false && p.sellingPrice > 0 && p.packQty > 0
-        );
-        wholesaleUnitPrice = pk
-          ? pk.sellingPrice / pk.packQty
-          : wsRule.wholesalePrice > 0
-            ? wsRule.wholesalePrice
-            : 0;
-      }
+      const wholesaleUnitPrice = wsRule ? resolveWholesaleBaseUnitPrice(wsRule) : 0;
+      const pkgInfo = getProductPackageInfo(product);
+      const nameMismatch = wsRule && wsRule.productName && wsRule.productName.trim() !== product.name.trim()
+        ? wsRule.productName.trim()
+        : '';
 
       const retailProfit =
         activeUnitCost > 0 && retailUnitPrice > 0 ? retailUnitPrice - activeUnitCost : null;
@@ -211,6 +403,8 @@ export function CostingSourcingView({
       return {
         product,
         unitBn,
+        pkgInfo,
+        nameMismatch,
         retailUnitPrice,
         wholesaleUnitPrice,
         activeUnitCost,
@@ -606,6 +800,143 @@ export function CostingSourcingView({
         </div>
       )}
 
+      {/* Cross-Tab Universal Cost Integrity Alert (Shown ONLY when mismatches or missing universal costs exist) */}
+      {costAudit.entries.length > 0 && (
+        <div className="rounded-xl border border-amber-300/80 bg-amber-50/90 overflow-hidden">
+          <div className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="min-w-0 text-xs">
+                <p className="font-semibold text-amber-950">
+                  {costAudit.mismatchCount > 0
+                    ? `${formatNumberBn(costAudit.mismatchCount)}টি পণ্যে দুই রকম কেনামূল্য পাওয়া গেছে`
+                    : `${formatNumberBn(costAudit.missingUniversalCount)}টি পণ্যের খরচ অন্য ট্যাবে আছে, এখানে নেই`}
+                  {costAudit.mismatchCount > 0 && costAudit.missingUniversalCount > 0 && (
+                    <span className="font-normal text-amber-900">
+                      {' '}· আরও {formatNumberBn(costAudit.missingUniversalCount)}টি কস্টিংয়ে বাকি
+                    </span>
+                  )}
+                </p>
+                <p className="text-[11px] text-amber-900/85 mt-0.5">
+                  কস্টিং ও সোর্সিংই একমাত্র মূল রেট — নিচে থেকে মিলিয়ে নিলে হোলসেল, ক্যালকুলেটর ও লাভ-ক্ষতি সব একসাথে ঠিক থাকবে।
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 pl-6 sm:pl-0">
+              <button
+                type="button"
+                onClick={() => setShowConflictsDetail((v) => !v)}
+                className="h-8 px-3 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                {showConflictsDetail ? 'গুছান' : `বিস্তারিত দেখুন (${formatNumberBn(costAudit.entries.length)})`}
+              </button>
+            </div>
+          </div>
+
+          {showConflictsDetail && (
+            <div className="border-t border-amber-200/80 divide-y divide-amber-200/60 bg-white/80">
+              {costAudit.entries.map((entry) => {
+                const isWs =
+                  entry.type === 'wholesale_mismatch' ||
+                  entry.type === 'missing_universal_from_wholesale';
+                const isMismatch =
+                  entry.type === 'wholesale_mismatch' ||
+                  entry.type === 'inventory_mismatch';
+                return (
+                  <div
+                    key={entry.id}
+                    className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-900">{entry.productName}</span>
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                            isMismatch
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {entry.localSourceLabel}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-700 leading-snug">
+                        {entry.reasonBn}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        করণীয়: {entry.suggestionBn}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          disabled={resolvingConflictId === entry.id}
+                          onClick={() => void adoptAuditCostToUniversal(entry)}
+                          className="h-7 px-2.5 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          {resolvingConflictId === entry.id
+                            ? 'আপডেট হচ্ছে...'
+                            : isMismatch
+                              ? `৳${formatNumberBn(entry.localUnitCost)} কস্টিংয়ে নিন`
+                              : 'কস্টিংয়ে আনুন'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab(isWs ? 'wholesale' : 'inventory')}
+                        className="h-7 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <span>{isWs ? 'হোলসেল' : 'ইনভেন্টরি'}</span>
+                        <ArrowUpRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Safe Product Name Sync & Unlinked Wholesale Notice (Zero Data Deleted) */}
+      {(nameMismatches.length > 0 || unlinkedWholesaleItems.length > 0) && (
+        <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="text-xs text-indigo-950 leading-relaxed min-w-0">
+            {nameMismatches.length > 0 && (
+              <p className="font-semibold">
+                {formatNumberBn(nameMismatches.length)}টি পণ্যের নাম পাইকারি ও ক্যাটালগে আলাদা আছে
+              </p>
+            )}
+            {unlinkedWholesaleItems.length > 0 && (
+              <p className="text-[11px] text-indigo-900/90">
+                পাইকারিতে {formatNumberBn(unlinkedWholesaleItems.length)}টি আলাদা পণ্য আছে (কোনো ডাটা মুছে ফেলা হয়নি — চাইলে ক্যাটালগের সাথে লিংক করতে পারবেন)।
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {canEdit && nameMismatches.length > 0 && (
+              <button
+                type="button"
+                disabled={syncingNames}
+                onClick={() => void handleSyncAllProductNames()}
+                className="h-8 px-3 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                {syncingNames ? 'মিলানো হচ্ছে...' : 'সব নাম মিলিয়ে নিন'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('wholesale')}
+              className="h-8 px-2.5 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-900 text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <span>হোলসেল</span>
+              <ArrowUpRight className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Compact Toolbar: Search + Filter + Active Effective Date */}
       <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
         <div className="relative flex-1 min-w-0">
@@ -771,16 +1102,34 @@ export function CostingSourcingView({
                     )}
                     <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2 lg:block">
-                      <p className="text-sm font-semibold text-slate-900 truncate">
-                        {row.product.name}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 truncate">
+                          {row.product.name}
+                        </p>
+                        {row.pkgInfo.badgeText && (
+                          <span
+                            title="প্যাকেজ/কম্বো — এটি প্রতি কেজি রেট নাও হতে পারে"
+                            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold bg-violet-50 text-violet-800 border border-violet-200"
+                          >
+                            {row.pkgInfo.badgeText}
+                          </span>
+                        )}
+                        {row.nameMismatch && (
+                          <span
+                            title={`হোলসেলে লেখা আছে: ${row.nameMismatch}`}
+                            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200"
+                          >
+                            নাম আলাদা
+                          </span>
+                        )}
+                      </div>
                       {/* Mobile-only Current Cost Snapshot */}
                       <div className="lg:hidden text-right shrink-0 tabular-nums">
                         {row.activeUnitCost > 0 ? (
                           <span className="text-sm font-bold text-slate-900">
                             {fmtMoney(row.activeUnitCost)}
                             <span className="text-[11px] font-normal text-slate-400">
-                              /{row.unitBn}
+                              /{row.pkgInfo.isPackage ? 'প্যাকেজ' : row.unitBn}
                             </span>
                           </span>
                         ) : (
@@ -789,7 +1138,17 @@ export function CostingSourcingView({
                       </div>
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 tabular-nums">
-                      <span>{fmtMoney(row.retailUnitPrice)}/{row.unitBn}</span>
+                      <span>
+                        খুচরা {fmtMoney(row.retailUnitPrice)}/{row.pkgInfo.isPackage ? 'প্যাকেজ' : row.unitBn}
+                      </span>
+                      {row.wholesaleUnitPrice > 0 && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="text-teal-800 font-medium">
+                            পাইকারি {fmtMoney(row.wholesaleUnitPrice)}/{row.unitBn}
+                          </span>
+                        </>
+                      )}
                       {row.retailProfit !== null && (
                         <>
                           <span aria-hidden="true" className="text-slate-300">·</span>
@@ -1000,6 +1359,83 @@ export function CostingSourcingView({
                         >
                           {rowDate > todayKey ? 'পরিকল্পনা' : 'আপডেট'}
                         </button>
+                      </div>
+                    )}
+
+                    {/* Universal Quick Retail & Wholesale Base Price Updater (Past Orders Stay Locked!) */}
+                    {canEdit && (
+                      <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="flex items-end gap-2">
+                          <div className="flex-1 min-w-0">
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                              খুচরা বিক্রি দাম ({row.pkgInfo.isPackage ? 'প্যাকেজ মূল্য' : `প্রতি ${row.unitBn}`}, ৳)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="any"
+                              value={retailDrafts[row.product.id] ?? ''}
+                              onChange={(e) =>
+                                setRetailDrafts((prev) => ({
+                                  ...prev,
+                                  [row.product.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={`বর্তমান: ${row.product.price}`}
+                              className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={
+                              savingPriceKey === `r-${row.product.id}` ||
+                              !(retailDrafts[row.product.id] ?? '').trim()
+                            }
+                            onClick={() => void handleSaveRetailPrice(row)}
+                            className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                          >
+                            {savingPriceKey === `r-${row.product.id}` ? '...' : 'আপডেট'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-end gap-2">
+                          <div className="flex-1 min-w-0">
+                            <label className="block text-[10px] font-semibold text-teal-900 mb-1">
+                              পাইকারি বেস দাম (প্রতি {row.unitBn}, ৳)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="any"
+                              value={wsBaseDrafts[row.product.id] ?? ''}
+                              onChange={(e) =>
+                                setWsBaseDrafts((prev) => ({
+                                  ...prev,
+                                  [row.product.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                row.wholesaleUnitPrice > 0
+                                  ? `বর্তমান: ${row.wholesaleUnitPrice}`
+                                  : 'যেমন: 80'
+                              }
+                              className="w-full h-9 px-2.5 rounded-lg border border-teal-200 bg-teal-50/40 focus:bg-white text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={
+                              savingPriceKey === `w-${row.product.id}` ||
+                              !(wsBaseDrafts[row.product.id] ?? '').trim()
+                            }
+                            onClick={() => void handleSaveWholesaleBasePrice(row)}
+                            className="h-9 px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                          >
+                            {savingPriceKey === `w-${row.product.id}` ? '...' : 'আপডেট'}
+                          </button>
+                        </div>
                       </div>
                     )}
 

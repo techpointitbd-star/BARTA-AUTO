@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowUpRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -9,6 +10,7 @@ import {
   Copy,
   Lock,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Trash2,
@@ -24,7 +26,12 @@ import type {
   WholesalePackType,
   WholesaleProductRule,
 } from '../types';
-import { getDhakaDateKey, getUniversalCostAtDate } from '../utils/profitLoss';
+import { getDhakaDateKey } from '../utils/profitLoss';
+import {
+  auditAllCostConflicts,
+  detectCostMismatch,
+  resolveUniversalUnitCost,
+} from '../utils/costIntegrity';
 import { apiFetch } from '../utils/api';
 import { BulkActionDock } from './BulkActionDock';
 import { formatNumberBn, parseProductMoqSpec, type MoqUnit } from '../utils/productPricing';
@@ -45,6 +52,14 @@ interface WholesaleViewProps {
   wholesaleConfig: WholesaleConfig;
   financeConfig?: ProfitLossConfig;
   userRole: UserRole;
+  onUpdateUniversalCost?: (input: {
+    costKey: string;
+    unitCost: number;
+    effectiveDate?: string;
+    baselineCost?: number;
+    note?: string;
+  }) => Promise<boolean>;
+  onNavigateCosting?: () => void;
   onWholesaleSaved: (
     next: WholesaleConfig,
     auditEntry?: import('../types').AuditLogEntry
@@ -127,6 +142,8 @@ export function WholesaleView({
   wholesaleConfig,
   financeConfig,
   userRole,
+  onUpdateUniversalCost,
+  onNavigateCosting,
   onWholesaleSaved,
 }: WholesaleViewProps) {
   const canEdit = userRole === 'owner' || userRole === 'admin';
@@ -154,6 +171,8 @@ export function WholesaleView({
   const [bulkMinPct, setBulkMinPct] = useState('8');
   const [bulkPriceMode, setBulkPriceMode] = useState<'pct_add' | 'pct_sub' | 'fix_add' | 'fix_sub'>('pct_add');
   const [bulkPriceValue, setBulkPriceValue] = useState('');
+  const [pushingCostPackId, setPushingCostPackId] = useState<string | null>(null);
+  const [editingLocalCostPackIds, setEditingLocalCostPackIds] = useState<Set<string>>(() => new Set());
 
   const [testQuery, setTestQuery] = useState('');
   const [copied, setCopied] = useState(false);
@@ -189,8 +208,8 @@ export function WholesaleView({
         productId: r.productId,
         product: prod,
         rule: r,
-        name: (r.productName || prod?.name || 'পণ্য').trim(),
-        category: (r.category || prod?.category || 'অন্যান্য পণ্য').trim(),
+        name: (prod?.name || r.productName || 'পণ্য').trim(),
+        category: (prod?.category || r.category || 'অন্যান্য পণ্য').trim(),
         isStandalone: !prod,
       });
     }
@@ -256,6 +275,28 @@ export function WholesaleView({
     return Array.from(groups.entries());
   }, [filteredRows]);
 
+  const todayKey = useMemo(() => getDhakaDateKey(new Date()), []);
+
+  const costAudit = useMemo(
+    () =>
+      auditAllCostConflicts({
+        products,
+        financeConfig,
+        wholesaleConfig: draft,
+        targetDate: todayKey,
+      }),
+    [products, financeConfig, draft, todayKey]
+  );
+
+  const wholesaleConflictEntries = useMemo(
+    () =>
+      costAudit.entries.filter(
+        (e) =>
+          e.type === 'wholesale_mismatch' || e.type === 'missing_universal_from_wholesale'
+      ),
+    [costAudit.entries]
+  );
+
   const kpi = useMemo(() => {
     let activeProducts = 0;
     let activeLots = 0;
@@ -267,6 +308,7 @@ export function WholesaleView({
 
     for (const row of allRows) {
       if (!row.rule.enabled) continue;
+      const uni = resolveUniversalUnitCost(financeConfig, row.productId, row.name, todayKey);
       const packs =
         Array.isArray(row.rule.packs) && row.rule.packs.length > 0
           ? row.rule.packs.filter((pk) => pk.enabled !== false)
@@ -288,9 +330,13 @@ export function WholesaleView({
       for (const pk of packs) {
         if (pk.sellingPrice <= 0) continue;
         activeLots++;
+        const effectiveCost =
+          uni.hasUniversalCost && pk.packQty > 0
+            ? Math.round(uni.unitCost * pk.packQty * 100) / 100
+            : pk.costPrice;
         const m = computeWholesaleMargin({
           sellingPrice: pk.sellingPrice,
-          costPrice: pk.costPrice,
+          costPrice: effectiveCost,
           minProfitPrice: pk.minProfitPrice,
           minProfitPercent: pk.minProfitPercent,
           packQty: pk.packQty,
@@ -318,7 +364,7 @@ export function WholesaleView({
       alertCount,
       lossCount,
     };
-  }, [allRows]);
+  }, [allRows, financeConfig, todayKey]);
 
   const handleSave = useCallback(async () => {
     if (!canEdit || saving) return;
@@ -481,18 +527,95 @@ export function WholesaleView({
 
   function handleBulkSyncUniversalCost() {
     if (!canEdit || selectedIds.size === 0 || !financeConfig) return;
-    const todayKey = getDhakaDateKey(new Date());
     applyBulkWholesaleMutation((rule, row) => {
-      const hit = getUniversalCostAtDate(financeConfig, row.productId, row.name, todayKey);
-      if (!hit || hit.unitCost <= 0) return rule;
+      const uni = resolveUniversalUnitCost(financeConfig, row.productId, row.name, todayKey);
+      if (!uni.hasUniversalCost) return rule;
       const packs = Array.isArray(rule.packs)
         ? rule.packs.map((pk) => ({
             ...pk,
-            costPrice: Math.round(hit.unitCost * (pk.packQty || 1)),
+            // Clear duplicate local override so pack always inherits live from Costing & Sourcing
+            costPrice: undefined,
           }))
         : [];
-      return { ...rule, packs };
-    }, 'ইউনিভার্সাল খরচ সিঙ্ক হয়েছে');
+      return { ...rule, costPrice: undefined, packs };
+    }, 'কস্টিং ও সোর্সিংয়ের সাথে অটো-সিঙ্ক হয়েছে');
+  }
+
+  function handleClearAllMismatchedLocalCosts() {
+    if (!canEdit || !financeConfig) return;
+    let clearedCount = 0;
+    setDraft((prev) => ({
+      ...prev,
+      items: prev.items.map((rule) => {
+        const uni = resolveUniversalUnitCost(
+          financeConfig,
+          rule.productId,
+          rule.productName,
+          todayKey
+        );
+        if (!uni.hasUniversalCost) return rule;
+        const packs = Array.isArray(rule.packs)
+          ? rule.packs.map((pk) => {
+              if (pk.costPrice && pk.costPrice > 0) {
+                clearedCount++;
+                return { ...pk, costPrice: undefined };
+              }
+              return pk;
+            })
+          : rule.packs;
+        const hadRuleCost = typeof rule.costPrice === 'number' && rule.costPrice > 0;
+        if (hadRuleCost) clearedCount++;
+        return {
+          ...rule,
+          ...(hadRuleCost ? { costPrice: undefined } : {}),
+          packs,
+        };
+      }),
+    }));
+    if (clearedCount > 0) {
+      setDirty(true);
+      setErrorMsg(null);
+      setStatusMsg(
+        `${formatNumberBn(clearedCount)}টি লটের আলাদা লোকাল খরচ সরিয়ে কস্টিং ও সোর্সিংয়ের সাথে অটো-সিঙ্ক করা হয়েছে। স্থায়ী করতে “সেভ করুন” ক্লিক করুন।`
+      );
+    }
+  }
+
+  async function handlePushPackCostToUniversal(
+    row: { productId: string; name: string; category: string; rule: WholesaleProductRule; product?: Product | null },
+    pk: WholesalePackOption
+  ) {
+    if (!canEdit || !onUpdateUniversalCost || !pk.costPrice || pk.costPrice <= 0 || pk.packQty <= 0) {
+      return;
+    }
+    const perUnitCost = Math.round((pk.costPrice / pk.packQty) * 100) / 100;
+    const costKey = row.product?.id || row.productId;
+    setPushingCostPackId(pk.id);
+    setErrorMsg(null);
+    try {
+      const ok = await onUpdateUniversalCost({
+        costKey,
+        unitCost: perUnitCost,
+        effectiveDate: todayKey,
+        note: `হোলসেল (${pk.label}) থেকে সিঙ্ক`,
+      });
+      if (!ok) {
+        setErrorMsg('কস্টিং ও সোর্সিংয়ে রেট আপডেট করা যায়নি।');
+        return;
+      }
+      // Clear local duplicate override so future updates flow exclusively from Costing & Sourcing
+      updatePack(row, pk.id, { costPrice: undefined });
+      setEditingLocalCostPackIds((prev) => {
+        const next = new Set(prev);
+        next.delete(pk.id);
+        return next;
+      });
+      setStatusMsg(
+        `“${row.name}”-এর কেনামূল্য ৳${formatNumberBn(perUnitCost)}/${unitLabelBn(pk.unit)} কস্টিং ও সোর্সিংয়ে আপডেট হয়েছে।`
+      );
+    } finally {
+      setPushingCostPackId(null);
+    }
   }
 
   function addPackToRule(
@@ -597,14 +720,22 @@ export function WholesaleView({
 
   function applyTargetPriceFromCost(
     row: { productId: string; name: string; category: string; rule: WholesaleProductRule },
-    pack: WholesalePackOption
+    pack: WholesalePackOption,
+    effectiveCost?: number
   ) {
-    if (!canEdit || !pack.costPrice || pack.costPrice <= 0) return;
+    const cost =
+      effectiveCost && effectiveCost > 0
+        ? effectiveCost
+        : resolveUniversalUnitCost(financeConfig, row.productId, row.name, todayKey).unitCost *
+            (pack.packQty || 1) ||
+          pack.costPrice ||
+          0;
+    if (!canEdit || cost <= 0) return;
     const pct = Math.max(
       1,
       Math.min(90, Number(pack.minProfitPercent ?? globalMinPct) || 8)
     );
-    const suggested = Math.ceil(pack.costPrice / (1 - pct / 100));
+    const suggested = Math.ceil(cost / (1 - pct / 100));
     updatePack(row, pack.id, { sellingPrice: suggested });
   }
 
@@ -839,6 +970,47 @@ export function WholesaleView({
           </p>
         </div>
       </section>
+
+      {/* Universal Cost Integrity Alert (Shown ONLY when a duplicate or mismatch exists) */}
+      {wholesaleConflictEntries.length > 0 && (
+        <div className="rounded-xl border border-amber-300/80 bg-amber-50 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="min-w-0 text-xs leading-relaxed">
+              <p className="font-semibold text-amber-950">
+                {costAudit.wholesaleMismatchCount > 0
+                  ? `${formatNumberBn(costAudit.wholesaleMismatchCount)}টি লটে দুই রকম কেনামূল্য পাওয়া গেছে`
+                  : `${formatNumberBn(wholesaleConflictEntries.length)}টি লটের খরচ কস্টিং ও সোর্সিংয়ে নেই`}
+              </p>
+              <p className="text-amber-900/85 text-[11px] mt-0.5">
+                সব হিসাব নির্ভুল রাখতে কেনামূল্যের একমাত্র উৎস হিসেবে <strong>কস্টিং ও সোর্সিং</strong> ব্যবহার করা হয়। এক এক জায়গায় এক এক রেট থাকলে লাভ-ক্ষতি ও ক্যালকুলেটরে গরমিল হতে পারে।
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 pl-6 sm:pl-0">
+            {canEdit && costAudit.wholesaleMismatchCount > 0 && (
+              <button
+                type="button"
+                onClick={handleClearAllMismatchedLocalCosts}
+                className="h-8 px-3 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>সব কস্টিংয়ে সিঙ্ক</span>
+              </button>
+            )}
+            {onNavigateCosting && (
+              <button
+                type="button"
+                onClick={onNavigateCosting}
+                className="h-8 px-3 rounded-lg border border-amber-300 bg-white hover:bg-amber-100/70 text-amber-950 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              >
+                <span>কস্টিং ও সোর্সিং</span>
+                <ArrowUpRight className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 3. Segmented Sub-Navigation */}
       <nav
@@ -1083,14 +1255,26 @@ export function WholesaleView({
                         (pk) => pk.enabled !== false && pk.sellingPrice > 0
                       );
 
-                      // Quick health status for collapsed summary line
+                      // Quick health status for collapsed summary line (Universal Costing FIRST)
+                      const rowUni = resolveUniversalUnitCost(
+                        financeConfig,
+                        row.productId,
+                        row.name,
+                        todayKey
+                      );
+                      const rowConflicts = costAudit.byProductId.get(row.product?.id || row.productId) || [];
+                      const rowHasMismatch = rowConflicts.some((c) => c.type === 'wholesale_mismatch');
                       let rowLoss = false;
                       let rowThin = false;
                       let rowProfitSummary = '';
                       for (const pk of activePacks) {
+                        const effectiveCost =
+                          rowUni.hasUniversalCost && pk.packQty > 0
+                            ? Math.round(rowUni.unitCost * pk.packQty * 100) / 100
+                            : pk.costPrice;
                         const m = computeWholesaleMargin({
                           sellingPrice: pk.sellingPrice,
-                          costPrice: pk.costPrice,
+                          costPrice: effectiveCost,
                           minProfitPrice: pk.minProfitPrice,
                           minProfitPercent: pk.minProfitPercent,
                           packQty: pk.packQty,
@@ -1199,8 +1383,8 @@ export function WholesaleView({
                             </div>
 
                             <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-6 sm:pl-0">
-                              {/* Quiet Profit Indicator */}
-                              <div className="text-right text-xs tabular-nums min-w-[92px]">
+                              {/* Quiet Profit & Conflict Indicator */}
+                              <div className="text-right text-xs tabular-nums min-w-[100px] flex flex-col items-end gap-0.5">
                                 {rowLoss ? (
                                   <span className="font-semibold text-red-700 inline-flex items-center gap-1">
                                     <AlertTriangle className="h-3.5 w-3.5" />
@@ -1216,7 +1400,18 @@ export function WholesaleView({
                                     {rowProfitSummary}
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400 text-[11px]">খরচ বাকি</span>
+                                  <span className="text-amber-700 text-[11px] font-medium">
+                                    কস্টিং বাকি
+                                  </span>
+                                )}
+                                {rowHasMismatch && (
+                                  <span
+                                    title="কস্টিং ও সোর্সিং ও হোলসেলের কেনামূল্য আলাদা — ক্লিক করে মিলিয়ে নিন"
+                                    className="text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 inline-flex items-center gap-0.5"
+                                  >
+                                    <AlertTriangle className="h-2.5 w-2.5" />
+                                    দুই রকম রেট
+                                  </span>
                                 )}
                               </div>
 
@@ -1410,39 +1605,64 @@ export function WholesaleView({
                                     <span className="col-span-2">বিক্রি দাম (পাবলিক)</span>
                                     <span className="col-span-2 inline-flex items-center gap-1">
                                       <Lock className="h-2.5 w-2.5" />
-                                      গোপন খরচ (৳)
+                                      কেনামূল্য (কস্টিং)
                                     </span>
                                     <span className="col-span-2">লাভ / ফ্লোর</span>
                                     <span className="col-span-1 text-right">কাজ</span>
                                   </div>
 
                                   {packs.map((pk) => {
+                                    const uLabel = unitLabelBn(pk.unit);
+                                    const uniHit = resolveUniversalUnitCost(
+                                      financeConfig,
+                                      row.productId,
+                                      row.name,
+                                      todayKey
+                                    );
+                                    const universalUnit = uniHit.hasUniversalCost ? uniHit.unitCost : 0;
+                                    const universalPackCost =
+                                      universalUnit > 0 && pk.packQty > 0
+                                        ? Math.round(universalUnit * pk.packQty * 100) / 100
+                                        : 0;
+                                    const hasLocalCost =
+                                      typeof pk.costPrice === 'number' && pk.costPrice > 0;
+                                    const localUnitCost =
+                                      hasLocalCost && pk.packQty > 0
+                                        ? Math.round((pk.costPrice! / pk.packQty) * 100) / 100
+                                        : 0;
+                                    const mismatch =
+                                      universalUnit > 0 && hasLocalCost
+                                        ? detectCostMismatch({
+                                            universalUnitCost: universalUnit,
+                                            localUnitCost,
+                                          })
+                                        : { hasConflict: false, diff: 0, diffPercent: 0, direction: 'same' as const };
+                                    // Always treat Costing & Sourcing as the authoritative cost source!
+                                    const effectivePackCost =
+                                      universalPackCost > 0
+                                        ? universalPackCost
+                                        : hasLocalCost
+                                          ? pk.costPrice!
+                                          : 0;
                                     const margin = computeWholesaleMargin({
                                       sellingPrice: pk.sellingPrice,
-                                      costPrice: pk.costPrice,
+                                      costPrice: effectivePackCost > 0 ? effectivePackCost : undefined,
                                       minProfitPrice: pk.minProfitPrice,
                                       minProfitPercent: pk.minProfitPercent,
                                       packQty: pk.packQty,
                                     });
-                                    const uLabel = unitLabelBn(pk.unit);
-                                    const universalUnit = getUniversalCostAtDate(
-                                      financeConfig,
-                                      row.productId,
-                                      row.name
-                                    )?.unitCost;
-                                    const universalPackCost =
-                                      universalUnit && universalUnit > 0
-                                        ? Math.round(universalUnit * pk.packQty * 100) / 100
-                                        : 0;
+                                    const showLocalInput = editingLocalCostPackIds.has(pk.id);
                                     return (
                                       <div
                                         key={pk.id}
                                         className={`grid grid-cols-1 lg:grid-cols-12 gap-2 items-start py-2.5 px-2 rounded-lg border ${
-                                          margin.status === 'loss'
-                                            ? 'bg-red-50/50 border-red-200'
-                                            : margin.status === 'thin'
-                                              ? 'bg-amber-50/40 border-amber-200'
-                                              : 'bg-white border-slate-200'
+                                          mismatch.hasConflict
+                                            ? 'bg-rose-50/45 border-rose-300'
+                                            : margin.status === 'loss'
+                                              ? 'bg-red-50/50 border-red-200'
+                                              : margin.status === 'thin'
+                                                ? 'bg-amber-50/40 border-amber-200'
+                                                : 'bg-white border-slate-200'
                                         }`}
                                       >
                                         {/* Label + enable checkbox */}
@@ -1531,68 +1751,210 @@ export function WholesaleView({
                                             placeholder="বিক্রি দাম (৳)"
                                             className="w-full h-8 px-2.5 text-xs font-semibold text-slate-900 bg-white border border-teal-300 rounded-md tabular-nums focus:outline-none focus:border-teal-600"
                                           />
-                                          <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums px-0.5">
-                                            ৳{formatNumberBn(margin.unitSellingPrice)}/{uLabel}
-                                          </p>
-                                        </div>
-
-                                        {/* Private Cost Price */}
-                                        <div className="lg:col-span-2">
-                                          <input
-                                            type="number"
-                                            min="0"
-                                            step="any"
-                                            disabled={!canEdit}
-                                            placeholder={
-                                              universalPackCost > 0
-                                                ? `সার্বজনীন ৳${universalPackCost}`
-                                                : 'কেনা/উৎপাদন খরচ'
-                                            }
-                                            value={pk.costPrice ?? ''}
-                                            onChange={(e) =>
-                                              updatePack(row, pk.id, {
-                                                costPrice:
-                                                  e.target.value === ''
-                                                    ? undefined
-                                                    : Math.max(0, Number(e.target.value) || 0),
-                                              })
-                                            }
-                                            className="w-full h-8 px-2.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-200 rounded-md tabular-nums focus:outline-none focus:bg-white focus:border-slate-600"
-                                          />
-                                          <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500 px-0.5 tabular-nums">
-                                            <span>
-                                              {margin.unitCostPrice !== null
-                                                ? `৳${formatNumberBn(margin.unitCostPrice)}/${uLabel}`
-                                                : universalPackCost > 0
-                                                  ? `সার্বজনীন ৳${formatNumberBn(universalUnit!)}/${uLabel}`
-                                                  : 'গোপন'}
-                                            </span>
-                                            {canEdit && !pk.costPrice && universalPackCost > 0 && (
+                                          <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500 tabular-nums px-0.5">
+                                            <span>৳{formatNumberBn(margin.unitSellingPrice)}/{uLabel}</span>
+                                            {canEdit && effectivePackCost > 0 && pk.sellingPrice === 0 && (
                                               <button
                                                 type="button"
                                                 onClick={() =>
-                                                  updatePack(row, pk.id, {
-                                                    costPrice: universalPackCost,
-                                                  })
+                                                  applyTargetPriceFromCost(row, pk, effectivePackCost)
                                                 }
                                                 className="text-teal-700 hover:underline font-medium cursor-pointer"
                                               >
-                                                অটো বসান
+                                                +{pk.minProfitPercent ?? globalMinPct}% বসান
                                               </button>
                                             )}
-                                            {canEdit &&
-                                              pk.costPrice &&
-                                              pk.costPrice > 0 &&
-                                              pk.sellingPrice === 0 && (
+                                          </div>
+                                        </div>
+
+                                        {/* Universal Private Cost Price (Single Source of Truth: Costing & Sourcing) */}
+                                        <div className="lg:col-span-2 space-y-1">
+                                          {universalPackCost > 0 && !mismatch.hasConflict ? (
+                                            <div className="rounded-md border border-emerald-200/80 bg-emerald-50/70 px-2 py-1.5">
+                                              <div className="flex items-center justify-between gap-1">
+                                                <span className="text-xs font-semibold text-slate-900 tabular-nums">
+                                                  {formatBdtInt(universalPackCost)}
+                                                </span>
+                                                <span className="text-[10px] font-medium text-emerald-800 inline-flex items-center gap-0.5">
+                                                  <Lock className="h-2.5 w-2.5" />
+                                                  কস্টিং
+                                                </span>
+                                              </div>
+                                              <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-600 tabular-nums">
+                                                <span>৳{formatNumberBn(universalUnit)}/{uLabel}</span>
+                                                {canEdit && hasLocalCost ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updatePack(row, pk.id, { costPrice: undefined })
+                                                    }
+                                                    className="text-teal-700 hover:underline font-medium cursor-pointer"
+                                                  >
+                                                    অটো লিংক
+                                                  </button>
+                                                ) : onNavigateCosting ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={onNavigateCosting}
+                                                    className="text-teal-700 hover:underline font-medium cursor-pointer"
+                                                  >
+                                                    বদলান
+                                                  </button>
+                                                ) : null}
+                                              </div>
+                                            </div>
+                                          ) : mismatch.hasConflict ? (
+                                            <div className="rounded-md border border-rose-300 bg-rose-50 px-2 py-1.5 space-y-1">
+                                              <div className="text-[10px] font-semibold text-rose-800 inline-flex items-center gap-1">
+                                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                                <span>দুই রকম রেট!</span>
+                                              </div>
+                                              <div className="text-[10px] text-rose-900 tabular-nums leading-snug">
+                                                কস্টিং: <strong>৳{formatNumberBn(universalUnit)}</strong>/{uLabel}
+                                                <br />
+                                                এখানে: <strong>৳{formatNumberBn(localUnitCost)}</strong>/{uLabel}
+                                              </div>
+                                              {canEdit && (
+                                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updatePack(row, pk.id, { costPrice: undefined })
+                                                    }
+                                                    className="px-1.5 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold cursor-pointer"
+                                                  >
+                                                    কস্টিং নিন
+                                                  </button>
+                                                  {onUpdateUniversalCost && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={pushingCostPackId === pk.id}
+                                                      onClick={() =>
+                                                        void handlePushPackCostToUniversal(row, pk)
+                                                      }
+                                                      className="px-1.5 py-0.5 rounded border border-rose-300 bg-white hover:bg-rose-100 text-rose-900 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                                                    >
+                                                      {pushingCostPackId === pk.id
+                                                        ? 'আপডেট...'
+                                                        : 'কস্টিং আপডেট'}
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              )}
+                                            </div>
+                                          ) : hasLocalCost && !showLocalInput ? (
+                                            <div className="rounded-md border border-amber-200 bg-amber-50/80 px-2 py-1.5 space-y-1">
+                                              <div className="flex items-center justify-between gap-1 text-xs font-semibold text-amber-950 tabular-nums">
+                                                <span>{formatBdtInt(pk.costPrice!)}</span>
+                                                <span className="text-[10px] font-medium text-amber-800">
+                                                  লোকাল
+                                                </span>
+                                              </div>
+                                              <div className="text-[10px] text-amber-900 tabular-nums leading-snug">
+                                                ৳{formatNumberBn(localUnitCost)}/{uLabel} · কস্টিংয়ে নেই
+                                              </div>
+                                              {canEdit && (
+                                                <div className="flex flex-wrap gap-1">
+                                                  {onUpdateUniversalCost && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={pushingCostPackId === pk.id}
+                                                      onClick={() =>
+                                                        void handlePushPackCostToUniversal(row, pk)
+                                                      }
+                                                      className="px-1.5 py-0.5 rounded bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                                                    >
+                                                      {pushingCostPackId === pk.id
+                                                        ? 'পাঠানো হচ্ছে...'
+                                                        : 'কস্টিংয়ে পাঠান'}
+                                                    </button>
+                                                  )}
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setEditingLocalCostPackIds((prev) =>
+                                                        new Set(prev).add(pk.id)
+                                                      )
+                                                    }
+                                                    className="text-[10px] text-amber-900 underline cursor-pointer"
+                                                  >
+                                                    বদলান
+                                                  </button>
+                                                </div>
+                                              )}
+                                            </div>
+                                          ) : showLocalInput ? (
+                                            <div>
+                                              <input
+                                                type="number"
+                                                min="0"
+                                                step="any"
+                                                disabled={!canEdit}
+                                                placeholder={`মোট খরচ (${pk.packQty} ${uLabel})`}
+                                                value={pk.costPrice ?? ''}
+                                                onChange={(e) =>
+                                                  updatePack(row, pk.id, {
+                                                    costPrice:
+                                                      e.target.value === ''
+                                                        ? undefined
+                                                        : Math.max(0, Number(e.target.value) || 0),
+                                                  })
+                                                }
+                                                className="w-full h-8 px-2 text-xs font-medium text-slate-800 bg-white border border-amber-300 rounded-md tabular-nums focus:outline-none focus:border-amber-600"
+                                              />
+                                              <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-600 px-0.5">
+                                                <span>
+                                                  {localUnitCost > 0
+                                                    ? `৳${formatNumberBn(localUnitCost)}/${uLabel}`
+                                                    : 'কস্টিংয়ে পাঠান'}
+                                                </span>
                                                 <button
                                                   type="button"
-                                                  onClick={() => applyTargetPriceFromCost(row, pk)}
+                                                  onClick={() =>
+                                                    setEditingLocalCostPackIds((prev) => {
+                                                      const next = new Set(prev);
+                                                      next.delete(pk.id);
+                                                      return next;
+                                                    })
+                                                  }
                                                   className="text-teal-700 hover:underline font-medium cursor-pointer"
                                                 >
-                                                  +{pk.minProfitPercent ?? globalMinPct}% বসান
+                                                  সম্পন্ন
                                                 </button>
-                                              )}
-                                          </div>
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            <div className="rounded-md border border-dashed border-amber-300 bg-amber-50/40 px-2 py-1.5 space-y-1">
+                                              <p className="text-[10px] font-medium text-amber-900">
+                                                কস্টিং ও সোর্সিংয়ে বাকি
+                                              </p>
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                {onNavigateCosting && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={onNavigateCosting}
+                                                    className="px-1.5 py-0.5 rounded bg-teal-700 hover:bg-teal-800 text-white text-[10px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                                                  >
+                                                    <span>সেট করুন</span>
+                                                    <ArrowUpRight className="h-2.5 w-2.5" />
+                                                  </button>
+                                                )}
+                                                {canEdit && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setEditingLocalCostPackIds((prev) =>
+                                                        new Set(prev).add(pk.id)
+                                                      )
+                                                    }
+                                                    className="text-[10px] text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                                                  >
+                                                    এখানে লিখুন
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </div>
+                                          )}
                                         </div>
 
                                         {/* Live Profit & Optional Floor % */}
@@ -2044,7 +2406,7 @@ export function WholesaleView({
               onClick={handleBulkSyncUniversalCost}
               className="h-8 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
             >
-              ইউনিভার্সাল খরচ সিঙ্ক
+              কস্টিংয়ে অটো-সিঙ্ক
             </button>
           )}
         </BulkActionDock>

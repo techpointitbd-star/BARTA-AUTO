@@ -136,13 +136,16 @@ export function stripBdPhonesFromText(text: string): string {
 }
 
 const INVALID_NAME_TOKENS = new Set([
-  'কি', 'কী', 'কত', 'কোন', 'কবে', 'কোথায়', 'কেমন', 'কেন', 'হবে', 'দেন', 'দিন', 'দাও', 'নিব', 'নেব',
+  'কি', 'কী', 'কত', 'কোন', 'কবে', 'কোথায়', 'কোথায়', 'কেমন', 'কেন', 'হবে', 'দেন', 'দিন', 'দাও', 'নিব', 'নেব',
   'লাগবে', 'চাই', 'আছে', 'নেই', 'নাই', 'ভাই', 'ভাইয়া', 'ভাইয়া', 'আপু', 'বস', 'স্যার', 'বলুন', 'বলেন',
   'ঠিকানা', 'মোবাইল', 'ফোন', 'নাম্বার', 'নম্বর', 'অর্ডার', 'ডেলিভারি', 'দাম', 'প্রাইস', 'টাকা', 'কেজি',
-  'গ্রাম', 'লিটার', 'পিস', 'বক্স', 'প্যাকেট', 'বোতল', 'কাস্টমার', 'আমি', 'আমার',
+  'গ্রাম', 'লিটার', 'পিস', 'বক্স', 'প্যাকেট', 'বোতল', 'কাস্টমার', 'আমি', 'আমার', 'তোমার', 'আপনার', 'আপনারা',
+  'সম্পর্কে', 'জানো', 'জানেন', 'বন্ধ', 'খোলা', 'বাসা', 'কোয়ালিটি', 'ধন্যবাদ', 'ওকে', 'ওঁকে', 'আচ্ছা',
+  'এটা', 'নয়', 'নয়', 'না', 'হ্যাঁ', 'হ্যা', 'জি', 'জ্বি', 'ভুল', 'সঠিক',
   'phone', 'mobile', 'number', 'address', 'order', 'delivery', 'price', 'yes', 'no', 'ok', 'okay',
   'hi', 'hello', 'hey', 'salam', 'sir', 'vai', 'bhai', 'apu', 'what', 'koto', 'lagbe', 'chai', 'den',
   'din', 'daw', 'nibo', 'nebo', 'kg', 'pcs', 'liter', 'gm', 'dhaka', 'customer', 'name', 'nam',
+  'missed', 'voice', 'video', 'call', 'reacted', 'deleted', 'message', 'thanks', 'thank',
 ]);
 
 /**
@@ -152,6 +155,10 @@ const INVALID_NAME_TOKENS = new Set([
 export function extractCustomerNameFromText(text: string): string {
   const raw = (text || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   if (!raw || raw.length < 4 || raw.length > 400) return '';
+  // Reject denials/corrections like "আমার নাম তো এটা না" and WhatsApp system banners
+  if (/(?:আমার\s+নাম\s*(?:তো|টা)?\s*এটা\s*(?:না|নয়|নয়)|missed\s+(?:voice|video)\s+call|reacted\s+.+\s+to\s+)/i.test(raw)) {
+    return '';
+  }
 
   const patterns: RegExp[] = [
     /(?:^|[\s,;|।!?\n])(?:আমার\s+নাম|amr\s+nam|amar\s+nam|amar\s+name|my\s+name(?:\s+is)?)\s*[:=\-–—]?\s*([^\n,;।|!?]{2,60})/i,
@@ -181,16 +188,16 @@ export function extractCustomerNameFromText(text: string): string {
     // Reject if it contains digits, is too short/long, or has too many words
     if (candidate.length < 2 || candidate.length > 50) continue;
     if (/\d|[০-৯]/.test(candidate)) continue;
-    if (/[?!@#$%^*+=<>~\\/]/.test(candidate)) continue;
+    if (/[?!؟@#$%^*+=<>~\\/]/.test(candidate)) continue;
     const words = candidate.split(/\s+/).filter(Boolean);
     if (words.length < 1 || words.length > 5) continue;
 
-    // Reject if all words are stopwords/generic terms or first word is clearly a question/command
+    // Reject if all words are stopwords/generic terms or sentence looks like a question/complaint
     const lowerWords = words.map((w) => w.toLowerCase());
     if (lowerWords.every((w) => INVALID_NAME_TOKENS.has(w))) continue;
     if (words.length === 1 && INVALID_NAME_TOKENS.has(lowerWords[0])) continue;
-    if (/(হবে|দেন|দিন|দাও|কত|কোথায়|বলুন|বলেন|কেন|কবে)\s*$/.test(candidate)) continue;
-    if (/^(কি|কী|কোন|কত|হয়|না|হ্যাঁ|হ্যা|জি|জ্বি)$/i.test(lowerWords[0])) continue;
+    if (/(হবে|দেন|দিন|দাও|কত|কোথায়|কোথায়|বলুন|বলেন|কেন|কবে|জানো|জানেন|আছে|নয়|নয়)\s*$/.test(candidate)) continue;
+    if (/^(কি|কী|কোন|কত|হয়|না|হ্যাঁ|হ্যা|জি|জ্বি|তো|আমার|তোমার|আপনার)$/i.test(lowerWords[0])) continue;
 
     return candidate;
   }

@@ -3,6 +3,7 @@ import {
   Calculator,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Copy,
   Eye,
   EyeOff,
@@ -38,6 +39,16 @@ import {
   computeSteadfastHomeRate,
   resolveItemUnitCost,
 } from '../utils/profitLoss';
+import {
+  detectCostMismatch,
+  resolveUniversalUnitCost,
+} from '../utils/costIntegrity';
+import {
+  getProductPackageInfo,
+  parseOrderParagraph,
+  type ParsedOrderLine,
+  type ParsedOrderResult,
+} from '../utils/productIdentity';
 import {
   formatNumberBn,
   formatQtyDisplay,
@@ -289,6 +300,11 @@ export function ProductCalculator({
   const [customQty, setCustomQty] = useState('1');
   const [customUnit, setCustomUnit] = useState<MoqUnit>('kg');
   const [customPrice, setCustomPrice] = useState('');
+
+  // Quick Paragraph / Paste-to-Bill auto-calculator state
+  const [showPastePanel, setShowPastePanel] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [pasteResult, setPasteResult] = useState<ParsedOrderResult | null>(null);
   const [customCost, setCustomCost] = useState('');
 
   const copyTimerRef = useRef<number | null>(null);
@@ -413,7 +429,9 @@ export function ProductCalculator({
               ]
             : [];
       const baseUnitPrice = resolveWholesaleBaseUnitPrice(r);
-      const baseUnitCost = resolveWholesaleBaseUnitCost(r);
+      const uniHit = resolveUniversalUnitCost(financeConfig, r.productId, r.productName || prod?.name || '');
+      const fallbackBaseUnitCost = resolveWholesaleBaseUnitCost(r);
+      const baseUnitCost = uniHit.hasUniversalCost ? uniHit.unitCost : fallbackBaseUnitCost;
       const allowLooseQty = r.allowLooseQty !== false && baseUnitPrice > 0;
       if (activePacks.length === 0 && baseUnitPrice <= 0) continue;
       const name = (r.productName || prod?.name || '').trim();
@@ -436,7 +454,7 @@ export function ProductCalculator({
       });
     }
     return out;
-  }, [wholesaleConfig?.items, productMap, moqConfig.moqDefaultMinKg]);
+  }, [wholesaleConfig?.items, productMap, moqConfig.moqDefaultMinKg, financeConfig]);
 
   const wsEntryMap = useMemo(() => {
     const map = new Map<string, WholesaleCalcEntry>();
@@ -485,7 +503,7 @@ export function ProductCalculator({
     if (resolved.unitCost > 0) {
       const sourceLabel =
         resolved.source === 'override'
-          ? 'লাভ-ক্ষতি'
+          ? 'কস্টিং ও সোর্সিং'
           : resolved.source === 'inventory'
             ? 'স্টক গড়'
             : resolved.source === 'wholesale'
@@ -510,6 +528,7 @@ export function ProductCalculator({
     let knownCostRev = 0;
     let hasAnyCost = false;
     let missingCostCount = 0;
+    let costMismatchCount = 0;
     let hasAllCosts = wholesaleItems.length > 0;
 
     for (const it of wholesaleItems) {
@@ -521,11 +540,26 @@ export function ProductCalculator({
       if (it.unit === 'kg' || it.unit === 'l') {
         totalWeightKg += qty * (it.packQty || 1);
       }
-      let packCost = typeof it.costPrice === 'number' && it.costPrice > 0 ? it.costPrice : 0;
+      const packQty = it.packQty || 1;
+      const localPackCost = typeof it.costPrice === 'number' && it.costPrice > 0 ? it.costPrice : 0;
+      const uniHit = !it.isCustom
+        ? resolveUniversalUnitCost(financeConfig, it.productId, it.productName)
+        : { unitCost: 0, effectiveDate: '', matchedHistory: false, hasUniversalCost: false };
+      if (uniHit.hasUniversalCost && localPackCost > 0 && packQty > 0) {
+        const cmp = detectCostMismatch({
+          universalUnitCost: uniHit.unitCost,
+          localUnitCost: localPackCost / packQty,
+        });
+        if (cmp.hasConflict) costMismatchCount += 1;
+      }
+      // Single source of truth: Costing & Sourcing overrides stale pack cost!
+      let packCost = uniHit.hasUniversalCost
+        ? Math.round(uniHit.unitCost * packQty * 100) / 100
+        : localPackCost;
       if (packCost <= 0 && !it.isCustom) {
         const autoUnit = resolvePrivateUnitCost(it.productId, it.productName, 'wholesale');
         if (autoUnit.unitCost > 0) {
-          packCost = Math.round(autoUnit.unitCost * (it.packQty || 1) * 100) / 100;
+          packCost = Math.round(autoUnit.unitCost * packQty * 100) / 100;
         }
       }
       if (packCost > 0) {
@@ -621,6 +655,7 @@ export function ProductCalculator({
       hasAnyCost,
       hasAllCosts,
       missingCostCount,
+      costMismatchCount,
       netProfit,
       marginPercent,
       maxSafeTotalDiscount,
@@ -742,6 +777,14 @@ export function ProductCalculator({
         item.name,
         'retail'
       );
+      const uniHit = resolveUniversalUnitCost(financeConfig, item.productId, item.name);
+      const hasManualCostConflict =
+        hasManualCost &&
+        uniHit.hasUniversalCost &&
+        detectCostMismatch({
+          universalUnitCost: uniHit.unitCost,
+          localUnitCost: item.customUnitCost!,
+        }).hasConflict;
       const resolvedUnitCost = hasManualCost ? item.customUnitCost! : autoCost.unitCost;
       const costSourceLabel = hasManualCost ? 'ম্যানুয়াল' : autoCost.sourceLabel;
       const lineCost =
@@ -764,6 +807,7 @@ export function ProductCalculator({
         resolvedUnitCost,
         costSourceLabel,
         hasManualCost,
+        hasManualCostConflict,
         lineCost,
         lineProfit,
       };
@@ -1313,6 +1357,165 @@ export function ProductCalculator({
     if (wsEditingPriceId === id) setWsEditingPriceId(null);
   }
 
+  function runParagraphParse(overrideText?: string) {
+    const src = (overrideText ?? pasteText).trim();
+    if (!src) {
+      setPasteResult(null);
+      return;
+    }
+    const res = parseOrderParagraph({
+      text: src,
+      mode: calcMode,
+      products,
+      wholesaleEntries,
+      defaultMinKg: moqConfig.moqDefaultMinKg,
+    });
+    setPasteResult(res);
+  }
+
+  function updateParsedLineQty(lineId: string, nextQty: number) {
+    if (!pasteResult) return;
+    const safeQty = Math.max(0.05, Math.round(nextQty * 1000) / 1000);
+    setPasteResult({
+      ...pasteResult,
+      matched: pasteResult.matched.map((ln) =>
+        ln.id === lineId
+          ? { ...ln, qty: safeQty, normalizedQty: safeQty, lineTotal: Math.round(safeQty * ln.unitPrice) }
+          : ln
+      ),
+    });
+  }
+
+  function removeParsedLine(lineId: string) {
+    if (!pasteResult) return;
+    setPasteResult({
+      matched: pasteResult.matched.filter((ln) => ln.id !== lineId),
+      unmatched: pasteResult.unmatched.filter((ln) => ln.id !== lineId),
+    });
+  }
+
+  function assignUnmatchedLine(line: ParsedOrderLine, targetProductId: string) {
+    if (!pasteResult || !targetProductId) return;
+    if (calcMode === 'wholesale') {
+      const entry = wsEntryMap.get(targetProductId);
+      if (!entry) return;
+      const unitPrice = entry.baseUnitPrice > 0 ? entry.baseUnitPrice : entry.packs[0]?.sellingPrice || 0;
+      const useLoose = entry.allowLooseQty && entry.baseUnitPrice > 0;
+      const pk = !useLoose ? entry.packs[0] : null;
+      const promoted: ParsedOrderLine = {
+        ...line,
+        matchedProductId: entry.productId,
+        matchedName: entry.name,
+        matchedPackId: pk ? pk.id : `loose-${entry.productId}`,
+        matchedPackLabel: pk ? pk.label : `লুজ / প্রতি ${entry.unitLabel}`,
+        isLoose: !pk,
+        unitLabel: pk ? pk.label : entry.unitLabel,
+        unitPrice,
+        lineTotal: Math.round(line.qty * unitPrice),
+        confidence: 100,
+      };
+      setPasteResult({
+        matched: [...pasteResult.matched, promoted],
+        unmatched: pasteResult.unmatched.filter((ln) => ln.id !== line.id),
+      });
+      return;
+    }
+    const prod = productMap.get(targetProductId);
+    if (!prod) return;
+    const spec = parseProductMoqSpec(prod, moqConfig.moqDefaultMinKg);
+    const pkg = getProductPackageInfo(prod);
+    const unitPrice = pkg.isPackage ? Math.round(prod.price) : spec.unitPrice;
+    const promoted: ParsedOrderLine = {
+      ...line,
+      matchedProductId: prod.id,
+      matchedName: prod.name,
+      matchedPackLabel: pkg.badgeText || null,
+      unitLabel: pkg.isPackage ? 'প্যাকেজ' : spec.unitLabelBn,
+      unitPrice,
+      lineTotal: Math.round(line.qty * unitPrice),
+      confidence: 100,
+    };
+    setPasteResult({
+      matched: [...pasteResult.matched, promoted],
+      unmatched: pasteResult.unmatched.filter((ln) => ln.id !== line.id),
+    });
+  }
+
+  function applyParsedLinesToCart(replaceExisting: boolean) {
+    if (!pasteResult || pasteResult.matched.length === 0) return;
+
+    if (calcMode === 'wholesale') {
+      const nextWs: WholesaleCalcItem[] = replaceExisting ? [] : [...wholesaleItems];
+      for (const ln of pasteResult.matched) {
+        if (!ln.matchedProductId) continue;
+        const entry = wsEntryMap.get(ln.matchedProductId);
+        if (!entry) continue;
+        const pk = ln.matchedPackId && !ln.isLoose
+          ? entry.packs.find((p) => p.id === ln.matchedPackId)
+          : undefined;
+        const packId = pk ? pk.id : `loose-${entry.productId}`;
+        const existingIdx = nextWs.findIndex(
+          (it) => !it.isCustom && it.productId === entry.productId && it.packId === packId
+        );
+        if (existingIdx >= 0) {
+          nextWs[existingIdx] = {
+            ...nextWs[existingIdx],
+            qty: Math.round((nextWs[existingIdx].qty + ln.qty) * 100) / 100,
+          };
+        } else {
+          nextWs.push({
+            id: `ws-paste-${entry.productId}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            productId: entry.productId,
+            packId,
+            productName: entry.name,
+            packLabel: pk ? pk.label : `লুজ / প্রতি ${entry.unitLabel}`,
+            qty: ln.qty,
+            unit: pk ? pk.unit : entry.unit,
+            packQty: pk ? pk.packQty : 1,
+            unitPrice: pk ? pk.sellingPrice : entry.baseUnitPrice,
+            defaultUnitPrice: pk ? pk.sellingPrice : entry.baseUnitPrice,
+            costPrice: pk ? pk.costPrice : entry.baseUnitCost > 0 ? entry.baseUnitCost : undefined,
+            isLoose: !pk,
+          });
+        }
+      }
+      setWholesaleItems(nextWs);
+    } else {
+      const nextRetail: CalcCartItem[] = replaceExisting ? [] : [...items];
+      for (const ln of pasteResult.matched) {
+        if (!ln.matchedProductId) continue;
+        const prod = productMap.get(ln.matchedProductId);
+        if (!prod) continue;
+        const spec = parseProductMoqSpec(prod, moqConfig.moqDefaultMinKg);
+        const existingIdx = nextRetail.findIndex((it) => it.productId === prod.id);
+        if (existingIdx >= 0) {
+          nextRetail[existingIdx] = {
+            ...nextRetail[existingIdx],
+            quantity: Math.round((nextRetail[existingIdx].quantity + ln.qty) * 1000) / 1000,
+            customTotalOverride: null,
+          };
+        } else {
+          nextRetail.push({
+            id: `paste-${prod.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            productId: prod.id,
+            name: prod.name,
+            quantity: ln.qty,
+            unit: spec.unit,
+            displaySubUnit: defaultSubUnit(spec.unit),
+            selectedVariantLabel: '',
+            customTotalOverride: null,
+          });
+        }
+      }
+      setItems(nextRetail);
+    }
+
+    setShowPastePanel(false);
+    setPasteText('');
+    setPasteResult(null);
+    setMobileTab('quote');
+  }
+
   function handleResetAll() {
     if (calcMode === 'wholesale') {
       setWholesaleItems([]);
@@ -1470,6 +1673,19 @@ export function ProductCalculator({
 
                 <button
                   type="button"
+                  onClick={() => setShowPastePanel((v) => !v)}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    showPastePanel
+                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      : 'bg-teal-600 hover:bg-teal-500 text-white'
+                  }`}
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5" />
+                  <span>পেস্ট করে হিসাব</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setShowProfitBar((v) => !v)}
                   title={showProfitBar ? 'লাভ-ক্ষতি প্যানেল লুকান' : 'লাভ-ক্ষতি প্যানেল দেখুন'}
                   aria-label={showProfitBar ? 'লাভ-ক্ষতি প্যানেল লুকান' : 'লাভ-ক্ষতি প্যানেল দেখুন'}
@@ -1539,7 +1755,7 @@ export function ProductCalculator({
 
                       {!p.hasAnyCost ? (
                         <span className="text-[11px] text-slate-600">
-                          কেনা খরচ সেট নেই — পণ্যের দামে ক্লিক করে কেনা দাম লিখলেই লাইভ লাভ-ক্ষতি দেখাবে।
+                          কেনা খরচ সেট নেই — <strong>কস্টিং ও সোর্সিং</strong> ট্যাবে রেট বসালেই লাইভ লাভ-ক্ষতি দেখাবে।
                         </span>
                       ) : (
                         <>
@@ -1554,6 +1770,26 @@ export function ProductCalculator({
                               </span>
                             )}
                           </span>
+
+                          {isWs && wsTotals.costMismatchCount > 0 && (
+                            <span
+                              title="হোলসেলের পুরনো খরচের সাথে কস্টিং ও সোর্সিংয়ের রেট মিলছে না — কস্টিং ও সোর্সিংয়ের রেট ধরেই হিসাব করা হচ্ছে"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-semibold"
+                            >
+                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                              {formatNumberBn(wsTotals.costMismatchCount)}টি কস্টিং থেকে সংশোধিত
+                            </span>
+                          )}
+
+                          {!isWs && computedItems.some((ci) => ci.hasManualCostConflict) && (
+                            <span
+                              title="ম্যানুয়াল কেনা দামটি কস্টিং ও সোর্সিংয়ের সাথে মিলছে না"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-semibold"
+                            >
+                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                              দুই রকম কেনামূল্য
+                            </span>
+                          )}
 
                           {p.courierSubsidy > 0 && (
                             <span
@@ -1660,6 +1896,201 @@ export function ProductCalculator({
                   </div>
                 );
               })()}
+
+            {/* Quick Paragraph Paste-to-Bill Panel (Simple for Retail, Reseller & Wholesale!) */}
+            {showPastePanel && (
+              <div className="shrink-0 border-b border-teal-200 bg-teal-50/75 px-3 sm:px-5 py-3 space-y-2.5 max-h-[52vh] overflow-y-auto">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs sm:text-sm font-bold text-slate-900 inline-flex items-center gap-1.5">
+                      <ClipboardPaste className="h-4 w-4 text-teal-700" />
+                      কাস্টমারের মেসেজ পেস্ট করুন — সাথে সাথে বিল তৈরি হবে
+                    </p>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      বর্তমান মোড: <strong>{calcMode === 'wholesale' ? 'হোলসেল / পাইকারি' : 'রিটেল / রিসেলার'}</strong> — যেমন: “আটা ৫ কেজি, চাল ১০ কেজি, লাল মুড়ি ২ কেজি”
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPastePanel(false)}
+                    className="h-7 w-7 rounded-md hover:bg-teal-100 text-slate-500 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <textarea
+                    rows={3}
+                    value={pasteText}
+                    onChange={(e) => {
+                      setPasteText(e.target.value);
+                      if (!e.target.value.trim()) setPasteResult(null);
+                    }}
+                    placeholder={"এখানে লিখুন বা পেস্ট করুন...\nআটা ৫ কেজি\nচাল ১০ কেজি\nলাল মুড়ি ২ কেজি"}
+                    className="flex-1 rounded-xl border border-teal-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 resize-none"
+                  />
+                  <div className="flex sm:flex-col gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!pasteText.trim()}
+                      onClick={() => runParagraphParse()}
+                      className="h-10 sm:flex-1 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      অটো হিসাব করুন
+                    </button>
+                    {pasteText && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPasteText('');
+                          setPasteResult(null);
+                        }}
+                        className="h-9 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium cursor-pointer"
+                      >
+                        মুছুন
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {pasteResult && (
+                  <div className="space-y-2 pt-1">
+                    {pasteResult.matched.length > 0 && (
+                      <div className="rounded-xl border border-emerald-200 bg-white divide-y divide-slate-100">
+                        {pasteResult.matched.map((ln) => (
+                          <div
+                            key={ln.id}
+                            className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {ln.matchedName}
+                                {ln.matchedPackLabel && (
+                                  <span className="ml-1.5 text-[10px] font-medium text-teal-700">
+                                    ({ln.matchedPackLabel})
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[10px] text-slate-400 truncate">
+                                মেসেজ: {ln.rawText}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                              <input
+                                type="number"
+                                min="0.05"
+                                step="any"
+                                value={ln.qty}
+                                onChange={(e) =>
+                                  updateParsedLineQty(ln.id, Number(e.target.value) || 0.05)
+                                }
+                                className="w-16 h-7 px-2 rounded-md border border-slate-300 text-center text-xs font-semibold text-slate-900"
+                              />
+                              <span className="text-[11px] text-slate-500 min-w-[36px]">
+                                {ln.unitLabel}
+                              </span>
+                              <span className="font-bold text-slate-900 min-w-[58px] text-right">
+                                ৳{formatNumberBn(ln.lineTotal)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removeParsedLine(ln.id)}
+                                className="h-6 w-6 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {pasteResult.unmatched.length > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-2.5 space-y-1.5">
+                        <p className="text-[11px] font-semibold text-amber-900">
+                          {formatNumberBn(pasteResult.unmatched.length)}টি লাইন অটো মেলেনি — চাইলে পণ্য বেছে নিন:
+                        </p>
+                        {pasteResult.unmatched.map((ln) => (
+                          <div
+                            key={ln.id}
+                            className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="text-amber-950 font-medium truncate">
+                              “{ln.rawText}”
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                defaultValue=""
+                                onChange={(e) => assignUnmatchedLine(ln, e.target.value)}
+                                className="h-7 px-2 rounded-md border border-amber-300 bg-white text-[11px] text-slate-800 max-w-[190px]"
+                              >
+                                <option value="">পণ্য বাছাই করুন...</option>
+                                {calcMode === 'wholesale'
+                                  ? wholesaleEntries.map((en) => (
+                                      <option key={en.productId} value={en.productId}>
+                                        {en.name}
+                                      </option>
+                                    ))
+                                  : products.map((pr) => (
+                                      <option key={pr.id} value={pr.id}>
+                                        {pr.name}
+                                      </option>
+                                    ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => removeParsedLine(ln.id)}
+                                className="h-6 w-6 rounded hover:bg-amber-200/60 text-amber-700 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {pasteResult.matched.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <p className="text-xs font-bold text-slate-900 tabular-nums">
+                          আনুমানিক মোট: ৳
+                          {formatNumberBn(
+                            pasteResult.matched.reduce((s, ln) => s + ln.lineTotal, 0)
+                          )}
+                          <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                            ({formatNumberBn(pasteResult.matched.length)}টি পণ্য)
+                          </span>
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => applyParsedLinesToCart(false)}
+                            className="h-8 px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+                          >
+                            বিলে যোগ করুন
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyParsedLinesToCart(true)}
+                            className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+                          >
+                            নতুন বিল হিসেবে বসান
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {pasteResult.matched.length === 0 && pasteResult.unmatched.length === 0 && (
+                      <p className="text-xs text-slate-500">
+                        কোনো পণ্যের নাম বোঝা যায়নি — যেমন: “আটা ৫ কেজি, চাল ১০ কেজি” এভাবে লিখুন।
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Mobile Tab Switcher */}
             <div className="lg:hidden shrink-0 grid grid-cols-2 bg-white border-b border-slate-200 p-1.5 gap-1.5">
@@ -2025,10 +2456,17 @@ export function ProductCalculator({
                           {wholesaleItems.map((it) => {
                             const entry = !it.isCustom ? wsEntryMap.get(it.productId) : undefined;
                             const lineTotal = Math.round(it.qty * it.unitPrice);
-                            let effectivePackCost =
+                            const packQty = it.packQty || 1;
+                            const uniHit = !it.isCustom
+                              ? resolveUniversalUnitCost(financeConfig, it.productId, it.productName)
+                              : { unitCost: 0, effectiveDate: '', matchedHistory: false, hasUniversalCost: false };
+                            const localPackCost =
                               typeof it.costPrice === 'number' && it.costPrice > 0
                                 ? it.costPrice
                                 : 0;
+                            let effectivePackCost = uniHit.hasUniversalCost
+                              ? Math.round(uniHit.unitCost * packQty * 100) / 100
+                              : localPackCost;
                             if (effectivePackCost <= 0 && !it.isCustom) {
                               const autoUnit = resolvePrivateUnitCost(
                                 it.productId,
@@ -2037,7 +2475,7 @@ export function ProductCalculator({
                               );
                               if (autoUnit.unitCost > 0) {
                                 effectivePackCost =
-                                  Math.round(autoUnit.unitCost * (it.packQty || 1) * 100) / 100;
+                                  Math.round(autoUnit.unitCost * packQty * 100) / 100;
                               }
                             }
                             const lineProfit =
@@ -2600,6 +3038,7 @@ export function ProductCalculator({
                   ) : (
                     filteredProducts.map((p) => {
                       const spec = parseProductMoqSpec(p, moqConfig.moqDefaultMinKg);
+                      const pkgInfo = getProductPackageInfo(p);
                       const inCartCount = items.filter((it) => it.productId === p.id).length;
                       return (
                         <div
@@ -2621,7 +3060,12 @@ export function ProductCalculator({
                                     স্টক নেই
                                   </span>
                                 )}
-                                {spec.freeDelivery && (
+                                {pkgInfo.isPackage && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-100 text-violet-800">
+                                    {pkgInfo.includesDelivery ? 'প্যাকেজ · ডেলিভারি সহ' : 'প্যাকেজ'}
+                                  </span>
+                                )}
+                                {!pkgInfo.isPackage && spec.freeDelivery && (
                                   <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
                                     ফ্রি ডেলিভারি
                                   </span>
@@ -2629,9 +3073,11 @@ export function ProductCalculator({
                               </div>
                               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
                                 <span className="font-semibold text-teal-800">
-                                  ৳{formatNumberBn(spec.unitPrice)}/{spec.unitLabelBn}
+                                  {pkgInfo.isPackage
+                                    ? `৳${formatNumberBn(Math.round(p.price))}/প্যাকেজ`
+                                    : `৳${formatNumberBn(spec.unitPrice)}/${spec.unitLabelBn}`}
                                 </span>
-                                {spec.pricingMode === 'package' && (
+                                {spec.pricingMode === 'package' && !pkgInfo.isPackage && (
                                   <span>
                                     ({spec.packageLabel} ৳{formatNumberBn(spec.packagePrice)})
                                   </span>

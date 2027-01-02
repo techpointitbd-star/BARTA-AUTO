@@ -449,7 +449,7 @@ export function getActiveWholesaleEntries(
 
     if (activePacks.length === 0 && r.wholesalePrice <= 0) continue;
 
-    const name = (r.productName || prod?.name || '').trim();
+    const name = (prod?.name || r.productName || '').trim();
     if (!name) continue;
 
     const spec = prod ? parseProductMoqSpec(prod) : null;
@@ -626,19 +626,104 @@ function formatPublicPackLine(pack: WholesalePackOption, isSinglePack: boolean):
   return `${icon} ${pack.label} — ${formatBdtInt(pack.sellingPrice)}${perUnit}`;
 }
 
-function buildPublicContactFooter(shopName?: string, orderPhone?: string): string {
+function normalizeHotlinePhone(orderPhone?: string): { localPhone: string; waNum: string } {
   const cleanPhone = (orderPhone || '01855663845').replace(/[^\d+]/g, '') || '01855663845';
   const localPhone = cleanPhone.startsWith('880') ? `0${cleanPhone.slice(3)}` : cleanPhone;
   const waNum = localPhone.startsWith('01') ? `88${localPhone}` : cleanPhone;
+  return { localPhone, waNum };
+}
+
+/**
+ * Strict intent gate: ONLY returns true when the customer explicitly asks about
+ * wholesale / bulk / dealer / sack / lot pricing.
+ */
+export function isExplicitWholesaleIntent(message: string): boolean {
+  const text = String(message || '').trim().toLowerCase();
+  if (!text) return false;
+  return /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|পাইকার|পাইকারি\s*রেট|পাইকারি\s*দাম|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বস্তা|মণ|কার্টন|ডজন|লট\s*দাম|লট\s*রেট|wholesale|whole\s*sale|paikari|paikar|bulk\s*order|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i.test(
+    text
+  );
+}
+
+/**
+ * Clean, polite notice appended to retail replies (NEVER reveals any wholesale price!).
+ */
+export function buildRetailWholesaleMentionNotice(orderPhone?: string): string {
+  const { localPhone } = normalizeHotlinePhone(orderPhone);
+  return `ℹ️ আমরা খুচরা ও পাইকারি—দুইভাবেই বিক্রি করি। পাইকারি রেট জানতে মেসেজ করুন “পাইকারি রেট জানতে চাই” অথবা সরাসরি কল করুন: ${localPhone}`;
+}
+
+function formatWholesaleEntryTierLines(entry: ActiveWholesaleEntry): string {
+  const lines: string[] = [];
+  const baseUnitRate = resolveWholesaleBaseUnitPrice(entry.rule);
+  const allowLoose = entry.rule.allowLooseQty !== false;
+  const baseUnit: MoqUnit = entry.packs[0]?.unit || entry.rule.unit || 'kg';
+
+  const lotPacks = entry.packs.filter(
+    (pk) =>
+      pk.packType === 'loose_sack' ||
+      pk.packType === 'sack' ||
+      pk.packType === 'jar_loose'
+  );
+  const packetPacks = entry.packs.filter((pk) => pk.packType === 'packet');
+  const otherPacks = entry.packs.filter(
+    (pk) =>
+      pk.packType !== 'loose_sack' &&
+      pk.packType !== 'sack' &&
+      pk.packType !== 'jar_loose' &&
+      pk.packType !== 'packet'
+  );
+
+  // 1. Loose per-unit rate (if enabled)
+  if (allowLoose && baseUnitRate > 0) {
+    lines.push(
+      `• লুজ: ${formatBdtInt(baseUnitRate)}/প্রতি ${unitLabelBn(baseUnit)}${entry.rule.minQty > 1 ? ` (ন্যূনতম ${formatNumberBn(entry.rule.minQty)} ${unitLabelBn(baseUnit)})` : ''}`
+    );
+  }
+
+  // 2. Lot / Sack / Jar packs
+  if (lotPacks.length > 0) {
+    lines.push('• লট / বস্তা / জার:');
+    for (const pk of lotPacks) {
+      lines.push(`  - ${formatPublicPackLine(pk, false).replace(/^\*\s*/, '')}`);
+    }
+  }
+
+  // 3. Packet packs
+  if (packetPacks.length > 0) {
+    lines.push('• প্যাকেট:');
+    for (const pk of packetPacks) {
+      lines.push(`  - ${formatPublicPackLine(pk, false).replace(/^\*\s*/, '')}`);
+    }
+  }
+
+  // 4. Other unit packs (if any)
+  for (const pk of otherPacks) {
+    lines.push(`• ${formatPublicPackLine(pk, false).replace(/^\*\s*/, '')}`);
+  }
+
+  // Fallback if somehow none categorized
+  if (lines.length === 0) {
+    const isSingle = entry.packs.length === 1;
+    for (const pk of entry.packs) {
+      lines.push(formatPublicPackLine(pk, isSingle));
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function buildPublicContactFooter(shopName?: string, orderPhone?: string): string {
+  const { localPhone, waNum } = normalizeHotlinePhone(orderPhone);
   const brand = (shopName || 'FONY BAZAR').trim().toUpperCase();
   return [
     '━━━━━━━━━━━━━━━━━━',
     '✨ পাইকারি ক্রেতাদের জন্য বিশেষ সুবিধা',
     '✅ আকর্ষণীয় পাইকারি মূল্য',
-    '✅ লুজ ও প্যাকেটজাত পণ্য',
+    '✅ লুজ, লট/বস্তা ও প্যাকেটজাত পণ্য',
     '✅ মানসম্মত পণ্য সরবরাহের প্রতিশ্রুতি',
     '━━━━━━━━━━━━━━━━━━',
-    `📞 পাইকারি অর্ডার ও যোগাযোগ: ${localPhone}`,
+    `📞 পাইকারি হটলাইন ও অর্ডার: ${localPhone}`,
     `💬 WhatsApp: https://wa.me/${waNum}`,
     '',
     `💜 ${brand}`,
@@ -648,7 +733,7 @@ function buildPublicContactFooter(shopName?: string, orderPhone?: string): strin
 
 /**
  * Generates an instant, strictly PUBLIC Bengali wholesale reply from the Wholesale Tab config.
- * SECURITY: NEVER includes costPrice, profit, margin %, or minProfitPrice / minProfitPercent.
+ * SECURITY: NEVER includes costPrice, profit, margin %, minProfitPrice, or retail prices.
  */
 export function buildWholesaleCatalogReply(
   config: WholesaleConfig | undefined | null,
@@ -684,11 +769,10 @@ export function buildWholesaleCatalogReply(
   // Multi-product wholesale quote (when wholesaler asks about 2+ products at once)
   if (matchedList.length >= 2) {
     const blocks = matchedList.map((item) => {
-      const isSingle = item.packs.length === 1;
       const stockTag = item.inStock ? '' : ' [স্টক শেষ]';
       const subLine = item.subtitle ? `\n${item.subtitle}` : '';
       const noteLine = item.rule.deliveryNote?.trim() ? `\nনোট: ${item.rule.deliveryNote.trim()}` : '';
-      const packLines = item.packs.map((pk) => formatPublicPackLine(pk, isSingle)).join('\n');
+      const packLines = formatWholesaleEntryTierLines(item);
       return `🔹 *${item.name}*${stockTag}${subLine}\n${packLines}${noteLine}`;
     });
     const combinedKg = matchedList.reduce(
@@ -696,13 +780,13 @@ export function buildWholesaleCatalogReply(
       0
     );
     return [
-      'আপনার জানতে চাওয়া পাইকারি পণ্যের দর:',
+      'পাইকারি পণ্যের দর (লুজ / লট / প্যাকেট আলাদাভাবে):',
       '',
       blocks.join('\n\n'),
       buildCourierLines(combinedKg).trimStart(),
       '',
-      'একসাথে কোন কোন প্যাক কতটি লাগবে জানালে মোট হিসাব ও কুরিয়ার চার্জ পাঠিয়ে দিচ্ছি।',
-      `📞 পাইকারি অর্ডার: ${localPhone} | WhatsApp: https://wa.me/${waNum}`,
+      'একসাথে কোন পণ্য কতটুকু (লুজ কেজি / বস্তা / প্যাকেট) লাগবে জানালে মোট হিসাব ও কুরিয়ার চার্জ পাঠিয়ে দিচ্ছি।',
+      `📞 পাইকারি হটলাইন: ${localPhone} | WhatsApp: https://wa.me/${waNum}`,
     ]
       .filter((s) => s !== undefined && s !== null && s !== '')
       .join('\n')
@@ -710,16 +794,15 @@ export function buildWholesaleCatalogReply(
       .trim();
   }
 
-  // Specific single product wholesale quote (ONLY public selling prices of loose/sack/packet/jar lots!)
+  // Specific single product wholesale quote (ONLY public wholesale prices — NEVER retail!)
   if (matchedList.length === 1) {
     const matched = matchedList[0];
-    const isSingle = matched.packs.length === 1;
     const stockTag = matched.inStock ? '' : ' [স্টক শেষ]';
     const subLine = matched.subtitle ? `\n${matched.subtitle}` : '';
     const noteLine = matched.rule.deliveryNote?.trim()
       ? `\nনোট: ${matched.rule.deliveryNote.trim()}`
       : '';
-    const packLines = matched.packs.map((pk) => formatPublicPackLine(pk, isSingle)).join('\n');
+    const packLines = formatWholesaleEntryTierLines(matched);
 
     let calcSection = '';
     let calcWeight = 0;
@@ -775,13 +858,10 @@ export function buildWholesaleCatalogReply(
   for (const [catName, list] of grouped.entries()) {
     const catIcon = /অন্যান্য/.test(catName) ? '🌿' : '🌾';
     const blocks = list.map((entry) => {
-      const isSingle = entry.packs.length === 1;
       const stockTag = entry.inStock ? '' : ' [স্টক শেষ]';
       const lines = [`🔹 ${entry.name}${stockTag}`];
       if (entry.subtitle) lines.push(entry.subtitle);
-      for (const pk of entry.packs) {
-        lines.push(formatPublicPackLine(pk, isSingle));
-      }
+      lines.push(formatWholesaleEntryTierLines(entry));
       if (entry.rule.deliveryNote?.trim()) {
         lines.push(`(${entry.rule.deliveryNote.trim()})`);
       }
@@ -815,24 +895,34 @@ export function buildWholesaleContextForAi(
   const entries = getActiveWholesaleEntries(config, products);
   if (!config || entries.length === 0) return '';
   const rows = entries.map((e, i) => {
-    const packsStr = e.packs
-      .map((pk) => {
-        const perUnit =
-          pk.packQty > 1
-            ? ` (৳${formatNumberBn(Math.round((pk.sellingPrice / pk.packQty) * 100) / 100)}/${unitLabelBn(pk.unit)})`
-            : '';
-        return `${pk.label} = ${formatBdtInt(pk.sellingPrice)}${perUnit}`;
-      })
-      .join(' | ');
+    const baseUnit = resolveWholesaleBaseUnitPrice(e.rule);
+    const unitBn = unitLabelBn(e.packs[0]?.unit || e.rule.unit || 'kg');
+    const loosePart =
+      e.rule.allowLooseQty !== false && baseUnit > 0
+        ? `লুজ = ৳${formatNumberBn(baseUnit)}/${unitBn}`
+        : '';
+    const lotsPart = e.packs
+      .filter((pk) => pk.packType !== 'packet')
+      .map((pk) => `${pk.label} = ${formatBdtInt(pk.sellingPrice)}`)
+      .join(', ');
+    const packetsPart = e.packs
+      .filter((pk) => pk.packType === 'packet')
+      .map((pk) => `${pk.label} = ${formatBdtInt(pk.sellingPrice)}`)
+      .join(', ');
+    const parts = [
+      loosePart,
+      lotsPart ? `লট/বস্তা: ${lotsPart}` : '',
+      packetsPart ? `প্যাকেট: ${packetsPart}` : '',
+    ].filter(Boolean);
     const sub = e.subtitle ? ` [${e.subtitle}]` : '';
     const note = e.rule.deliveryNote ? ` | নোট: ${e.rule.deliveryNote}` : '';
-    return `${i + 1}. ${e.name}${sub} (${e.category}): ${packsStr}${note}`;
+    return `${i + 1}. ${e.name}${sub} (${e.category}): ${parts.join(' | ')}${note}`;
   });
   const couriers = (config.couriers || [])
     .filter((c) => c.enabled)
     .map((c) => `${c.label}: ${formatCourierRateLabel(c)} (${c.note})`)
     .join(' | ');
-  return `\n\n[পাইকারি / হোলসেল চূড়ান্ত বিক্রয় মূল্য তালিকা — কঠোর নিয়ম: পাইকারি প্রশ্নে শুধুমাত্র এই লুজ/বস্তা/প্যাকেট/জার বিক্রয় দামগুলোই বলুন। কোনো কেনা দাম, উৎপাদন খরচ, লাভ, বা সর্বনিম্ন দামের কথা কখনো উল্লেখ বা অনুমান করবেন না]:\n${rows.join('\n')}\nকুরিয়ার (সবগুলো পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ): ${couriers}\n${config.headerNote || ''}`;
+  return `\n\n[পাইকারি / হোলসেল চূড়ান্ত বিক্রয় মূল্য তালিকা — কঠোর নিয়ম: শুধুমাত্র এই লুজ, লট/বস্তা ও প্যাকেট পাইকারি দামগুলো আলাদা করে বলুন। কোনো খুচরা/রিটেল দাম, কেনা দাম, উৎপাদন খরচ, লাভ, বা সর্বনিম্ন দামের কথা কখনো উল্লেখ করবেন না]:\n${rows.join('\n')}\nকুরিয়ার (সবগুলো পয়েন্ট ডেলিভারি — কুরিয়ার অফিস থেকে সংগ্রহ): ${couriers}\n${config.headerNote || ''}`;
 }
 
 interface FonyBazarWholesaleSeed {

@@ -19,18 +19,22 @@ import {
   GEMINI_TEXT_FALLBACK_MODELS,
   bnDigitsToAscii,
   callOpenAiCompatibleProvider,
+  classifyNonReplyableSystemEvent,
   clearAiHealthCooldowns,
   detectCancelRequest,
   detectQuantityChange,
   enforceFonyBazarReplyPolicy,
   extractRequestedQuantity,
+  filterRetailSafeProducts,
   findBestMatchingProduct,
   findRequestedProductInComplaint,
   formatSpacedCatalogReply,
   getAiProvidersStatus,
+  isAckOrClosingMessage,
   isAiModelInCooldown,
   isExplicitAddToExistingOrder,
   isNewOrderActionPhrase,
+  isQuestionOrChitchatMessage,
   isReuseSavedAddressIntent,
   isWrongProductComplaint,
   orderContainsProduct,
@@ -87,8 +91,10 @@ import {
 } from './src/utils/contact';
 import {
   DEFAULT_WHOLESALE_CONFIG,
+  buildRetailWholesaleMentionNotice,
   buildWholesaleCatalogReply,
   buildWholesaleContextForAi,
+  isExplicitWholesaleIntent,
   normalizeWholesaleConfig,
 } from './src/utils/wholesale';
 import {
@@ -747,6 +753,67 @@ const pendingNotificationBursts = new Map<
 >();
 const conversationMemory = new Map<string, { lastAt: number; turns: ConversationTurn[] }>();
 const recentAutoOrderKeys = new Map<string, number>();
+const recentBotReplyFingerprints = new Map<string, number>();
+const inFlightSenderLocks = new Map<string, Promise<unknown>>();
+
+function normalizeEchoFingerprint(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+}
+
+function recordOutgoingBotReplyFingerprint(senderKey: string, replyText: string): void {
+  const fp = normalizeEchoFingerprint(replyText);
+  if (!fp || fp.length < 6) return;
+  if (recentBotReplyFingerprints.size > 600) recentBotReplyFingerprints.clear();
+  recentBotReplyFingerprints.set(`${senderKey}|${fp}`, Date.now());
+}
+
+function isRecentOutgoingBotEcho(senderKey: string, incomingText: string): boolean {
+  const fp = normalizeEchoFingerprint(incomingText);
+  if (!fp || fp.length < 6) return false;
+  const ts = recentBotReplyFingerprints.get(`${senderKey}|${fp}`);
+  return Boolean(ts && Date.now() - ts < 45_000);
+}
+
+function findRecentDuplicateOrder(params: {
+  phone: string;
+  senderName?: string;
+  productId?: string | null;
+  productName: string;
+  quantity: number;
+  windowMs?: number;
+}): Order | null {
+  const windowMs = params.windowMs ?? 30 * 60 * 1000;
+  const now = Date.now();
+  const phoneKey = normalizeOrderPhoneKey(params.phone);
+  const senderLow = (params.senderName || '').trim().toLowerCase();
+  const targetNameLow = (params.productName || '').trim().toLowerCase();
+
+  for (const o of store.orders) {
+    if (!o || o.status === 'cancelled') continue;
+    const createdMs = Date.parse(o.createdAt || '') || 0;
+    if (!createdMs || now - createdMs > windowMs) continue;
+
+    const orderPhoneKey = normalizeOrderPhoneKey(o.phone);
+    const samePhone = phoneKey.length >= 10 && orderPhoneKey.length >= 10 && phoneKey === orderPhoneKey;
+    const sameSender =
+      senderLow.length >= 2 &&
+      senderLow !== 'কাস্টমার' &&
+      (o.senderName || '').trim().toLowerCase() === senderLow;
+    if (!samePhone && !sameSender) continue;
+
+    const oNameLow = (o.productName || '').trim().toLowerCase();
+    const sameProduct =
+      (params.productId && o.productId && params.productId === o.productId) ||
+      (targetNameLow && oNameLow === targetNameLow);
+    const sameQty = Math.abs((Number(o.quantity) || 1) - (Number(params.quantity) || 1)) < 0.01;
+    if (sameProduct && sameQty) return o;
+  }
+  return null;
+}
 
 function logSkippedNotification(params: {
   platform: Platform;
@@ -1522,7 +1589,7 @@ function detectEscalationCategory(message: string): EscalationCategory | null {
   const discountRe =
     /(দাম\s*কমা|কমানো|কমাতে|কমান|কমে\s*দেন|কমে\s*হবে|কমে\s*রাখ|কম\s*দাম|কম\s*রাখ|দরদাম|ডিসকাউন্ট|ছাড়|অফার\s*দাম|discount|bargain|negotiate|reduce\s*price|lower\s*price|best\s*price|last\s*price|kom\s*dam|koman|kome\s*den|kome\s*hobe|kom\s*rakh|char\s*den)/i;
   const wholesaleRe =
-    /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|পাইকার|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বেশি\s*পিস|অনেক\s*পিস|কার্টন|ডজন|wholesale|paikari|bulk\s*order|reseller|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i;
+    /(হোলসেল|হোল\s*সেল|পাইকারি|পাইকারী|পাইকার|পাইকারি\s*রেট|পাইকারি\s*দাম|রিসেলার|রিসেলিং|ডিলার|ডিস্ট্রিবিউটর|বাল্ক|বস্তা|মণ|লট\s*দাম|লট\s*রেট|বেশি\s*পিস|অনেক\s*পিস|কার্টন|ডজন|wholesale|whole\s*sale|paikari|paikar|bulk\s*order|reseller|dealer|distributor|dozen|carton|b2b|corporate\s*order)/i;
 
   const isDiscount = discountRe.test(lower);
   const isWholesale = wholesaleRe.test(lower);
@@ -2462,11 +2529,17 @@ function getCustomerSavedContact(
 
 function isUsableOrderCustomerName(name?: string | null): boolean {
   const n = String(name || '').trim();
-  if (!n || n.length < 2) return false;
+  if (!n || n.length < 2 || n.length > 48) return false;
   if (isPlaceholderCustomerName(n) || isPhoneLikeName(n)) return false;
+  if (classifyNonReplyableSystemEvent(n)) return false;
+  if (isAckOrClosingMessage(n)) return false;
+  if (/[0-9০-৯?؟!৳"“”'`]/.test(n)) return false;
+  if (/(?:ord-\d+|missed|voice\s*call|video\s*call|reacted|deleted|tap\s*to\s*call|কি\s*আছে|কী\s*আছে|কোথায়|কোথায়|কেমন|জানো|জানেন|সম্পর্কে|বন্ধ|খোলা|বাসা|ঠিকানা|কোয়ালিটি|দাম|চার্জ|অর্ডার|এটা\s*না|এটা\s*নয়|এটা\s*নয়)/i.test(n)) {
+    return false;
+  }
   const low = n.toLowerCase();
   if (
-    /^(কাস্টমার|গ্রাহক|ক্রেতা|customer|user|guest|unknown|ভাই|ভাইয়া|ভাইয়া|আপা|স্যার|ম্যাম|ok|okay|yes|no|জি|জ্বি|হ্যাঁ|হ্যা|না|ওকে)$/i.test(
+    /^(কাস্টমার|গ্রাহক|ক্রেতা|customer|user|guest|unknown|ভাই|ভাইয়া|ভাইয়া|আপা|আপু|স্যার|ম্যাম|ok|okay|yes|no|জি|জ্বি|হ্যাঁ|হ্যা|না|ওকে|ওঁকে|ধন্যবাদ|আচ্ছা|কি|কী|কত|কেন|কবে)$/i.test(
       low
     )
   ) {
@@ -2478,7 +2551,13 @@ function isUsableOrderCustomerName(name?: string | null): boolean {
 function looksLikeAddressText(text?: string | null): boolean {
   const s = String(text || '').trim();
   if (s.length < 6) return false;
-  return /(?:ঠিকানা|গ্রাম|বাড়ি|বাড়ি|বাসা|হোল্ডিং|রোড|রাস্তা|ব্লক|সেক্টর|পাড়া|পাড়া|মহল্লা|থানা|উপজেলা|জেলা|পোস্ট|ডাকঘর|মার্কেট|বাজার|মসজিদ|মোড়|মোড়|মিরপুর|উত্তরা|ধানমন্ডি|মোহাম্মদপুর|বনানী|গুলশান|বাড্ডা|রামপুরা|খিলগাঁও|যাত্রাবাড়ী|যাত্রাবাড়ি|ডেমরা|কেরানীগঞ্জ|সাভার|আশুলিয়া|গাজীপুর|টঙ্গী|নারায়ণগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|কুমিল্লা|বগুড়া|বগুড়া|ফরিদপুর|টাঙ্গাইল|নরসিংদী|address|house|road|village|thana|district|sector|block|mirpur|uttara|dhanmondi|mohammadpur|banani|gulshan|dhaka|chattogram|chittagong|sylhet|rajshahi|khulna|barishal|rangpur|mymensingh)/i.test(
+  // NEVER treat reactions, missed calls, questions, complaints, or quoted order invoices as a customer address!
+  if (classifyNonReplyableSystemEvent(s)) return false;
+  if (isQuestionOrChitchatMessage(s)) return false;
+  if (/(?:ord-\d+|থেকে\s*অর্ডার|সর্বমোট\s*:|ডেলিভারি\s*চার্জ\s*:|আপনার\s*ঠিকানা|ঠিকানা\s*কোথায়|ঠিকানা\s*কোথায়|বাসা\s*কোথায়|বাসা\s*কোথায়|শোরুম\s*কোথায়|শোরুম\s*কোথায়|এটা\s*নয়|এটা\s*নয়|এটা\s*না|কোথা\s*থেকে\s*কাজ)/i.test(s)) {
+    return false;
+  }
+  return /(?:গ্রাম|বাড়ি|বাড়ি|হোল্ডিং|রোড|রাস্তা|ব্লক|সেক্টর|পাড়া|পাড়া|মহল্লা|থানা|উপজেলা|জেলা|পোস্ট|ডাকঘর|মার্কেট|বাজার|মসজিদ|মোড়|মোড়|মিরপুর|উত্তরা|ধানমন্ডি|মোহাম্মদপুর|বনানী|গুলশান|বাড্ডা|রামপুরা|খিলগাঁও|যাত্রাবাড়ী|যাত্রাবাড়ি|ডেমরা|কেরানীগঞ্জ|সাভার|আশুলিয়া|গাজীপুর|টঙ্গী|নারায়ণগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|কুমিল্লা|বগুড়া|বগুড়া|ফরিদপুর|টাঙ্গাইল|নরসিংদী|house|road|village|thana|district|sector|block|mirpur|uttara|dhanmondi|mohammadpur|banani|gulshan|dhaka|chattogram|chittagong|sylhet|rajshahi|khulna|barishal|rangpur|mymensingh)/i.test(
     s
   );
 }
@@ -2487,10 +2566,13 @@ function looksLikeShortStandaloneName(text?: string | null): boolean {
   const s = String(text || '').trim();
   if (s.length < 2 || s.length > 45) return false;
   if (/[0-9০-৯?؟!৳]/.test(s)) return false;
+  if (classifyNonReplyableSystemEvent(s) || isQuestionOrChitchatMessage(s) || isAckOrClosingMessage(s)) {
+    return false;
+  }
   const words = s.split(/\s+/).filter(Boolean);
   if (words.length < 1 || words.length > 4) return false;
   if (looksLikeAddressText(s)) return false;
-  if (/(দাম|কত|টাকা|কেজি|গ্রাম|লিটার|পিস|অর্ডার|order|price|koto|delivery|ডেলিভারি|চার্জ|ফ্রি|চাই|দাও|দেন|দিন|নিব|নেব|কনফার্ম|বাতিল|হ্যাঁ|হ্যা|জ্বি|জি|ওকে|ঠিক|ধন্যবাদ|আসসালামু|সালাম|hello|hi)/i.test(s)) {
+  if (/(দাম|কত|টাকা|কেজি|গ্রাম|লিটার|পিস|অর্ডার|order|price|koto|delivery|ডেলিভারি|চার্জ|ফ্রি|চাই|দাও|দেন|দিন|নিব|নেব|কনফার্ম|বাতিল|হ্যাঁ|হ্যা|জ্বি|জি|ওকে|ঠিক|ধন্যবাদ|আসসালামু|সালাম|hello|hi|কি\s*আছে|বন্ধ|জানো|সম্পর্কে)/i.test(s)) {
     return false;
   }
   return isUsableOrderCustomerName(s);
@@ -2639,7 +2721,7 @@ function collectVerifiedOrderDetailsFromChat(params: {
     realName = savedContact.customerName.trim();
   }
 
-  // 3. ADDRESS: From current message, AI draft grounded in chat, previous chat turn, or saved chat address
+  // 3. ADDRESS: Strictly require real address patterns (NEVER treat questions, complaints, or reactions as address!)
   let realAddress = '';
   let justGotAddress = false;
   const cleanedDraftAddr = cleanParsedAddress(draftAddress || '');
@@ -2651,29 +2733,26 @@ function collectVerifiedOrderDetailsFromChat(params: {
     const stripped = cleanParsedAddress(stripBdPhonesFromText(customerMessage))
       .replace(/(?:নাম|name|কাস্টমার(?:ের)?\s*নাম)\s*[:\-–=]?\s*[^\n,;]+/gi, '')
       .trim();
-    if (stripped.length >= 6) {
+    if (stripped.length >= 6 && looksLikeAddressText(stripped)) {
       realAddress = stripped;
       justGotAddress = true;
     }
-  }
-  if (!realAddress && cleanedDraftAddr.length >= 6) {
-    realAddress = cleanedDraftAddr;
   }
   if (!realAddress) {
     for (const t of recentCustomerTurns) {
       if (looksLikeAddressText(t.text)) {
         const stripped = cleanParsedAddress(stripBdPhonesFromText(t.text));
-        if (stripped.length >= 6) {
+        if (stripped.length >= 6 && looksLikeAddressText(stripped)) {
           realAddress = stripped;
           break;
         }
       }
     }
   }
-  if (!realAddress && profile?.address && profile.address.trim().length >= 6) {
+  if (!realAddress && profile?.address && looksLikeAddressText(profile.address)) {
     realAddress = profile.address.trim();
   }
-  if (!realAddress && reuseSavedAddr && savedContact.address && savedContact.address.trim().length >= 6) {
+  if (!realAddress && reuseSavedAddr && savedContact.address && looksLikeAddressText(savedContact.address)) {
     realAddress = savedContact.address.trim();
   }
 
@@ -3198,9 +3277,24 @@ async function generateProductReply(
     profileName?: string;
   }
 ): Promise<GeneratedReplyResult> {
-  const { settings, products } = store;
+  const { settings } = store;
+  const isWholesaleTurnInit = isExplicitWholesaleIntent(customerMessage);
+  const products = isWholesaleTurnInit ? store.products : filterRetailSafeProducts(store.products);
   const convKey = options?.conversationKey || '';
   const history = convKey ? getConversationTurns(convKey) : [];
+
+  // Defense-in-depth: NEVER reply to, memorize, or create orders from WhatsApp reactions / missed calls / deleted banners
+  const sysEvent = !options?.mediaBase64 ? classifyNonReplyableSystemEvent(customerMessage) : null;
+  if (sysEvent) {
+    return {
+      reply: '',
+      matchedProductId: null,
+      matchedProductName: null,
+      matchedProductIds: [],
+      replyImages: [],
+      intent: `স্কিপড: ${sysEvent.reason}`,
+    };
+  }
   const alreadyGreeted = history.some(
     (t) =>
       t.role === 'assistant' &&
@@ -4049,9 +4143,19 @@ async function generateProductReply(
         : localHit.matchedProductId
           ? [localHit.matchedProductId]
           : [];
-      const sanitizedLocalReply = enforceFonyBazarReplyPolicy(localHit.reply, {
+      let sanitizedLocalReply = enforceFonyBazarReplyPolicy(localHit.reply, {
         alreadyGreeted: history.length > 0 || alreadyGreeted,
       });
+      const localLooksLikeProductInfo =
+        Boolean(localHit.matchedProductId || localIds.length > 0) ||
+        /(?:৳|\d+\s*টাকা|দাম|রেট)/.test(sanitizedLocalReply);
+      if (
+        localLooksLikeProductInfo &&
+        !isExplicitWholesaleIntent(customerMessage) &&
+        !sanitizedLocalReply.includes('পাইকারি রেট জানতে চাই')
+      ) {
+        sanitizedLocalReply = `${sanitizedLocalReply}\n\n${buildRetailWholesaleMentionNotice(settings.orderPhone)}`;
+      }
       return {
         reply: sanitizedLocalReply,
         matchedProductId: localHit.matchedProductId,
@@ -4109,6 +4213,14 @@ async function generateProductReply(
             ? '\nবিশেষ নোট: কাস্টমার একটি ভয়েস মেসেজ পাঠিয়েছেন। অডিওটি মনোযোগ দিয়ে শুনে কাস্টমার কী বলেছেন তা সংক্ষেপে mediaSummary-তে লিখুন (পণ্যের নাম, পরিমাণ, নাম, ফোন বা ঠিকানা থাকলে অবশ্যই উল্লেখ করুন) এবং তার প্রশ্নের সঠিক ও সংক্ষিপ্ত বাংলা উত্তর দিন।'
             : '';
 
+  const isWholesaleTurn = isExplicitWholesaleIntent(customerMessage);
+  const channelCatalogContext = isWholesaleTurn
+    ? `${buildWholesaleContextForAi(store.wholesaleConfig, store.products) || normalizeProductList(store.products)}`
+    : `${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ''}`;
+  const channelIsolationRule = isWholesaleTurn
+    ? '- চ্যানেল নিরাপত্তা (কঠোর): এই কাস্টমার পাইকারি ক্রেতা — শুধুমাত্র পাইকারি লুজ, লট/বস্তা ও প্যাকেট রেট আলাদা আলাদা করে বলুন। কোনো সাধারণ/খুচরা/রিটেল দাম কখনোই উল্লেখ করবেন না।'
+    : '- চ্যানেল নিরাপত্তা (কঠোর): এই কাস্টমার সাধারণ/খুচরা ক্রেতা — কখনোই কোনো পাইকারি, হোলসেল, বস্তা বা লট দাম বলবেন না বা অনুমান করবেন না। শুধু খুচরা দামই বলুন এবং প্রয়োজনে জানান যে আমরা খুচরা ও পাইকারি দুইভাবেই বিক্রি করি।';
+
   const systemInstruction = `আপনি "${settings.shopName}" এর একজন বাস্তব মানুষ সেলস এক্সিকিউটিভ (প্ল্যাটফর্ম: ${platformLabel}${senderName ? ` | প্রেরক: ${senderName}` : ''})।
 ${greetingStateHint}
 
@@ -4118,11 +4230,16 @@ ${greetingStateHint}
 - ফোন: ${settings.orderPhone}
 - ধরণ: ${TONE_MAP[settings.replyTone]}${settings.fallbackInstruction?.trim() ? `\n- অতিরিক্ত নির্দেশনা: ${settings.fallbackInstruction.trim()}` : ''}${effectiveInstructionsBlock}
 
-${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ''}${buildWholesaleContextForAi(store.wholesaleConfig, products)}${customerOrdersText}${historyText}${mediaHint}
+${channelCatalogContext}${customerOrdersText}${historyText}${mediaHint}
 
 টেকনিক্যাল আউটপুট অঙ্কর (কঠোর):
+${channelIsolationRule}
 - ক্যাটালগে নেই এমন কোনো প্রোডাক্ট, ভেরিয়েন্ট বা দাম কখনোই বানাবেন না।
-- আগের সম্পূর্ণ চ্যাট পড়ে প্রাসঙ্গিক ও মানুষের মতো স্বাভাবিক উত্তর দিন।
+- আগের সম্পূর্ণ চ্যাট পড়ে প্রাসঙ্গিক ও মানুষের মতো স্বাভাবিক উত্তর দিন — একই উত্তর কখনোই হুবহু পুনরাবৃত্তি করবেন না।
+- কাস্টমার একই মেসেজে একাধিক প্রশ্ন করলে (যেমন: প্রাইস লিস্ট + ক্যাশ অন ডেলিভারি + ঢাকা ডেলিভারি চার্জ) প্রতিটি প্রশ্নেরই সংক্ষিপ্ত ও পরিষ্কার উত্তর দিন; একটিও বাদ দেবেন না।
+- কাস্টমার "শুধু নাম দিন" চাইলে শুধু পণ্যের নামের তালিকা দিন (দাম ছাড়া)।
+- কাস্টমার অর্ডার কনফার্মের পরে "ok" / "ওকে" / "ঠিক আছে" / "ধন্যবাদ" বললে আন্তরিকভাবে ১ লাইনে উত্তর দিন — কখনোই পুনরায় নাম/ফোন/ঠিকানা চাইবেন না।
+- সাধারণ প্রশ্ন, আড্ডা, "তোমার বাসা কোথায়", "আমার সম্পর্কে কি জানো", "কোয়ালিটি কেমন" বা "আমার নাম তো এটা না" ধরনের মেসেজকে কখনোই নাম বা ঠিকানা ভাববেন না এবং shouldCreateOrder = false রাখুন।
 - অর্ডার তৈরির ক্ষেত্রে চারটি তথ্য (পণ্য+পরিমাণ, কাস্টমারের আসল নাম, কাস্টমারের নিজের দেওয়া ফোন, পূর্ণ ঠিকানা) নিশ্চিত না হওয়া পর্যন্ত shouldCreateOrder = false রাখুন।
 - কাস্টমার চ্যাটে নিজের আসল নাম বললে (অর্ডার না করলেও) orderDraft.customerName ফিল্ডে তা বসান।
 - ডিসকাউন্ট চাইলে escalationCategory = "discount", পাইকারি চাইলে "wholesale", দুটোই হলে "both", অর্ডার বাতিলের অনুরোধ হলে "cancel_request" ও orderDraft.action = "cancel_request" দিন।
@@ -4648,11 +4765,10 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
   } else if (
     options?.autoCreateOrder &&
     !wrongProductComplaint &&
-    (draft?.shouldCreateOrder ||
-      draft?.action === 'create' ||
-      ((verifiedChat.justGotAddress || verifiedChat.justGotPhone || verifiedChat.justGotName) &&
-        !/(ডেলিভারি\s*চার্জ|কত\s*টাকা|দাম\s*কত|\?|؟)/i.test(customerMessage) &&
-        !detectEscalationCategory(customerMessage)))
+    !isQuestionOrChitchatMessage(customerMessage) &&
+    !isAckOrClosingMessage(customerMessage) &&
+    !classifyNonReplyableSystemEvent(customerMessage) &&
+    (draft?.shouldCreateOrder === true || draft?.action === 'create')
   ) {
     const hasRealName = verifiedChat.hasName;
     const hasRealPhone = verifiedChat.hasPhone;
@@ -4663,15 +4779,17 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
     );
 
     if (!hasRealProduct || !hasRealName || !hasRealPhone || !hasRealAddress) {
-      // Wait until ALL 4 are explicitly collected from chat: product + REAL name + phone + address!
-      cleanReply = buildMissingOrderInfoReply({
-        hasName: hasRealName,
-        hasPhone: hasRealPhone,
-        hasAddress: hasRealAddress,
-        hasProduct: hasRealProduct,
-        knownName: effectiveCustomerName,
-        productName: hasRealProduct ? candidateProductName : '',
-      });
+      // Only replace AI's reply if the AI fabricated an order ID (ORD-XXXX) without having all 4 verified fields
+      if (/ORD-\d{3,}/i.test(cleanReply) || /অর্ডারটি?\s*কনফার্ম\s*(?:হয়েছে|হয়েছে|করা\s*হয়েছে|করা\s*হয়েছে)/i.test(cleanReply)) {
+        cleanReply = buildMissingOrderInfoReply({
+          hasName: hasRealName,
+          hasPhone: hasRealPhone,
+          hasAddress: hasRealAddress,
+          hasProduct: hasRealProduct,
+          knownName: effectiveCustomerName,
+          productName: hasRealProduct ? candidateProductName : '',
+        });
+      }
     } else {
       const orderQty = Math.max(
         0.05,
@@ -4692,16 +4810,29 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
         },
       ];
 
-      // Check for a pending order from this same customer -> UPDATE instead of creating a duplicate!
-      const pendingMergeTarget = findRecentPendingOrderForConsolidation(openOrders, {
-        customerMessage,
+      // 30-minute hard duplicate-order shield (prevents ORD-1037 -> ORD-1038 duplicates!)
+      const existingRecentDup = findRecentDuplicateOrder({
         phone: effectivePhone,
         senderName,
-        incomingProduct: resolvedMatched,
-        incomingProductName: candidateProductName,
+        productId: resolvedMatched?.id ?? null,
+        productName: candidateProductName,
+        quantity: orderQty,
       });
 
-      if (pendingMergeTarget) {
+      // Check for a pending order from this same customer -> UPDATE instead of creating a duplicate!
+      const pendingMergeTarget = existingRecentDup
+        ? null
+        : findRecentPendingOrderForConsolidation(openOrders, {
+            customerMessage,
+            phone: effectivePhone,
+            senderName,
+            incomingProduct: resolvedMatched,
+            incomingProductName: candidateProductName,
+          });
+
+      if (existingRecentDup) {
+        cleanReply = `আপনার অর্ডারটি (${existingRecentDup.orderCode}) ইতিমধ্যেই রেকর্ড করা হয়েছে!\n\n${formatOrderInvoice(existingRecentDup)}`;
+      } else if (pendingMergeTarget) {
         updatedOrder = consolidateIntoRecentPendingOrder(pendingMergeTarget, {
           customerName: effectiveCustomerName,
           phone: effectivePhone,
@@ -4777,12 +4908,12 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
   if (convKey && options?.recordMemory !== false) {
     const aiDraftName = cleanProfileNameText(draft?.customerName || '').slice(0, 80);
     const confirmedNameForTurn =
-      explicitChatName ||
+      (explicitChatName && isUsableOrderCustomerName(explicitChatName) ? explicitChatName : '') ||
       (advOpts.autoUpdateCustomerNameFromChat &&
       aiDraftName &&
-      !isPhoneLikeName(aiDraftName) &&
-      !isPlaceholderCustomerName(aiDraftName) &&
-      aiDraftName.toLowerCase() !== effectiveSenderDisplay.trim().toLowerCase()
+      isUsableOrderCustomerName(aiDraftName) &&
+      aiDraftName.toLowerCase() !== effectiveSenderDisplay.trim().toLowerCase() &&
+      effectiveCustomerText.includes(aiDraftName)
         ? aiDraftName
         : '');
     const turnTextForMemory = mediaSummaryText
@@ -4800,9 +4931,20 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
   }
 
   // Mandatory universal policy pass: strictly remove forbidden salutations, markdown (**), and repeat greetings
-  const finalPolicyReply = enforceFonyBazarReplyPolicy(cleanReply, {
+  let finalPolicyReply = enforceFonyBazarReplyPolicy(cleanReply, {
     alreadyGreeted: history.length > 0 || alreadyGreeted,
   });
+  const aiLooksLikeProductInfo =
+    Boolean(matched || resolvedMatched) ||
+    /(?:৳|\d+\s*টাকা|দাম|রেট)/.test(finalPolicyReply);
+  if (
+    !isWholesaleTurn &&
+    aiLooksLikeProductInfo &&
+    !finalPolicyReply.includes('পাইকারি রেট জানতে চাই') &&
+    !/(ক্যানসেল|বাতিল|অর্ডার কনফার্ম)/i.test(finalPolicyReply)
+  ) {
+    finalPolicyReply = `${finalPolicyReply}\n\n${buildRetailWholesaleMentionNotice(settings.orderPhone)}`;
+  }
 
   // Safety escalation guard: auto-notify admin if 3-4kg unconfigured delivery, >19kg home delivery, or wrong-product complaint
   const needsAdminPolicyReview =
@@ -7221,6 +7363,16 @@ class BartaNotificationService : NotificationListenerService() {
             const senderClean = cleanCustomerNameAndPhone(waProfileName || senderPhone, senderPhone, waProfileName);
             const senderName = senderClean.displayName;
             const waConvKey = `wa-cloud:${senderPhone}`;
+            const waSysEvent = !mediaIdToDownload ? classifyNonReplyableSystemEvent(textBody) : null;
+            if (waSysEvent) {
+              logSkippedNotification({
+                platform: 'whatsapp',
+                senderName,
+                customerMessage: textBody,
+                intent: `স্কিপড: ${waSysEvent.reason}`,
+              });
+              continue;
+            }
             const pauseState = isCustomerAiPaused(waConvKey, senderName, senderPhone);
             if (pauseState.paused) {
               appendCustomerOnlyMessage(waConvKey, textBody, {
@@ -7274,6 +7426,15 @@ class BartaNotificationService : NotificationListenerService() {
                 mediaMimeType,
                 mediaType,
               });
+              if (!generated.reply || !generated.reply.trim()) {
+                logSkippedNotification({
+                  platform: 'whatsapp',
+                  senderName,
+                  customerMessage: textBody,
+                  intent: generated.intent || 'স্কিপড',
+                });
+                continue;
+              }
               const sendRes = await sendWhatsAppReply(
                 senderPhone,
                 generated.reply,
@@ -7469,6 +7630,17 @@ class BartaNotificationService : NotificationListenerService() {
           const displaySender = connectedPage ? `${customerName} (${connectedPage.name})` : customerName;
           const pageConvKey = `meta-page:${entryPageId || 'default'}:${senderId}`;
 
+          const msgSysEvent = !mediaAttachment?.payload?.url ? classifyNonReplyableSystemEvent(textBody) : null;
+          if (msgSysEvent) {
+            logSkippedNotification({
+              platform: 'messenger',
+              senderName: displaySender,
+              customerMessage: textBody,
+              intent: `স্কিপড: ${msgSysEvent.reason}`,
+            });
+            continue;
+          }
+
           const pauseState = isCustomerAiPaused(pageConvKey, customerName);
           if (pauseState.paused) {
             appendCustomerOnlyMessage(pageConvKey, textBody, {
@@ -7517,6 +7689,15 @@ class BartaNotificationService : NotificationListenerService() {
               mediaMimeType,
               mediaType: detectedMediaType,
             });
+            if (!generated.reply || !generated.reply.trim()) {
+              logSkippedNotification({
+                platform: 'messenger',
+                senderName: displaySender,
+                customerMessage: textBody,
+                intent: generated.intent || 'স্কিপড',
+              });
+              continue;
+            }
             recentBotEchoKeys.set(`${senderId}|${generated.reply.trim().slice(0, 60)}`, Date.now());
             const sendRes = await sendMessengerReply(
               senderId,
@@ -7848,6 +8029,49 @@ class BartaNotificationService : NotificationListenerService() {
       return;
     }
 
+    // Hard system-event, emoji-reaction, missed-call, and self-echo shield (BEFORE memory, AI, or order creation!)
+    if (!isTestPing) {
+      const sysEvent = classifyNonReplyableSystemEvent(message);
+      if (sysEvent) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: `স্কিপড: ${sysEvent.reason}`,
+        });
+        if (format === 'text') {
+          res.type('text/plain').send('');
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: sysEvent.reason,
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
+      if (isRecentOutgoingBotEcho(senderKey, message)) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: নিজস্ব রিপ্লাই ইকো',
+        });
+        if (format === 'text') {
+          res.type('text/plain').send('');
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: 'Outgoing bot reply echo ignored.',
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
+    }
+
     if (!isTestPing) {
       const pauseState = isCustomerAiPaused(senderKey, notificationDisplayName, notificationPhone);
       if (pauseState.paused) {
@@ -8005,21 +8229,53 @@ class BartaNotificationService : NotificationListenerService() {
 
     const startedAt = Date.now();
     try {
-      const generated = await generateProductReply(effectiveMessage, platform, senderName, {
-        conversationKey: senderKey,
-        source: 'phone_notification',
-        recordMemory: !isTestPing,
-        autoCreateOrder: !isTestPing,
-        mediaBase64: mediaBase64 || undefined,
-        mediaMimeType: mediaMimeType || undefined,
-        mediaType: detectedMediaType,
-        phone: notificationPhone || undefined,
-        profileName: notificationProfileName,
-      });
+      // Serialize concurrent replies per sender so 2 quick messages NEVER race and send contradicting double replies
+      const prevLock = inFlightSenderLocks.get(senderKey) || Promise.resolve();
+      const workPromise = prevLock
+        .catch(() => undefined)
+        .then(() =>
+          generateProductReply(effectiveMessage, platform, senderName, {
+            conversationKey: senderKey,
+            source: 'phone_notification',
+            recordMemory: !isTestPing,
+            autoCreateOrder: !isTestPing,
+            mediaBase64: mediaBase64 || undefined,
+            mediaMimeType: mediaMimeType || undefined,
+            mediaType: detectedMediaType,
+            phone: notificationPhone || undefined,
+            profileName: notificationProfileName,
+          })
+        );
+      inFlightSenderLocks.set(senderKey, workPromise.finally(() => {
+        if (inFlightSenderLocks.get(senderKey) === workPromise) {
+          inFlightSenderLocks.delete(senderKey);
+        }
+      }));
+      const generated = await workPromise;
+      if (!generated.reply || !generated.reply.trim()) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: effectiveMessage,
+          intent: generated.intent || 'স্কিপড',
+        });
+        if (format === 'text') {
+          res.type('text/plain').send('');
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: generated.intent || 'Skipped non-replyable event.',
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
       if (!isTestPing) {
         const doneAt = Date.now();
         recentNotificationHashes.set(dedupKey, doneAt);
         senderLastReplyAt.set(senderKey, doneAt);
+        recordOutgoingBotReplyFingerprint(senderKey, generated.reply);
       }
       appendLog({
         id: `log-${crypto.randomUUID().slice(0, 8)}`,
@@ -8130,6 +8386,27 @@ class BartaNotificationService : NotificationListenerService() {
     };
 
     store.products[idx] = updated;
+    if (
+      existing.name !== updated.name &&
+      store.wholesaleConfig &&
+      Array.isArray(store.wholesaleConfig.items)
+    ) {
+      let wsSynced = 0;
+      const nextItems = store.wholesaleConfig.items.map((item) => {
+        if (item.productId === updated.id && item.productName !== updated.name) {
+          wsSynced++;
+          return { ...item, productName: updated.name };
+        }
+        return item;
+      });
+      if (wsSynced > 0) {
+        store.wholesaleConfig = {
+          ...store.wholesaleConfig,
+          items: nextItems,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+    }
     if (
       existing.price !== updated.price ||
       existing.stock !== updated.stock ||
