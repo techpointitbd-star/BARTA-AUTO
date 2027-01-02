@@ -24,8 +24,9 @@ import type {
   WholesalePackType,
   WholesaleProductRule,
 } from '../types';
-import { getUniversalCostAtDate } from '../utils/profitLoss';
+import { getDhakaDateKey, getUniversalCostAtDate } from '../utils/profitLoss';
 import { apiFetch } from '../utils/api';
+import { BulkActionDock } from './BulkActionDock';
 import { formatNumberBn, parseProductMoqSpec, type MoqUnit } from '../utils/productPricing';
 import {
   WHOLESALE_PACK_TYPE_LABELS,
@@ -143,6 +144,11 @@ export function WholesaleView({
   const [newProdCategory, setNewProdCategory] = useState('চাল | RICE');
   const [newProdSubtitle, setNewProdSubtitle] = useState('');
   const [globalMinPct, setGlobalMinPct] = useState('8');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkMinPct, setBulkMinPct] = useState('8');
+  const [bulkPriceMode, setBulkPriceMode] = useState<'pct_add' | 'pct_sub' | 'fix_add' | 'fix_sub'>('pct_add');
+  const [bulkPriceValue, setBulkPriceValue] = useState('');
 
   const [testQuery, setTestQuery] = useState('');
   const [copied, setCopied] = useState(false);
@@ -411,6 +417,77 @@ export function WholesaleView({
     });
     setDirty(true);
     setStatusMsg(null);
+  }
+
+  const allFilteredSelected =
+    filteredRows.length > 0 && filteredRows.every((r) => selectedIds.has(r.productId));
+
+  function toggleSelectRow(productId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  }
+
+  function toggleSelectCategory(catRows: typeof filteredRows) {
+    const allInCat = catRows.length > 0 && catRows.every((r) => selectedIds.has(r.productId));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const r of catRows) {
+        if (allInCat) next.delete(r.productId);
+        else next.add(r.productId);
+      }
+      return next;
+    });
+  }
+
+  function toggleSelectAllFiltered() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const r of filteredRows) next.delete(r.productId);
+      } else {
+        for (const r of filteredRows) next.add(r.productId);
+      }
+      return next;
+    });
+  }
+
+  function applyBulkWholesaleMutation(
+    mutator: (rule: WholesaleProductRule, row: (typeof allRows)[number]) => WholesaleProductRule,
+    message: string
+  ) {
+    if (!canEdit || selectedIds.size === 0) return;
+    const chosenRows = allRows.filter((r) => selectedIds.has(r.productId));
+    setDraft((prev) => {
+      let cur = { ...prev, items: [...prev.items] };
+      for (const row of chosenRows) {
+        const { items, idx } = ensureRuleInDraft(cur, row);
+        items[idx] = mutator(items[idx], row);
+        cur = { ...cur, items };
+      }
+      return cur;
+    });
+    setDirty(true);
+    setStatusMsg(`${formatNumberBn(chosenRows.length)}টি পণ্য · ${message} (সেভ করতে “সেভ করুন” ক্লিক করুন)`);
+  }
+
+  function handleBulkSyncUniversalCost() {
+    if (!canEdit || selectedIds.size === 0 || !financeConfig) return;
+    const todayKey = getDhakaDateKey(new Date());
+    applyBulkWholesaleMutation((rule, row) => {
+      const hit = getUniversalCostAtDate(financeConfig, row.productId, row.name, todayKey);
+      if (!hit || hit.unitCost <= 0) return rule;
+      const packs = Array.isArray(rule.packs)
+        ? rule.packs.map((pk) => ({
+            ...pk,
+            costPrice: Math.round(hit.unitCost * (pk.packQty || 1)),
+          }))
+        : [];
+      return { ...rule, packs };
+    }, 'ইউনিভার্সাল খরচ সিঙ্ক হয়েছে');
   }
 
   function addPackToRule(
@@ -967,11 +1044,25 @@ export function WholesaleView({
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200">
-              {groupedFiltered.map(([catName, catRows]) => (
+              {groupedFiltered.map(([catName, catRows]) => {
+                const allCatSelected =
+                  catRows.length > 0 && catRows.every((r) => selectedIds.has(r.productId));
+                return (
                 <div key={catName}>
-                  {/* Category Sub-header */}
-                  <div className="px-4 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-700">{catName}</span>
+                  {/* Category Sub-header with 1-click select all */}
+                  <div className="px-4 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      {canEdit && (
+                        <input
+                          type="checkbox"
+                          checked={allCatSelected}
+                          onChange={() => toggleSelectCategory(catRows)}
+                          aria-label={`${catName} ক্যাটাগরির সব পণ্য সিলেক্ট করুন`}
+                          className="h-3.5 w-3.5 accent-indigo-600 rounded cursor-pointer"
+                        />
+                      )}
+                      <span className="text-xs font-semibold text-slate-700">{catName}</span>
+                    </label>
                     <span className="text-[11px] text-slate-500 tabular-nums">
                       {catRows.length}টি
                     </span>
@@ -1008,14 +1099,35 @@ export function WholesaleView({
                         }
                       }
 
+                      const isSelected = selectedIds.has(row.productId);
                       return (
                         <div
                           key={row.productId}
-                          className={row.rule.enabled ? 'bg-white' : 'bg-slate-50/40'}
+                          className={
+                            isSelected
+                              ? 'bg-indigo-50/50'
+                              : row.rule.enabled
+                                ? 'bg-white'
+                                : 'bg-slate-50/40'
+                          }
                         >
                           {/* Compact Summary Row */}
                           <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2.5 hover:bg-slate-50/70 transition-colors">
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSelectRow(row.productId)}
+                                  title={isSelected ? 'বাল্ক সিলেকশন বাদ দিন' : 'বাল্ক অ্যাকশনের জন্য সিলেক্ট করুন'}
+                                  className={`h-5 px-1.5 mt-0.5 rounded-md border text-[10px] font-semibold cursor-pointer shrink-0 transition-colors ${
+                                    isSelected
+                                      ? 'bg-indigo-600 border-indigo-600 text-white'
+                                      : 'bg-white border-slate-300 text-slate-400 hover:border-indigo-400 hover:text-indigo-600'
+                                  }`}
+                                >
+                                  {isSelected ? '✓' : '+'}
+                                </button>
+                              )}
                               <input
                                 type="checkbox"
                                 disabled={!canEdit}
@@ -1454,7 +1566,8 @@ export function WholesaleView({
                     })}
                   </div>
                 </div>
-              ))}
+              );
+              })}
             </div>
           )}
         </section>
@@ -1625,6 +1738,171 @@ export function WholesaleView({
             </div>
           </section>
         </div>
+      )}
+      {activeTab === 'catalog' && selectedIds.size > 0 && <div className="h-32" />}
+
+      {activeTab === 'catalog' && canEdit && (
+        <BulkActionDock
+          count={selectedIds.size}
+          unitLabel="টি পণ্য"
+          totalFilteredCount={filteredRows.length}
+          allFilteredSelected={allFilteredSelected}
+          onSelectAllFiltered={toggleSelectAllFiltered}
+          onClear={() => setSelectedIds(new Set())}
+          quickActions={
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  applyBulkWholesaleMutation(
+                    (rule) => ({ ...rule, enabled: true }),
+                    'পাইকারি চালু হয়েছে'
+                  )
+                }
+                className="h-8 px-2.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                চালু
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  applyBulkWholesaleMutation(
+                    (rule) => ({ ...rule, enabled: false }),
+                    'পাইকারি বন্ধ হয়েছে'
+                  )
+                }
+                className="h-8 px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                বন্ধ
+              </button>
+            </>
+          }
+        >
+          {/* Category change */}
+          <div className="flex items-center gap-1.5">
+            <select
+              value={bulkCategory}
+              onChange={(e) => setBulkCategory(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white max-w-[160px]"
+            >
+              <option value="">ক্যাটাগরি...</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!bulkCategory}
+              onClick={() => {
+                applyBulkWholesaleMutation(
+                  (rule) => ({ ...rule, category: bulkCategory }),
+                  `ক্যাটাগরি “${bulkCategory}”`
+                );
+                setBulkCategory('');
+              }}
+              className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+            >
+              বদলান
+            </button>
+          </div>
+
+          {/* Target profit % */}
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min="0"
+              max="90"
+              step="0.5"
+              value={bulkMinPct}
+              onChange={(e) => setBulkMinPct(e.target.value)}
+              className="w-16 h-8 px-2 rounded-lg bg-white text-slate-900 text-xs font-semibold tabular-nums"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const pct = Math.max(0, Number(bulkMinPct) || 0);
+                applyBulkWholesaleMutation(
+                  (rule) => ({
+                    ...rule,
+                    packs: (rule.packs || []).map((pk) => ({ ...pk, minProfitPercent: pct })),
+                  }),
+                  `লক্ষ্য লাভ ${pct}%`
+                );
+              }}
+              className="h-8 px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+            >
+              লাভ % সেট
+            </button>
+          </div>
+
+          {/* Bulk pack price adjust */}
+          <div className="flex items-center gap-1.5">
+            <select
+              value={bulkPriceMode}
+              onChange={(e) =>
+                setBulkPriceMode(
+                  e.target.value as 'pct_add' | 'pct_sub' | 'fix_add' | 'fix_sub'
+                )
+              }
+              className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white"
+            >
+              <option value="pct_add">দাম +%</option>
+              <option value="pct_sub">দাম −%</option>
+              <option value="fix_add">দাম +৳</option>
+              <option value="fix_sub">দাম −৳</option>
+            </select>
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              value={bulkPriceValue}
+              onChange={(e) => setBulkPriceValue(e.target.value)}
+              placeholder={bulkPriceMode.startsWith('pct') ? '%' : '৳'}
+              className="w-16 h-8 px-2 rounded-lg bg-white text-slate-900 text-xs font-semibold tabular-nums"
+            />
+            <button
+              type="button"
+              disabled={!bulkPriceValue || Number(bulkPriceValue) <= 0}
+              onClick={() => {
+                const v = Number(bulkPriceValue);
+                if (!Number.isFinite(v) || v <= 0) return;
+                applyBulkWholesaleMutation((rule) => {
+                  const adjust = (n: number) => {
+                    if (n <= 0) return n;
+                    if (bulkPriceMode === 'pct_add') return Math.round(n * (1 + v / 100));
+                    if (bulkPriceMode === 'pct_sub') return Math.max(0, Math.round(n * (1 - v / 100)));
+                    if (bulkPriceMode === 'fix_add') return Math.round(n + v);
+                    return Math.max(0, Math.round(n - v));
+                  };
+                  return {
+                    ...rule,
+                    wholesalePrice: adjust(rule.wholesalePrice),
+                    packs: (rule.packs || []).map((pk) => ({
+                      ...pk,
+                      sellingPrice: adjust(pk.sellingPrice),
+                    })),
+                  };
+                }, 'দাম সমন্বয় হয়েছে');
+                setBulkPriceValue('');
+              }}
+              className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+            >
+              দাম প্রয়োগ
+            </button>
+          </div>
+
+          {financeConfig && (
+            <button
+              type="button"
+              onClick={handleBulkSyncUniversalCost}
+              className="h-8 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+            >
+              ইউনিভার্সাল খরচ সিঙ্ক
+            </button>
+          )}
+        </BulkActionDock>
       )}
     </div>
   );

@@ -11,6 +11,7 @@ import {
   Trash2,
   Truck,
   Wallet,
+  Warehouse,
   X,
 } from 'lucide-react';
 import type {
@@ -44,6 +45,7 @@ import {
   type DateFilterState,
 } from '../utils/dateFilter';
 import { DateFilterBar } from './DateFilterBar';
+import { BulkActionDock } from './BulkActionDock';
 
 interface SupplierOrdersPanelProps {
   products: Product[];
@@ -126,6 +128,10 @@ export function SupplierOrdersPanel({
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [draft, setDraft] = useState<OrderDraft | null>(null);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(() => new Set());
+  const [bulkSupplierId, setBulkSupplierId] = useState(
+    () => inventoryConfig.suppliers[0]?.id || ''
+  );
 
   const recordByOrderId = useMemo(() => {
     const map = new Map<string, InventoryOrderPurchase>();
@@ -199,6 +205,93 @@ export function SupplierOrdersPanel({
       );
     });
   }, [dateScopedOrders, recordByOrderId, filter, search]);
+
+  const visibleOrders = useMemo(() => filteredOrders.slice(0, 80), [filteredOrders]);
+  const allVisibleSelected =
+    visibleOrders.length > 0 && visibleOrders.every((o) => selectedOrderIds.has(o.id));
+
+  function toggleSelectOrder(orderId: string) {
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(orderId)) next.delete(orderId);
+      else next.add(orderId);
+      return next;
+    });
+  }
+
+  function toggleSelectAllVisible() {
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const o of visibleOrders) next.delete(o.id);
+      } else {
+        for (const o of visibleOrders) next.add(o.id);
+      }
+      return next;
+    });
+  }
+
+  async function runBulkOrderSource(source: OrderSourcingSource) {
+    if (!canEdit || selectedOrderIds.size === 0) return;
+    const ids = Array.from(selectedOrderIds);
+    const chosenSup =
+      bulkSupplierId || inventoryConfig.suppliers[0]?.id || '';
+    if (source === 'supplier' && !chosenSup) {
+      onError('প্রথমে একজন সাপ্লায়ার যোগ করুন।');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/inventory/order-purchases/bulk-source', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderIds: ids,
+          source,
+          supplierId: source === 'supplier' ? chosenSup : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'বাল্ক সোর্স আপডেট হয়নি।');
+      const supName =
+        inventoryConfig.suppliers.find((s) => s.id === chosenSup)?.name || 'সাপ্লায়ার';
+      await onSaveInventory(
+        data.inventoryConfig,
+        source === 'supplier'
+          ? `${formatNumberBn(data.updatedCount || ids.length)}টি অর্ডার “${supName}” এ সেট হয়েছে।`
+          : `${formatNumberBn(data.updatedCount || ids.length)}টি অর্ডার “নিজের স্টক” এ সেট হয়েছে।`
+      );
+      setSelectedOrderIds(new Set());
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'সমস্যা হয়েছে।');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runBulkMarkPaid() {
+    if (!canEdit || selectedOrderIds.size === 0) return;
+    const ids = Array.from(selectedOrderIds);
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/inventory/order-purchases/bulk-mark-paid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderIds: ids }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'বাল্ক পেমেন্ট আপডেট হয়নি।');
+      await onSaveInventory(
+        data.inventoryConfig,
+        `${formatNumberBn(data.updatedCount || 0)}টি অর্ডার একসাথে পেইড করা হয়েছে!`
+      );
+      setSelectedOrderIds(new Set());
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'সমস্যা হয়েছে।');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function resolveSuggestedCost(
     pid: string,
@@ -657,14 +750,38 @@ export function SupplierOrdersPanel({
         </div>
       </div>
 
+      {/* Select all visible bar */}
+      {canEdit && visibleOrders.length > 0 && (
+        <div className="flex items-center justify-between px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/80 text-xs">
+          <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleSelectAllVisible}
+              className="h-4 w-4 accent-teal-700 rounded cursor-pointer"
+            />
+            <span>
+              {allVisibleSelected
+                ? `সব ${formatNumberBn(visibleOrders.length)}টি অর্ডার সিলেক্ট আছে`
+                : `সব অর্ডার সিলেক্ট (${formatNumberBn(visibleOrders.length)})`}
+            </span>
+          </label>
+          {selectedOrderIds.size > 0 && (
+            <span className="font-semibold text-teal-800 tabular-nums">
+              {formatNumberBn(selectedOrderIds.size)}টি নির্বাচিত
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Orders List */}
-      {filteredOrders.length === 0 ? (
+      {visibleOrders.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
           এই ফিল্টারে কোনো অর্ডার পাওয়া যায়নি।
         </div>
       ) : (
-        <div className="space-y-3">
-          {filteredOrders.slice(0, 80).map((order) => {
+        <div className={`space-y-3 ${selectedOrderIds.size > 0 ? 'pb-44 lg:pb-32' : ''}`}>
+          {visibleOrders.map((order) => {
             const rec = recordByOrderId.get(order.id);
             const isEditing = editingOrderId === order.id && draft?.orderId === order.id;
             const effectiveItems = getEffectiveOrderItems(order);
@@ -683,23 +800,36 @@ export function SupplierOrdersPanel({
                 ? roundMoney(saleTotal - rec.totalCost, 0)
                 : 0;
             const orderDate = getDhakaDateStr(order.createdAt);
+            const isSelected = selectedOrderIds.has(order.id);
 
             return (
               <div
                 key={order.id}
                 className={`rounded-xl border bg-white p-4 shadow-xs transition ${
-                  rec
-                    ? rec.returnDisposition === 'damaged'
-                      ? 'border-red-200'
-                      : rec.dueAmount > 0
-                        ? 'border-amber-200'
-                        : 'border-emerald-200/90'
-                    : 'border-slate-200'
+                  isSelected
+                    ? 'border-teal-400 ring-1 ring-teal-300/60 bg-teal-50/20'
+                    : rec
+                      ? rec.returnDisposition === 'damaged'
+                        ? 'border-red-200'
+                        : rec.dueAmount > 0
+                          ? 'border-amber-200'
+                          : 'border-emerald-200/90'
+                      : 'border-slate-200'
                 }`}
               >
                 {/* Header row */}
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="space-y-1">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {canEdit && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectOrder(order.id)}
+                        aria-label={`${order.orderCode} সিলেক্ট করুন`}
+                        className="h-4.5 w-4.5 mt-0.5 accent-teal-700 rounded cursor-pointer shrink-0"
+                      />
+                    )}
+                    <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-sm font-bold text-slate-900">
                         {order.orderCode}
@@ -727,6 +857,7 @@ export function SupplierOrdersPanel({
                         .map((i) => `${i.productName} × ${formatNumberBn(i.quantity)}`)
                         .join(', ')}
                     </p>
+                    </div>
                   </div>
 
                   {/* Action Buttons */}
@@ -1224,6 +1355,65 @@ export function SupplierOrdersPanel({
             );
           })}
         </div>
+      )}
+
+      {canEdit && (
+        <BulkActionDock
+          count={selectedOrderIds.size}
+          unitLabel="টি অর্ডার"
+          busy={busy}
+          totalFilteredCount={visibleOrders.length}
+          allFilteredSelected={allVisibleSelected}
+          onSelectAllFiltered={toggleSelectAllVisible}
+          onClear={() => setSelectedOrderIds(new Set())}
+          quickActions={
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runBulkOrderSource('own_stock')}
+                className="h-8 px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <Warehouse className="h-3.5 w-3.5" />
+                <span>নিজের স্টক</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runBulkMarkPaid()}
+                className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>পেইড</span>
+              </button>
+            </>
+          }
+        >
+          {inventoryConfig.suppliers.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <select
+                value={bulkSupplierId || inventoryConfig.suppliers[0]?.id || ''}
+                onChange={(e) => setBulkSupplierId(e.target.value)}
+                className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none max-w-[180px]"
+              >
+                {inventoryConfig.suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runBulkOrderSource('supplier')}
+                className="h-8 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-40"
+              >
+                <Truck className="h-3.5 w-3.5" />
+                <span>সাপ্লায়ারে পাঠান</span>
+              </button>
+            </div>
+          )}
+        </BulkActionDock>
       )}
     </div>
   );

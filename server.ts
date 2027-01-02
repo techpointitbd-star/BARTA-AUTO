@@ -79,6 +79,7 @@ import {
   cleanProfileNameText,
   extractBdPhoneFromText,
   extractCustomerNameFromText,
+  getEffectiveOrderItems,
   isPhoneLikeName,
   isPlaceholderCustomerName,
   normalizeBdPhoneLocal,
@@ -92,6 +93,8 @@ import {
 } from './src/utils/wholesale';
 import {
   DEFAULT_PROFIT_LOSS_CONFIG,
+  getDhakaDateKey,
+  getUniversalCostAtDate,
   normalizeProfitLossConfig,
 } from './src/utils/profitLoss';
 import {
@@ -110,6 +113,7 @@ import {
   deleteOrderPurchaseAtomic,
   getDhakaDateStr,
   getOrCreateItemState,
+  inferProductUnit,
   normalizeInventoryConfig,
   restoreCancelledOrder,
   roundMoney,
@@ -118,6 +122,7 @@ import {
   sanitizeReturnDisposition,
   sanitizeSourcingSource,
   sanitizeStockMode,
+  suggestProductBuyCost,
   upsertOrderPurchaseAtomic,
 } from './src/utils/inventory';
 import {
@@ -8192,7 +8197,7 @@ class BartaNotificationService : NotificationListenerService() {
     res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, products: store.products });
   });
 
-  // Bulk update products (category, stock status, free delivery toggle)
+  // Bulk update products (category, stock status, free delivery, price & stock adjustments)
   app.post('/api/products/bulk-update', (req: Request, res: Response) => {
     const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
     const idSet = new Set(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean));
@@ -8207,7 +8212,35 @@ class BartaNotificationService : NotificationListenerService() {
     const nextInStock = typeof req.body?.inStock === 'boolean' ? req.body.inStock : null;
     const nextFreeDelivery = typeof req.body?.freeDelivery === 'boolean' ? req.body.freeDelivery : null;
 
-    if (nextCategory === null && nextInStock === null && nextFreeDelivery === null) {
+    const priceAdjustMode =
+      req.body?.priceAdjustMode === 'percent' ||
+      req.body?.priceAdjustMode === 'fixed' ||
+      req.body?.priceAdjustMode === 'set'
+        ? (req.body.priceAdjustMode as 'percent' | 'fixed' | 'set')
+        : null;
+    const priceAdjustValue =
+      priceAdjustMode !== null && Number.isFinite(Number(req.body?.priceAdjustValue))
+        ? Number(req.body.priceAdjustValue)
+        : null;
+
+    const stockAdjustMode =
+      req.body?.stockAdjustMode === 'add' ||
+      req.body?.stockAdjustMode === 'subtract' ||
+      req.body?.stockAdjustMode === 'set'
+        ? (req.body.stockAdjustMode as 'add' | 'subtract' | 'set')
+        : null;
+    const stockAdjustValue =
+      stockAdjustMode !== null && Number.isFinite(Number(req.body?.stockAdjustValue))
+        ? Number(req.body.stockAdjustValue)
+        : null;
+
+    if (
+      nextCategory === null &&
+      nextInStock === null &&
+      nextFreeDelivery === null &&
+      (priceAdjustMode === null || priceAdjustValue === null) &&
+      (stockAdjustMode === null || stockAdjustValue === null)
+    ) {
       res.status(400).json({ error: 'পরিবর্তনের জন্য কোনো অপশন নির্বাচন করা হয়নি।' });
       return;
     }
@@ -8227,13 +8260,49 @@ class BartaNotificationService : NotificationListenerService() {
         }
         nextVariants = parts.join(' | ').slice(0, 200);
       }
+
+      let nextPrice = p.price;
+      if (priceAdjustMode !== null && priceAdjustValue !== null) {
+        if (priceAdjustMode === 'set') {
+          nextPrice = Math.max(0, Math.round(priceAdjustValue));
+        } else if (priceAdjustMode === 'fixed') {
+          nextPrice = Math.max(0, Math.round(p.price + priceAdjustValue));
+        } else if (priceAdjustMode === 'percent') {
+          nextPrice = Math.max(0, Math.round(p.price * (1 + priceAdjustValue / 100)));
+        }
+      }
+
+      let nextStock = p.stock;
+      let resolvedInStock = nextInStock !== null ? nextInStock : p.inStock;
+      if (stockAdjustMode !== null && stockAdjustValue !== null) {
+        if (stockAdjustMode === 'set') {
+          nextStock = Math.max(0, Math.round(stockAdjustValue));
+        } else if (stockAdjustMode === 'add') {
+          nextStock = Math.max(0, Math.round(p.stock + Math.abs(stockAdjustValue)));
+        } else if (stockAdjustMode === 'subtract') {
+          nextStock = Math.max(0, Math.round(p.stock - Math.abs(stockAdjustValue)));
+        }
+        if (nextInStock === null) {
+          resolvedInStock = nextStock > 0;
+        }
+      } else if (nextInStock === true && p.stock <= 0) {
+        nextStock = 5;
+      }
+
       return {
         ...p,
         category: nextCategory !== null ? nextCategory : p.category,
-        inStock: nextInStock !== null ? nextInStock : p.inStock,
-        stock: nextInStock === true && p.stock <= 0 ? 5 : p.stock,
+        inStock: resolvedInStock,
+        stock: nextStock,
+        price: nextPrice,
         variants: nextVariants,
       };
+    });
+    appendAuditLog({
+      area: 'products',
+      action: 'bulk_update',
+      req,
+      summary: `বাল্ক আপডেট: ${updatedCount}টি পণ্য`,
     });
     saveStore();
     res.json({ ok: true, updatedCount, products: store.products });
@@ -8982,27 +9051,128 @@ class BartaNotificationService : NotificationListenerService() {
   });
 
   app.post('/api/inventory/bulk-stock-mode', (req: Request, res: Response) => {
-    const mode = sanitizeStockMode(req.body?.stockMode);
+    const b = req.body ?? {};
+    const rawIds = Array.isArray(b.productIds) ? b.productIds : [];
+    const targetIdSet = new Set(
+      rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean)
+    );
+    const hasStockMode = b.stockMode === 'supplier' || b.stockMode === 'own';
+    const mode = hasStockMode ? sanitizeStockMode(b.stockMode) : null;
+    const hasDefaultSupplier = b.defaultSupplierId !== undefined;
+    const requestedSupId = hasDefaultSupplier
+      ? String(b.defaultSupplierId || '').trim().slice(0, 80)
+      : '';
+    const hasMarkedOutOfStock = typeof b.markedOutOfStock === 'boolean';
+    const hasThreshold =
+      b.lowStockThreshold !== undefined && Number.isFinite(Number(b.lowStockThreshold));
+    const stockAdjustMode =
+      b.stockAdjustMode === 'add' ||
+      b.stockAdjustMode === 'subtract' ||
+      b.stockAdjustMode === 'set'
+        ? (b.stockAdjustMode as 'add' | 'subtract' | 'set')
+        : null;
+    const stockAdjustValue =
+      stockAdjustMode !== null && Number.isFinite(Number(b.stockAdjustValue))
+        ? Math.max(0, roundQty(b.stockAdjustValue, 0))
+        : null;
+
+    if (
+      !mode &&
+      !hasDefaultSupplier &&
+      !hasMarkedOutOfStock &&
+      !hasThreshold &&
+      (stockAdjustMode === null || stockAdjustValue === null)
+    ) {
+      res.status(400).json({ error: 'পরিবর্তনের জন্য কোনো অপশন নির্বাচন করা হয়নি।' });
+      return;
+    }
+
     const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const validSupplier = requestedSupId
+      ? inv.suppliers.some((s) => s.id === requestedSupId)
+      : false;
     const nowIso = new Date().toISOString();
+    const todayStr = getDhakaDateStr(nowIso);
+    let updatedCount = 0;
+
     for (const product of store.products) {
+      if (targetIdSet.size > 0 && !targetIdSet.has(product.id)) continue;
       const state = getOrCreateItemState(inv, product);
-      state.stockMode = mode;
-      if (mode === 'supplier' && req.body?.resetOutOfStock === true) {
-        state.markedOutOfStock = false;
+      if (mode) {
+        state.stockMode = mode;
+        if (mode === 'supplier' && b.resetOutOfStock === true) {
+          state.markedOutOfStock = false;
+        }
+      }
+      if (hasDefaultSupplier) {
+        if (requestedSupId && validSupplier) {
+          state.defaultSupplierId = requestedSupId;
+        } else if (!requestedSupId) {
+          delete state.defaultSupplierId;
+        }
+      }
+      if (hasMarkedOutOfStock) {
+        state.markedOutOfStock = Boolean(b.markedOutOfStock);
+      }
+      if (hasThreshold) {
+        state.lowStockThreshold = Math.max(0, roundQty(b.lowStockThreshold, 0));
+      }
+      if (stockAdjustMode !== null && stockAdjustValue !== null) {
+        const nextStock =
+          stockAdjustMode === 'set'
+            ? stockAdjustValue
+            : stockAdjustMode === 'add'
+              ? roundQty(state.currentStock + stockAdjustValue, 0)
+              : Math.max(0, roundQty(state.currentStock - stockAdjustValue, 0));
+        const diff = roundQty(nextStock - state.currentStock, 0);
+        if (diff !== 0) {
+          state.currentStock = nextStock;
+          inv.movements.unshift({
+            id: `adj-${crypto.randomUUID().slice(0, 8)}`,
+            createdAt: nowIso,
+            date: todayStr,
+            type: 'manual_adjust',
+            productId: product.id,
+            productName: product.name,
+            qtyDelta: diff,
+            qtyAbs: Math.abs(diff),
+            unit: state.unit,
+            note: String(b.note || 'বাল্ক স্টক সমন্বয়').trim().slice(0, 200),
+          });
+        }
       }
       state.updatedAt = nowIso;
+      updatedCount += 1;
     }
+    inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+
+    const scopeLabel =
+      targetIdSet.size > 0 ? `${updatedCount}টি সিলেক্টেড পণ্য` : `সব (${updatedCount}টি) পণ্য`;
+    const parts: string[] = [];
+    if (mode) parts.push(mode === 'supplier' ? 'সাপ্লায়ার স্টক' : 'নিজস্ব স্টক');
+    if (hasDefaultSupplier) {
+      parts.push(
+        requestedSupId && validSupplier
+          ? `সাপ্লায়ার: ${inv.suppliers.find((s) => s.id === requestedSupId)?.name || ''}`
+          : 'সাপ্লায়ার সরানো'
+      );
+    }
+    if (hasMarkedOutOfStock) parts.push(b.markedOutOfStock ? 'শেষ মার্ক' : 'পুনরায় চালু');
+    if (hasThreshold) parts.push(`লো-স্টক সীমা ${roundQty(b.lowStockThreshold, 0)}`);
+    if (stockAdjustMode !== null && stockAdjustValue !== null) {
+      parts.push(`স্টক ${stockAdjustMode === 'add' ? '+' : stockAdjustMode === 'subtract' ? '-' : '='}${stockAdjustValue}`);
+    }
+
     appendAuditLog({
       area: 'inventory',
       action: 'bulk_stock_mode',
       req,
-      summary: `সব পণ্যের স্টক মোড পরিবর্তন (${mode === 'supplier' ? 'সাপ্লায়ার' : 'নিজস্ব স্টক'})`,
+      summary: `বাল্ক ইনভেন্টরি আপডেট (${scopeLabel}): ${parts.join(', ')}`,
     });
     saveStore();
-    res.json({ ok: true, inventoryConfig: inv });
+    res.json({ ok: true, updatedCount, inventoryConfig: inv });
   });
 
   app.put('/api/inventory/order-purchases/:orderId', (req: Request, res: Response) => {
@@ -9114,6 +9284,210 @@ class BartaNotificationService : NotificationListenerService() {
     });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
+  });
+
+  app.post('/api/inventory/order-purchases/bulk-mark-paid', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const rawIds = Array.isArray(b.orderIds) ? b.orderIds : [];
+    const idSet = new Set<string>(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: 'অন্তত একটি অর্ডার সিলেক্ট করুন।' });
+      return;
+    }
+    const paymentMethod: 'cash' | 'bkash' | 'nagad' | 'bank' =
+      b.paymentMethod === 'bkash' || b.paymentMethod === 'nagad' || b.paymentMethod === 'bank'
+        ? b.paymentMethod
+        : 'cash';
+
+    let nextInv = normalizeInventoryConfig(store.inventoryConfig);
+    let updatedCount = 0;
+    for (const orderId of idSet) {
+      const order = store.orders.find((o) => o.id === orderId);
+      const existing = (nextInv.orderPurchases || []).find((op) => op.orderId === orderId);
+      if (
+        !order ||
+        !existing ||
+        existing.source !== 'supplier' ||
+        existing.dueAmount <= 0 ||
+        existing.returnDisposition === 'returned_to_supplier'
+      ) {
+        continue;
+      }
+      nextInv = upsertOrderPurchaseAtomic(
+        nextInv,
+        {
+          orderId,
+          source: existing.source,
+          supplierId: existing.supplierId,
+          supplierName: existing.supplierName,
+          items: existing.items.map((it) => ({
+            productId: it.productId || null,
+            productName: it.productName,
+            quantity: it.quantity,
+            unit: it.unit,
+            unitCost: it.unitCost,
+            source: it.source,
+          })),
+          paymentStatus: 'paid',
+          paymentMethod,
+          returnDisposition: existing.returnDisposition,
+          note: existing.note,
+        },
+        order,
+        store.products
+      );
+      updatedCount += 1;
+    }
+    if (updatedCount === 0) {
+      res.status(400).json({ error: 'সিলেক্ট করা অর্ডারগুলোর মধ্যে বাকি সাপ্লায়ার বিল নেই।' });
+      return;
+    }
+    store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'order_purchase_bulk_pay',
+      req,
+      summary: `একসাথে ${updatedCount}টি সাপ্লায়ার অর্ডার পেইড করা হয়েছে`,
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, inventoryConfig: nextInv });
+  });
+
+  app.post('/api/inventory/order-purchases/bulk-source', (req: Request, res: Response) => {
+    const b = req.body ?? {};
+    const rawIds = Array.isArray(b.orderIds) ? b.orderIds : [];
+    const idSet = new Set<string>(rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      res.status(400).json({ error: 'অন্তত একটি অর্ডার সিলেক্ট করুন।' });
+      return;
+    }
+    const source = sanitizeSourcingSource(b.source);
+    let nextInv = normalizeInventoryConfig(store.inventoryConfig);
+    const chosenSupplierId =
+      typeof b.supplierId === 'string' ? b.supplierId.trim().slice(0, 80) : '';
+    const chosenSupplier = chosenSupplierId
+      ? nextInv.suppliers.find((s) => s.id === chosenSupplierId)
+      : nextInv.suppliers[0];
+
+    if (source === 'supplier' && !chosenSupplier) {
+      res.status(400).json({ error: 'প্রথমে একজন সাপ্লায়ার যোগ বা নির্বাচন করুন।' });
+      return;
+    }
+
+    let updatedCount = 0;
+    for (const orderId of idSet) {
+      const order = store.orders.find((o) => o.id === orderId);
+      if (!order) continue;
+      const existing = (nextInv.orderPurchases || []).find((op) => op.orderId === orderId);
+      const effectiveSupId =
+        source === 'supplier'
+          ? chosenSupplier?.id || existing?.supplierId || ''
+          : existing?.supplierId || '';
+      const effectiveSupName =
+        source === 'supplier'
+          ? chosenSupplier?.name || existing?.supplierName || ''
+          : existing?.supplierName || '';
+
+      const baseItems = existing
+        ? existing.items.map((it) => ({
+            productId: it.productId || null,
+            productName: it.productName,
+            quantity: it.quantity,
+            unit: it.unit,
+            unitCost:
+              source === 'supplier' && (!it.unitCost || it.unitCost <= 0)
+                ? (() => {
+                    const dk = getDhakaDateKey(order.createdAt);
+                    const uni = getUniversalCostAtDate(
+                      store.financeConfig,
+                      it.productId || '',
+                      it.productName,
+                      dk
+                    );
+                    if (uni && uni.unitCost > 0) return uni.unitCost;
+                    return it.productId
+                      ? suggestProductBuyCost(nextInv, it.productId, effectiveSupId)
+                      : 0;
+                  })()
+                : it.unitCost,
+            source,
+          }))
+        : getEffectiveOrderItems(order).map((it) => {
+            const matched =
+              (it.productId && store.products.find((p) => p.id === it.productId)) ||
+              store.products.find(
+                (p) =>
+                  p.name.trim().toLowerCase() ===
+                    (it.productName || '').trim().toLowerCase() ||
+                  (it.productName || '').toLowerCase().includes(p.name.trim().toLowerCase())
+              );
+            const pid = matched ? matched.id : it.productId || '';
+            const dk = getDhakaDateKey(order.createdAt);
+            const uni = getUniversalCostAtDate(
+              store.financeConfig,
+              pid,
+              matched ? matched.name : it.productName,
+              dk
+            );
+            const supCost =
+              pid && effectiveSupId
+                ? suggestProductBuyCost(nextInv, pid, effectiveSupId)
+                : 0;
+            const unitCost =
+              source === 'supplier'
+                ? uni?.matchedHistory && uni.unitCost > 0
+                  ? uni.unitCost
+                  : supCost > 0
+                    ? supCost
+                    : uni?.unitCost || 0
+                : 0;
+            return {
+              productId: pid || null,
+              productName: matched ? matched.name : it.productName,
+              quantity: Math.max(0, roundQty(it.quantity || 1, 1)),
+              unit: matched ? inferProductUnit(matched) : 'kg',
+              unitCost,
+              source,
+            };
+          });
+
+      if (baseItems.length === 0) continue;
+
+      nextInv = upsertOrderPurchaseAtomic(
+        nextInv,
+        {
+          orderId,
+          source,
+          supplierId: effectiveSupId,
+          supplierName: effectiveSupName,
+          items: baseItems,
+          paymentStatus: existing?.paymentStatus || 'due',
+          paidAmount: existing?.paidAmount,
+          paymentMethod: existing?.paymentMethod || 'cash',
+          returnDisposition: existing?.returnDisposition || 'none',
+          note: existing?.note || '',
+        },
+        order,
+        store.products
+      );
+      updatedCount += 1;
+    }
+
+    if (updatedCount === 0) {
+      res.status(400).json({ error: 'আপডেট করার মতো কোনো অর্ডার পাওয়া যায়নি।' });
+      return;
+    }
+    store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: 'inventory',
+      action: 'order_purchase_bulk_source',
+      req,
+      summary: `বাল্ক অর্ডার সোর্স (${updatedCount}টি): ${
+        source === 'supplier' ? `সাপ্লায়ার (${chosenSupplier?.name || ''})` : 'নিজের স্টক'
+      }`,
+    });
+    saveStore();
+    res.json({ ok: true, updatedCount, inventoryConfig: nextInv });
   });
 
   app.delete('/api/inventory/order-purchases/:orderId', (req: Request, res: Response) => {

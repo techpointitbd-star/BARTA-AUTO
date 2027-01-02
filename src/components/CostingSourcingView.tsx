@@ -38,6 +38,7 @@ import {
   recordUniversalCostUpdate,
   removeUniversalCostHistoryEntry,
 } from '../utils/profitLoss';
+import { BulkActionDock } from './BulkActionDock';
 
 interface CostingSourcingViewProps {
   products: Product[];
@@ -101,12 +102,20 @@ export function CostingSourcingView({
 
   const [effectiveDate, setEffectiveDate] = useState<string>(todayKey);
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, DraftState>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [sourcingBusyId, setSourcingBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  // Bulk selection & actions
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkSupplierId, setBulkSupplierId] = useState('');
+  const [bulkCostMode, setBulkCostMode] = useState<'set' | 'add' | 'sub' | 'pct_add' | 'pct_sub'>('set');
+  const [bulkCostValue, setBulkCostValue] = useState('');
 
   const showNotice = (text: string, isError = false) => {
     setNotice({ text, isError });
@@ -239,6 +248,15 @@ export function CostingSourcingView({
     return { total, costSet, missing, supplierCount, ownCount, scheduledCount, pct };
   }, [rows]);
 
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      const cat = (p.category || '').trim();
+      if (cat) set.add(cat);
+    }
+    return Array.from(set).sort();
+  }, [products]);
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
@@ -246,6 +264,9 @@ export function CostingSourcingView({
       if (filter === 'supplier' && r.stockMode !== 'supplier') return false;
       if (filter === 'own' && r.stockMode !== 'own') return false;
       if (filter === 'scheduled' && r.upcomingEntries.length === 0) return false;
+      if (categoryFilter !== 'ALL' && (r.product.category || '').trim() !== categoryFilter) {
+        return false;
+      }
       if (!q) return true;
       const supName = r.supplierLedger?.supplier.name || '';
       return (
@@ -254,7 +275,128 @@ export function CostingSourcingView({
         supName.toLowerCase().includes(q)
       );
     });
-  }, [rows, filter, search]);
+  }, [rows, filter, categoryFilter, search]);
+
+  const allFilteredSelected =
+    filteredRows.length > 0 && filteredRows.every((r) => selectedIds.has(r.product.id));
+
+  function toggleSelectRow(productId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) next.delete(productId);
+      else next.add(productId);
+      return next;
+    });
+  }
+
+  function toggleSelectAllFiltered() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        for (const r of filteredRows) next.delete(r.product.id);
+      } else {
+        for (const r of filteredRows) next.add(r.product.id);
+      }
+      return next;
+    });
+  }
+
+  async function runBulkSourcing(
+    patch: { stockMode?: InventoryStockMode; defaultSupplierId?: string },
+    label: string
+  ) {
+    if (!canEdit || selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    setBulkBusy(true);
+    try {
+      const res = await apiFetch('/api/inventory/bulk-stock-mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productIds: ids,
+          ...patch,
+          resetOutOfStock: patch.stockMode === 'supplier' ? true : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'বাল্ক আপডেট হয়নি');
+      if (data?.inventoryConfig) {
+        await onInventorySaved(normalizeInventoryConfig(data.inventoryConfig));
+      }
+      showNotice(`${formatNumberBn(data?.updatedCount || ids.length)}টি পণ্য · ${label}`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'সমস্যা হয়েছে', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function runBulkCostUpdate() {
+    if (!canEdit || selectedIds.size === 0) return;
+    const rawVal = Number(bulkCostValue);
+    if (!Number.isFinite(rawVal) || rawVal <= 0) return;
+
+    const targetDate = effectiveDate || todayKey;
+    let nextFin = financeConfig;
+    let updatedCount = 0;
+
+    for (const row of rows) {
+      if (!selectedIds.has(row.product.id)) continue;
+      const base =
+        row.activeUnitCost > 0
+          ? row.activeUnitCost
+          : row.legacyInvCost > 0
+            ? row.legacyInvCost
+            : 0;
+      let nextAmount = rawVal;
+      if (bulkCostMode === 'add') nextAmount = base + rawVal;
+      else if (bulkCostMode === 'sub') nextAmount = Math.max(0.01, base - rawVal);
+      else if (bulkCostMode === 'pct_add') {
+        if (base <= 0) continue;
+        nextAmount = base * (1 + rawVal / 100);
+      } else if (bulkCostMode === 'pct_sub') {
+        if (base <= 0) continue;
+        nextAmount = Math.max(0.01, base * (1 - rawVal / 100));
+      }
+      nextAmount = Math.round(nextAmount * 100) / 100;
+      if (!Number.isFinite(nextAmount) || nextAmount <= 0) continue;
+
+      nextFin = recordUniversalCostUpdate(nextFin, {
+        costKey: row.product.id,
+        unitCost: nextAmount,
+        effectiveDate: targetDate,
+        baselineCost: base > 0 ? base : undefined,
+        note: `বাল্ক আপডেট (${formatNumberBn(selectedIds.size)}টি)`,
+      });
+      updatedCount += 1;
+    }
+
+    if (updatedCount === 0) {
+      showNotice('শতাংশ পরিবর্তনের জন্য আগে পণ্যের বর্তমান খরচ সেট থাকা প্রয়োজন', true);
+      return;
+    }
+
+    setBulkBusy(true);
+    try {
+      const res = await apiFetch('/api/finance', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextFin),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'বাল্ক খরচ সেভ হয়নি');
+      const saved = data?.financeConfig ? normalizeProfitLossConfig(data.financeConfig) : nextFin;
+      await onFinanceSaved(saved, data?.auditEntry);
+      setBulkCostValue('');
+      showNotice(
+        `${formatNumberBn(updatedCount)}টি পণ্যের খরচ ${fmtDateShort(targetDate)} থেকে আপডেট হয়েছে`
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'সমস্যা হয়েছে', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   const getDraft = (productId: string): DraftState =>
     drafts[productId] || { amount: '', note: '' };
@@ -369,7 +511,7 @@ export function CostingSourcingView({
   const isGlobalFuture = effectiveDate > todayKey;
 
   return (
-    <div className="space-y-4 pb-10">
+    <div className={`space-y-4 ${selectedIds.size > 0 ? 'pb-44 lg:pb-36' : 'pb-10'}`}>
       {/* Minimal Header + Inline Stats */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
@@ -531,8 +673,63 @@ export function CostingSourcingView({
         </div>
       </div>
 
+      {/* Category filter + quick category select */}
+      {categories.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <button
+            type="button"
+            onClick={() => setCategoryFilter('ALL')}
+            className={`h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+              categoryFilter === 'ALL'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            সব ক্যাটাগরি
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategoryFilter((prev) => (prev === cat ? 'ALL' : cat))}
+              className={`h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                categoryFilter === cat
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Minimal Product Matrix */}
       <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden divide-y divide-slate-100">
+        {canEdit && filteredRows.length > 0 && (
+          <div className="px-3.5 sm:px-4 lg:px-5 py-2.5 bg-slate-50/90 flex items-center justify-between gap-2 text-xs">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-slate-700 font-medium">
+              <input
+                type="checkbox"
+                checked={allFilteredSelected}
+                onChange={toggleSelectAllFiltered}
+                className="h-4 w-4 accent-teal-700 rounded cursor-pointer"
+              />
+              <span>
+                {allFilteredSelected
+                  ? `সব ${formatNumberBn(filteredRows.length)}টি সিলেক্ট আছে`
+                  : categoryFilter !== 'ALL'
+                    ? `"${categoryFilter}" এর সব (${formatNumberBn(filteredRows.length)}) সিলেক্ট`
+                    : `সব সিলেক্ট (${formatNumberBn(filteredRows.length)})`}
+              </span>
+            </label>
+            {selectedIds.size > 0 && (
+              <span className="text-[11px] font-semibold text-teal-800 tabular-nums">
+                {formatNumberBn(selectedIds.size)}টি নির্বাচিত
+              </span>
+            )}
+          </div>
+        )}
         {filteredRows.length === 0 ? (
           <div className="py-14 text-center text-sm text-slate-400">
             কোনো পণ্য পাওয়া যায়নি
@@ -546,13 +743,33 @@ export function CostingSourcingView({
             const rowDate = draft.effectiveDate || effectiveDate;
             const isRowFuture = rowDate > todayKey;
             const historyDesc = [...row.history].reverse();
+            const isSelected = selectedIds.has(row.product.id);
 
             return (
-              <div key={row.product.id} className={isOpen ? 'bg-slate-50/60' : 'bg-white'}>
+              <div
+                key={row.product.id}
+                className={
+                  isSelected
+                    ? 'bg-teal-50/45'
+                    : isOpen
+                      ? 'bg-slate-50/60'
+                      : 'bg-white'
+                }
+              >
                 {/* Single Clean Row (Desktop) / Airy Card (Mobile) */}
                 <div className="p-3.5 sm:px-4 lg:px-5 flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-4 hover:bg-slate-50/50 transition-colors">
                   {/* Product Name & Quiet Meta */}
-                  <div className="lg:w-[28%] min-w-0">
+                  <div className="lg:w-[28%] min-w-0 flex items-start gap-2.5">
+                    {canEdit && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectRow(row.product.id)}
+                        aria-label={`${row.product.name} সিলেক্ট করুন`}
+                        className="h-4.5 w-4.5 mt-0.5 accent-teal-700 rounded cursor-pointer shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2 lg:block">
                       <p className="text-sm font-semibold text-slate-900 truncate">
                         {row.product.name}
@@ -596,6 +813,7 @@ export function CostingSourcingView({
                           </span>
                         </>
                       )}
+                    </div>
                     </div>
                   </div>
 
@@ -882,6 +1100,112 @@ export function CostingSourcingView({
           })
         )}
       </div>
+
+      {/* Shared Floating Bulk Action Dock */}
+      {canEdit && (
+        <BulkActionDock
+          count={selectedIds.size}
+          unitLabel="টি পণ্য"
+          busy={bulkBusy}
+          totalFilteredCount={filteredRows.length}
+          allFilteredSelected={allFilteredSelected}
+          onSelectAllFiltered={toggleSelectAllFiltered}
+          onClear={() => setSelectedIds(new Set())}
+          quickActions={
+            <>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void runBulkSourcing({ stockMode: 'supplier' }, 'সাপ্লায়ার স্টক')}
+                className="h-8 px-2.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <Truck className="h-3.5 w-3.5" />
+                <span>সাপ্লায়ার</span>
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void runBulkSourcing({ stockMode: 'own' }, 'নিজের স্টক')}
+                className="h-8 px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <Warehouse className="h-3.5 w-3.5" />
+                <span>নিজের</span>
+              </button>
+            </>
+          }
+        >
+          {inventoryConfig.suppliers.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <select
+                value={bulkSupplierId}
+                onChange={(e) => setBulkSupplierId(e.target.value)}
+                aria-label="ডিফল্ট সাপ্লায়ার"
+                className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none focus:border-teal-400 max-w-[165px]"
+              >
+                <option value="">সাপ্লায়ার বাছাই...</option>
+                {inventoryConfig.suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={bulkBusy || !bulkSupplierId}
+                onClick={() => {
+                  const supName =
+                    inventoryConfig.suppliers.find((s) => s.id === bulkSupplierId)?.name ||
+                    'সাপ্লায়ার';
+                  void runBulkSourcing(
+                    { stockMode: 'supplier', defaultSupplierId: bulkSupplierId },
+                    `সাপ্লায়ার: ${supName}`
+                  );
+                }}
+                className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+              >
+                বসান
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <select
+              value={bulkCostMode}
+              onChange={(e) =>
+                setBulkCostMode(
+                  e.target.value as 'set' | 'add' | 'sub' | 'pct_add' | 'pct_sub'
+                )
+              }
+              aria-label="খরচ পরিবর্তনের ধরন"
+              className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none focus:border-teal-400"
+            >
+              <option value="set">নতুন খরচ (৳)</option>
+              <option value="add">+ টাকা বাড়ান</option>
+              <option value="sub">− টাকা কমান</option>
+              <option value="pct_add">+ % বাড়ান</option>
+              <option value="pct_sub">− % কমান</option>
+            </select>
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              value={bulkCostValue}
+              onChange={(e) => setBulkCostValue(e.target.value)}
+              placeholder={bulkCostMode.startsWith('pct') ? '%' : '৳'}
+              className="w-20 h-8 px-2 rounded-lg bg-white text-slate-900 text-xs font-semibold tabular-nums focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={bulkBusy || !bulkCostValue || Number(bulkCostValue) <= 0}
+              onClick={() => void runBulkCostUpdate()}
+              className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+            >
+              খরচ প্রয়োগ ({fmtDateShort(effectiveDate)})
+            </button>
+          </div>
+        </BulkActionDock>
+      )}
     </div>
   );
 }

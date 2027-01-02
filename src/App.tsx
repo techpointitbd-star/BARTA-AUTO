@@ -1350,6 +1350,10 @@ export default function App() {
               products={products}
               financeConfig={financeConfig}
               inventoryConfig={inventoryConfig}
+              onInventorySaved={async (next) => {
+                setInventoryConfig(next);
+                return true;
+              }}
               onUpdateUniversalCost={handleUpdateUniversalCost}
               onProductsChange={(nextProducts) => setProducts(nextProducts)}
               onKnowledgeImported={(nextProducts, nextSettings) => {

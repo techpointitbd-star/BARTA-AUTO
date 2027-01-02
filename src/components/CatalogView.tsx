@@ -20,19 +20,29 @@ import {
   Tag,
   Trash2,
   Truck,
+  Warehouse,
   X,
 } from 'lucide-react';
-import type { InventoryConfig, Product, ProfitLossConfig, StoreSettings } from '../types';
+import type {
+  InventoryConfig,
+  InventoryStockMode,
+  Product,
+  ProfitLossConfig,
+  StoreSettings,
+} from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
+import { BulkActionDock } from './BulkActionDock';
 import { apiFetch } from '../utils/api';
 import { digitsToEnglish } from '../utils/contact';
 import { isProductFreeDelivery, isProductPackageMode } from '../utils/delivery';
+import { normalizeInventoryConfig } from '../utils/inventory';
 import { getDhakaDateKey, getUniversalCostAtDate } from '../utils/profitLoss';
 
 interface CatalogViewProps {
   products: Product[];
   financeConfig?: ProfitLossConfig;
   inventoryConfig?: InventoryConfig;
+  onInventorySaved?: (next: InventoryConfig) => Promise<boolean | void> | void;
   onUpdateUniversalCost?: (input: {
     costKey: string;
     unitCost: number;
@@ -468,6 +478,7 @@ export function CatalogView({
   products,
   financeConfig,
   inventoryConfig,
+  onInventorySaved,
   onUpdateUniversalCost,
   onProductsChange,
   onDeleteProduct,
@@ -502,6 +513,11 @@ export function CatalogView({
   // Bulk actions
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkCategory, setBulkCategory] = useState('');
+  const [bulkSupplierId, setBulkSupplierId] = useState('');
+  const [bulkPriceMode, setBulkPriceMode] = useState<'pct_add' | 'pct_sub' | 'fix_add' | 'fix_sub' | 'set'>('pct_add');
+  const [bulkPriceValue, setBulkPriceValue] = useState('');
+  const [bulkStockMode, setBulkStockMode] = useState<'add' | 'subtract' | 'set'>('add');
+  const [bulkStockValue, setBulkStockValue] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkNotice, setBulkNotice] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -963,6 +979,10 @@ export function CatalogView({
     category?: string;
     inStock?: boolean;
     freeDelivery?: boolean;
+    priceAdjustMode?: 'percent' | 'fixed' | 'set';
+    priceAdjustValue?: number;
+    stockAdjustMode?: 'add' | 'subtract' | 'set';
+    stockAdjustValue?: number;
   }) {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -982,20 +1002,63 @@ export function CatalogView({
       }
       const label = patch.category
         ? `ক্যাটাগরি “${patch.category}”`
-        : patch.freeDelivery === true
-          ? 'ফ্রি ডেলিভারি চালু'
-          : patch.freeDelivery === false
-            ? 'ফ্রি ডেলিভারি বন্ধ'
-            : patch.inStock === true
-              ? 'স্টকে আছে'
-              : 'স্টক আউট';
+        : patch.priceAdjustMode
+          ? 'দাম সমন্বয়'
+          : patch.stockAdjustMode
+            ? 'স্টক সমন্বয়'
+            : patch.freeDelivery === true
+              ? 'ফ্রি ডেলিভারি চালু'
+              : patch.freeDelivery === false
+                ? 'ফ্রি ডেলিভারি বন্ধ'
+                : patch.inStock === true
+                  ? 'স্টকে আছে'
+                  : 'স্টক আউট';
       setBulkNotice({
         text: `${data.updatedCount || ids.length}টি পণ্যে ${label} সফলভাবে প্রয়োগ হয়েছে।`,
       });
       if (patch.category) setBulkCategory('');
+      if (patch.priceAdjustMode) setBulkPriceValue('');
+      if (patch.stockAdjustMode) setBulkStockValue('');
     } catch (err) {
       setBulkNotice({
         text: err instanceof Error ? err.message : 'বাল্ক আপডেট ব্যর্থ হয়েছে।',
+        isError: true,
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function runBulkSourcing(
+    patch: { stockMode?: InventoryStockMode; defaultSupplierId?: string },
+    label: string
+  ) {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setBulkNotice(null);
+    setConfirmBulkDelete(false);
+    try {
+      const res = await apiFetch('/api/inventory/bulk-stock-mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productIds: ids,
+          ...patch,
+          resetOutOfStock: patch.stockMode === 'supplier' ? true : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'সোর্সিং আপডেট ব্যর্থ হয়েছে।');
+      if (data?.inventoryConfig && onInventorySaved) {
+        await onInventorySaved(normalizeInventoryConfig(data.inventoryConfig));
+      }
+      setBulkNotice({
+        text: `${data.updatedCount || ids.length}টি পণ্য · ${label} সফলভাবে সেট হয়েছে।`,
+      });
+    } catch (err) {
+      setBulkNotice({
+        text: err instanceof Error ? err.message : 'সোর্সিং আপডেট ব্যর্থ হয়েছে।',
         isError: true,
       });
     } finally {
@@ -1238,119 +1301,22 @@ export function CatalogView({
         </div>
       )}
 
-      {/* Contextual Bulk Action Bar */}
-      {selectedIds.size > 0 && (
-        <div className="bg-slate-900 text-white rounded-xl p-3.5 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold tabular-nums">
-              {selectedIds.size}টি প্রোডাক্ট সিলেক্ট করা হয়েছে
+      {/* Mobile select-all helper */}
+      {filtered.length > 0 && (
+        <div className="flex md:hidden items-center justify-between px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs">
+          <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={toggleSelectAllFiltered}
+              className="h-4 w-4 accent-teal-700 rounded"
+            />
+            <span>
+              {allFilteredSelected
+                ? `সব ${filtered.length}টি সিলেক্ট আছে`
+                : `সব সিলেক্ট (${filtered.length})`}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedIds(new Set());
-                setConfirmBulkDelete(false);
-              }}
-              className="text-[11px] text-slate-300 hover:text-white inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-              সিলেকশন বাদ দিন
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                list="catalog-bulk-categories"
-                value={bulkCategory}
-                onChange={(e) => setBulkCategory(e.target.value)}
-                placeholder="নতুন ক্যাটাগরি লিখুন"
-                className="h-8 px-2.5 text-xs bg-white text-slate-900 rounded-lg border border-slate-300 w-44"
-              />
-              <datalist id="catalog-bulk-categories">
-                {categories.map((cat) => (
-                  <option key={cat} value={cat} />
-                ))}
-              </datalist>
-              <button
-                type="button"
-                disabled={bulkBusy || !bulkCategory.trim()}
-                onClick={() => void runBulkUpdate({ category: bulkCategory.trim() })}
-                className="h-8 px-3 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-              >
-                <Tag className="h-3.5 w-3.5" />
-                ক্যাটাগরি বদলান
-              </button>
-            </div>
-
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void runBulkUpdate({ freeDelivery: true })}
-              className="h-8 px-2.5 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <Truck className="h-3.5 w-3.5" />
-              ফ্রি ডেলিভারি চালু
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void runBulkUpdate({ freeDelivery: false })}
-              className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg whitespace-nowrap cursor-pointer"
-            >
-              ফ্রি ডেলিভারি বন্ধ
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void runBulkUpdate({ inStock: true })}
-              className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg whitespace-nowrap cursor-pointer"
-            >
-              স্টকে আছে
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void runBulkUpdate({ inStock: false })}
-              className="h-8 px-2.5 bg-amber-700 hover:bg-amber-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg whitespace-nowrap cursor-pointer"
-            >
-              স্টক আউট
-            </button>
-
-            <div className="flex items-center gap-1.5 sm:ml-auto">
-              {confirmBulkDelete ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={bulkBusy}
-                    onClick={() => void runBulkDelete()}
-                    className="h-8 px-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
-                  >
-                    {bulkBusy ? 'মুছে ফেলা হচ্ছে...' : `নিশ্চিত মুছুন (${selectedIds.size})`}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={bulkBusy}
-                    onClick={() => setConfirmBulkDelete(false)}
-                    className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 text-white text-xs rounded-lg whitespace-nowrap cursor-pointer"
-                  >
-                    না
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={bulkBusy}
-                  onClick={() => setConfirmBulkDelete(true)}
-                  className="h-8 px-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  বাল্ক ডিলিট
-                </button>
-              )}
-            </div>
-          </div>
+          </label>
         </div>
       )}
 
@@ -1675,6 +1641,255 @@ export function CatalogView({
           </>
         )}
       </div>
+
+      {selectedIds.size > 0 && <div className="h-32" />}
+
+      <BulkActionDock
+        count={selectedIds.size}
+        unitLabel="টি পণ্য"
+        busy={bulkBusy}
+        totalFilteredCount={filtered.length}
+        allFilteredSelected={allFilteredSelected}
+        onSelectAllFiltered={toggleSelectAllFiltered}
+        onClear={() => {
+          setSelectedIds(new Set());
+          setConfirmBulkDelete(false);
+        }}
+        quickActions={
+          <>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkSourcing({ stockMode: 'supplier' }, 'সাপ্লায়ার স্টক')}
+              className="h-8 px-2.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Truck className="h-3.5 w-3.5" />
+              <span>সাপ্লায়ার</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void runBulkSourcing({ stockMode: 'own' }, 'নিজের স্টক')}
+              className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Warehouse className="h-3.5 w-3.5" />
+              <span>নিজের</span>
+            </button>
+          </>
+        }
+      >
+        {/* Category switch */}
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            list="catalog-bulk-categories"
+            value={bulkCategory}
+            onChange={(e) => setBulkCategory(e.target.value)}
+            placeholder="নতুন ক্যাটাগরি"
+            className="h-8 px-2.5 text-xs bg-white text-slate-900 rounded-lg border border-slate-300 w-36"
+          />
+          <datalist id="catalog-bulk-categories">
+            {categories.map((cat) => (
+              <option key={cat} value={cat} />
+            ))}
+          </datalist>
+          <button
+            type="button"
+            disabled={bulkBusy || !bulkCategory.trim()}
+            onClick={() => void runBulkUpdate({ category: bulkCategory.trim() })}
+            className="h-8 px-2.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-40 text-white text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+          >
+            <Tag className="h-3.5 w-3.5" />
+            বদলান
+          </button>
+        </div>
+
+        {/* Supplier assign */}
+        {inventoryConfig && inventoryConfig.suppliers.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <select
+              value={bulkSupplierId}
+              onChange={(e) => setBulkSupplierId(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none max-w-[155px]"
+            >
+              <option value="">সাপ্লায়ার বাছাই...</option>
+              {inventoryConfig.suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={bulkBusy || !bulkSupplierId}
+              onClick={() => {
+                const supName =
+                  inventoryConfig.suppliers.find((s) => s.id === bulkSupplierId)?.name ||
+                  'সাপ্লায়ার';
+                void runBulkSourcing(
+                  { stockMode: 'supplier', defaultSupplierId: bulkSupplierId },
+                  `সাপ্লায়ার: ${supName}`
+                );
+              }}
+              className="h-8 px-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+            >
+              বসান
+            </button>
+          </div>
+        )}
+
+        {/* Bulk price adjust */}
+        <div className="flex items-center gap-1.5">
+          <select
+            value={bulkPriceMode}
+            onChange={(e) =>
+              setBulkPriceMode(
+                e.target.value as 'pct_add' | 'pct_sub' | 'fix_add' | 'fix_sub' | 'set'
+              )
+            }
+            className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none"
+          >
+            <option value="pct_add">দাম +%</option>
+            <option value="pct_sub">দাম −%</option>
+            <option value="fix_add">দাম +৳</option>
+            <option value="fix_sub">দাম −৳</option>
+            <option value="set">দাম সেট</option>
+          </select>
+          <input
+            type="number"
+            inputMode="decimal"
+            min="0"
+            value={bulkPriceValue}
+            onChange={(e) => setBulkPriceValue(e.target.value)}
+            placeholder={bulkPriceMode.startsWith('pct') ? '%' : '৳'}
+            className="w-18 h-8 px-2 rounded-lg bg-white text-slate-900 text-xs font-semibold tabular-nums"
+          />
+          <button
+            type="button"
+            disabled={bulkBusy || !bulkPriceValue || Number(bulkPriceValue) <= 0}
+            onClick={() => {
+              const val = Number(bulkPriceValue);
+              if (!Number.isFinite(val) || val <= 0) return;
+              if (bulkPriceMode === 'pct_add') {
+                void runBulkUpdate({ priceAdjustMode: 'percent', priceAdjustValue: val });
+              } else if (bulkPriceMode === 'pct_sub') {
+                void runBulkUpdate({ priceAdjustMode: 'percent', priceAdjustValue: -val });
+              } else if (bulkPriceMode === 'fix_add') {
+                void runBulkUpdate({ priceAdjustMode: 'fixed', priceAdjustValue: val });
+              } else if (bulkPriceMode === 'fix_sub') {
+                void runBulkUpdate({ priceAdjustMode: 'fixed', priceAdjustValue: -val });
+              } else {
+                void runBulkUpdate({ priceAdjustMode: 'set', priceAdjustValue: val });
+              }
+            }}
+            className="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+          >
+            দাম প্রয়োগ
+          </button>
+        </div>
+
+        {/* Bulk stock adjust */}
+        <div className="flex items-center gap-1.5">
+          <select
+            value={bulkStockMode}
+            onChange={(e) =>
+              setBulkStockMode(e.target.value as 'add' | 'subtract' | 'set')
+            }
+            className="h-8 px-2 rounded-lg bg-slate-800 border border-slate-600 text-xs text-white focus:outline-none"
+          >
+            <option value="add">স্টক +</option>
+            <option value="subtract">স্টক −</option>
+            <option value="set">স্টক =</option>
+          </select>
+          <input
+            type="number"
+            inputMode="numeric"
+            min="0"
+            value={bulkStockValue}
+            onChange={(e) => setBulkStockValue(e.target.value)}
+            placeholder="টি"
+            className="w-16 h-8 px-2 rounded-lg bg-white text-slate-900 text-xs font-semibold tabular-nums"
+          />
+          <button
+            type="button"
+            disabled={bulkBusy || !bulkStockValue || Number(bulkStockValue) < 0}
+            onClick={() => {
+              const val = Number(bulkStockValue);
+              if (!Number.isFinite(val) || val < 0) return;
+              void runBulkUpdate({ stockAdjustMode: bulkStockMode, stockAdjustValue: val });
+            }}
+            className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white text-[11px] font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+          >
+            স্টক প্রয়োগ
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={bulkBusy}
+          onClick={() => void runBulkUpdate({ freeDelivery: true })}
+          className="h-8 px-2.5 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg whitespace-nowrap cursor-pointer"
+        >
+          ফ্রি ডেলিভারি চালু
+        </button>
+        <button
+          type="button"
+          disabled={bulkBusy}
+          onClick={() => void runBulkUpdate({ freeDelivery: false })}
+          className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg whitespace-nowrap cursor-pointer"
+        >
+          ফ্রি বন্ধ
+        </button>
+        <button
+          type="button"
+          disabled={bulkBusy}
+          onClick={() => void runBulkUpdate({ inStock: true })}
+          className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg whitespace-nowrap cursor-pointer"
+        >
+          স্টকে আছে
+        </button>
+        <button
+          type="button"
+          disabled={bulkBusy}
+          onClick={() => void runBulkUpdate({ inStock: false })}
+          className="h-8 px-2.5 bg-amber-700 hover:bg-amber-600 disabled:opacity-50 text-white text-[11px] font-medium rounded-lg whitespace-nowrap cursor-pointer"
+        >
+          স্টক আউট
+        </button>
+
+        <div className="flex items-center gap-1.5 ml-auto">
+          {confirmBulkDelete ? (
+            <>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void runBulkDelete()}
+                className="h-8 px-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                {bulkBusy ? 'মুছে ফেলা হচ্ছে...' : `নিশ্চিত মুছুন (${selectedIds.size})`}
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setConfirmBulkDelete(false)}
+                className="h-8 px-2.5 bg-slate-700 hover:bg-slate-600 text-white text-xs rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                না
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => setConfirmBulkDelete(true)}
+              className="h-8 px-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              মুছুন
+            </button>
+          )}
+        </div>
+      </BulkActionDock>
 
       {/* Redesigned Add / Edit Product Modal (Bottom Sheet on Phone) */}
       {modalOpen && (
