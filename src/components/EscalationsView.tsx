@@ -45,6 +45,10 @@ const CATEGORY_META = {
     label: 'ক্যানসেল অনুরোধ',
     badge: 'bg-rose-100 text-rose-900 border-rose-300',
   },
+  other: {
+    label: 'এডমিন রিভিউ / বিশেষ',
+    badge: 'bg-sky-50 text-sky-800 border-sky-200',
+  },
 };
 
 const STATUS_META: Record<EscalationStatus, { label: string; badge: string }> = {

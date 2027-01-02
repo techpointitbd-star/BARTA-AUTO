@@ -622,7 +622,9 @@ export function buildWhatsAppEscalationUrl(esc: Escalation, shopName?: string): 
       ? 'হোলসেল / পাইকারি মূল্য'
       : esc.category === 'both'
         ? 'হোলসেল ও বিশেষ ডিসকাউন্ট'
-        : 'বিশেষ দাম / ডিসকাউন্ট';
+        : esc.category === 'other'
+          ? 'আপনার পাঠানো মেসেজ / বিশেষ সহায়তা'
+          : 'বিশেষ দাম / ডিসকাউন্ট';
   const message = [
     `আসসালামু আলাইকুম ${esc.senderName}!`,
     shopName ? `${shopName} থেকে যোগাযোগ করছি।` : 'আমাদের টিম থেকে যোগাযোগ করছি।',

@@ -242,7 +242,7 @@ export interface Order {
   notes: string;
 }
 
-export type EscalationCategory = 'discount' | 'wholesale' | 'both' | 'cancel_request';
+export type EscalationCategory = 'discount' | 'wholesale' | 'both' | 'cancel_request' | 'other';
 export type EscalationStatus = 'open' | 'contacted' | 'resolved';
 
 export interface Escalation {

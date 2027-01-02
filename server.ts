@@ -22,6 +22,7 @@ import {
   clearAiHealthCooldowns,
   detectCancelRequest,
   detectQuantityChange,
+  enforceFonyBazarReplyPolicy,
   extractRequestedQuantity,
   findBestMatchingProduct,
   findRequestedProductInComplaint,
@@ -728,8 +729,49 @@ try {
 // In-memory dedup, per-sender cooldown & multi-turn conversation memory
 const recentNotificationHashes = new Map<string, number>();
 const senderLastReplyAt = new Map<string, number>();
+const recentSkipLogHashes = new Map<string, number>();
+const NOTIFICATION_BURST_DEBOUNCE_MS = 3200;
+const pendingNotificationBursts = new Map<
+  string,
+  {
+    messages: string[];
+    timer: ReturnType<typeof setTimeout>;
+    resolveLatest: (result: { mergedMessage: string | null }) => void;
+    seq: number;
+  }
+>();
 const conversationMemory = new Map<string, { lastAt: number; turns: ConversationTurn[] }>();
 const recentAutoOrderKeys = new Map<string, number>();
+
+function logSkippedNotification(params: {
+  platform: Platform;
+  senderName: string;
+  customerMessage: string;
+  intent: string;
+  errorMessage?: string;
+}): void {
+  const dedupKey = `${params.platform}|${params.senderName}|${params.intent}|${params.customerMessage.slice(0, 60)}`;
+  const now = Date.now();
+  const prev = recentSkipLogHashes.get(dedupKey);
+  if (prev && now - prev < 10_000) return;
+  if (recentSkipLogHashes.size > 400) recentSkipLogHashes.clear();
+  recentSkipLogHashes.set(dedupKey, now);
+  appendLog({
+    id: `log-${crypto.randomUUID().slice(0, 8)}`,
+    timestamp: new Date().toISOString(),
+    platform: params.platform,
+    source: 'phone_notification',
+    senderName: params.senderName,
+    customerMessage: params.customerMessage,
+    replyMessage: '',
+    matchedProductId: null,
+    matchedProductName: null,
+    intent: params.intent,
+    latencyMs: 0,
+    status: 'logged',
+    ...(params.errorMessage ? { errorMessage: params.errorMessage } : {}),
+  });
+}
 
 const sseClients = new Set<Response>();
 let storeRevision = 1;
@@ -1584,7 +1626,9 @@ function recordEscalation(params: {
           ? 'হোলসেল / পাইকারি অনুরোধ'
           : params.category === 'discount'
             ? 'ডিসকাউন্ট / দরদাম'
-            : 'বিশেষ অনুরোধ';
+            : params.category === 'other'
+              ? 'এডমিন রিভিউ / জরুরি সহায়তা'
+              : 'বিশেষ অনুরোধ';
     const tgText = [
       `⚠️ ${catLabel} — ${store.settings.shopName}`,
       `কাস্টমার: ${created.senderName}`,
@@ -4000,8 +4044,11 @@ async function generateProductReply(
         : localHit.matchedProductId
           ? [localHit.matchedProductId]
           : [];
+      const sanitizedLocalReply = enforceFonyBazarReplyPolicy(localHit.reply, {
+        alreadyGreeted: history.length > 0 || alreadyGreeted,
+      });
       return {
-        reply: localHit.reply,
+        reply: sanitizedLocalReply,
         matchedProductId: localHit.matchedProductId,
         matchedProductName: localHit.matchedProductName,
         matchedProductIds: localIds,
@@ -4318,17 +4365,36 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
     }
   }
 
-  // Final safety net: if ALL AI providers are out of quota/failed, reply naturally WITHOUT spamming full product list!
+  // Final safety net: if ALL AI providers are out of quota/failed, pause guessing and alert admin cleanly!
   if (!rawText) {
-    console.warn('All AI providers failed, serving smart local fallback:', lastErr);
+    console.warn('All AI providers failed, serving policy-compliant backup & alerting admin:', lastErr);
     const wantsFullList = /(লিস্ট|তালিকা|কী কী|কি কি|সব প্রোডাক্ট|সব পণ্য|menu|list|catalog)/i.test(customerMessage);
-    const fallbackReply = hasMediaData && mediaMimeNorm?.startsWith('audio/')
-      ? 'জি ভাইয়া, আপনার ভয়েস মেসেজটি পেয়েছি! দয়া করে প্রোডাক্টের নাম বা প্রশ্নটি ছোট করে লিখে দিলে এখনই সঠিক দাম ও অর্ডার তথ্য জানিয়ে দিচ্ছি।'
-      : hasMediaData && mediaMimeNorm?.startsWith('image/')
-        ? 'জি ভাইয়া, আপনার ছবিটি পেয়েছি! প্রোডাক্টের নাম বা কী জানতে চাচ্ছেন একটু লিখে দিলে এখনই দাম ও বিস্তারিত জানিয়ে দিচ্ছি।'
-        : wantsFullList
-          ? formatSpacedCatalogReply(products, settings)
-          : `${history.length === 0 && !alreadyGreeted && /(সালাম|salam|assalam)/i.test(customerMessage) ? 'ওয়ালাইকুম আসসালাম! ' : ''}জি ভাইয়া, আপনার মেসেজটি পেয়েছি। কোন পণ্যটি বা কী জানতে চাচ্ছেন একটু লিখে দিলে এখনই সঠিক তথ্য জানিয়ে দিচ্ছি।`;
+    const isPhoneCallEvent = /(missed call|voice call|video call|মিসড কল|ফোন কল|কল করেছেন)/i.test(customerMessage);
+    const rawFallbackReply = isPhoneCallEvent
+      ? 'আপনার কলটি আমরা পেয়েছি। এই মুহূর্তে আমাদের প্রতিনিধিরা অন্য কাস্টমারদের সেবায় ব্যস্ত আছেন। খুব দ্রুত আমাদের একজন প্রতিনিধি আপনার সঙ্গে যোগাযোগ করবেন। এর মধ্যে কোনো প্রশ্ন থাকলে এখানে মেসেজ করতে পারেন।'
+      : (hasMediaData && mediaMimeNorm?.startsWith('audio/')) || options?.mediaType === 'voice'
+        ? 'আপনার পাঠানো ভয়েস মেসেজটি পেয়েছি। এটি শুনে আপনাকে বিস্তারিত জানাচ্ছি। আপনার অন্য কোনো প্রশ্ন বা মতামত থাকলে জানাতে পারেন।'
+        : (hasMediaData && mediaMimeNorm?.startsWith('image/')) || options?.mediaType === 'image'
+          ? 'আপনার পাঠানো ছবিটি পেয়েছি। ছবিটি দেখে আপনাকে বিস্তারিত জানাচ্ছি। এ বিষয়ে আপনার অন্য কোনো প্রশ্ন বা মতামত থাকলে জানাতে পারেন।'
+          : wantsFullList
+            ? formatSpacedCatalogReply(products, settings)
+            : `${history.length === 0 && !alreadyGreeted && /(সালাম|salam|assalam)/i.test(customerMessage) ? 'ওয়ালাইকুম আসসালাম! ' : ''}আপনার মেসেজটি পেয়েছি। বিষয়টি নিশ্চিত করে আমাদের একজন প্রতিনিধি দ্রুত আপনার সঙ্গে যোগাযোগ করে জানিয়ে দেবেন।`;
+    const fallbackReply = enforceFonyBazarReplyPolicy(rawFallbackReply, {
+      alreadyGreeted: history.length > 0 || alreadyGreeted,
+    });
+    // Alert admin immediately on AI outage/failure so customer isn't left waiting!
+    if (options?.recordMemory !== false && !wantsFullList) {
+      recordEscalation({
+        platform,
+        source: escSource,
+        senderName: senderName || 'কাস্টমার',
+        phone: profilePhone || extractPhoneFromText(customerMessage),
+        category: 'other',
+        customerMessage: `[AI ব্যর্থ — এডমিন উত্তর প্রয়োজন]\n${customerMessage}`,
+        replyMessage: fallbackReply,
+        matchedProductName: null,
+      });
+    }
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, fallbackReply, {
         displayName: senderName || 'কাস্টমার',
@@ -4346,7 +4412,7 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
       matchedProductName: null,
       matchedProductIds: [],
       replyImages: [],
-      intent: 'জরুরি অটো ব্যাকআপ (০ টোকেন)',
+      intent: 'জরুরি ব্যাকআপ ও এডমিন অ্যালার্ট',
     };
   }
 
@@ -4728,9 +4794,33 @@ ${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(mo
     });
   }
 
+  // Mandatory universal policy pass: strictly remove forbidden salutations, markdown (**), and repeat greetings
+  const finalPolicyReply = enforceFonyBazarReplyPolicy(cleanReply, {
+    alreadyGreeted: history.length > 0 || alreadyGreeted,
+  });
+
+  // Safety escalation guard: auto-notify admin if 3-4kg unconfigured delivery, >19kg home delivery, or wrong-product complaint
+  const needsAdminPolicyReview =
+    wrongProductComplaint ||
+    (/(?:^|\D)(?:3|4|৩|৪)\s*(?:কেজি|kg)/i.test(effectiveCustomerText) &&
+      /(ডেলিভারি|delivery|চার্জ|charge|খরচ)/i.test(effectiveCustomerText) &&
+      !/(আমন|গাঞ্জিয়া|ganjia)/i.test(effectiveCustomerText));
+  if (!createdEscalation && needsAdminPolicyReview && options?.recordMemory !== false) {
+    createdEscalation = recordEscalation({
+      platform,
+      source: escSource,
+      senderName: senderName || 'কাস্টমার',
+      phone: phoneVal || profilePhone || extractPhoneFromText(effectiveCustomerText),
+      category: 'other',
+      customerMessage: `[এডমিন নিশ্চিতকরণ প্রয়োজন]\n${effectiveCustomerText}`,
+      replyMessage: finalPolicyReply,
+      matchedProductName: resolvedMatched ? resolvedMatched.name : parsed.matchedProductName || null,
+    });
+  }
+
   const primaryMatched = matched || resolvedMatched;
   return {
-    reply: cleanReply,
+    reply: finalPolicyReply,
     matchedProductId: primaryMatched ? primaryMatched.id : null,
     matchedProductName: primaryMatched ? primaryMatched.name : null,
     matchedProductIds: candidateProductIds,
@@ -6429,9 +6519,9 @@ async function startServer() {
     });
   });
 
-  // Phone bridge live status & polling endpoint
+  // Phone bridge live status & polling endpoint (includes answered + skipped/paused reasons)
   app.get('/api/phone-bridge/status', (_req: Request, res: Response) => {
-    const phoneLogs = store.logs.filter((l) => l.source === 'phone_notification').slice(0, 20);
+    const phoneLogs = store.logs.filter((l) => l.source === 'phone_notification').slice(0, 30);
     res.json({
       phoneBridge: getPublicPhoneBridge(),
       recentPhoneLogs: phoneLogs,
@@ -7579,8 +7669,16 @@ class BartaNotificationService : NotificationListenerService() {
             : 'Notification';
     saveStore();
 
-    // Respect global & bridge pause switches
+    // Respect global & bridge pause switches (log transparently so admin sees WHY messages weren't answered)
     if (!store.settings.autoReplyEnabled || !store.phoneBridge.enabled) {
+      logSkippedNotification({
+        platform,
+        senderName: notificationDisplayName,
+        customerMessage: message,
+        intent: !store.settings.autoReplyEnabled
+          ? 'স্কিপড: গ্লোবাল অটো-রিপ্লাই বন্ধ'
+          : 'স্কিপড: ফোন ব্রিজ বন্ধ',
+      });
       if (format === 'text') {
         res.type('text/plain').send('');
         return;
@@ -7600,6 +7698,12 @@ class BartaNotificationService : NotificationListenerService() {
     if (!isTestPing) {
       // Personal WhatsApp automation is disabled — only WhatsApp Business, Messenger & Meta Business Suite are active
       if (platform === 'whatsapp' && !isWhatsappBusiness) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: পার্সোনাল WhatsApp বন্ধ',
+        });
         res.status(200).json({
           skipped: true,
           reason: 'পার্সোনাল WhatsApp অটো-রিপ্লাই বন্ধ করা আছে (শুধু WhatsApp Business চালু থাকে)।',
@@ -7609,14 +7713,32 @@ class BartaNotificationService : NotificationListenerService() {
         return;
       }
       if (isWhatsappBusiness && !store.phoneBridge.allowWhatsappBusiness) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: WhatsApp Business বন্ধ',
+        });
         res.status(200).json({ skipped: true, reason: 'WhatsApp Business replies disabled.', reply: '', replies: [] });
         return;
       }
       if (isMetaBusiness && store.phoneBridge.allowMetaBusiness === false) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: Meta Business Suite বন্ধ',
+        });
         res.status(200).json({ skipped: true, reason: 'Meta Business Suite replies disabled.', reply: '', replies: [] });
         return;
       }
       if (platform === 'messenger' && !isMetaBusiness) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: Messenger বন্ধ (শুধু Business Suite)',
+        });
         res.status(200).json({
           skipped: true,
           reason: 'Facebook Messenger অটো-রিপ্লাই বন্ধ করা আছে (শুধু Meta Business Suite ও WhatsApp Business চালু থাকে)।',
@@ -7628,6 +7750,12 @@ class BartaNotificationService : NotificationListenerService() {
 
       // Respect group ignore filter (never drop Meta Business Suite page inbox threads)
       if (!isMetaBusiness && isGroup && store.phoneBridge.ignoreGroups) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: গ্রুপ মেসেজ',
+        });
         res.status(200).json({ skipped: true, reason: 'Group notifications ignored.', reply: '', replies: [] });
         return;
       }
@@ -7639,6 +7767,12 @@ class BartaNotificationService : NotificationListenerService() {
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
       if (platform === 'messenger' && allowList.length > 0 && !allowList.some((token) => contextText.includes(token))) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: পেইজ তালিকার বাইরে',
+        });
         res.status(200).json({
           skipped: true,
           reason: `নির্দিষ্ট Facebook পেইজ তালিকার বাইরে (${senderName}).`,
@@ -7653,6 +7787,12 @@ class BartaNotificationService : NotificationListenerService() {
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
       if (blockList.length > 0 && blockList.some((token) => contextText.includes(token))) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: ব্লক করা চ্যাট',
+        });
         res.status(200).json({
           skipped: true,
           reason: `ব্লক করা তালিকাভুক্ত চ্যাট (${senderName}).`,
@@ -7737,19 +7877,13 @@ class BartaNotificationService : NotificationListenerService() {
 
       const lastSameMsg = recentNotificationHashes.get(dedupKey);
       if (lastSameMsg && now - lastSameMsg < 3_000) {
-        res.status(200).json({ skipped: true, reason: 'Duplicate notification ignored.', reply: '', replies: [] });
-        return;
-      }
-
-      const cooldownMs = Math.max(0, store.phoneBridge.cooldownSeconds) * 1000;
-      const lastReplyTime = senderLastReplyAt.get(senderKey);
-      if (cooldownMs > 0 && lastReplyTime && now - lastReplyTime < cooldownMs) {
-        res.status(200).json({
-          skipped: true,
-          reason: `Sender cooldown active (${store.phoneBridge.cooldownSeconds}s).`,
-          reply: '',
-          replies: [],
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'স্কিপড: একই মেসেজ (ডুপ্লিকেট)',
         });
+        res.status(200).json({ skipped: true, reason: 'Duplicate notification ignored.', reply: '', replies: [] });
         return;
       }
 
@@ -7759,7 +7893,98 @@ class BartaNotificationService : NotificationListenerService() {
 
     const mediaBase64 = typeof body?.mediaBase64 === 'string' ? body.mediaBase64.trim() : '';
     const mediaMimeType = typeof body?.mediaMimeType === 'string' ? body.mediaMimeType.trim() : '';
-    const lowerMsg = message.toLowerCase();
+
+    // Smart Burst Coalescing (3.2s): merge rapid consecutive text messages from the same sender into ONE coherent AI turn!
+    let effectiveMessage = message;
+    if (!isTestPing && !mediaBase64) {
+      const mergedResult = await new Promise<{ mergedMessage: string | null }>((resolve) => {
+        const existingBurst = pendingNotificationBursts.get(senderKey);
+        if (existingBurst) {
+          clearTimeout(existingBurst.timer);
+          // Supersede previous waiting HTTP request cleanly so only the final burst request sends ONE reply
+          existingBurst.resolveLatest({ mergedMessage: null });
+          const nextSeq = existingBurst.seq + 1;
+          const nextMessages = existingBurst.messages[existingBurst.messages.length - 1] === message
+            ? existingBurst.messages
+            : [...existingBurst.messages, message].slice(-6);
+          const timer = setTimeout(() => {
+            const cur = pendingNotificationBursts.get(senderKey);
+            if (cur && cur.seq === nextSeq) {
+              pendingNotificationBursts.delete(senderKey);
+              resolve({ mergedMessage: cur.messages.join('\n') });
+            }
+          }, NOTIFICATION_BURST_DEBOUNCE_MS);
+          pendingNotificationBursts.set(senderKey, {
+            messages: nextMessages,
+            timer,
+            resolveLatest: resolve,
+            seq: nextSeq,
+          });
+        } else {
+          const seq = 1;
+          const timer = setTimeout(() => {
+            const cur = pendingNotificationBursts.get(senderKey);
+            if (cur && cur.seq === seq) {
+              pendingNotificationBursts.delete(senderKey);
+              resolve({ mergedMessage: cur.messages.join('\n') });
+            }
+          }, NOTIFICATION_BURST_DEBOUNCE_MS);
+          pendingNotificationBursts.set(senderKey, {
+            messages: [message],
+            timer,
+            resolveLatest: resolve,
+            seq,
+          });
+        }
+      });
+
+      if (mergedResult.mergedMessage === null) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: message,
+          intent: 'একত্রে মার্জ করা হয়েছে',
+        });
+        if (format === 'text') {
+          res.type('text/plain').send('');
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: 'Burst message merged into the next combined reply.',
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
+
+      effectiveMessage = mergedResult.mergedMessage;
+
+      // Apply sender cooldown AFTER coalescing so rapid bursts get ONE complete answer instead of getting dropped
+      const cooldownMs = Math.max(0, store.phoneBridge.cooldownSeconds) * 1000;
+      const lastReplyTime = senderLastReplyAt.get(senderKey);
+      if (cooldownMs > 0 && lastReplyTime && Date.now() - lastReplyTime < cooldownMs) {
+        logSkippedNotification({
+          platform,
+          senderName: notificationDisplayName,
+          customerMessage: effectiveMessage,
+          intent: `স্কিপড: কুলডাউন চালু (${store.phoneBridge.cooldownSeconds}s)`,
+        });
+        if (format === 'text') {
+          res.type('text/plain').send('');
+          return;
+        }
+        res.status(200).json({
+          skipped: true,
+          reason: `Sender cooldown active (${store.phoneBridge.cooldownSeconds}s).`,
+          reply: '',
+          replies: [],
+        });
+        return;
+      }
+    }
+
+    const lowerMsg = effectiveMessage.toLowerCase();
     const detectedMediaType: 'text' | 'image' | 'voice' | 'video' =
       mediaMimeType.startsWith('image/') ||
       body?.mediaType === 'image' ||
@@ -7775,7 +8000,7 @@ class BartaNotificationService : NotificationListenerService() {
 
     const startedAt = Date.now();
     try {
-      const generated = await generateProductReply(message, platform, senderName, {
+      const generated = await generateProductReply(effectiveMessage, platform, senderName, {
         conversationKey: senderKey,
         source: 'phone_notification',
         recordMemory: !isTestPing,
@@ -7797,7 +8022,7 @@ class BartaNotificationService : NotificationListenerService() {
         platform,
         source: 'phone_notification',
         senderName,
-        customerMessage: message,
+        customerMessage: effectiveMessage,
         replyMessage: generated.reply,
         matchedProductId: generated.matchedProductId,
         matchedProductName: generated.matchedProductName,

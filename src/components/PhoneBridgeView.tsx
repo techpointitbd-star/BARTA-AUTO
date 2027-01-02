@@ -793,23 +793,47 @@ export function PhoneBridgeView({
                 সেট করে একটি মেসেজ পাঠান।
               </p>
             ) : (
-              <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-                {livePhoneLogs.slice(0, 6).map((item) => (
-                  <div key={item.id} className="py-3 text-xs space-y-1">
-                    <div className="flex items-center justify-between gap-2 text-slate-500">
-                      <span className="font-medium text-slate-800 truncate">
-                        {item.senderName}
-                      </span>
-                      <span className="tabular-nums shrink-0">
-                        {item.platform === 'whatsapp' ? 'WA Business' : item.platform === 'messenger' ? 'Business Suite' : 'নোটিফিকেশন'}
-                        {' · '}
-                        {(item.latencyMs / 1000).toFixed(1)}s
-                      </span>
+              <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                {livePhoneLogs.slice(0, 15).map((item) => {
+                  const isSkipped = item.status === 'logged' || !item.replyMessage;
+                  const timeStr = new Date(item.timestamp).toLocaleTimeString('bn-BD', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  return (
+                    <div
+                      key={item.id}
+                      className={`py-3 text-xs space-y-1 ${isSkipped ? 'opacity-90' : ''}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-slate-500">
+                        <span className="font-semibold text-slate-800 truncate">
+                          {item.senderName}
+                        </span>
+                        <span className="tabular-nums shrink-0">
+                          {timeStr} ·{' '}
+                          {item.platform === 'whatsapp'
+                            ? 'WA Business'
+                            : item.platform === 'messenger'
+                              ? 'Business Suite'
+                              : 'নোটিফিকেশন'}
+                          {!isSkipped ? ` · ${(item.latencyMs / 1000).toFixed(1)}s` : ''}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 line-clamp-2 whitespace-pre-line">
+                        {item.customerMessage}
+                      </p>
+                      {isSkipped ? (
+                        <p className="text-amber-700 font-medium">
+                          {item.intent || 'স্কিপড / বিরতি'}
+                        </p>
+                      ) : (
+                        <p className="text-teal-800 line-clamp-2 whitespace-pre-line">
+                          {item.replyMessage}
+                        </p>
+                      )}
                     </div>
-                    <p className="text-slate-600 line-clamp-1">{item.customerMessage}</p>
-                    <p className="text-teal-800 line-clamp-2">{item.replyMessage}</p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

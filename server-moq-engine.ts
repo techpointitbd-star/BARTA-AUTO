@@ -391,7 +391,7 @@ export function detectProductAmbiguity(clauseOrText: string, products: Product[]
       return {
         groupLabel: 'আমন লাল চাল (ফুল নাকি হাফ ফাইবার?)',
         options: opts,
-        message: `ভাইয়া, আমন লাল চালে ফুল ফাইবার ও হাফ ফাইবার দুটোই আছে (${priceNote})। আপনার কোনটা লাগবে আর কতটুকু?`,
+        message: `আমন লাল চালে ফুল ফাইবার ও হাফ ফাইবার দুটোই আছে (${priceNote})। আপনার কোনটি লাগবে এবং কতটুকু?`,
       };
     }
   }
@@ -412,7 +412,7 @@ export function detectProductAmbiguity(clauseOrText: string, products: Product[]
       return {
         groupLabel: 'গাঞ্জিয়া চিকন লাল চাল (ফুল নাকি হাফ ফাইবার?)',
         options: opts,
-        message: `ভাইয়া, গাঞ্জিয়া চিকন লাল চালে ফুল ফাইবার ও হাফ ফাইবার দুটোই আছে (${priceNote})। আপনার কোনটা লাগবে আর কতটুকু?`,
+        message: `গাঞ্জিয়া চিকন লাল চালে ফুল ফাইবার ও হাফ ফাইবার দুটোই আছে (${priceNote})। আপনার কোনটি লাগবে এবং কতটুকু?`,
       };
     }
   }
@@ -842,17 +842,17 @@ export function formatMoqSummaryReply(
     }
     const mixedHint =
       hints.length > 0 ? ` তবে ${hints.join(' অথবা ')} ইচ্ছামতো কম পরিমাণেও নিতে পারবেন।` : '';
-    return `ভাইয়া, ${shortItems} নিতে হয়।${mixedHint} কতটুকু দেবো জানাবেন?`;
+    return `${shortItems} নিতে হয়।${mixedHint} কতটুকু দেবো জানাবেন?`;
   }
 
   if (validation.items.length === 1) {
     const it = validation.items[0];
     const deliveryText = deliveryPair.isFree
-      ? 'ডেলিভারি চার্জ ফ্রি।'
-      : 'দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।';
+      ? 'এই প্যাকেজে ডেলিভারি চার্জ সম্পূর্ণ ফ্রি।'
+      : 'পণ্যের দামের সঙ্গে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দিচ্ছি।';
     return [
-      `জি ভাইয়া, ${it.product.name} ${it.rawQtyText} মোট ৳${formatNumberBn(it.lineTotal)}। ${deliveryText}`,
-      'অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নাম্বারটা দিন।',
+      `${it.product.name} ${it.rawQtyText} — মোট ৳${formatNumberBn(it.lineTotal)}। ${deliveryText}`,
+      'অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নাম্বারটি দিন।',
     ].join('\n');
   }
 
@@ -861,14 +861,14 @@ export function formatMoqSummaryReply(
   });
 
   const deliveryText = deliveryPair.isFree
-    ? 'ডেলিভারি চার্জ ফ্রি।'
-    : 'দামের সাথে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দেয়া হবে।';
+    ? 'এই প্যাকেজে ডেলিভারি চার্জ সম্পূর্ণ ফ্রি।'
+    : 'পণ্যের দামের সঙ্গে ডেলিভারি চার্জ যুক্ত হবে। আপনার ঠিকানা দিলে ডেলিভারি চার্জ হিসাব করে জানিয়ে দিচ্ছি।';
 
   return [
-    'জি ভাইয়া, আপনার হিসাব:',
+    'আপনার হিসাব:',
     itemLines.join('\n'),
     `মোট ৳${formatNumberBn(validation.subtotal)}। ${deliveryText}`,
-    'কনফার্ম করতে নাম, ঠিকানা আর ফোন নাম্বারটা দিন।',
+    'কনফার্ম করতে নাম, ঠিকানা আর ফোন নাম্বারটি দিন।',
   ].join('\n');
 }
 
