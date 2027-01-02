@@ -751,11 +751,11 @@ export function computeProfitLossReport(params: {
   } = params;
   const rules = config.courierRules;
 
-  // Map per-order purchase records from Inventory (exact buying cost if logged!)
-  const orderPurchaseMap = new Map<string, number>();
+  // Map per-order purchase records from Inventory (supports full-supplier & mixed supplier + own-stock orders!)
+  const orderPurchaseRecordMap = new Map<string, import('../types').InventoryOrderPurchase>();
   for (const op of inventoryConfig?.orderPurchases || []) {
-    if (op.orderId && Number(op.totalCost) > 0) {
-      orderPurchaseMap.set(op.orderId, Math.round(Number(op.totalCost)));
+    if (op.orderId && op.source === 'supplier' && op.totalCost > 0) {
+      orderPurchaseRecordMap.set(op.orderId, op);
     }
   }
 
@@ -951,14 +951,16 @@ export function computeProfitLossReport(params: {
         }
       }
 
-      const opCost = orderPurchaseMap.get(order.id);
-      if (opCost !== undefined && opCost > 0) {
-        productCost = opCost;
+      const opRec = orderPurchaseRecordMap.get(order.id);
+      const isMixedOp = Boolean(opRec && opRec.isMixedSource);
+      const isFullSupplierOp = Boolean(opRec && !isMixedOp && opRec.totalCost > 0);
+      if (isFullSupplierOp && opRec) {
+        productCost = Math.round(opRec.totalCost);
         costFromOrderPurchase = true;
       }
 
       const allocatedPurchaseCosts: number[] = [];
-      if (costFromOrderPurchase && items.length > 0) {
+      if (isFullSupplierOp && items.length > 0) {
         let costSum = 0;
         let largestIdx = 0;
         for (let i = 0; i < items.length; i++) {
@@ -976,6 +978,35 @@ export function computeProfitLossReport(params: {
         }
       }
 
+      const usedOpIndices = new Set<number>();
+      const findMatchedOpItem = (it: OrderItem, idx: number) => {
+        if (!opRec) return null;
+        const cleanItName = normKey(it.productName);
+        if (it.productId) {
+          const foundIdx = opRec.items.findIndex(
+            (opi, j) => !usedOpIndices.has(j) && opi.productId === it.productId
+          );
+          if (foundIdx >= 0) {
+            usedOpIndices.add(foundIdx);
+            return opRec.items[foundIdx];
+          }
+        }
+        if (cleanItName) {
+          const foundIdx = opRec.items.findIndex(
+            (opi, j) => !usedOpIndices.has(j) && normKey(opi.productName) === cleanItName
+          );
+          if (foundIdx >= 0) {
+            usedOpIndices.add(foundIdx);
+            return opRec.items[foundIdx];
+          }
+        }
+        if (idx < opRec.items.length && !usedOpIndices.has(idx)) {
+          usedOpIndices.add(idx);
+          return opRec.items[idx];
+        }
+        return null;
+      };
+
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
         const qty = Math.max(0.01, Number(it.quantity) || 1);
@@ -992,13 +1023,24 @@ export function computeProfitLossReport(params: {
           costOverrides: config.productCostOverrides,
         });
 
-        const lineCost = costFromOrderPurchase
-          ? (allocatedPurchaseCosts[i] ?? 0)
-          : resolved.unitCost > 0
-            ? Math.round(resolved.unitCost * qty)
-            : 0;
-
-        if (!costFromOrderPurchase) {
+        let lineCost = 0;
+        if (isFullSupplierOp) {
+          lineCost = allocatedPurchaseCosts[i] ?? 0;
+        } else if (isMixedOp && opRec) {
+          const matchedOp = findMatchedOpItem(it, i);
+          const itemSrc = matchedOp?.source || opRec.source;
+          if (matchedOp && itemSrc === 'supplier' && matchedOp.lineCost > 0) {
+            lineCost = Math.round(matchedOp.lineCost);
+            costFromOrderPurchase = true;
+            productCost += lineCost;
+          } else if (resolved.unitCost > 0) {
+            lineCost = Math.round(resolved.unitCost * qty);
+            productCost += lineCost;
+          } else {
+            hasMissingCost = true;
+          }
+        } else {
+          lineCost = resolved.unitCost > 0 ? Math.round(resolved.unitCost * qty) : 0;
           if (resolved.unitCost > 0) {
             productCost += lineCost;
           } else {

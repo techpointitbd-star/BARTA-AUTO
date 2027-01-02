@@ -561,6 +561,10 @@ export interface InventoryOrderPurchaseItem {
   unit: InventoryUnit;
   unitCost: number;
   lineCost: number;
+  /** Item-level sourcing override so one order can mix supplier items and own-stock items */
+  source?: OrderSourcingSource;
+  /** Exact qty deducted from own warehouse stock by this sourcing record (prevents double-deducting) */
+  ownStockDeductedQty?: number;
   restockedQty?: number;
 }
 
@@ -571,6 +575,10 @@ export interface InventoryOrderPurchase {
   orderDate: string;
   customerName: string;
   source: OrderSourcingSource;
+  /** True when the order contains both supplier items and own-stock items */
+  isMixedSource?: boolean;
+  supplierItemCount?: number;
+  ownStockItemCount?: number;
   supplierId: string;
   supplierName: string;
   items: InventoryOrderPurchaseItem[];

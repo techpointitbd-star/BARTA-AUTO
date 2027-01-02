@@ -29,6 +29,7 @@ import { formatNumberBn } from '../utils/productPricing';
 import {
   computeOrderSourcingTotals,
   getDhakaDateStr,
+  getOrderPurchaseItemSource,
   inferProductUnit,
   inventoryUnitLabelBn,
   roundMoney,
@@ -54,7 +55,7 @@ interface SupplierOrdersPanelProps {
   onGoToSuppliers: () => void;
 }
 
-type OrderFilter = 'all' | 'pending' | 'due' | 'paid' | 'returned';
+type OrderFilter = 'all' | 'pending' | 'mixed' | 'due' | 'paid' | 'returned';
 
 interface DraftLineItem {
   productId: string;
@@ -62,6 +63,7 @@ interface DraftLineItem {
   quantity: string;
   unit: InventoryUnit;
   unitCost: string;
+  source: OrderSourcingSource;
 }
 
 interface OrderDraft {
@@ -162,6 +164,8 @@ export function SupplierOrdersPanel({
       const rec = recordByOrderId.get(order.id);
       if (filter === 'pending') {
         if (order.status === 'cancelled' || rec) return false;
+      } else if (filter === 'mixed') {
+        if (!rec || !rec.isMixedSource) return false;
       } else if (filter === 'due') {
         if (!rec || rec.source !== 'supplier' || rec.dueAmount <= 0 || rec.returnDisposition === 'returned_to_supplier') {
           return false;
@@ -206,6 +210,7 @@ export function SupplierOrdersPanel({
           quantity: String(it.quantity),
           unit: it.unit,
           unitCost: String(it.unitCost || ''),
+          source: getOrderPurchaseItemSource(it, existing.source),
         })),
         paymentStatus: existing.paymentStatus,
         paidAmount: existing.paidAmount > 0 ? String(existing.paidAmount) : '',
@@ -237,6 +242,7 @@ export function SupplierOrdersPanel({
         quantity: String(it.quantity || 1),
         unit,
         unitCost: suggested > 0 ? String(suggested) : '',
+        source: 'supplier',
       };
     });
 
@@ -254,12 +260,76 @@ export function SupplierOrdersPanel({
     });
   }
 
+  function setAllDraftItemsSource(nextSource: OrderSourcingSource) {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const items = prev.items.map((it) => {
+        if (nextSource === 'supplier' && it.productId && !(Number(it.unitCost) > 0)) {
+          const suggested = suggestProductBuyCost(
+            inventoryConfig,
+            it.productId,
+            prev.supplierId
+          );
+          return {
+            ...it,
+            source: nextSource,
+            unitCost: suggested > 0 ? String(suggested) : it.unitCost,
+          };
+        }
+        return { ...it, source: nextSource };
+      });
+      return { ...prev, source: nextSource, items };
+    });
+  }
+
+  function autoSeparateOwnStockItems() {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const stateMap = new Map(
+        inventoryConfig.itemStates.map((st) => [st.productId, st])
+      );
+      const items = prev.items.map((it) => {
+        const st = it.productId ? stateMap.get(it.productId) : undefined;
+        if (st && st.stockMode !== 'supplier') {
+          return { ...it, source: 'own_stock' as OrderSourcingSource };
+        }
+        return it;
+      });
+      const hasSup = items.some((it) => it.source === 'supplier');
+      return { ...prev, source: hasSup ? 'supplier' : 'own_stock', items };
+    });
+  }
+
+  function toggleDraftItemSource(idx: number, nextSource: OrderSourcingSource) {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const items = prev.items.map((it, i) => {
+        if (i !== idx) return it;
+        if (nextSource === 'supplier' && it.productId && !(Number(it.unitCost) > 0)) {
+          const suggested = suggestProductBuyCost(
+            inventoryConfig,
+            it.productId,
+            prev.supplierId
+          );
+          return {
+            ...it,
+            source: nextSource,
+            unitCost: suggested > 0 ? String(suggested) : it.unitCost,
+          };
+        }
+        return { ...it, source: nextSource };
+      });
+      const hasSup = items.some((it) => it.source === 'supplier');
+      return { ...prev, source: hasSup ? 'supplier' : 'own_stock', items };
+    });
+  }
+
   function handleSupplierChange(supplierId: string) {
     setDraft((prev) => {
       if (!prev) return prev;
-      // Refresh blank or previously suggested unit costs when switching suppliers
+      // Refresh blank or previously suggested unit costs when switching suppliers (only supplier items)
       const updatedItems = prev.items.map((it) => {
-        if (!it.productId || Number(it.unitCost) > 0) return it;
+        if (it.source !== 'supplier' || !it.productId || Number(it.unitCost) > 0) return it;
         const suggested = suggestProductBuyCost(inventoryConfig, it.productId, supplierId);
         return suggested > 0 ? { ...it, unitCost: String(suggested) } : it;
       });
@@ -283,7 +353,8 @@ export function SupplierOrdersPanel({
         productName: it.productName.trim() || 'পণ্য',
         quantity: Math.max(0, roundQty(Number(it.quantity) || 0, 0)),
         unit: it.unit,
-        unitCost: draft.source === 'own_stock' ? 0 : roundMoney(Number(it.unitCost) || 0, 0),
+        unitCost: it.source === 'own_stock' ? 0 : roundMoney(Number(it.unitCost) || 0, 0),
+        source: it.source,
       }))
       .filter((it) => it.quantity > 0);
 
@@ -292,15 +363,18 @@ export function SupplierOrdersPanel({
       return;
     }
 
-    const totalCost =
-      draft.source === 'own_stock'
-        ? 0
-        : roundMoney(
-            cleanedItems.reduce((s, it) => s + it.quantity * it.unitCost, 0),
-            0
-          );
+    const supplierItemsCount = cleanedItems.filter((it) => it.source === 'supplier').length;
+    const effectiveSource: OrderSourcingSource =
+      supplierItemsCount > 0 ? 'supplier' : 'own_stock';
+    const totalCost = roundMoney(
+      cleanedItems.reduce(
+        (s, it) => (it.source === 'own_stock' ? s : s + it.quantity * it.unitCost),
+        0
+      ),
+      0
+    );
 
-    if (draft.source === 'supplier' && !draft.supplierId && inventoryConfig.suppliers.length > 0) {
+    if (effectiveSource === 'supplier' && !draft.supplierId && inventoryConfig.suppliers.length > 0) {
       onError('অনুগ্রহ করে সাপ্লায়ার নির্বাচন করুন।');
       return;
     }
@@ -313,12 +387,12 @@ export function SupplierOrdersPanel({
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            source: draft.source,
-            supplierId: draft.supplierId,
+            source: effectiveSource,
+            supplierId: effectiveSource === 'supplier' ? draft.supplierId : '',
             items: cleanedItems,
             paymentStatus: draft.paymentStatus,
             paidAmount:
-              draft.paymentStatus === 'partial'
+              effectiveSource === 'supplier' && draft.paymentStatus === 'partial'
                 ? Math.min(totalCost, roundMoney(Number(draft.paidAmount) || 0, 0))
                 : undefined,
             paymentMethod: draft.paymentMethod,
@@ -393,16 +467,40 @@ export function SupplierOrdersPanel({
     }
   }
 
-  const draftTotalCost = useMemo(() => {
-    if (!draft || draft.source === 'own_stock') return 0;
-    return roundMoney(
+  const draftStats = useMemo(() => {
+    if (!draft) {
+      return { supplierCount: 0, ownCount: 0, isMixed: false, totalCost: 0, hasSupplierOwnHint: false };
+    }
+    const supplierCount = draft.items.filter((it) => it.source === 'supplier').length;
+    const ownCount = draft.items.length - supplierCount;
+    const totalCost = roundMoney(
       draft.items.reduce(
-        (s, it) => s + (Number(it.quantity) || 0) * (Number(it.unitCost) || 0),
+        (s, it) =>
+          it.source === 'own_stock'
+            ? s
+            : s + (Number(it.quantity) || 0) * (Number(it.unitCost) || 0),
         0
       ),
       0
     );
-  }, [draft]);
+    const stateMap = new Map(
+      inventoryConfig.itemStates.map((st) => [st.productId, st])
+    );
+    const hasSupplierOwnHint = draft.items.some((it) => {
+      if (it.source !== 'supplier' || !it.productId) return false;
+      const st = stateMap.get(it.productId);
+      return Boolean(st && st.stockMode !== 'supplier');
+    });
+    return {
+      supplierCount,
+      ownCount,
+      isMixed: supplierCount > 0 && ownCount > 0,
+      totalCost,
+      hasSupplierOwnHint,
+    };
+  }, [draft, inventoryConfig.itemStates]);
+
+  const draftTotalCost = draftStats.totalCost;
 
   return (
     <div className="space-y-4">
@@ -465,6 +563,7 @@ export function SupplierOrdersPanel({
             [
               { key: 'all', label: 'সব অর্ডার' },
               { key: 'pending', label: `এন্ট্রি বাকি (${formatNumberBn(pendingEntryCount)})` },
+              { key: 'mixed', label: `মিক্সড (${formatNumberBn(totals.mixedOrderCount)})` },
               { key: 'due', label: `বাকি আছে (${formatNumberBn(totals.dueOrderCount)})` },
               { key: 'paid', label: 'পেইড' },
               { key: 'returned', label: 'রিটার্ন / ক্যানসেল' },
@@ -615,14 +714,22 @@ export function SupplierOrdersPanel({
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
                       <span className="font-semibold text-slate-900">
-                        {rec.source === 'supplier'
-                          ? `সাপ্লায়ার: ${rec.supplierName}`
-                          : 'নিজের স্টক থেকে'}
+                        {rec.isMixedSource
+                          ? `মিক্সড · সাপ্লায়ার: ${rec.supplierName}`
+                          : rec.source === 'supplier'
+                            ? `সাপ্লায়ার: ${rec.supplierName}`
+                            : 'নিজের স্টক থেকে'}
                       </span>
+                      {rec.isMixedSource && (
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-800">
+                          {formatNumberBn(rec.supplierItemCount || 0)} সাপ্লায়ার •{' '}
+                          {formatNumberBn(rec.ownStockItemCount || 0)} নিজের স্টক (বিল বাদ)
+                        </span>
+                      )}
                       {rec.source === 'supplier' && (
                         <>
-                          <span>কেনা বিল: {fmtMoney(rec.totalCost)}</span>
-                          {rec.returnDisposition !== 'returned_to_supplier' && (
+                          <span>সাপ্লায়ার বিল: {fmtMoney(rec.totalCost)}</span>
+                          {!rec.isMixedSource && rec.returnDisposition !== 'returned_to_supplier' && (
                             <span
                               className={
                                 orderProfit >= 0
@@ -681,29 +788,35 @@ export function SupplierOrdersPanel({
                 {isEditing && draft && (
                   <div className="mt-3 space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setDraft({ ...draft, source: 'supplier' })}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                            draft.source === 'supplier'
+                          onClick={() => setAllDraftItemsSource('supplier')}
+                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                            draftStats.ownCount === 0
                               ? 'bg-[#0f766e] text-white'
-                              : 'border border-slate-200 bg-white text-slate-700'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          সাপ্লায়ার থেকে কিনেছি
+                          সব সাপ্লায়ার
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDraft({ ...draft, source: 'own_stock' })}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                            draft.source === 'own_stock'
+                          onClick={() => setAllDraftItemsSource('own_stock')}
+                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                            draftStats.supplierCount === 0
                               ? 'bg-[#0f766e] text-white'
-                              : 'border border-slate-200 bg-white text-slate-700'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          নিজের স্টক থেকে
+                          সব নিজের স্টক
                         </button>
+                        {draftStats.isMixed && (
+                          <span className="text-[11px] font-semibold text-slate-700 pl-1 tabular-nums">
+                            মিক্সড: {formatNumberBn(draftStats.supplierCount)} সাপ্লায়ার ·{' '}
+                            {formatNumberBn(draftStats.ownCount)} নিজের
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -711,13 +824,13 @@ export function SupplierOrdersPanel({
                           setEditingOrderId(null);
                           setDraft(null);
                         }}
-                        className="rounded-lg p-1 text-slate-500 hover:bg-white"
+                        className="rounded-lg p-1 text-slate-500 hover:bg-white cursor-pointer"
                       >
                         <X className="h-4 w-4" />
                       </button>
                     </div>
 
-                    {draft.source === 'supplier' && (
+                    {draftStats.supplierCount > 0 && (
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <label className="block text-xs font-medium text-slate-700">
                           কোন সাপ্লায়ার?
@@ -759,99 +872,158 @@ export function SupplierOrdersPanel({
                       </div>
                     )}
 
-                    {/* Product Lines */}
+                    {/* Product Lines with Per-Item Supplier / Own Stock Toggle */}
                     <div className="space-y-2">
-                      <p className="text-xs font-semibold text-slate-700">
-                        অর্ডারের পণ্য ও {draft.source === 'supplier' ? 'সাপ্লায়ার কেনা দর' : 'পরিমাণ'}
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-700">
+                          প্রতিটি পণ্যের উৎস ঠিক করুন — নিজের স্টকের পণ্য সাপ্লায়ারের বিল থেকে অটো বাদ যাবে
+                        </p>
+                        {draftStats.hasSupplierOwnHint && (
+                          <button
+                            type="button"
+                            onClick={autoSeparateOwnStockItems}
+                            className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                          >
+                            নিজের স্টকের পণ্য আলাদা করুন →
+                          </button>
+                        )}
+                      </div>
                       {draft.items.map((item, idx) => {
-                        const lineTotal =
-                          draft.source === 'supplier'
-                            ? roundMoney(
-                                (Number(item.quantity) || 0) * (Number(item.unitCost) || 0),
-                                0
-                              )
-                            : 0;
+                        const isOwn = item.source === 'own_stock';
+                        const lineTotal = isOwn
+                          ? 0
+                          : roundMoney(
+                              (Number(item.quantity) || 0) * (Number(item.unitCost) || 0),
+                              0
+                            );
                         return (
                           <div
                             key={`${item.productId}-${idx}`}
-                            className="grid grid-cols-12 items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs"
+                            className={`rounded-lg border p-2.5 text-xs transition ${
+                              isOwn
+                                ? 'border-slate-200 bg-slate-100/80'
+                                : 'border-slate-200 bg-white'
+                            }`}
                           >
-                            <div className="col-span-12 font-semibold text-slate-900 sm:col-span-4">
-                              {item.productName}
-                            </div>
-                            <div className="col-span-4 sm:col-span-2">
-                              <input
-                                type="number"
-                                step="0.1"
-                                min="0.1"
-                                value={item.quantity}
-                                onChange={(e) =>
-                                  updateDraftItem(idx, { quantity: e.target.value })
-                                }
-                                placeholder="পরিমাণ"
-                                className="w-full rounded border border-slate-300 px-2 py-1.5 text-right text-xs"
-                              />
-                            </div>
-                            <div className="col-span-3 sm:col-span-2">
-                              <select
-                                value={item.unit}
-                                onChange={(e) =>
-                                  updateDraftItem(idx, {
-                                    unit: e.target.value as InventoryUnit,
-                                  })
-                                }
-                                className="w-full rounded border border-slate-300 bg-white px-1.5 py-1.5 text-xs"
-                              >
-                                <option value="kg">কেজি</option>
-                                <option value="l">লিটার</option>
-                                <option value="pcs">পিস</option>
-                              </select>
-                            </div>
-                            {draft.source === 'supplier' ? (
-                              <>
-                                <div className="col-span-5 sm:col-span-2">
-                                  <input
-                                    type="number"
-                                    step="0.5"
-                                    min="0"
-                                    value={item.unitCost}
-                                    onChange={(e) =>
-                                      updateDraftItem(idx, { unitCost: e.target.value })
-                                    }
-                                    placeholder={`দর/${inventoryUnitLabelBn(item.unit)}`}
-                                    className="w-full rounded border border-teal-400 px-2 py-1.5 text-right text-xs"
-                                  />
+                            <div className="grid grid-cols-12 items-center gap-2">
+                              <div className="col-span-12 flex flex-wrap items-center justify-between gap-2 sm:col-span-5">
+                                <span
+                                  className={`font-semibold ${
+                                    isOwn ? 'text-slate-600' : 'text-slate-900'
+                                  }`}
+                                >
+                                  {item.productName}
+                                </span>
+                                <div className="inline-flex rounded-md bg-slate-200/70 p-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleDraftItemSource(idx, 'supplier')}
+                                    className={`rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition ${
+                                      !isOwn
+                                        ? 'bg-[#0f766e] text-white'
+                                        : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    সাপ্লায়ার
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleDraftItemSource(idx, 'own_stock')}
+                                    className={`rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition ${
+                                      isOwn
+                                        ? 'bg-slate-800 text-white'
+                                        : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    নিজের
+                                  </button>
                                 </div>
-                                <div className="col-span-12 text-right font-bold text-slate-900 sm:col-span-2">
-                                  {fmtMoney(lineTotal)}
-                                </div>
-                              </>
-                            ) : (
-                              <div className="col-span-5 text-right text-slate-500 sm:col-span-4">
-                                নিজের স্টক
                               </div>
-                            )}
+                              <div className="col-span-3 sm:col-span-2">
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0.1"
+                                  value={item.quantity}
+                                  onChange={(e) =>
+                                    updateDraftItem(idx, { quantity: e.target.value })
+                                  }
+                                  placeholder="পরিমাণ"
+                                  className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-right text-xs tabular-nums"
+                                />
+                              </div>
+                              <div className="col-span-3 sm:col-span-1">
+                                <select
+                                  value={item.unit}
+                                  onChange={(e) =>
+                                    updateDraftItem(idx, {
+                                      unit: e.target.value as InventoryUnit,
+                                    })
+                                  }
+                                  className="w-full rounded border border-slate-300 bg-white px-1 py-1.5 text-xs"
+                                >
+                                  <option value="kg">কেজি</option>
+                                  <option value="l">লিটার</option>
+                                  <option value="pcs">পিস</option>
+                                </select>
+                              </div>
+                              {!isOwn ? (
+                                <>
+                                  <div className="col-span-3 sm:col-span-2">
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      min="0"
+                                      value={item.unitCost}
+                                      onChange={(e) =>
+                                        updateDraftItem(idx, { unitCost: e.target.value })
+                                      }
+                                      placeholder={`দর/${inventoryUnitLabelBn(item.unit)}`}
+                                      className="w-full rounded border border-teal-400 bg-white px-2 py-1.5 text-right text-xs tabular-nums"
+                                    />
+                                  </div>
+                                  <div className="col-span-3 text-right font-bold text-slate-900 sm:col-span-2 tabular-nums">
+                                    {fmtMoney(lineTotal)}
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="col-span-6 text-right text-[11px] font-medium text-slate-500 sm:col-span-4">
+                                  নিজের স্টক · সাপ্লায়ার বিল ৳০
+                                </div>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
                     </div>
 
-                    {/* Payment Status */}
-                    {draft.source === 'supplier' && (
+                    {/* Payment Status (strictly calculated on supplier items only!) */}
+                    {draftStats.supplierCount > 0 && (
                       <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-semibold text-slate-800">
-                            মোট কেনা বিল: <span className="text-sm text-[#0f766e]">{fmtMoney(draftTotalCost)}</span>
+                            সাপ্লায়ারের মোট বিল:{' '}
+                            <span className="text-sm text-[#0f766e] tabular-nums">
+                              {fmtMoney(draftTotalCost)}
+                            </span>
+                            {draftStats.ownCount > 0 && (
+                              <span className="ml-2 text-[11px] font-normal text-slate-500">
+                                ({formatNumberBn(draftStats.ownCount)}টি নিজের আইটেম বাদ)
+                              </span>
+                            )}
                           </span>
                           <span
-                            className={`font-semibold ${
-                              saleTotal - draftTotalCost >= 0
-                                ? 'text-emerald-700'
-                                : 'text-red-700'
+                            className={`font-semibold tabular-nums ${
+                              draftStats.isMixed
+                                ? 'text-slate-600'
+                                : saleTotal - draftTotalCost >= 0
+                                  ? 'text-emerald-700'
+                                  : 'text-red-700'
                             }`}
                           >
-                            আনুমানিক লাভ: {fmtMoney(saleTotal - draftTotalCost)}
+                            {draftStats.isMixed
+                              ? `বিক্রয় মূল্য: ${fmtMoney(saleTotal)} (নিজের খরচসহ লাভ-ক্ষতিতে হিসাব হবে)`
+                              : `আনুমানিক লাভ: ${fmtMoney(saleTotal - draftTotalCost)}`}
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-2">

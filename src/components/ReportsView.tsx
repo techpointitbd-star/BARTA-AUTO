@@ -18,6 +18,7 @@ import type {
   Order,
   OrderStatus,
   Product,
+  ProfitLossConfig,
 } from '../types';
 import {
   ORDER_STATUS_LABELS,
@@ -27,18 +28,21 @@ import {
   getEffectiveOrderItems,
   normalizeBdPhone,
 } from '../utils/contact';
+import { analyzeOrderGeography } from '../utils/geoBangladesh';
+import { GeoAudiencePanel } from './GeoAudiencePanel';
 
 interface ReportsViewProps {
   orders: Order[];
   products: Product[];
   escalations: Escalation[];
   customers: CustomerProfile[];
+  financeConfig?: ProfitLossConfig | null;
   shopName?: string;
   onNavigateTab?: (tab: 'orders' | 'escalations' | 'crm') => void;
 }
 
 type DatePreset = 'today' | 'yesterday' | '7d' | 'this_month' | 'last_month' | 'all' | 'custom';
-type ReportTab = 'daily' | 'monthly' | 'products';
+type ReportTab = 'daily' | 'monthly' | 'products' | 'audience';
 
 /** Formats an ISO timestamp or Date to YYYY-MM-DD in Bangladesh Standard Time (UTC+6). */
 function toDhakaDateKey(value: string | Date): string {
@@ -88,6 +92,7 @@ export function ReportsView({
   products,
   escalations,
   customers,
+  financeConfig,
   shopName,
   onNavigateTab,
 }: ReportsViewProps) {
@@ -159,6 +164,17 @@ export function ReportsView({
       avgOrder,
     };
   }, [filteredOrders]);
+
+  const geoSnapshot = useMemo(
+    () =>
+      analyzeOrderGeography({
+        orders: filteredOrders,
+        products,
+        financeConfig,
+        channelFilter: 'all',
+      }),
+    [filteredOrders, products, financeConfig]
+  );
 
   const dailyRows = useMemo(() => {
     const map = new Map<
@@ -483,42 +499,100 @@ export function ReportsView({
         </div>
       </section>
 
+      {/* Quick Audience Targeting Snapshot Strip */}
+      {geoSnapshot.activeOrders > 0 && reportTab !== 'audience' && (
+        <section className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+            <span className="font-semibold text-slate-900">অডিয়েন্স ও এলাকা:</span>
+            <span>
+              শীর্ষ জেলা{' '}
+              <strong className="text-slate-900 tabular-nums">
+                {geoSnapshot.topDistrict
+                  ? `${geoSnapshot.topDistrict.districtBn} (${geoSnapshot.topDistrict.sharePct}%)`
+                  : '—'}
+              </strong>
+            </span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span>
+              শীর্ষ থানা{' '}
+              <strong className="text-slate-900 tabular-nums">
+                {geoSnapshot.topThana
+                  ? `${geoSnapshot.topThana.thanaBn} (${geoSnapshot.topThana.sharePct}%)`
+                  : '—'}
+              </strong>
+            </span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span>
+              পাইকার শীর্ষ{' '}
+              <strong className="text-amber-800 tabular-nums">
+                {geoSnapshot.topWholesaleDistrict
+                  ? `${geoSnapshot.topWholesaleDistrict.districtBn} (${geoSnapshot.topWholesaleDistrict.wholesaleOrders}টি)`
+                  : '—'}
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setReportTab('audience')}
+            className="text-xs font-semibold text-teal-700 hover:text-teal-800 whitespace-nowrap cursor-pointer"
+          >
+            বিস্তারিত রেশিও দেখুন →
+          </button>
+        </section>
+      )}
+
       {/* Breakdown Reports Table */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg">
+          <div className="inline-flex flex-wrap items-center p-1 bg-slate-100 rounded-lg gap-0.5">
             <button
               type="button"
               onClick={() => setReportTab('daily')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                 reportTab === 'daily' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
-              দিনভিত্তিক রিপোর্ট ({dailyRows.length})
+              দিনভিত্তিক ({dailyRows.length})
             </button>
             <button
               type="button"
               onClick={() => setReportTab('monthly')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                 reportTab === 'monthly' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
-              মাসভিত্তিক রিপোর্ট ({monthlyRows.length})
+              মাসভিত্তিক ({monthlyRows.length})
             </button>
             <button
               type="button"
               onClick={() => setReportTab('products')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
                 reportTab === 'products' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
             >
-              পণ্যভিত্তিক বিক্রি ও বাকি ({productRows.length})
+              পণ্যভিত্তিক ({productRows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportTab('audience')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer whitespace-nowrap ${
+                reportTab === 'audience' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              জেলা ও অডিয়েন্স ({geoSnapshot.uniqueDistricts})
             </button>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          {reportTab === 'products' ? (
+        <div className={reportTab === 'audience' ? 'p-4 sm:p-5 bg-slate-50/50' : 'overflow-x-auto'}>
+          {reportTab === 'audience' ? (
+            <GeoAudiencePanel
+              orders={filteredOrders}
+              products={products}
+              financeConfig={financeConfig}
+              dateLabel={dateRange.label}
+            />
+          ) : reportTab === 'products' ? (
             productRows.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500">
                 নির্বাচিত সময়সীমায় কোনো পণ্য বিক্রির তথ্য নেই।

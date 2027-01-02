@@ -1209,6 +1209,7 @@ export default function App() {
               products={products}
               escalations={escalations}
               customers={customers}
+              financeConfig={financeConfig}
               shopName={settings.shopName}
               onNavigateTab={(tab) => handleSelectTab(tab)}
             />

@@ -8805,6 +8805,10 @@ class BartaNotificationService : NotificationListenerService() {
           quantity: Math.max(0, roundQty(it?.quantity, 0)),
           unit: sanitizeInventoryUnit(it?.unit),
           unitCost: roundMoney(it?.unitCost, 0),
+          source:
+            it?.source === 'own_stock' || it?.source === 'supplier'
+              ? it.source
+              : undefined,
         })),
         paymentStatus,
         paidAmount: b.paidAmount !== undefined ? roundMoney(b.paidAmount, 0) : undefined,
@@ -8856,6 +8860,7 @@ class BartaNotificationService : NotificationListenerService() {
           quantity: it.quantity,
           unit: it.unit,
           unitCost: it.unitCost,
+          source: it.source,
         })),
         paymentStatus: status,
         paidAmount:

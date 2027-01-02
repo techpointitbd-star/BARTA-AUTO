@@ -1,8 +1,14 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
 // server.ts
 import "dotenv/config";
-import crypto2 from "crypto";
-import fs2 from "fs";
-import path2 from "path";
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import { Readable } from "stream";
 import express from "express";
 import { GoogleGenAI } from "@google/genai";
@@ -255,79 +261,846 @@ object Prefs {
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
+// src/lib/firebase-admin.ts
+import { initializeApp, getApps, getApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+
+// firebase-applet-config.json
+var firebase_applet_config_default = {
+  projectId: "alien-paratext-16shk",
+  appId: "1:872361199972:web:2e02eacc03a5654dbf1271",
+  apiKey: "AIzaSyC_CMdQ4CNDmIAIV038doKKHnPHm535skI",
+  authDomain: "alien-paratext-16shk.firebaseapp.com",
+  firestoreDatabaseId: "ai-studio-b2a5c861-ea98-4668-81ce-97180bd5e2cc",
+  storageBucket: "alien-paratext-16shk.firebasestorage.app",
+  messagingSenderId: "872361199972",
+  measurementId: "",
+  oAuthClientId: "872361199972-54f33ufd3n0kl2ehavkv548q7amttvi5.apps.googleusercontent.com",
+  recaptchaSiteKey: ""
+};
+
+// src/lib/firebase-admin.ts
+var adminApp = getApps().length ? getApp() : initializeApp({
+  projectId: firebase_applet_config_default.projectId
+});
+var adminAuth = getAuth(adminApp);
+
 // server-auth.ts
-import crypto from "crypto";
-import fs from "fs";
-import path from "path";
-var CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
-var cachedCerts = {};
-var certsExpiresAt = 0;
-function getFirebaseProjectId() {
-  try {
-    const cfgPath = path.resolve(process.cwd(), "firebase-applet-config.json");
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
-      if (cfg.projectId && cfg.projectId !== "remixed-project-id") {
-        return cfg.projectId;
-      }
-    }
-  } catch {
-  }
-  return process.env.FIREBASE_PROJECT_ID || "";
-}
-async function getGooglePublicCerts() {
-  if (Date.now() < certsExpiresAt && Object.keys(cachedCerts).length > 0) {
-    return cachedCerts;
-  }
-  const resp = await fetch(CERTS_URL);
-  if (!resp.ok) {
-    throw new Error(`Failed to fetch Firebase public certs (${resp.status}).`);
-  }
-  const cacheControl = resp.headers.get("cache-control") || "";
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const maxAgeSec = maxAgeMatch ? Math.min(3600 * 6, Math.max(300, Number(maxAgeMatch[1]))) : 3600;
-  cachedCerts = await resp.json();
-  certsExpiresAt = Date.now() + maxAgeSec * 1e3;
-  return cachedCerts;
-}
-function decodeBase64Url(input) {
-  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
-  const padLen = (4 - padded.length % 4) % 4;
-  return Buffer.from(padded + "=".repeat(padLen), "base64");
-}
 async function verifyFirebaseIdToken(token) {
-  const projectId = getFirebaseProjectId();
-  if (!projectId || !token) return null;
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  const [headerB64, payloadB64, sigB64] = parts;
+  if (!token) return null;
   try {
-    const header = JSON.parse(decodeBase64Url(headerB64).toString("utf-8"));
-    if (header.alg !== "RS256" || !header.kid) return null;
-    const certs = await getGooglePublicCerts();
-    const cert = certs[header.kid];
-    if (!cert) return null;
-    const verifier = crypto.createVerify("RSA-SHA256");
-    verifier.update(`${headerB64}.${payloadB64}`);
-    verifier.end();
-    const validSig = verifier.verify(cert, decodeBase64Url(sigB64));
-    if (!validSig) return null;
-    const payload = JSON.parse(decodeBase64Url(payloadB64).toString("utf-8"));
-    const nowSec = Math.floor(Date.now() / 1e3);
-    if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
-    if (payload.aud !== projectId) return null;
-    if (!payload.exp || payload.exp <= nowSec) return null;
-    if (payload.iat && payload.iat > nowSec + 120) return null;
-    if (!payload.sub || !payload.email) return null;
+    const decoded = await adminAuth.verifyIdToken(token);
+    if (!decoded.uid || !decoded.email) return null;
+    const email = decoded.email.toLowerCase();
     return {
-      uid: payload.sub,
-      email: payload.email.toLowerCase(),
-      emailVerified: payload.email_verified === true,
-      name: payload.name || payload.email.split("@")[0]
+      uid: decoded.uid,
+      email,
+      emailVerified: decoded.email_verified === true,
+      name: typeof decoded.name === "string" && decoded.name.trim() ? decoded.name.trim() : email.split("@")[0]
     };
   } catch {
     return null;
   }
+}
+
+// src/db/storeRepo.ts
+import { asc, eq, inArray } from "drizzle-orm";
+
+// src/db/index.ts
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+
+// src/db/schema.ts
+var schema_exports = {};
+__export(schema_exports, {
+  auditLogs: () => auditLogs,
+  auditLogsRelations: () => auditLogsRelations,
+  customers: () => customers,
+  escalations: () => escalations,
+  orders: () => orders,
+  products: () => products,
+  replyLogs: () => replyLogs,
+  shopProfiles: () => shopProfiles,
+  teamMembers: () => teamMembers,
+  teamMembersRelations: () => teamMembersRelations,
+  users: () => users,
+  usersRelations: () => usersRelations,
+  workspaces: () => workspaces
+});
+import { relations } from "drizzle-orm";
+import {
+  boolean,
+  doublePrecision,
+  integer,
+  jsonb,
+  pgTable,
+  serial,
+  text,
+  timestamp
+} from "drizzle-orm/pg-core";
+var users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  uid: text("uid").notNull().unique(),
+  email: text("email").notNull(),
+  displayName: text("display_name").notNull().default(""),
+  role: text("role").notNull().default("staff"),
+  lastLoginAt: timestamp("last_login_at").defaultNow(),
+  createdAt: timestamp("created_at").defaultNow()
+});
+var shopProfiles = pgTable("shop_profiles", {
+  id: serial("id").primaryKey(),
+  shopKey: text("shop_key").notNull().unique(),
+  ownerUid: text("owner_uid").notNull().default(""),
+  orderCounter: integer("order_counter").notNull().default(1001),
+  revision: integer("revision").notNull().default(1),
+  settings: jsonb("settings").$type().notNull(),
+  phoneBridge: jsonb("phone_bridge").$type().notNull(),
+  replyStats: jsonb("reply_stats").$type().notNull(),
+  metaCloud: jsonb("meta_cloud").$type().notNull(),
+  integrations: jsonb("integrations").$type().notNull(),
+  wholesaleConfig: jsonb("wholesale_config").$type().notNull(),
+  inventoryConfig: jsonb("inventory_config").$type().notNull(),
+  financeConfig: jsonb("finance_config").$type().notNull(),
+  deletedProductIds: jsonb("deleted_product_ids").$type().notNull().default([]),
+  deletedOrderIds: jsonb("deleted_order_ids").$type().notNull().default([]),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
+});
+var workspaces = pgTable("workspaces", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  ownerEmail: text("owner_email").notNull(),
+  status: text("status").notNull().default("active"),
+  active: boolean("active").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  data: jsonb("data").$type().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
+});
+var teamMembers = pgTable("team_members", {
+  email: text("email").primaryKey(),
+  displayName: text("display_name").notNull(),
+  role: text("role").notNull().default("moderator"),
+  active: boolean("active").notNull().default(true),
+  addedBy: text("added_by").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" })
+});
+var products = pgTable("products", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  sku: text("sku").notNull().default(""),
+  category: text("category").notNull().default(""),
+  price: doublePrecision("price").notNull().default(0),
+  stock: doublePrecision("stock").notNull().default(0),
+  inStock: boolean("in_stock").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  data: jsonb("data").$type().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
+});
+var orders = pgTable("orders", {
+  id: text("id").primaryKey(),
+  orderCode: text("order_code").notNull(),
+  status: text("status").notNull().default("pending"),
+  customerName: text("customer_name").notNull().default(""),
+  phone: text("phone").notNull().default(""),
+  totalAmount: doublePrecision("total_amount").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  data: jsonb("data").$type().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
+});
+var customers = pgTable("customers", {
+  key: text("key").primaryKey(),
+  displayName: text("display_name").notNull().default(""),
+  phone: text("phone").notNull().default(""),
+  platform: text("platform").notNull().default("notification"),
+  lastSeenAt: text("last_seen_at").notNull().default(""),
+  data: jsonb("data").$type().notNull()
+});
+var escalations = pgTable("escalations", {
+  id: text("id").primaryKey(),
+  status: text("status").notNull().default("open"),
+  category: text("category").notNull().default("discount"),
+  createdAt: text("created_at").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  data: jsonb("data").$type().notNull()
+});
+var replyLogs = pgTable("reply_logs", {
+  id: text("id").primaryKey(),
+  timestamp: text("timestamp").notNull(),
+  platform: text("platform").notNull().default("notification"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  data: jsonb("data").$type().notNull()
+});
+var auditLogs = pgTable("audit_logs", {
+  id: text("id").primaryKey(),
+  timestamp: text("timestamp").notNull(),
+  area: text("area").notNull(),
+  action: text("action").notNull(),
+  actorEmail: text("actor_email").notNull(),
+  actorRole: text("actor_role").notNull(),
+  summary: text("summary").notNull(),
+  beforeSummary: text("before_summary"),
+  afterSummary: text("after_summary"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" })
+});
+var usersRelations = relations(users, ({ many }) => ({
+  teamMemberships: many(teamMembers),
+  auditEntries: many(auditLogs)
+}));
+var teamMembersRelations = relations(teamMembers, ({ one }) => ({
+  user: one(users, {
+    fields: [teamMembers.userId],
+    references: [users.id]
+  })
+}));
+var auditLogsRelations = relations(auditLogs, ({ one }) => ({
+  actor: one(users, {
+    fields: [auditLogs.userId],
+    references: [users.id]
+  })
+}));
+
+// src/db/index.ts
+var createPool = () => {
+  if (!global._postgresPool) {
+    global._postgresPool = new Pool({
+      host: process.env["SQL_HOST"],
+      user: process.env["SQL_USER"],
+      password: process.env["SQL_PASSWORD"],
+      database: process.env["SQL_DB_NAME"],
+      max: 10,
+      connectionTimeoutMillis: 15e3
+    });
+    global._postgresPool.on("error", (err) => {
+      console.error("Unexpected error on idle SQL pool client:", err);
+    });
+  }
+  return global._postgresPool;
+};
+var pool = createPool();
+var db = drizzle(pool, { schema: schema_exports });
+
+// src/db/storeRepo.ts
+var MAIN_SHOP_KEY = "main-shop";
+var syncCache = {
+  profileDigest: "",
+  workspaces: /* @__PURE__ */ new Map(),
+  teamMembers: /* @__PURE__ */ new Map(),
+  products: /* @__PURE__ */ new Map(),
+  orders: /* @__PURE__ */ new Map(),
+  customers: /* @__PURE__ */ new Map(),
+  escalations: /* @__PURE__ */ new Map(),
+  replyLogs: /* @__PURE__ */ new Map(),
+  auditLogs: /* @__PURE__ */ new Map()
+};
+function chunkArray(items, size) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+async function upsertAuthUser(uid, email, displayName, role) {
+  try {
+    const result = await db.insert(users).values({
+      uid,
+      email: email.toLowerCase(),
+      displayName,
+      role,
+      lastLoginAt: /* @__PURE__ */ new Date()
+    }).onConflictDoUpdate({
+      target: users.uid,
+      set: {
+        email: email.toLowerCase(),
+        displayName,
+        role,
+        lastLoginAt: /* @__PURE__ */ new Date()
+      }
+    }).returning();
+    return result[0];
+  } catch (error) {
+    console.error("Database user upsert failed:", error);
+    throw new Error("Database query failed. Please try again later.", { cause: error });
+  }
+}
+async function loadStoreFromPostgres() {
+  try {
+    const [profileRow] = await db.select().from(shopProfiles).where(eq(shopProfiles.shopKey, MAIN_SHOP_KEY)).limit(1);
+    if (!profileRow) {
+      return { exists: false, revision: 1, payload: {} };
+    }
+    const [
+      wsRows,
+      memberRows,
+      productRows,
+      orderRows,
+      customerRows,
+      escRows,
+      logRows,
+      auditRows
+    ] = await Promise.all([
+      db.select().from(workspaces).orderBy(asc(workspaces.sortOrder)),
+      db.select().from(teamMembers).orderBy(asc(teamMembers.sortOrder)),
+      db.select().from(products).orderBy(asc(products.sortOrder)),
+      db.select().from(orders).orderBy(asc(orders.sortOrder)),
+      db.select().from(customers),
+      db.select().from(escalations).orderBy(asc(escalations.sortOrder)),
+      db.select().from(replyLogs).orderBy(asc(replyLogs.sortOrder)),
+      db.select().from(auditLogs).orderBy(asc(auditLogs.sortOrder))
+    ]);
+    const loadedWorkspaces = wsRows.map((r) => r.data);
+    const loadedMembers = memberRows.map((r) => ({
+      email: r.email,
+      displayName: r.displayName,
+      role: r.role || "moderator",
+      active: r.active,
+      addedBy: r.addedBy,
+      createdAt: r.createdAt
+    }));
+    const loadedProducts = productRows.map((r) => r.data);
+    const loadedOrders = orderRows.map((r) => r.data);
+    const loadedCustomers = {};
+    for (const row of customerRows) {
+      loadedCustomers[row.key] = row.data;
+    }
+    const loadedEsc = escRows.map((r) => r.data);
+    const loadedLogs = logRows.map((r) => r.data);
+    const loadedAudit = auditRows.map((r) => ({
+      id: r.id,
+      timestamp: r.timestamp,
+      area: r.area,
+      action: r.action,
+      actorEmail: r.actorEmail,
+      actorRole: r.actorRole || "owner",
+      summary: r.summary,
+      ...r.beforeSummary ? { beforeSummary: r.beforeSummary } : {},
+      ...r.afterSummary ? { afterSummary: r.afterSummary } : {}
+    }));
+    syncCache.profileDigest = JSON.stringify({
+      ownerUid: profileRow.ownerUid,
+      orderCounter: profileRow.orderCounter,
+      settings: profileRow.settings,
+      phoneBridge: profileRow.phoneBridge,
+      replyStats: profileRow.replyStats,
+      metaCloud: profileRow.metaCloud,
+      integrations: profileRow.integrations,
+      wholesaleConfig: profileRow.wholesaleConfig,
+      inventoryConfig: profileRow.inventoryConfig,
+      financeConfig: profileRow.financeConfig,
+      deletedProductIds: profileRow.deletedProductIds,
+      deletedOrderIds: profileRow.deletedOrderIds
+    });
+    syncCache.workspaces = new Map(wsRows.map((r) => [r.id, JSON.stringify({ sortOrder: r.sortOrder, data: r.data })]));
+    syncCache.teamMembers = new Map(
+      memberRows.map((r, idx) => [
+        r.email,
+        JSON.stringify({
+          displayName: r.displayName,
+          role: r.role,
+          active: r.active,
+          addedBy: r.addedBy,
+          createdAt: r.createdAt,
+          sortOrder: idx
+        })
+      ])
+    );
+    syncCache.products = new Map(productRows.map((r) => [r.id, JSON.stringify({ sortOrder: r.sortOrder, data: r.data })]));
+    syncCache.orders = new Map(orderRows.map((r) => [r.id, JSON.stringify({ sortOrder: r.sortOrder, data: r.data })]));
+    syncCache.customers = new Map(customerRows.map((r) => [r.key, JSON.stringify(r.data)]));
+    syncCache.escalations = new Map(escRows.map((r) => [r.id, JSON.stringify({ sortOrder: r.sortOrder, data: r.data })]));
+    syncCache.replyLogs = new Map(logRows.map((r) => [r.id, JSON.stringify({ sortOrder: r.sortOrder, data: r.data })]));
+    syncCache.auditLogs = new Map(
+      auditRows.map((r, idx) => [
+        r.id,
+        JSON.stringify({
+          timestamp: r.timestamp,
+          area: r.area,
+          action: r.action,
+          actorEmail: r.actorEmail,
+          actorRole: r.actorRole,
+          summary: r.summary,
+          beforeSummary: r.beforeSummary || null,
+          afterSummary: r.afterSummary || null,
+          sortOrder: idx
+        })
+      ])
+    );
+    return {
+      exists: true,
+      revision: Math.max(1, Number(profileRow.revision) || 1),
+      payload: {
+        ownerUid: profileRow.ownerUid,
+        orderCounter: profileRow.orderCounter,
+        settings: profileRow.settings,
+        phoneBridge: profileRow.phoneBridge,
+        replyStats: profileRow.replyStats,
+        metaCloud: profileRow.metaCloud,
+        integrations: profileRow.integrations,
+        wholesaleConfig: profileRow.wholesaleConfig,
+        inventoryConfig: profileRow.inventoryConfig,
+        financeConfig: profileRow.financeConfig,
+        deletedProductIds: profileRow.deletedProductIds,
+        deletedOrderIds: profileRow.deletedOrderIds,
+        workspaces: loadedWorkspaces,
+        teamMembers: loadedMembers,
+        products: loadedProducts,
+        orders: loadedOrders,
+        customers: loadedCustomers,
+        escalations: loadedEsc,
+        logs: loadedLogs,
+        auditLogs: loadedAudit
+      }
+    };
+  } catch (error) {
+    console.error("Database store load failed:", error);
+    throw new Error("Database query failed. Please try again later.", { cause: error });
+  }
+}
+async function persistStoreToPostgres(snapshot, revision) {
+  try {
+    await db.transaction(async (tx) => {
+      const profileCore = {
+        ownerUid: snapshot.ownerUid || "",
+        orderCounter: snapshot.orderCounter,
+        settings: snapshot.settings,
+        phoneBridge: snapshot.phoneBridge,
+        replyStats: snapshot.replyStats,
+        metaCloud: snapshot.metaCloud,
+        integrations: snapshot.integrations,
+        wholesaleConfig: snapshot.wholesaleConfig,
+        inventoryConfig: snapshot.inventoryConfig,
+        financeConfig: snapshot.financeConfig,
+        deletedProductIds: snapshot.deletedProductIds,
+        deletedOrderIds: snapshot.deletedOrderIds
+      };
+      const profileDigest = JSON.stringify(profileCore);
+      if (profileDigest !== syncCache.profileDigest) {
+        await tx.insert(shopProfiles).values({
+          shopKey: MAIN_SHOP_KEY,
+          revision,
+          ...profileCore,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).onConflictDoUpdate({
+          target: shopProfiles.shopKey,
+          set: {
+            revision,
+            ...profileCore,
+            updatedAt: /* @__PURE__ */ new Date()
+          }
+        });
+        syncCache.profileDigest = profileDigest;
+      } else {
+        await tx.update(shopProfiles).set({ revision, updatedAt: /* @__PURE__ */ new Date() }).where(eq(shopProfiles.shopKey, MAIN_SHOP_KEY));
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        snapshot.workspaces.forEach((ws, idx) => {
+          const digest = JSON.stringify({ sortOrder: idx, data: ws });
+          nextMap.set(ws.id, digest);
+          if (syncCache.workspaces.get(ws.id) !== digest) {
+            toUpsert.push({
+              id: ws.id,
+              name: ws.name,
+              ownerEmail: ws.ownerEmail,
+              status: ws.status || (ws.active ? "active" : "paused"),
+              active: ws.active,
+              sortOrder: idx,
+              data: ws,
+              updatedAt: /* @__PURE__ */ new Date()
+            });
+          }
+        });
+        const removedIds = Array.from(syncCache.workspaces.keys()).filter((id) => !nextMap.has(id));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(workspaces).where(inArray(workspaces.id, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(workspaces).values(item).onConflictDoUpdate({
+            target: workspaces.id,
+            set: {
+              name: item.name,
+              ownerEmail: item.ownerEmail,
+              status: item.status,
+              active: item.active,
+              sortOrder: item.sortOrder,
+              data: item.data,
+              updatedAt: item.updatedAt
+            }
+          });
+        }
+        syncCache.workspaces = nextMap;
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        snapshot.teamMembers.forEach((m, idx) => {
+          const emailKey = m.email.toLowerCase();
+          const digest = JSON.stringify({
+            displayName: m.displayName,
+            role: m.role,
+            active: m.active,
+            addedBy: m.addedBy,
+            createdAt: m.createdAt,
+            sortOrder: idx
+          });
+          nextMap.set(emailKey, digest);
+          if (syncCache.teamMembers.get(emailKey) !== digest) {
+            toUpsert.push({
+              email: emailKey,
+              displayName: m.displayName,
+              role: m.role,
+              active: m.active,
+              addedBy: m.addedBy || "",
+              createdAt: m.createdAt,
+              sortOrder: idx
+            });
+          }
+        });
+        const removedIds = Array.from(syncCache.teamMembers.keys()).filter((k) => !nextMap.has(k));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(teamMembers).where(inArray(teamMembers.email, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(teamMembers).values(item).onConflictDoUpdate({
+            target: teamMembers.email,
+            set: {
+              displayName: item.displayName,
+              role: item.role,
+              active: item.active,
+              addedBy: item.addedBy,
+              sortOrder: item.sortOrder
+            }
+          });
+        }
+        syncCache.teamMembers = nextMap;
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        snapshot.products.forEach((p, idx) => {
+          const digest = JSON.stringify({ sortOrder: idx, data: p });
+          nextMap.set(p.id, digest);
+          if (syncCache.products.get(p.id) !== digest) {
+            toUpsert.push({
+              id: p.id,
+              name: p.name || "",
+              sku: p.sku || "",
+              category: p.category || "",
+              price: Number(p.price) || 0,
+              stock: Number(p.stock) || 0,
+              inStock: p.inStock !== false,
+              sortOrder: idx,
+              data: p,
+              updatedAt: /* @__PURE__ */ new Date()
+            });
+          }
+        });
+        const removedIds = Array.from(syncCache.products.keys()).filter((id) => !nextMap.has(id));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(products).where(inArray(products.id, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(products).values(item).onConflictDoUpdate({
+            target: products.id,
+            set: {
+              name: item.name,
+              sku: item.sku,
+              category: item.category,
+              price: item.price,
+              stock: item.stock,
+              inStock: item.inStock,
+              sortOrder: item.sortOrder,
+              data: item.data,
+              updatedAt: item.updatedAt
+            }
+          });
+        }
+        syncCache.products = nextMap;
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        snapshot.orders.forEach((o, idx) => {
+          const digest = JSON.stringify({ sortOrder: idx, data: o });
+          nextMap.set(o.id, digest);
+          if (syncCache.orders.get(o.id) !== digest) {
+            toUpsert.push({
+              id: o.id,
+              orderCode: o.orderCode || "",
+              status: o.status || "pending",
+              customerName: o.customerName || "",
+              phone: o.phone || "",
+              totalAmount: Number(o.totalAmount) || 0,
+              createdAt: o.createdAt || (/* @__PURE__ */ new Date()).toISOString(),
+              sortOrder: idx,
+              data: o,
+              updatedAt: /* @__PURE__ */ new Date()
+            });
+          }
+        });
+        const removedIds = Array.from(syncCache.orders.keys()).filter((id) => !nextMap.has(id));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(orders).where(inArray(orders.id, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(orders).values(item).onConflictDoUpdate({
+            target: orders.id,
+            set: {
+              orderCode: item.orderCode,
+              status: item.status,
+              customerName: item.customerName,
+              phone: item.phone,
+              totalAmount: item.totalAmount,
+              createdAt: item.createdAt,
+              sortOrder: item.sortOrder,
+              data: item.data,
+              updatedAt: item.updatedAt
+            }
+          });
+        }
+        syncCache.orders = nextMap;
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        for (const [k, c] of Object.entries(snapshot.customers)) {
+          if (!c || typeof c !== "object") continue;
+          const key = c.key || k;
+          const digest = JSON.stringify(c);
+          nextMap.set(key, digest);
+          if (syncCache.customers.get(key) !== digest) {
+            toUpsert.push({
+              key,
+              displayName: c.displayName || "",
+              phone: c.phone || "",
+              platform: c.platform || "notification",
+              lastSeenAt: c.lastSeenAt || "",
+              data: c
+            });
+          }
+        }
+        const removedIds = Array.from(syncCache.customers.keys()).filter((k) => !nextMap.has(k));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(customers).where(inArray(customers.key, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(customers).values(item).onConflictDoUpdate({
+            target: customers.key,
+            set: {
+              displayName: item.displayName,
+              phone: item.phone,
+              platform: item.platform,
+              lastSeenAt: item.lastSeenAt,
+              data: item.data
+            }
+          });
+        }
+        syncCache.customers = nextMap;
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        snapshot.escalations.forEach((esc, idx) => {
+          const digest = JSON.stringify({ sortOrder: idx, data: esc });
+          nextMap.set(esc.id, digest);
+          if (syncCache.escalations.get(esc.id) !== digest) {
+            toUpsert.push({
+              id: esc.id,
+              status: esc.status || "open",
+              category: esc.category || "discount",
+              createdAt: esc.createdAt || (/* @__PURE__ */ new Date()).toISOString(),
+              sortOrder: idx,
+              data: esc
+            });
+          }
+        });
+        const removedIds = Array.from(syncCache.escalations.keys()).filter((id) => !nextMap.has(id));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(escalations).where(inArray(escalations.id, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(escalations).values(item).onConflictDoUpdate({
+            target: escalations.id,
+            set: {
+              status: item.status,
+              category: item.category,
+              createdAt: item.createdAt,
+              sortOrder: item.sortOrder,
+              data: item.data
+            }
+          });
+        }
+        syncCache.escalations = nextMap;
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        snapshot.logs.forEach((log, idx) => {
+          const digest = JSON.stringify({ sortOrder: idx, data: log });
+          nextMap.set(log.id, digest);
+          if (syncCache.replyLogs.get(log.id) !== digest) {
+            toUpsert.push({
+              id: log.id,
+              timestamp: log.timestamp || (/* @__PURE__ */ new Date()).toISOString(),
+              platform: log.platform || "notification",
+              sortOrder: idx,
+              data: log
+            });
+          }
+        });
+        const removedIds = Array.from(syncCache.replyLogs.keys()).filter((id) => !nextMap.has(id));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(replyLogs).where(inArray(replyLogs.id, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(replyLogs).values(item).onConflictDoUpdate({
+            target: replyLogs.id,
+            set: {
+              timestamp: item.timestamp,
+              platform: item.platform,
+              sortOrder: item.sortOrder,
+              data: item.data
+            }
+          });
+        }
+        syncCache.replyLogs = nextMap;
+      }
+      {
+        const nextMap = /* @__PURE__ */ new Map();
+        const toUpsert = [];
+        snapshot.auditLogs.forEach((a, idx) => {
+          const digest = JSON.stringify({
+            timestamp: a.timestamp,
+            area: a.area,
+            action: a.action,
+            actorEmail: a.actorEmail,
+            actorRole: a.actorRole,
+            summary: a.summary,
+            beforeSummary: a.beforeSummary || null,
+            afterSummary: a.afterSummary || null,
+            sortOrder: idx
+          });
+          nextMap.set(a.id, digest);
+          if (syncCache.auditLogs.get(a.id) !== digest) {
+            toUpsert.push({
+              id: a.id,
+              timestamp: a.timestamp,
+              area: a.area,
+              action: a.action,
+              actorEmail: a.actorEmail,
+              actorRole: a.actorRole,
+              summary: a.summary,
+              beforeSummary: a.beforeSummary || null,
+              afterSummary: a.afterSummary || null,
+              sortOrder: idx
+            });
+          }
+        });
+        const removedIds = Array.from(syncCache.auditLogs.keys()).filter((id) => !nextMap.has(id));
+        for (const chunk of chunkArray(removedIds, 200)) {
+          await tx.delete(auditLogs).where(inArray(auditLogs.id, chunk));
+        }
+        for (const item of toUpsert) {
+          await tx.insert(auditLogs).values(item).onConflictDoUpdate({
+            target: auditLogs.id,
+            set: {
+              timestamp: item.timestamp,
+              area: item.area,
+              action: item.action,
+              actorEmail: item.actorEmail,
+              actorRole: item.actorRole,
+              summary: item.summary,
+              beforeSummary: item.beforeSummary,
+              afterSummary: item.afterSummary,
+              sortOrder: item.sortOrder
+            }
+          });
+        }
+        syncCache.auditLogs = nextMap;
+      }
+    });
+  } catch (error) {
+    console.error("Database persist transaction failed:", error);
+    throw new Error("Database query failed. Please try again later.", { cause: error });
+  }
+}
+
+// src/utils/payment.ts
+var VALID_PAYMENT_TYPES = [
+  "cod",
+  "delivery_prepaid",
+  "product_prepaid",
+  "full_prepaid",
+  "partial"
+];
+var VALID_PAYMENT_METHODS = [
+  "cod",
+  "bkash",
+  "nagad",
+  "rocket",
+  "bank",
+  "cash"
+];
+function sanitizePaymentType(val) {
+  if (typeof val === "string" && VALID_PAYMENT_TYPES.includes(val)) {
+    return val;
+  }
+  return void 0;
+}
+function sanitizePaymentMethod(val) {
+  if (typeof val === "string" && VALID_PAYMENT_METHODS.includes(val)) {
+    return val;
+  }
+  return void 0;
+}
+function inferPaymentType(params) {
+  const total = Math.max(0, Math.round(Number(params.totalAmount) || 0));
+  const adv = Math.min(total, Math.max(0, Math.round(Number(params.advanceAmount) || 0)));
+  const del = Math.max(0, Math.round(Number(params.deliveryCharge) || 0));
+  if (adv <= 0) return "cod";
+  if (total > 0 && adv >= total) return "full_prepaid";
+  if (del > 0 && Math.abs(adv - del) <= 1) return "delivery_prepaid";
+  const productNet = Math.max(0, total - del);
+  if (del > 0 && productNet > 0 && Math.abs(adv - productNet) <= 1) return "product_prepaid";
+  if (params.explicitType === "partial" || params.explicitType === "delivery_prepaid" || params.explicitType === "product_prepaid") {
+    return params.explicitType;
+  }
+  return "partial";
+}
+function resolveOrderPaymentBreakdown(params) {
+  const total = Math.max(0, Math.round(Number(params.totalAmount) || 0));
+  const del = Math.max(0, Math.round(Number(params.deliveryCharge) || 0));
+  let advance = 0;
+  if (typeof params.advanceAmount === "number" && Number.isFinite(params.advanceAmount) && params.advanceAmount >= 0) {
+    advance = Math.min(total, Math.round(params.advanceAmount));
+  } else if (params.paymentType === "full_prepaid") {
+    advance = total;
+  } else if (params.paymentType === "delivery_prepaid") {
+    advance = Math.min(total, del);
+  } else if (params.paymentType === "product_prepaid") {
+    advance = Math.max(0, total - del);
+  } else if (typeof params.codAmount === "number" && Number.isFinite(params.codAmount) && params.codAmount >= 0 && params.codAmount < total) {
+    advance = Math.max(0, total - Math.round(params.codAmount));
+  }
+  const codAmount = Math.max(0, total - advance);
+  const paymentType = inferPaymentType({
+    totalAmount: total,
+    advanceAmount: advance,
+    deliveryCharge: del,
+    explicitType: params.paymentType
+  });
+  const paymentMethod = advance > 0 ? params.paymentMethod && params.paymentMethod !== "cod" ? params.paymentMethod : "bkash" : "cod";
+  return {
+    totalAmount: total,
+    advanceAmount: advance,
+    codAmount,
+    paymentType,
+    paymentMethod,
+    isFullPrepaid: total > 0 && codAmount === 0
+  };
 }
 
 // src/utils/contact.ts
@@ -421,8 +1194,8 @@ function normalizeBdPhoneLocal(phone) {
   }
   return digits;
 }
-function extractBdPhoneFromText(text) {
-  const ascii = digitsToEnglish(text || "");
+function extractBdPhoneFromText(text2) {
+  const ascii = digitsToEnglish(text2 || "");
   const sep = "[\\s\\-._/()|]*";
   const pattern = new RegExp(
     `(?:(?:\\+|00)?88${sep})?(?:0${sep})?1${sep}[3-9](?:${sep}\\d){8}(?!\\d)`,
@@ -441,8 +1214,8 @@ function extractBdPhoneFromText(text) {
   }
   return "";
 }
-function stripBdPhonesFromText(text) {
-  const ascii = digitsToEnglish(text || "");
+function stripBdPhonesFromText(text2) {
+  const ascii = digitsToEnglish(text2 || "");
   const sep = "[\\s\\-._/()|]*";
   const pattern = new RegExp(
     `(?:(?:\\+|00)?88${sep})?(?:0${sep})?1${sep}[3-9](?:${sep}\\d){8}(?!\\d)`,
@@ -535,8 +1308,8 @@ var INVALID_NAME_TOKENS = /* @__PURE__ */ new Set([
   "name",
   "nam"
 ]);
-function extractCustomerNameFromText(text) {
-  const raw = (text || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+function extractCustomerNameFromText(text2) {
+  const raw = (text2 || "").replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
   if (!raw || raw.length < 4 || raw.length > 400) return "";
   const patterns = [
     /(?:^|[\s,;|।!?\n])(?:আমার\s+নাম|amr\s+nam|amar\s+nam|amar\s+name|my\s+name(?:\s+is)?)\s*[:=\-–—]?\s*([^\n,;।|!?]{2,60})/i,
@@ -660,8 +1433,8 @@ function getEffectiveOrderItems(order) {
     }
   ];
 }
-function inferCourierUnitLabel(productName, productId, products = []) {
-  const matched = (productId ? products.find((p) => p.id === productId) : void 0) || products.find(
+function inferCourierUnitLabel(productName, productId, products2 = []) {
+  const matched = (productId ? products2.find((p) => p.id === productId) : void 0) || products2.find(
     (p) => p.name.trim().toLowerCase() === productName.trim().toLowerCase() || productName.toLowerCase().includes(p.name.trim().toLowerCase())
   );
   const haystack = `${matched?.variants || ""} ${matched?.shortDescription || ""} ${productName}`.toLowerCase();
@@ -674,7 +1447,7 @@ function formatQtyPlain(q) {
   const rounded = Math.round(q * 100) / 100;
   return Number.isInteger(rounded) ? String(rounded) : String(rounded);
 }
-function formatCourierProductLines(order, products = []) {
+function formatCourierProductLines(order, products2 = []) {
   const items = getEffectiveOrderItems(order);
   const lines = [];
   for (const it of items) {
@@ -685,14 +1458,14 @@ function formatCourierProductLines(order, products = []) {
     if (alreadyHasUnit && qty === 1) {
       lines.push(cleanName);
     } else {
-      const unit = inferCourierUnitLabel(cleanName, it.productId, products);
+      const unit = inferCourierUnitLabel(cleanName, it.productId, products2);
       lines.push(`${cleanName} ${formatQtyPlain(qty)} ${unit}`);
     }
   }
   return lines;
 }
-function buildCourierProductOnlyNote(order, products = []) {
-  return formatCourierProductLines(order, products).join(", ").slice(0, 250);
+function buildCourierProductOnlyNote(order, products2 = []) {
+  return formatCourierProductLines(order, products2).join(", ").slice(0, 250);
 }
 
 // src/utils/delivery.ts
@@ -726,17 +1499,17 @@ ${DELIVERY_PARA_END}`;
 
 ${wrapped}` : wrapped;
 }
-function extractMarkerBlock(text, start, end) {
-  if (!text) return "";
-  const startIdx = text.indexOf(start);
-  const endIdx = text.indexOf(end);
+function extractMarkerBlock(text2, start, end) {
+  if (!text2) return "";
+  const startIdx = text2.indexOf(start);
+  const endIdx = text2.indexOf(end);
   if (startIdx >= 0 && endIdx > startIdx) {
-    return text.slice(startIdx + start.length, endIdx).trim();
+    return text2.slice(startIdx + start.length, endIdx).trim();
   }
   return "";
 }
-function upsertMarkerBlock(text, start, end, value) {
-  const raw = (text || "").trim();
+function upsertMarkerBlock(text2, start, end, value) {
+  const raw = (text2 || "").trim();
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const blockRegex = new RegExp(`${esc(start)}[\\s\\S]*?${esc(end)}`, "g");
   const stripped = raw.replace(blockRegex, "").replace(/\n{3,}/g, "\n\n").trim();
@@ -799,7 +1572,7 @@ function parseMoneyValue(raw) {
   const n = Number(clean);
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
-function parseFreeformDeliveryPolicy(text) {
+function parseFreeformDeliveryPolicy(text2) {
   const result = {
     insideDhaka: null,
     outsideDhaka: null,
@@ -808,7 +1581,7 @@ function parseFreeformDeliveryPolicy(text) {
     freeMinWeightKg: null,
     freeMinAmount: null
   };
-  const raw = (text || "").trim();
+  const raw = (text2 || "").trim();
   if (!raw) return result;
   const rawClauses = raw.split(/[\n।;]+/).map((s) => s.replace(/^[•\-*]\s*/, "").trim()).filter(Boolean);
   for (let i = 0; i < rawClauses.length; i++) {
@@ -979,26 +1752,37 @@ function upsertDeliveryPolicyInParagraph(paragraph, policy) {
 
 ${nextBlock}` : nextBlock;
 }
-function resolveItemProduct(it, products) {
+function resolveItemProduct(it, products2) {
   if (it.productId) {
-    const byId = products.find((p) => p.id === it.productId);
+    const byId = products2.find((p) => p.id === it.productId);
     if (byId) return byId;
   }
   const name = (it.productName || "").trim().toLowerCase();
   if (name) {
-    return products.find((p) => p.name.trim().toLowerCase() === name);
+    return products2.find((p) => p.name.trim().toLowerCase() === name);
   }
   return void 0;
 }
 function inferUnitFromProductOrName(it, product) {
   if (it.unit) return it.unit;
-  const text = digitsToEnglish(`${product?.variants || ""} ${product?.name || ""} ${it.productName || ""}`).toLowerCase();
-  if (/(লিটার|liter|ltr|মিলি|ml|লিটারভিত্তিক)/i.test(text)) return "l";
-  if (/(কেজি|kg|গ্রাম|gm|gram)/i.test(text)) return "kg";
+  const text2 = digitsToEnglish(
+    `${product?.variants || ""} ${product?.shortDescription || ""} ${product?.name || ""} ${it.productName || ""}`
+  ).toLowerCase();
+  const explicitUnit = text2.match(
+    /(?:^|\|\s*|\s)একক\s*[:\-]\s*(কেজি|গ্রাম|লিটার|মিলি|পিস|বোতল|প্যাকেট|kg|gm|g|gram|liter|ltr|l|ml|pcs|bottle|packet)/i
+  );
+  if (explicitUnit) {
+    const u = explicitUnit[1];
+    if (/^(লিটার|মিলি|liter|ltr|l|ml)$/.test(u)) return "l";
+    if (/^(পিস|বোতল|প্যাকেট|pcs|bottle|packet)$/.test(u)) return "pcs";
+    return "kg";
+  }
+  if (/(লিটার|liter|ltr|মিলি|ml|লিটারভিত্তিক)/i.test(text2)) return "l";
+  if (/(কেজি|kg|গ্রাম|gm|gram)/i.test(text2)) return "kg";
   return "pcs";
 }
 function computeDeliveryCharge(params) {
-  const { items, products, deliveryArea, settings } = params;
+  const { items, products: products2, deliveryArea, settings } = params;
   const subtotal = items.reduce(
     (sum, it) => sum + Math.max(0, Number(it.unitPrice) || 0) * Math.max(0, Number(it.quantity) || 0),
     0
@@ -1016,7 +1800,7 @@ function computeDeliveryCharge(params) {
   let hasFreeProduct = false;
   let eligibleWeightKg = 0;
   for (const it of items) {
-    const matched = resolveItemProduct(it, products);
+    const matched = resolveItemProduct(it, products2);
     if (it.freeDelivery || isProductFreeDelivery(matched)) {
       hasFreeProduct = true;
     }
@@ -1175,10 +1959,10 @@ function parseAdvancedAutomationOptions(knowledgeParagraph) {
   for (const rawLine of block.split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
-    const eq = line.indexOf("=");
-    if (eq <= 0) continue;
-    const key = line.slice(0, eq).trim();
-    const val = line.slice(eq + 1).trim();
+    const eq2 = line.indexOf("=");
+    if (eq2 <= 0) continue;
+    const key = line.slice(0, eq2).trim();
+    const val = line.slice(eq2 + 1).trim();
     if (key === "discountEscalationEnabled") {
       out.discountEscalationEnabled = val !== "false" && val !== "0";
     } else if (key === "discountReplyText" && val) {
@@ -1262,11 +2046,11 @@ function formatQtyDisplay(qty, unit) {
   }
   return `${rounded}\u099F\u09BF`;
 }
-function normalizeBanglaOrthography(text) {
-  return bnToAsciiDigits(text || "").toLowerCase().replace(/মুড়ি/g, "\u09AE\u09C1\u09A1\u09BC\u09BF").replace(/চিড়া/g, "\u099A\u09BF\u09A1\u09BC\u09BE").replace(/গাঞ্জিয়া/g, "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE").replace(/দেশীয়/g, "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC").replace(/চিনি\s*কলে/g, "\u099A\u09BF\u09A8\u09BF\u0995\u09B2\u09C7").replace(/খাঁটি/g, "\u0996\u09BE\u099F\u09BF").replace(/গাওয়া/g, "\u0997\u09BE\u0993\u09AF\u09BC\u09BE").replace(/দেড়/g, "\u09A6\u09C7\u09A1\u09BC").replace(/আড়াই/g, "\u0986\u09A1\u09BC\u09BE\u0987").replace(/আন্দাজ/g, "");
+function normalizeBanglaOrthography(text2) {
+  return bnToAsciiDigits(text2 || "").toLowerCase().replace(/মুড়ি/g, "\u09AE\u09C1\u09A1\u09BC\u09BF").replace(/চিড়া/g, "\u099A\u09BF\u09A1\u09BC\u09BE").replace(/গাঞ্জিয়া/g, "\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE").replace(/দেশীয়/g, "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC").replace(/চিনি\s*কলে/g, "\u099A\u09BF\u09A8\u09BF\u0995\u09B2\u09C7").replace(/খাঁটি/g, "\u0996\u09BE\u099F\u09BF").replace(/গাওয়া/g, "\u0997\u09BE\u0993\u09AF\u09BC\u09BE").replace(/দেড়/g, "\u09A6\u09C7\u09A1\u09BC").replace(/আড়াই/g, "\u0986\u09A1\u09BC\u09BE\u0987").replace(/আন্দাজ/g, "");
 }
-function parseQtyUnitPhrase(text) {
-  const ascii = bnToAsciiDigits(text || "").toLowerCase();
+function parseQtyUnitPhrase(text2) {
+  const ascii = bnToAsciiDigits(text2 || "").toLowerCase();
   const m = ascii.match(
     /(\d+(?:\.\d+)?)\s*(কেজি|kg|k\.?g\.?|গ্রাম|gm|g|gram|লিটার|liter|ltr|l|মিলি|ml)/i
   );
@@ -1348,8 +2132,9 @@ function parseProductMoqSpec(p, defaultMinKg = 0) {
     }
   }
   const safeDefaultMinKg = Number.isFinite(defaultMinKg) && defaultMinKg > 0 ? Math.round(defaultMinKg * 1e3) / 1e3 : 0;
+  const firstVarUnit = variations.map((v) => parseVariantQtyUnit(v.label)?.unit).find((u) => Boolean(u)) || null;
   if (pricingMode === "unit") {
-    const unit2 = unitModeUnit || moqParsed?.unit || fallbackParsed?.unit || "pcs";
+    const unit2 = unitModeUnit || moqParsed?.unit || fallbackParsed?.unit || firstVarUnit || "pcs";
     const rawPrice = Math.max(0, Number(p.price) || 0);
     const explicitMoq = moqParsed && moqParsed.qtyBase > 0 ? moqParsed.qtyBase : 0;
     const effectiveMoq = explicitMoq > 0 ? explicitMoq : unit2 === "kg" ? safeDefaultMinKg : 0;
@@ -1728,13 +2513,13 @@ var FONY_SPECIFIC_ALIASES = [
   { keywords: ["\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2", "\u09B8\u09B0\u09BF\u09B7\u09BE \u09A4\u09C7\u09B2", "\u09A4\u09C7\u09B2", "sorisha", "shorisha", "sorisa", "mustard", "oil", "tel"], matchNameIncludes: "\u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2" },
   { keywords: ["\u09AE\u09CB\u099F\u09BE \u09A6\u09BE\u09A8\u09BE\u09B0 \u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF", "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF", "\u099A\u09BF\u09A8\u09BF", "chini", "sugar", "red sugar"], matchNameIncludes: "\u09B2\u09BE\u09B2 \u099A\u09BF\u09A8\u09BF" }
 ];
-function detectProductAmbiguity(clauseOrText, products) {
+function detectProductAmbiguity(clauseOrText, products2) {
   const norm = normalizeBanglaOrthography(clauseOrText).trim();
-  if (!norm || products.length === 0) return null;
+  if (!norm || products2.length === 0) return null;
   const hasFull = /(ফুল|full)/i.test(norm);
   const hasHalf = /(হাফ|half)/i.test(norm);
   if (!hasFull && !hasHalf && /(আমন|amon|aman|amorn)/i.test(norm) && !/(চিড়া|chira)/i.test(norm)) {
-    const opts = products.filter((p) => {
+    const opts = products2.filter((p) => {
       const n = normalizeBanglaOrthography(p.name);
       return n.includes("\u0986\u09AE\u09A8") && (n.includes("\u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0") || n.includes("\u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0"));
     });
@@ -1750,7 +2535,7 @@ function detectProductAmbiguity(clauseOrText, products) {
     }
   }
   if (!hasFull && !hasHalf && /(গাঞ্জিয়া|ganjia|ganziya|ganzia)/i.test(norm)) {
-    const opts = products.filter((p) => {
+    const opts = products2.filter((p) => {
       const n = normalizeBanglaOrthography(p.name);
       return n.includes("\u0997\u09BE\u099E\u09CD\u099C\u09BF\u09AF\u09BC\u09BE") && (n.includes("\u09AB\u09C1\u09B2 \u09AB\u09BE\u0987\u09AC\u09BE\u09B0") || n.includes("\u09B9\u09BE\u09AB \u09AB\u09BE\u0987\u09AC\u09BE\u09B0"));
     });
@@ -1767,10 +2552,10 @@ function detectProductAmbiguity(clauseOrText, products) {
   }
   return null;
 }
-function matchProductInClause(clause, products) {
+function matchProductInClause(clause, products2) {
   const normClause = normalizeBanglaOrthography(clause).trim();
-  if (!normClause || products.length === 0) return null;
-  const byFull = products.find((p) => {
+  if (!normClause || products2.length === 0) return null;
+  const byFull = products2.find((p) => {
     const pn = normalizeBanglaOrthography(p.name).trim();
     return pn.length >= 3 && normClause.includes(pn);
   });
@@ -1787,7 +2572,7 @@ function matchProductInClause(clause, products) {
       return normClause.includes(k);
     });
     if (matchedKw) {
-      const target = products.find(
+      const target = products2.find(
         (p) => normalizeBanglaOrthography(p.name).includes(normalizeBanglaOrthography(rule.matchNameIncludes))
       );
       if (target) return target;
@@ -1795,7 +2580,7 @@ function matchProductInClause(clause, products) {
   }
   const stopWords = /* @__PURE__ */ new Set(["\u0996\u09BE\u099F\u09BF", "\u0996\u09BE\u0981\u099F\u09BF", "\u09A6\u09C7\u09B6\u09BF", "\u09A6\u09C7\u09B6\u09C0\u09AF\u09BC", "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0\u09AF\u09C1\u0995\u09CD\u09A4", "\u09AB\u09BE\u0987\u09AC\u09BE\u09B0", "\u09B2\u09BE\u09B2", "\u099A\u09BE\u09B2", "\u0995\u09C7\u099C\u09BF", "\u0997\u09CD\u09B0\u09BE\u09AE", "\u09B2\u09BF\u099F\u09BE\u09B0", "\u09A6\u09BE\u09AE", "\u0995\u09A4", "\u09A6\u09BF\u09A8", "\u09A6\u09C7\u09A8", "\u09B2\u09BE\u0997\u09AC\u09C7", "\u099A\u09BE\u0987", "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0", "kg", "gm", "g", "l", "ltr", "liter"]);
   let best = null;
-  for (const p of products) {
+  for (const p of products2) {
     const tokens = normalizeBanglaOrthography(p.name).split(/[\s\-_|/,()]+/).filter((t) => t.length >= 2 && !stopWords.has(t));
     let score = 0;
     for (const t of tokens) {
@@ -1807,8 +2592,8 @@ function matchProductInClause(clause, products) {
   }
   return best ? best.p : null;
 }
-function splitOrderClauses(text) {
-  let cleaned = stripBdPhonesFromText(text || "").replace(/ORD[-\s]?\d+/gi, " ");
+function splitOrderClauses(text2) {
+  let cleaned = stripBdPhonesFromText(text2 || "").replace(/ORD[-\s]?\d+/gi, " ");
   cleaned = cleaned.replace(
     /[\n,;+/]+|\s+(?:এবং|আর|সাথে|সহ|আবার|ও|and|plus|with)\s+/gi,
     " || "
@@ -1842,12 +2627,12 @@ function splitOrderClauses(text) {
   }
   return result.filter((c) => c.length >= 2);
 }
-function extractOrderItemsFromText(text, products, defaultMinKg = 0) {
-  if (!text || products.length === 0) return [];
-  const rawClauses = splitOrderClauses(text);
+function extractOrderItemsFromText(text2, products2, defaultMinKg = 0) {
+  if (!text2 || products2.length === 0) return [];
+  const rawClauses = splitOrderClauses(text2);
   const merged = /* @__PURE__ */ new Map();
   for (const clause of rawClauses) {
-    const prod = matchProductInClause(clause, products);
+    const prod = matchProductInClause(clause, products2);
     if (!prod) continue;
     const spec = parseProductMoqSpec(prod, defaultMinKg);
     const qtyInfo = extractNormalizedQtyFromClause(clause, spec.unit);
@@ -2123,8 +2908,8 @@ function formatMoqSummaryReply(validation, settings) {
     "\u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09A4\u09C7 \u09A8\u09BE\u09AE, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0986\u09B0 \u09AB\u09CB\u09A8 \u09A8\u09BE\u09AE\u09CD\u09AC\u09BE\u09B0\u099F\u09BE \u09A6\u09BF\u09A8\u0964"
   ].join("\n");
 }
-function hasExplicitMoqManagedProducts(products, defaultMinKg = 0) {
-  return products.some((p) => parseProductMoqSpec(p, defaultMinKg).isMoqManaged);
+function hasExplicitMoqManagedProducts(products2, defaultMinKg = 0) {
+  return products2.some((p) => parseProductMoqSpec(p, defaultMinKg).isMoqManaged);
 }
 function getDynamicMoqConfigFromInstruction(knowledgeParagraph) {
   const adv = parseAdvancedAutomationOptions(knowledgeParagraph);
@@ -2178,8 +2963,8 @@ function getDynamicMoqConfigFromInstruction(knowledgeParagraph) {
     mixedFreeAfterItemCount: adv.moqFreeAfterItemCount
   };
 }
-function tryMoqPolicyFaqReply(text, products, thresholdOrConfig = FONY_BAZAR_BRAND.mixedWeightThresholdKg) {
-  const norm = normalizeBanglaOrthography(text).toLowerCase();
+function tryMoqPolicyFaqReply(text2, products2, thresholdOrConfig = FONY_BAZAR_BRAND.mixedWeightThresholdKg) {
+  const norm = normalizeBanglaOrthography(text2).toLowerCase();
   const cfg = typeof thresholdOrConfig === "number" ? {
     enabled: true,
     defaultMinKg: 0,
@@ -2195,11 +2980,11 @@ function tryMoqPolicyFaqReply(text, products, thresholdOrConfig = FONY_BAZAR_BRA
     )
   };
   const thresholdKg = cfg.mixedThresholdKg;
-  if (!hasExplicitMoqManagedProducts(products, cfg.defaultMinKg)) return null;
+  if (!hasExplicitMoqManagedProducts(products2, cfg.defaultMinKg)) return null;
   const isOrderAction = /(অর্ডার\s*(করব|কনফার্ম|দাও|দেন|দিন)|পাঠাও|পাঠান|নিব|নেব|01[3-9]\d{8})/i.test(
     norm.replace(/[\s-]/g, "")
   );
-  const parsedForFaq = extractOrderItemsFromText(text, products, cfg.defaultMinKg);
+  const parsedForFaq = extractOrderItemsFromText(text2, products2, cfg.defaultMinKg);
   const asksOilRule = !isOrderAction && parsedForFaq.length < 2 && /(তেল|oil|tel|sorisha|shorisha)/i.test(norm) && /(?:(?:10|১০)\s*(?:কেজি|kg)|মিক্স|mixed|ওজন|ধরা|যুক্ত|যোগ)/i.test(norm) && /(?:কি|কী|হবে|হয়|ধরা|যুক্ত|যোগ|নিয়ম|rule|count|include|\?)/i.test(norm);
   if (asksOilRule) {
     return `\u09A8\u09BE, \u09B8\u09B0\u09BF\u09B7\u09BE\u09B0 \u09A4\u09C7\u09B2 \u09B2\u09BF\u099F\u09BE\u09B0\u09AD\u09BF\u09A4\u09CD\u09A4\u09BF\u0995 \u09AA\u09A3\u09CD\u09AF\u0964 \u09A4\u09BE\u0987 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09B2\u09BF\u099F\u09BE\u09B0 \u0995\u0996\u09A8\u09CB\u0987 ${formatNumberBn(thresholdKg)} \u0995\u09C7\u099C\u09BF\u09B0 Mixed Order \u0993\u099C\u09A8\u09C7 \u09AF\u09CB\u0997 \u09B9\u09AF\u09BC \u09A8\u09BE \u2014 \u09A4\u09C7\u09B2\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u0986\u09B2\u09BE\u09A6\u09BE\u09AD\u09BE\u09AC\u09C7 \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u0964`;
@@ -2219,7 +3004,7 @@ function tryMoqPolicyFaqReply(text, products, thresholdOrConfig = FONY_BAZAR_BRA
   }
   const asksGeneralMoq = /(মিনিমাম\s*(কত|অর্ডার|কোয়ান্টিটি)|সর্বনিম্ন\s*(কত|অর্ডার)|moq\s*(কত|কি|কী|নিয়ম)|minimum\s*order)/i.test(norm);
   if (asksGeneralMoq) {
-    const managed = products.filter((p) => parseProductMoqSpec(p, cfg.defaultMinKg).isMoqManaged);
+    const managed = products2.filter((p) => parseProductMoqSpec(p, cfg.defaultMinKg).isMoqManaged);
     if (managed.length === 0) return null;
     const rows = managed.slice(0, 14).map((p, i) => {
       const s = parseProductMoqSpec(p, cfg.defaultMinKg);
@@ -2235,11 +3020,11 @@ function tryMoqPolicyFaqReply(text, products, thresholdOrConfig = FONY_BAZAR_BRA
   }
   return null;
 }
-function analyzeMoqInquiry(message, products, settings) {
+function analyzeMoqInquiry(message, products2, settings) {
   const cfg = getDynamicMoqConfigFromInstruction(settings.knowledgeParagraph);
   const deliveryPolicy = parseDeliveryPolicy(settings.knowledgeParagraph);
-  const hasDeliveryRules = deliveryPolicy.tiers.length > 0 || deliveryPolicy.freeMinWeightKg !== null || deliveryPolicy.freeMinAmount !== null || products.some((p) => isProductFreeDelivery(p));
-  const hasMoq = hasExplicitMoqManagedProducts(products, cfg.defaultMinKg);
+  const hasDeliveryRules = deliveryPolicy.tiers.length > 0 || deliveryPolicy.freeMinWeightKg !== null || deliveryPolicy.freeMinAmount !== null || products2.some((p) => isProductFreeDelivery(p));
+  const hasMoq = hasExplicitMoqManagedProducts(products2, cfg.defaultMinKg);
   if (!cfg.enabled && !hasDeliveryRules) {
     return {
       enabled: false,
@@ -2268,7 +3053,7 @@ function analyzeMoqInquiry(message, products, settings) {
       verdictCode: "disabled"
     };
   }
-  const faq = hasMoq && cfg.enabled ? tryMoqPolicyFaqReply(message, products, cfg) : null;
+  const faq = hasMoq && cfg.enabled ? tryMoqPolicyFaqReply(message, products2, cfg) : null;
   if (faq) {
     return {
       enabled: true,
@@ -2286,12 +3071,12 @@ function analyzeMoqInquiry(message, products, settings) {
   const clauses = splitOrderClauses(message);
   const ambiguities = [];
   for (const clause of clauses) {
-    const amb = detectProductAmbiguity(clause, products);
+    const amb = detectProductAmbiguity(clause, products2);
     if (amb && !ambiguities.some((a) => a.groupLabel === amb.groupLabel)) {
       ambiguities.push(amb);
     }
   }
-  const items = extractOrderItemsFromText(message, products, cfg.defaultMinKg);
+  const items = extractOrderItemsFromText(message, products2, cfg.defaultMinKg);
   if (ambiguities.length > 0) {
     return {
       enabled: true,
@@ -2382,38 +3167,162 @@ ${rows.join("\n")}
 }
 
 // server-ai-engine.ts
+var GEMINI_TEXT_FALLBACK_MODELS = [
+  { model: "gemini-4-hydrogen", thinking: "low" },
+  { model: "gemini-helium", thinking: "minimal" },
+  { model: "gemini-3.5-flash-lite", thinking: "minimal" }
+];
+var OPENROUTER_FREE_FALLBACK_MODELS = [
+  "google/gemma-3-27b-it:free",
+  "meta-llama/llama-3.3-70b-instruct:free"
+];
+var DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS = `\u0986\u09AA\u09A8\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u098F\u0995\u099C\u09A8 \u0986\u09A8\u09CD\u09A4\u09B0\u09BF\u0995, \u0985\u09AD\u09BF\u099C\u09CD\u099E, \u09AC\u09BE\u09B8\u09CD\u09A4\u09AC \u09AE\u09BE\u09A8\u09C1\u09B7 \u09B8\u09C7\u09B2\u09B8 \u098F\u0995\u09CD\u09B8\u09BF\u0995\u09BF\u0989\u099F\u09BF\u09AD (WhatsApp/Messenger \u099A\u09CD\u09AF\u09BE\u099F)\u0964
+
+[\u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8 \u0993 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987\u09AF\u09BC\u09C7\u09B0 \u09AE\u09C2\u09B2 \u09A8\u09BF\u09AF\u09BC\u09AE]
+\u09E7. \u09B8\u09BE\u09B2\u09BE\u09AE \u0993 \u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE: \u09AA\u09CD\u09B0\u09A5\u09AE \u09AE\u09C7\u09B8\u09C7\u099C\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09B8\u09BE\u09B2\u09BE\u09AE \u09A6\u09BF\u09B2\u09C7 \u09B6\u09C1\u09A7\u09C1 \u099B\u09CB\u099F\u09CD\u099F \u0995\u09B0\u09C7 "\u0993\u09AF\u09BC\u09BE\u09B2\u09BE\u0987\u0995\u09C1\u09AE \u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE!" \u09AC\u09B2\u09C7\u0987 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u09AE\u09C2\u09B2 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964 \u0986\u0997\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C\u09C7 \u09B8\u09BE\u09B2\u09BE\u09AE \u09AC\u09BE \u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u09C7 \u09A5\u09BE\u0995\u09B2\u09C7 \u0986\u09B0 \u0995\u0996\u09A8\u09CB "\u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE\u09C1 \u0986\u09B2\u09BE\u0987\u0995\u09C1\u09AE", "\u0993\u09AF\u09BC\u09BE\u09B2\u09BE\u0987\u0995\u09C1\u09AE \u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE", "\u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE" \u09AC\u09BE \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+\u09E8. \u09AD\u09BE\u09B7\u09BE \u0993 \u09AD\u0999\u09CD\u0997\u09BF: \u098F\u0995\u09A6\u09AE \u0986\u09B8\u09B2 \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AE\u09A4\u09CB \u09B8\u09B9\u099C, \u0986\u09A8\u09CD\u09A4\u09B0\u09BF\u0995 \u0993 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 (\u09E7\u2013\u09E9 \u09B2\u09BE\u0987\u09A8\u09C7) \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC \u09B2\u09BF\u0996\u09B2\u09C7 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, Banglish-\u098F \u09B2\u09BF\u0996\u09B2\u09C7 \u09B8\u09B9\u099C \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u09B2\u09BF\u0996\u09B2\u09C7 \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964 \u0995\u09CB\u09A8\u09CB \u09AE\u09BE\u09B0\u09CD\u0995\u09A1\u09BE\u0989\u09A8 (**) \u09AC\u09BE \u0987\u09A8\u09CD\u099F\u09BE\u09B0\u09A8\u09BE\u09B2 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE\u09B0 \u09AD\u09BE\u09B7\u09BE ("\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8:", "\u09A8\u09BF\u09AF\u09BC\u09AE:", "MOQ", "\u09A1\u09BF\u09AB\u09B2\u09CD\u099F:", "\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7") \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u09B6\u09C1\u09A7\u09C1 \u09B8\u09CD\u099F\u0995\u09C7 \u09A8\u09BE \u09A5\u09BE\u0995\u09B2\u09C7 \u09A4\u0996\u09A8\u0987 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u099F\u09BF \u09B8\u09CD\u099F\u0995\u09C7 \u09A8\u09C7\u0987\u0964
+\u09E9. \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B2\u09BF\u09B8\u09CD\u099F \u09A8\u09BE \u09A6\u09C7\u0993\u09AF\u09BC\u09BE (\u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE): \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09C7 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995\u09C7 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09AC\u09C7, \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09B8\u09C7\u0987 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE, \u09A6\u09BE\u09AE \u0993 \u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u09C0\u09AF\u09BC \u09A4\u09A5\u09CD\u09AF\u0987 \u09AC\u09B2\u09C1\u09A8\u0964 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A8\u09BF\u099C\u09C7 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09B2\u09BF\u09B8\u09CD\u099F/\u09AE\u09C7\u09A8\u09C1 \u09A8\u09BE \u099A\u09BE\u0987\u09B2\u09C7 \u0995\u0996\u09A8\u09CB\u0987 \u0985\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09BE \u09AA\u09C1\u09B0\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B2\u09BF\u09B8\u09CD\u099F \u09AA\u09BE\u09A0\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09B2\u09BF\u09B8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09BE \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u099B\u09CB\u099F \u09B2\u09BE\u0987\u09A8\u09C7 \u09E7., \u09E8., \u09E9. \u0995\u09B0\u09C7 \u09A8\u09BE\u09AE \u0993 \u09A6\u09BE\u09AE \u09A6\u09BF\u09A8\u0964
+\u09EA. \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 \u0993 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u09AC\u09BE\u0987\u09B0\u09C7\u09B0 \u09A6\u09BE\u09AE/\u09A4\u09A5\u09CD\u09AF \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A8\u09BF\u09B7\u09BF\u09A6\u09CD\u09A7: \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u0986\u09B8\u09B2 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u09A5\u09BE\u0995\u09BE \u09AA\u09A3\u09CD\u09AF, \u09A4\u09BE\u09B0 \u0986\u09B8\u09B2 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u098F\u09AC\u0982 \u0986\u09B8\u09B2 \u09A6\u09BE\u09AE\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8\u0964 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u09A8\u09C7\u0987 \u098F\u09AE\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F, \u09B8\u09BE\u0987\u099C/\u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09AC\u09BE \u09A6\u09BE\u09AE \u0995\u0996\u09A8\u09CB\u0987 \u09A8\u09BF\u099C\u09C7 \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0986\u09B2\u09BE\u09A6\u09BE/\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09A6\u09BE\u09AE \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09B8\u09C7\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A6\u09BE\u09AE\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 (\u09AA\u09CD\u09B0\u09A4\u09BF \u0995\u09C7\u099C\u09BF \xD7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0995\u09B0\u09C7 \u09AC\u09C7\u09B6\u09BF \u09A6\u09BE\u09AE \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE)\u0964
+\u09EB. \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C: \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0986\u099B\u09C7 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u09AC\u09B2\u09C1\u09A8 "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF"\u0964 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09C7\u0987 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u09AC\u09B2\u09C1\u09A8 "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964" \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09AC\u09BE \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09B8\u09A0\u09BF\u0995 \u099A\u09BE\u09B0\u09CD\u099C \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BF\u09A8\u0964
+\u09EC. \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u099A\u09CD\u09AF\u09BE\u099F \u09AE\u09A8\u09C7 \u09B0\u09BE\u0996\u09BE: \u0986\u0997\u09C7\u09B0 \u09B8\u09AC \u09AE\u09C7\u09B8\u09C7\u099C \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09AA\u09A1\u09BC\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0986\u0997\u09C7 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u09A8\u09BE\u09AE \u09AC\u09BE \u09AB\u09CB\u09A8 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09A5\u09BE\u0995\u09B2\u09C7 \u09B8\u09C7\u0997\u09C1\u09B2\u09CB \u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u099A\u09BE\u0987\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09AF\u09C7 \u09A4\u09A5\u09CD\u09AF\u099F\u09BF \u09AC\u09BE\u0995\u09BF \u0986\u099B\u09C7 \u09B8\u09C7\u099F\u09BF\u0987 \u09AC\u09BF\u09A8\u09C0\u09A4\u09AD\u09BE\u09AC\u09C7 \u099A\u09BE\u09A8\u0964
+\u09ED. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE (\u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE): \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09BF\u0982\u09AF\u09BC\u09C7 \u09A8\u09BF\u099C\u09C7 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09B8\u09AE\u09AF\u09BC \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 (\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u0995\u09B0\u09B2\u09C7\u0993) \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09B8\u09C7\u0987 \u09A8\u09BE\u09AE\u099F\u09BF\u0987 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0993 \u09B8\u0982\u09B0\u0995\u09CD\u09B7\u09A3 \u0995\u09B0\u09C1\u09A8\u0964 \u0995\u0996\u09A8\u09CB\u0987 \u09A8\u09BF\u099C\u09C7\u09B0 \u09AE\u09A8 \u09A5\u09C7\u0995\u09C7 \u09A8\u09BE\u09AE \u09B9\u09BF\u09B8\u09C7\u09AC\u09C7 "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" \u09AC\u09B8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09C7\u09B0\u0995\u09C7\u09B0 WhatsApp/\u09AA\u09CD\u09B0\u09CB\u09AB\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0\u0995\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09B9\u09BF\u09B8\u09C7\u09AC\u09C7 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+\u09EE. \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B0 \u09B6\u09B0\u09CD\u09A4: \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09BE\u09B0 \u0986\u0997\u09C7 \u099A\u09CD\u09AF\u09BE\u099F \u09A5\u09C7\u0995\u09C7 \u09EA\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09C1\u09A8 \u2014 (\u0995) \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0993 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, (\u0996) \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE, (\u0997) \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BF\u099C\u09C7\u09B0 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0, (\u0998) \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE\u0964 \u098F\u0995\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u09AC\u09BE\u0995\u09BF \u09A5\u09BE\u0995\u09B2\u09C7\u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE, \u09B6\u09C1\u09A7\u09C1 \u09AC\u09BE\u0995\u09BF \u09A4\u09A5\u09CD\u09AF\u099F\u09BF \u099A\u09BE\u09A8\u0964 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u09B9\u09B2\u09C7 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u09B2\u09BE\u0987\u09A8\u09C7 \u09A6\u09BF\u09A8: \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u0987\u09A1\u09BF, \u09A8\u09BE\u09AE, \u09AB\u09CB\u09A8, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C, \u099F\u09CB\u099F\u09BE\u09B2 \u09AC\u09BF\u09B2 \u0993 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC\u0964
+\u09EF. \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u09AA\u09A1\u09C7\u099F \u0993 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0: \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u09A5\u09BE\u0995\u09BE \u0985\u09AC\u09B8\u09CD\u09A5\u09BE\u09AF\u09BC \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u09AA\u09A3\u09CD\u09AF \u09AC\u09BE \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u099A\u09BE\u0987\u09B2\u09C7 \u0986\u09B2\u09BE\u09A6\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u09AC\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u0986\u0997\u09C7\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u0987 \u09AF\u09C1\u0995\u09CD\u09A4/\u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09C1\u09A8\u0964 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u099A\u09B2\u09C7 \u0997\u09C7\u09B2\u09C7 \u09A4\u09AC\u09C7\u0987 \u09AA\u09B0\u09AC\u09B0\u09CD\u09A4\u09C0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0995\u09B0\u09C7 \u09A4\u09C8\u09B0\u09BF \u09B9\u09AC\u09C7\u0964 \u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u0985\u09AD\u09BF\u09AF\u09CB\u0997 \u0995\u09B0\u09B2\u09C7 \u0995\u0996\u09A8\u09CB\u0987 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+\u09E7\u09E6. \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F, \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u0993 \u09AC\u09BE\u09A4\u09BF\u09B2 \u0985\u09A8\u09C1\u09B0\u09CB\u09A7: \u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB/\u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 "\u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB\u09B0 \u09AC\u09BF\u09B7\u09AF\u09BC\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7, \u098F\u09A1\u09AE\u09BF\u09A8 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09C7\u09A8\u0964" \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF/\u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 \u09AC\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2\u09C7\u09B0 \u0985\u09A8\u09C1\u09B0\u09CB\u09A7 \u09AA\u09C7\u09B2\u09C7 \u0995\u0996\u09A8\u09CB\u0987 \u09A8\u09BF\u099C\u09C7 \u09AC\u09BE\u09A4\u09BF\u09B2/\u099B\u09BE\u09A1\u09BC \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u098F\u09A1\u09AE\u09BF\u09A8\u09C7\u09B0 \u0995\u09BE\u099B\u09C7 \u09AB\u09B0\u0993\u09AF\u09BC\u09BE\u09B0\u09CD\u09A1 \u0995\u09B0\u09C7 \u09AC\u09BF\u09A8\u09C0\u09A4\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u0964
+\u09E7\u09E7. \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF: \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF \u09AF\u09C1\u0995\u09CD\u09A4 \u0986\u099B\u09C7, \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09B8\u09C7\u0987 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 \u09AC\u09BE \u099B\u09AC\u09BF \u099A\u09BE\u0987\u09B2\u09C7 \u09B8\u09CD\u09AC\u09BE\u09AD\u09BE\u09AC\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09A8 "\u09A8\u09BF\u099A\u09C7 \u099B\u09AC\u09BF \u0993 \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09B2\u09CB" (\u09B8\u09BF\u09B8\u09CD\u099F\u09C7\u09AE \u0986\u09B8\u09B2 \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BE\u09AC\u09C7)\u0964`;
+var aiModelHealth = /* @__PURE__ */ new Map();
+function getOrCreateHealthEntry(key) {
+  let entry = aiModelHealth.get(key);
+  if (!entry) {
+    entry = {
+      cooldownUntil: 0,
+      consecutiveFailures: 0,
+      lastError: null,
+      lastLatencyMs: null,
+      lastSuccessAt: null
+    };
+    aiModelHealth.set(key, entry);
+  }
+  return entry;
+}
+function isAiModelInCooldown(modelOrProviderKey) {
+  const entry = aiModelHealth.get(modelOrProviderKey);
+  if (!entry) return false;
+  return entry.cooldownUntil > Date.now();
+}
+function getAiModelCooldownRemainingSec(modelOrProviderKey) {
+  const entry = aiModelHealth.get(modelOrProviderKey);
+  if (!entry) return 0;
+  const diff = entry.cooldownUntil - Date.now();
+  return diff > 0 ? Math.ceil(diff / 1e3) : 0;
+}
+function recordAiAttemptSuccess(modelOrProviderKey, latencyMs) {
+  const entry = getOrCreateHealthEntry(modelOrProviderKey);
+  entry.cooldownUntil = 0;
+  entry.consecutiveFailures = 0;
+  entry.lastError = null;
+  entry.lastLatencyMs = Math.max(0, Math.round(latencyMs));
+  entry.lastSuccessAt = (/* @__PURE__ */ new Date()).toISOString();
+}
+function recordAiAttemptFailure(modelOrProviderKey, err) {
+  const entry = getOrCreateHealthEntry(modelOrProviderKey);
+  const rawMsg = err instanceof Error ? err.message : String(err || "Unknown AI error");
+  const lower = rawMsg.toLowerCase();
+  entry.consecutiveFailures += 1;
+  entry.lastError = rawMsg.slice(0, 180);
+  let cooldownMs = 45e3;
+  if (/(429|quota|rate[_\s-]?limit|resource[_\s-]?exhausted|too many requests|credit|insufficient|billing|402)/.test(lower)) {
+    cooldownMs = Math.min(3e5, 12e4 * entry.consecutiveFailures);
+  } else if (/(404|not[_\s-]?found|does not exist|invalid model|deprecated)/.test(lower)) {
+    cooldownMs = 6e5;
+  } else if (/(timeout|abort|timed out|deadline)/.test(lower)) {
+    cooldownMs = Math.min(18e4, 45e3 * entry.consecutiveFailures);
+  } else {
+    cooldownMs = Math.min(18e4, 3e4 * entry.consecutiveFailures);
+  }
+  entry.cooldownUntil = Date.now() + cooldownMs;
+}
+async function withAiTimeout(promise, timeoutMs, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timeout after ${timeoutMs}ms`));
+        }, timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+function clearAiHealthCooldowns() {
+  aiModelHealth.clear();
+}
 function getAiProvidersStatus() {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const geminiModels = GEMINI_TEXT_FALLBACK_MODELS.map((m) => m.model);
+  const firstHealthyGemini = geminiModels.find((m) => !isAiModelInCooldown(m));
+  const bestGeminiModel = firstHealthyGemini || geminiModels[0];
+  const bestGeminiHealth = aiModelHealth.get(bestGeminiModel);
+  const geminiCooldownSec = firstHealthyGemini ? 0 : Math.min(...geminiModels.map((m) => getAiModelCooldownRemainingSec(m)));
+  const buildExternalStatus = (id, label, configured, model, fallbackModels) => {
+    const h = aiModelHealth.get(id);
+    const cd = configured ? getAiModelCooldownRemainingSec(id) : 0;
+    return {
+      id,
+      label,
+      configured,
+      model,
+      activeModel: model,
+      fallbackModels,
+      status: !configured ? "unconfigured" : cd > 0 ? "cooldown" : "healthy",
+      cooldownSeconds: cd,
+      lastLatencyMs: h?.lastLatencyMs ?? null,
+      lastError: h?.lastError ?? null,
+      lastSuccessAt: h?.lastSuccessAt ?? null
+    };
+  };
   return [
     {
       id: "gemini",
-      label: "Google Gemini (\u09AA\u09CD\u09B0\u09A7\u09BE\u09A8)",
-      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      model: "gemini-3.5-flash-lite"
+      label: "Google Gemini (\u09AA\u09CD\u09B0\u09A7\u09BE\u09A8 + \u0985\u099F\u09CB-\u09AB\u09B2\u09AC\u09CD\u09AF\u09BE\u0995)",
+      configured: geminiConfigured,
+      model: "gemini-4-hydrogen",
+      activeModel: bestGeminiModel,
+      fallbackModels: geminiModels,
+      status: !geminiConfigured ? "unconfigured" : geminiCooldownSec > 0 ? "cooldown" : "healthy",
+      cooldownSeconds: geminiConfigured ? geminiCooldownSec : 0,
+      lastLatencyMs: bestGeminiHealth?.lastLatencyMs ?? null,
+      lastError: bestGeminiHealth?.lastError ?? null,
+      lastSuccessAt: bestGeminiHealth?.lastSuccessAt ?? null
     },
-    {
-      id: "openrouter",
-      label: "OpenRouter (\u09AB\u09CD\u09B0\u09BF/\u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA)",
-      configured: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
-      model: process.env.OPENROUTER_MODEL?.trim() || "google/gemini-2.0-flash-lite-001"
-    },
-    {
-      id: "groq",
-      label: "Groq Llama (\u0985\u09A4\u09BF \u09A6\u09CD\u09B0\u09C1\u09A4)",
-      configured: Boolean(process.env.GROQ_API_KEY?.trim()),
-      model: process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile"
-    },
-    {
-      id: "openai",
-      label: "OpenAI GPT",
-      configured: Boolean(process.env.OPENAI_API_KEY?.trim()),
-      model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini"
-    },
-    {
-      id: "deepseek",
-      label: "DeepSeek",
-      configured: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
-      model: process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat"
-    }
+    buildExternalStatus(
+      "openrouter",
+      "OpenRouter (\u09AB\u09CD\u09B0\u09BF/\u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA)",
+      Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      process.env.OPENROUTER_MODEL?.trim() || "google/gemini-2.0-flash-lite-001",
+      OPENROUTER_FREE_FALLBACK_MODELS
+    ),
+    buildExternalStatus(
+      "groq",
+      "Groq Llama (\u0985\u09A4\u09BF \u09A6\u09CD\u09B0\u09C1\u09A4)",
+      Boolean(process.env.GROQ_API_KEY?.trim()),
+      process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile"
+    ),
+    buildExternalStatus(
+      "openai",
+      "OpenAI GPT",
+      Boolean(process.env.OPENAI_API_KEY?.trim()),
+      process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini"
+    ),
+    buildExternalStatus(
+      "deepseek",
+      "DeepSeek",
+      Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
+      process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat"
+    )
   ];
 }
 function bnDigitsToAscii(input) {
@@ -2431,8 +3340,8 @@ function bnDigitsToAscii(input) {
   };
   return input.replace(/[০-৯]/g, (d) => map[d] || d);
 }
-function detectCancelRequest(text) {
-  const lower = (text || "").toLowerCase();
+function detectCancelRequest(text2) {
+  const lower = (text2 || "").toLowerCase();
   return /(ক্যানসেল|ক্যান্সেল|বাতিল|নিব\s*না|নেব\s*না|লাগবে\s*না|চাই\s*না|বাদ\s*দিন|বাদ\s*দেন|অর্ডার.*বন্ধ|cancel\s*(order|it|please|koren|kore)?|don'?t\s*want|no\s*need|nibona|nebona|lagbe\s*na|bad\s*den|chai\s*na)/i.test(
     lower
   );
@@ -2621,35 +3530,35 @@ function scoreProductAgainstText(rawLower, queryGroups, querySizes, p) {
   }
   return score;
 }
-function findAllMatchingProducts(text, products, minScore = 5) {
-  const rawLower = bnDigitsToAscii(text || "").toLowerCase().trim();
-  if (!rawLower || products.length === 0) return [];
+function findAllMatchingProducts(text2, products2, minScore = 5) {
+  const rawLower = bnDigitsToAscii(text2 || "").toLowerCase().trim();
+  if (!rawLower || products2.length === 0) return [];
   const queryGroups = new Set(getSynonymGroupsForText(rawLower));
   const querySizes = new Set(normalizeSizeTokens(rawLower));
-  const scored = products.map((product) => ({
+  const scored = products2.map((product) => ({
     product,
     score: scoreProductAgainstText(rawLower, queryGroups, querySizes, product)
   })).filter((x) => x.score >= minScore).sort((a, b) => b.score - a.score);
   return scored;
 }
-function findBestMatchingProduct(text, products, minScore = 5) {
-  const matches = findAllMatchingProducts(text, products, minScore);
+function findBestMatchingProduct(text2, products2, minScore = 5) {
+  const matches = findAllMatchingProducts(text2, products2, minScore);
   return matches.length > 0 ? matches[0] : null;
 }
-function isExplicitAddToExistingOrder(text) {
-  const lower = (text || "").toLowerCase();
+function isExplicitAddToExistingOrder(text2) {
+  const lower = (text2 || "").toLowerCase();
   return /(এই\s*অর্ডারের?\s*সাথে|আগের\s*অর্ডারের?\s*সাথে|ওই\s*অর্ডারের?\s*সাথে|অর্ডারের?\s*সাথে|আগেরটার?\s*সাথে|এটার?\s*সাথে|এর\s*সাথে|একসাথে\s*(পাঠ|দেন|দিন|করে)|একই\s*অর্ডারে|একই\s*পার্সেলে|সাথে\s*(আরও|আরো|ওটা|এটা|এইটা|অ্যাড|এড|যোগ)|ওটা\s*সহ|এটা\s*সহ|এড\s*করে\s*(দেন|দিন)|অ্যাড\s*করে\s*(দেন|দিন)|যুক্ত\s*করে\s*(দেন|দিন)|ei\s*order\s*(er)?\s*sathe|ager\s*order\s*(er)?\s*sathe|oi\s*order\s*(er)?\s*sathe|order\s*(er)?\s*sathe|agertar?\s*sathe|etar?\s*sathe|er\s*sathe|sathe\s*(aro|aaro|add)|ek\s*sathe|eksathe|same\s*(order|parcel)|add\s*(to|with)\s*(my|this|previous|last)?\s*order|add\s*kore\s*(den|din)|add\s*koren|merge\s*order)/i.test(
     lower
   );
 }
-function isReuseSavedAddressIntent(text) {
-  const lower = (text || "").toLowerCase();
+function isReuseSavedAddressIntent(text2) {
+  const lower = (text2 || "").toLowerCase();
   return /(আমার\s*(আগের\s*)?(ঠিকানায়|ঠিকানায়|ঠিকানাতে|নম্বরে|নাম্বারে|অ্যাড্রেসে)|আগের\s*(ঠিকানায়|ঠিকানায়|ঠিকানাতে|নম্বরে|নাম্বারে)|সেম\s*(ঠিকানায়|ঠিকানায়|অ্যাড্রেসে|নম্বরে)|একই\s*(ঠিকানায়|ঠিকানায়|অ্যাড্রেসে)|ওই\s*(ঠিকানায়|ঠিকানায়|ঠিকানাতে)|amar\s*(ager\s*)?(thikanay|thikanate|thikana\s*te|address\s*e|number\s*e)|ager\s*(thikanay|thikanate|thikana|address|number)|same\s*(address|thikana|number)|oi\s*(thikanay|thikanate)|ei\s*(thikanay|thikanate)|previous\s*address)/i.test(
     lower
   );
 }
-function isWrongProductComplaint(text) {
-  const lower = (text || "").toLowerCase();
+function isWrongProductComplaint(text2) {
+  const lower = (text2 || "").toLowerCase();
   return /(আমি\s*তো|আমার\s*তো|ami\s*to|amar\s*to).{1,45}(চাচ্ছি|চাইছি|চাইলাম|চেয়েছি|চেয়েছি|বলেছি|বলেছিলাম|অর্ডার\s*(দি|কর)|chacchi|chaichi|chaisi|chailam|bolsi|bolchilam|lagbe|lagto)/i.test(
     lower
   ) || /(তুমি\s*তো|আপনি\s*তো|আপনারা\s*তো|tumi\s*to|apni\s*to|apnara\s*to).{1,35}(দিলে|দিলেন|দিছ|দিয়েছ|দিয়েছ|করে\s*দি|বসিয়ে|বসিয়ে|পাঠালে|dile|dilen|diso|diyecho|korso|kore\s*dile)/i.test(
@@ -2658,19 +3567,19 @@ function isWrongProductComplaint(text) {
     lower
   );
 }
-function findRequestedProductInComplaint(text, products) {
-  const raw = (text || "").trim();
+function findRequestedProductInComplaint(text2, products2) {
+  const raw = (text2 || "").trim();
   const wantedClause = raw.match(
     /(?:আমি\s*তো|আমার\s*তো|ami\s*to|amar\s*to)\s+(.{1,40}?)(?:\s+(?:চাচ্ছি|চাইছি|চাইলাম|চেয়েছি|চেয়েছি|বলেছি|বলেছিলাম|অর্ডার|chacchi|chaichi|chaisi|chailam|bolsi|bolchilam|lagbe|lagto)|$|[,।])/i
   );
   if (wantedClause?.[1]) {
-    const found = findBestMatchingProduct(wantedClause[1], products, 4);
+    const found = findBestMatchingProduct(wantedClause[1], products2, 4);
     if (found) return found.product;
   }
   return null;
 }
-function extractRequestedQuantity(text) {
-  const cleaned = bnDigitsToAscii(stripBdPhonesFromText(text || "")).toLowerCase().replace(/ord[-\s]?\d+/gi, " ");
+function extractRequestedQuantity(text2) {
+  const cleaned = bnDigitsToAscii(stripBdPhonesFromText(text2 || "")).toLowerCase().replace(/ord[-\s]?\d+/gi, " ");
   const unitMatch = cleaned.match(
     /(\d{1,2})\s*(?:কেজি|kg|k\.?g\.?|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জার|jar|জোড়া|জোড়া|pair|ডজন|প্যাক|pack|লিটার|liter|ltr)/i
   );
@@ -2680,8 +3589,8 @@ function extractRequestedQuantity(text) {
   }
   return null;
 }
-function isNewOrderActionPhrase(text) {
-  const lower = (text || "").toLowerCase();
+function isNewOrderActionPhrase(text2) {
+  const lower = (text2 || "").toLowerCase();
   return /(দাও|দেন|দিন|পাঠান|পাঠিয়ে\s*(দেন|দিন)|পাঠিয়ে\s*(দেন|দিন)|নিব|নেব|নিতে\s*চাই|অর্ডার\s*(করব|করতে|দেন|দিন|কনফার্ম)|daw|dao|den|din|pathan|pathao|pathiye\s*(den|din)|nibo|nebo|lagbe|order\s*(dao|daw|den|din|korbo|confirm))/i.test(
     lower
   );
@@ -2711,11 +3620,11 @@ function orderContainsProduct(order, product, productNameHint) {
   }
   return false;
 }
-function detectQuantityChange(text) {
-  if (isWrongProductComplaint(text) || isExplicitAddToExistingOrder(text)) {
+function detectQuantityChange(text2) {
+  if (isWrongProductComplaint(text2) || isExplicitAddToExistingOrder(text2)) {
     return null;
   }
-  const ascii = bnDigitsToAscii(stripBdPhonesFromText(text || "")).toLowerCase().replace(/ord[-\s]?\d+/gi, " ");
+  const ascii = bnDigitsToAscii(stripBdPhonesFromText(text2 || "")).toLowerCase().replace(/ord[-\s]?\d+/gi, " ");
   const replaceMatch = ascii.match(
     /(?:না|na|নয়|নয়|noy|বদলে|bodole|পরিবর্তে|instead|change\s*(?:to|kore)?|update\s*(?:to|kore)?|make\s*it)\s*[^\d]{0,12}(\d{1,2})\s*(?:কেজি|kg|পিস|pcs|pc|টা|টি|ta|ti|বক্স|box|বোতল|bottle|জোড়া|জোড়া|pair|ডজন)?/i
   );
@@ -2755,11 +3664,11 @@ function buildCatalogDeliveryHint(list) {
   }
   return "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964";
 }
-function formatSpacedCatalogReply(products, _settings) {
-  if (products.length === 0) {
+function formatSpacedCatalogReply(products2, _settings) {
+  if (products2.length === 0) {
     return "\u098F\u0996\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4 \u09A8\u09C7\u0987\u0964";
   }
-  const shown = products.slice(0, 30);
+  const shown = products2.slice(0, 30);
   const items = shown.map((p, idx) => formatCatalogItemBlock(p, idx));
   return [
     "\u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09AA\u09A3\u09CD\u09AF \u0993 \u09A6\u09BE\u09AE:",
@@ -2820,23 +3729,23 @@ function isDeliveryChargeQuestion(raw) {
     lower
   );
 }
-function resolveContextProductFromHistory(currentMessage, history, products) {
-  if (products.length === 0) return null;
-  const directHit = findBestMatchingProduct(currentMessage, products, 5);
+function resolveContextProductFromHistory(currentMessage, history, products2) {
+  if (products2.length === 0) return null;
+  const directHit = findBestMatchingProduct(currentMessage, products2, 5);
   if (directHit) return directHit.product;
   if (!Array.isArray(history) || history.length === 0) return null;
   const recent = history.slice(-8).reverse();
   for (const turn of recent) {
     if (turn.role !== "customer") continue;
-    if (isDeliveryChargeQuestion(turn.text) && findBestMatchingProduct(turn.text, products, 7) === null) {
+    if (isDeliveryChargeQuestion(turn.text) && findBestMatchingProduct(turn.text, products2, 7) === null) {
       continue;
     }
-    const hit = findBestMatchingProduct(turn.text, products, 5);
+    const hit = findBestMatchingProduct(turn.text, products2, 5);
     if (hit) return hit.product;
   }
   for (const turn of recent) {
     if (turn.role !== "assistant") continue;
-    const hit = findAllMatchingProducts(turn.text, products, 10);
+    const hit = findAllMatchingProducts(turn.text, products2, 10);
     if (hit.length === 1 || hit.length >= 2 && hit[0].score >= hit[1].score + 4) {
       return hit[0].product;
     }
@@ -2844,7 +3753,7 @@ function resolveContextProductFromHistory(currentMessage, history, products) {
   return null;
 }
 function tryLocalZeroTokenReply(params) {
-  const { message, products, settings, customerOrders, alreadyGreeted, history } = params;
+  const { message, products: products2, settings, customerOrders, alreadyGreeted, history } = params;
   if (settings.zeroTokenEnabled === false) return null;
   const raw = (message || "").trim();
   if (!raw || raw.length > 260) return null;
@@ -2861,9 +3770,9 @@ function tryLocalZeroTokenReply(params) {
   if (/(অর্ডার\s*(করব|করতে|কনফার্ম|নিব)|order\s*(confirm|korbo|korte)|ঠিকানা|thikana|address)/i.test(lower)) {
     return null;
   }
-  if (tryMoqPolicyFaqReply(raw, products)) return null;
-  if (detectProductAmbiguity(raw, products)) return null;
-  if (extractOrderItemsFromText(raw, products).length > 0) return null;
+  if (tryMoqPolicyFaqReply(raw, products2)) return null;
+  if (detectProductAmbiguity(raw, products2)) return null;
+  if (extractOrderItemsFromText(raw, products2).length > 0) return null;
   const rules = Array.isArray(settings.quickReplies) ? settings.quickReplies : [];
   for (const rule of rules) {
     if (!rule.enabled || !rule.keywords?.trim() || !rule.reply?.trim()) continue;
@@ -2926,7 +3835,7 @@ function tryLocalZeroTokenReply(params) {
     lower
   )) {
     return {
-      reply: formatSpacedCatalogReply(products, settings),
+      reply: formatSpacedCatalogReply(products2, settings),
       matchedProductId: null,
       matchedProductName: null,
       intent: "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B2\u09BF\u09B8\u09CD\u099F (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
@@ -2935,7 +3844,7 @@ function tryLocalZeroTokenReply(params) {
   const isDeliveryAsk = isDeliveryChargeQuestion(raw);
   const alsoAsksProductPrice = /(দাম|প্রাইস|price|dam)/i.test(lower);
   if (isDeliveryAsk && !alsoAsksProductPrice) {
-    const contextProduct = resolveContextProductFromHistory(raw, history, products);
+    const contextProduct = resolveContextProductFromHistory(raw, history, products2);
     const contextSpec = contextProduct ? parseProductMoqSpec(contextProduct) : null;
     const isSpecificAreaAsk = /(গাজীপুর|সাভার|কেরানীগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|সাব|অগ্রিম|advance|শুক্রবার|রিটার্ন|চেক)/i.test(
       lower
@@ -2954,7 +3863,7 @@ function tryLocalZeroTokenReply(params) {
           unitPrice: contextSpec.unitPrice
         }
       ],
-      products,
+      products: products2,
       settings
     }) : null;
     const isFreeForContext = Boolean(contextSpec?.freeDelivery || chargePair?.isFree);
@@ -2999,18 +3908,32 @@ ${freePara}` : freePara;
   const isPriceOrStockQuery = /(দাম|প্রাইস|কত|price|dam|koto|স্টক|আছে|stock|ache|available|বিস্তারিত|ডিটেইল|details)/i.test(
     lower
   );
-  if (isPriceOrStockQuery && products.length > 0) {
-    const matches = findAllMatchingProducts(lower, products, 5);
-    if (matches.length > 0) {
+  const isPhotoQuery = /(ছবি|পিক|পিকচার|ফটো|ইমেজ|pic|pics|picture|photo|photos|image|images|দেখান|দেখি|দেখতে\s*চাই|পাঠান)/i.test(
+    lower
+  );
+  if (products2.length > 0) {
+    const matches = findAllMatchingProducts(lower, products2, 5);
+    const isStandaloneProductName = matches.length > 0 && matches[0].score >= 7 && raw.length <= 60 && !isNewOrderActionPhrase(raw) && !isDeliveryAsk;
+    if (matches.length > 0 && (isPriceOrStockQuery || isPhotoQuery || isStandaloneProductName)) {
       const topScore = matches[0].score;
       const closeMatches = matches.filter((m) => m.score >= Math.max(5, topScore - 1)).map((m) => m.product);
       const isPluralAsk = /(কোনগুলো|কোন\s*কোন|সব|ধরন|গুলো|list|all)/i.test(lower);
       const selected = !isPluralAsk && (matches.length === 1 || matches[0].score >= matches[1].score + 1) ? [matches[0].product] : closeMatches.slice(0, 4);
+      const anyPhotoAttached = selected.some(
+        (p) => Boolean(p.imageUrl?.trim()) || Array.isArray(p.images) && p.images.some((u) => Boolean(u?.trim()))
+      );
+      let replyText = formatMultiProductReply(selected, settings);
+      if (isPhotoQuery && anyPhotoAttached && !replyText.includes("\u099B\u09AC\u09BF")) {
+        replyText = `${selected.length === 1 ? `${selected[0].name}-\u098F\u09B0 \u099B\u09AC\u09BF \u09A8\u09BF\u099A\u09C7 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09B2\u09CB:
+
+` : "\u09B8\u0982\u09B6\u09CD\u09B2\u09BF\u09B7\u09CD\u099F \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF\u0997\u09C1\u09B2\u09CB \u09A8\u09BF\u099A\u09C7 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09B2\u09CB:\n\n"}${replyText}`;
+      }
       return {
-        reply: formatMultiProductReply(selected, settings),
-        matchedProductId: selected.length === 1 ? selected[0].id : null,
-        matchedProductName: selected.length === 1 ? selected[0].name : null,
-        intent: "\u09A6\u09BE\u09AE \u0993 \u09B8\u09CD\u099F\u0995 (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
+        reply: replyText,
+        matchedProductId: selected.length === 1 ? selected[0].id : selected[0].id,
+        matchedProductName: selected.length === 1 ? selected[0].name : selected[0].name,
+        matchedProductIds: selected.map((p) => p.id),
+        intent: isPhotoQuery ? "\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF \u0993 \u09A6\u09BE\u09AE (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)" : "\u09A6\u09BE\u09AE \u0993 \u09B8\u09CD\u099F\u0995 (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
       };
     }
   }
@@ -3033,69 +3956,95 @@ ${freePara}` : freePara;
   return null;
 }
 async function callOpenAiCompatibleProvider(params) {
-  const { provider, systemInstruction, userMessage } = params;
+  const { provider, systemInstruction, userMessage, history = [], timeoutMs = 1e4 } = params;
   const config = {
     openrouter: {
       apiKey: process.env.OPENROUTER_API_KEY?.trim(),
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
-      model: process.env.OPENROUTER_MODEL?.trim() || "google/gemini-2.0-flash-lite-001"
+      models: Array.from(
+        /* @__PURE__ */ new Set([
+          process.env.OPENROUTER_MODEL?.trim() || "google/gemini-2.0-flash-lite-001",
+          ...OPENROUTER_FREE_FALLBACK_MODELS
+        ])
+      )
     },
     groq: {
       apiKey: process.env.GROQ_API_KEY?.trim(),
       endpoint: "https://api.groq.com/openai/v1/chat/completions",
-      model: process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile"
+      models: [process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile"]
     },
     openai: {
       apiKey: process.env.OPENAI_API_KEY?.trim(),
       endpoint: "https://api.openai.com/v1/chat/completions",
-      model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini"
+      models: [process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini"]
     },
     deepseek: {
       apiKey: process.env.DEEPSEEK_API_KEY?.trim(),
       endpoint: "https://api.deepseek.com/chat/completions",
-      model: process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat"
+      models: [process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat"]
     }
   };
   const target = config[provider];
   if (!target.apiKey) {
     throw new Error(`${provider} API key not configured`);
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18e3);
-  try {
-    const resp = await fetch(target.endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${target.apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: target.model,
-        temperature: 0.1,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content: `${systemInstruction}
+  const chatMessages = [
+    {
+      role: "system",
+      content: `${systemInstruction}
 
-IMPORTANT: Return ONLY valid JSON with keys: reply (string), matchedProductId (string|null), matchedProductName (string|null), intent (string), escalationCategory ("none"|"discount"|"wholesale"|"both"|"cancel_request"), orderDraft ({action:"none"|"create"|"modify"|"add_item"|"cancel_request", shouldCreateOrder:boolean, targetOrderCode:string|null, customerName:string|null, phone:string|null, address:string|null, quantity:number|null, deliveryArea:"inside_dhaka"|"outside_dhaka"|"unknown", cancelReason:string|null}|null).`
-          },
-          { role: "user", content: userMessage }
-        ]
-      }),
-      signal: controller.signal
-    });
-    if (!resp.ok) {
-      const errBody = await resp.text();
-      throw new Error(`${provider} HTTP ${resp.status}: ${errBody.slice(0, 140)}`);
+IMPORTANT: Return ONLY valid JSON with keys: reply (string), matchedProductId (string|null), matchedProductName (string|null), matchedProductIds (string[]), mediaSummary (string|null), intent (string), escalationCategory ("none"|"discount"|"wholesale"|"both"|"cancel_request"), orderDraft ({action:"none"|"create"|"modify"|"add_item"|"cancel_request", shouldCreateOrder:boolean, targetOrderCode:string|null, customerName:string|null, phone:string|null, address:string|null, quantity:number|null, deliveryArea:"inside_dhaka"|"outside_dhaka"|"unknown", cancelReason:string|null}|null).`
+    },
+    ...history.slice(-24).map((t) => ({
+      role: t.role === "customer" ? "user" : "assistant",
+      content: t.text
+    })),
+    { role: "user", content: userMessage }
+  ];
+  let lastErr;
+  for (const model of target.models) {
+    const modelHealthKey = `${provider}:${model}`;
+    if (target.models.length > 1 && isAiModelInCooldown(modelHealthKey)) {
+      continue;
     }
-    const data = await resp.json();
-    const content = data.choices?.[0]?.message?.content?.trim();
-    if (!content) throw new Error(`${provider} returned empty reply`);
-    return content;
-  } finally {
-    clearTimeout(timer);
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(target.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${target.apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          response_format: { type: "json_object" },
+          messages: chatMessages
+        }),
+        signal: controller.signal
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text();
+        throw new Error(`${provider} (${model}) HTTP ${resp.status}: ${errBody.slice(0, 140)}`);
+      }
+      const data = await resp.json();
+      const content = data.choices?.[0]?.message?.content?.trim();
+      if (!content) throw new Error(`${provider} (${model}) returned empty reply`);
+      const latency = Date.now() - startedAt;
+      recordAiAttemptSuccess(modelHealthKey, latency);
+      recordAiAttemptSuccess(provider, latency);
+      return { content, modelUsed: `${provider}/${model}` };
+    } catch (err) {
+      lastErr = err;
+      recordAiAttemptFailure(modelHealthKey, err);
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  recordAiAttemptFailure(provider, lastErr);
+  throw lastErr instanceof Error ? lastErr : new Error(`${provider} failed`);
 }
 
 // server-integrations.ts
@@ -3130,6 +4079,13 @@ function createDefaultExternalIntegrations() {
         storeId: "",
         lastSyncAt: null,
         lastError: null
+      },
+      fraudChecker: {
+        enabled: false,
+        baseUrl: "https://api.bdcourier.com/courier-check",
+        apiKey: "",
+        lastCheckAt: null,
+        lastError: null
       }
     },
     telegram: {
@@ -3157,7 +4113,11 @@ function normalizeExternalIntegrations(raw) {
       autoTrackSync: c.autoTrackSync !== false,
       steadfast: { ...def.couriers.steadfast, ...c.steadfast || {} },
       pathao: { ...def.couriers.pathao, ...c.pathao || {} },
-      redx: { ...def.couriers.redx, ...c.redx || {} }
+      redx: { ...def.couriers.redx, ...c.redx || {} },
+      fraudChecker: {
+        ...def.couriers.fraudChecker,
+        ...c.fraudChecker || {}
+      }
     },
     telegram: { ...def.telegram, ...t },
     updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : void 0
@@ -3168,9 +4128,10 @@ function hasConfiguredExternalIntegrations(ext) {
   const sf = ext.couriers?.steadfast;
   const pt = ext.couriers?.pathao;
   const rx = ext.couriers?.redx;
+  const fc = ext.couriers?.fraudChecker;
   const tg = ext.telegram;
   return Boolean(
-    sf?.apiKey?.trim() && sf?.secretKey?.trim() || pt?.clientId?.trim() && pt?.clientSecret?.trim() || rx?.apiToken?.trim() || tg?.botToken?.trim() && tg?.chatId?.trim()
+    sf?.apiKey?.trim() && sf?.secretKey?.trim() || pt?.clientId?.trim() && pt?.clientSecret?.trim() || rx?.apiToken?.trim() || fc?.apiKey?.trim() || tg?.botToken?.trim() && tg?.chatId?.trim()
   );
 }
 function last4(val) {
@@ -3228,10 +4189,20 @@ function getPublicIntegrationsStatus(ext) {
     lastSentAt: tg.lastSentAt,
     lastError: tg.lastError
   };
+  const fc = ext.couriers.fraudChecker;
+  const fraudChecker = {
+    enabled: Boolean(fc?.enabled),
+    configured: Boolean(fc?.apiKey?.trim()),
+    baseUrl: fc?.baseUrl || "https://api.bdcourier.com/courier-check",
+    keyLast4: last4(fc?.apiKey),
+    lastCheckAt: fc?.lastCheckAt || null,
+    lastError: fc?.lastError || null
+  };
   return {
     defaultCourier: ext.couriers.defaultCourier,
     autoTrackSync: ext.couriers.autoTrackSync,
     couriers,
+    fraudChecker,
     telegram
   };
 }
@@ -3260,14 +4231,27 @@ async function fetchJsonWithTimeout(url, init, timeoutMs = 15e3) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, signal: ctrl.signal });
-    const text = await res.text();
+    const text2 = await res.text();
     let data = {};
     try {
-      data = JSON.parse(text);
+      data = JSON.parse(text2);
     } catch {
-      data = { raw: text.slice(0, 400) };
+      data = { raw: text2.slice(0, 400) };
     }
-    return { ok: res.ok, status: res.status, data };
+    const retryAfterHeader = res.headers.get("retry-after");
+    let retryAfterMs;
+    if (retryAfterHeader) {
+      const sec = Number(retryAfterHeader);
+      if (Number.isFinite(sec) && sec > 0) {
+        retryAfterMs = Math.min(12e4, Math.round(sec * 1e3));
+      } else {
+        const dt = Date.parse(retryAfterHeader);
+        if (Number.isFinite(dt) && dt > Date.now()) {
+          retryAfterMs = Math.min(12e4, dt - Date.now());
+        }
+      }
+    }
+    return { ok: res.ok, status: res.status, data, retryAfterMs };
   } finally {
     clearTimeout(timer);
   }
@@ -3298,7 +4282,7 @@ async function getPathaoAccessToken(cfg) {
   cfg.tokenExpiresAt = Date.now() + Math.max(300, expiresInSec - 120) * 1e3;
   return token;
 }
-async function dispatchOrderViaCourierApi(ext, provider, order, products = [], deliveryType = "home") {
+async function dispatchOrderViaCourierApi(ext, provider, order, products2 = [], deliveryType = "home") {
   const mode = deliveryType === "point" ? "point" : "home";
   const recipientPhone = safePhoneForCourier(order.phone);
   if (recipientPhone.length < 10) {
@@ -3307,9 +4291,17 @@ async function dispatchOrderViaCourierApi(ext, provider, order, products = [], d
   if (!order.address || order.address.trim().length < 4) {
     throw new Error("\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A4\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u0964");
   }
-  const baseProductNote = buildCourierProductOnlyNote(order, products) || `${order.productName} ${order.quantity} kg`;
+  const baseProductNote = buildCourierProductOnlyNote(order, products2) || `${order.productName} ${order.quantity} kg`;
   const productOnlyNote = mode === "point" ? `${baseProductNote} | Point Delivery` : baseProductNote;
-  const codAmount = Math.max(0, Math.round(order.totalAmount || 0));
+  const payment = resolveOrderPaymentBreakdown({
+    totalAmount: order.totalAmount || 0,
+    deliveryCharge: order.deliveryCharge || 0,
+    advanceAmount: order.advanceAmount,
+    paymentType: order.paymentType,
+    paymentMethod: order.paymentMethod,
+    codAmount: order.codAmount
+  });
+  const codAmount = payment.codAmount;
   if (provider === "steadfast") {
     const sf = ext.couriers.steadfast;
     if (!sf.apiKey.trim() || !sf.secretKey.trim()) {
@@ -3351,7 +4343,10 @@ async function dispatchOrderViaCourierApi(ext, provider, order, products = [], d
       trackingCode,
       consignmentId,
       courierStatus: String(consignment.status || "in_review"),
-      deliveryType: mode
+      deliveryType: mode,
+      codAmountSent: codAmount,
+      advanceAmount: payment.advanceAmount,
+      paymentType: payment.paymentType
     };
   }
   if (provider === "pathao") {
@@ -3398,7 +4393,10 @@ async function dispatchOrderViaCourierApi(ext, provider, order, products = [], d
       trackingCode: consignmentId,
       consignmentId,
       courierStatus: String(inner.order_status || "Pending"),
-      deliveryType: mode
+      deliveryType: mode,
+      codAmountSent: codAmount,
+      advanceAmount: payment.advanceAmount,
+      paymentType: payment.paymentType
     };
   }
   const rx = ext.couriers.redx;
@@ -3422,7 +4420,8 @@ async function dispatchOrderViaCourierApi(ext, provider, order, products = [], d
       cash_collection_amount: codAmount,
       parcel_weight: 1e3,
       instruction: mode === "point" ? `Point Delivery / Hub Pickup - ${baseProductNote}`.slice(0, 250) : baseProductNote.slice(0, 250),
-      value: codAmount,
+      // Keep declared parcel value at total bill when full prepaid so insurance/API validation stays accurate
+      value: Math.max(0, Math.round(order.totalAmount || codAmount)),
       pickup_store_id: rx.storeId ? Number(rx.storeId) || void 0 : void 0
     })
   });
@@ -3439,7 +4438,10 @@ async function dispatchOrderViaCourierApi(ext, provider, order, products = [], d
     trackingCode: trackingId,
     consignmentId: trackingId,
     courierStatus: "pickup-pending",
-    deliveryType: mode
+    deliveryType: mode,
+    codAmountSent: codAmount,
+    advanceAmount: payment.advanceAmount,
+    paymentType: payment.paymentType
   };
 }
 function inferCourierProvider(order, fallback) {
@@ -3448,6 +4450,150 @@ function inferCourierProvider(order, fallback) {
   if (n.includes("pathao")) return "pathao";
   if (n.includes("redx")) return "redx";
   return fallback;
+}
+function cleanCourierNoteText(raw) {
+  const s = String(raw ?? "").trim().replace(/\s+/g, " ");
+  if (!s) return "";
+  if (/^(ok|success|successful|done|fetched|status\s+fetched\s+successfully|order\s+fetched|null|undefined|n\/a|none)$/i.test(
+    s
+  )) {
+    return "";
+  }
+  return s.slice(0, 240);
+}
+function pickFirstCourierReason(sources) {
+  const keys = [
+    "hold_reason",
+    "tracking_message",
+    "delivery_note",
+    "cancel_reason",
+    "reason",
+    "remarks",
+    "order_status_slug",
+    "message_bn",
+    "message_en",
+    "error_message"
+  ];
+  for (const src of sources) {
+    if (!src || typeof src !== "object") continue;
+    for (const k of keys) {
+      const cleaned = cleanCourierNoteText(src[k]);
+      if (cleaned) return cleaned;
+    }
+  }
+  return "";
+}
+function interpretCourierStatus(rawStatusInput, explicitReasonInput = "") {
+  const raw = String(rawStatusInput || "").trim();
+  const explicitReason = cleanCourierNoteText(explicitReasonInput);
+  if (!raw) {
+    return {
+      rawStatus: "",
+      statusText: "",
+      mappedOrderStatus: null,
+      isHold: false,
+      holdReason: explicitReason
+    };
+  }
+  const low = raw.toLowerCase().replace(/[\s-]+/g, "_");
+  if (/^(partial_delivered|partial_delivered_approval_pending|partial_delivery)$/i.test(low) || /আংশিক\s*ডেলিভারি/.test(raw)) {
+    return {
+      rawStatus: raw,
+      statusText: "\u0986\u0982\u09B6\u09BF\u0995 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (Partial Delivered)",
+      mappedOrderStatus: "delivered",
+      isHold: false,
+      holdReason: explicitReason || "\u0986\u0982\u09B6\u09BF\u0995 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09AA\u09CD\u09AF\u09BE\u09A8\u09C7\u09B2\u09C7 \u0995\u09BE\u09B2\u09C7\u0995\u09B6\u09A8 \u0985\u09CD\u09AF\u09BE\u09AE\u09BE\u0989\u09A8\u09CD\u099F \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09C1\u09A8\u0964"
+    };
+  }
+  if (/^(delivered|delivered_approval_pending|payment_invoice|completed)$/i.test(low) || /ডেলিভারি\s*সম্পন্ন|ডেলিভার্ড/.test(raw)) {
+    return {
+      rawStatus: raw,
+      statusText: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 (Delivered)",
+      mappedOrderStatus: "delivered",
+      isHold: false,
+      holdReason: ""
+    };
+  }
+  if (/^(cancelled|canceled|cancelled_approval_pending|canceled_approval_pending|returned|return|return_ongoing|returned_to_merchant|merchant_returned|pickup_cancelled|pickup_canceled|exchange)$/i.test(
+    low
+  ) || /বাতিল|ক্যানসেল|ক্যান্সেল|রিটার্ন/.test(raw)) {
+    const isReturn = /return|রিটার্ন/i.test(raw);
+    return {
+      rawStatus: raw,
+      statusText: isReturn ? "\u09B0\u09BF\u099F\u09BE\u09B0\u09CD\u09A8 / \u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2 (Returned)" : "\u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2\u09A1 (Cancelled)",
+      mappedOrderStatus: "cancelled",
+      isHold: false,
+      holdReason: explicitReason
+    };
+  }
+  if (/^(hold|on_hold|delivery_hold|hold_at_hub|agent_hold|delivery_failed|pickup_failed|pickup_problem|area_change|return_pending)$/i.test(
+    low
+  ) || /\b(hold|on_hold|delivery_hold|delivery_failed|pickup_failed)\b/i.test(low) || /হোল্ড|ব্যর্থ|আটকে|সমস্যা/.test(raw)) {
+    const isFailed = /failed|ব্যর্থ/i.test(raw);
+    return {
+      rawStatus: raw,
+      statusText: isFailed ? "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5 / \u09B9\u09CB\u09B2\u09CD\u09A1 (Failed/Hold)" : "\u09B9\u09CB\u09B2\u09CD\u09A1\u09C7 \u0986\u099B\u09C7 (Hold)",
+      mappedOrderStatus: "shipped",
+      isHold: true,
+      holdReason: explicitReason || (isFailed ? "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0996\u09CB\u09B2\u09BE \u0986\u099B\u09C7 \u0995\u09BF\u09A8\u09BE \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09C1\u09A8\u0964" : "\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2\u099F\u09BF \u09B9\u09CB\u09B2\u09CD\u09A1\u09C7 \u0986\u099B\u09C7 \u2014 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09B9\u09BE\u09AC\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B8\u09AE\u09BE\u09A7\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8\u0964")
+    };
+  }
+  if (/^in_review$/i.test(low)) {
+    return {
+      rawStatus: raw,
+      statusText: "\u09B0\u09BF\u09AD\u09BF\u0989\u09A4\u09C7 (In Review)",
+      mappedOrderStatus: "shipped",
+      isHold: false,
+      holdReason: ""
+    };
+  }
+  if (/^(pending|pickup_pending|ready_for_pickup|pickup_requested)$/i.test(low)) {
+    return {
+      rawStatus: raw,
+      statusText: "\u09AA\u09BF\u0995\u0986\u09AA \u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09BE\u09AF\u09BC (Pending Pickup)",
+      mappedOrderStatus: "shipped",
+      isHold: false,
+      holdReason: ""
+    };
+  }
+  if (/^(picked_up|in_transit|transit|at_sorting_hub|at_delivery_hub|out_for_delivery|assigned_for_delivery|sorting|received_at_hub)$/i.test(
+    low
+  ) || /transit|picked|delivery|Sorting|Hub/i.test(raw)) {
+    return {
+      rawStatus: raw,
+      statusText: raw,
+      mappedOrderStatus: "shipped",
+      isHold: false,
+      holdReason: ""
+    };
+  }
+  return {
+    rawStatus: raw,
+    statusText: raw,
+    mappedOrderStatus: null,
+    isHold: false,
+    holdReason: explicitReason
+  };
+}
+function hasCourierTrackingCredentials(ext, order) {
+  const provider = inferCourierProvider(order, ext.couriers.defaultCourier);
+  if (provider === "steadfast") {
+    const sf = ext.couriers.steadfast;
+    return Boolean(
+      sf.apiKey.trim() && sf.secretKey.trim() && (order.trackingCode?.trim() || order.consignmentId?.trim() || order.orderCode?.trim())
+    );
+  }
+  const hasCode = Boolean((order.trackingCode || order.consignmentId || "").trim());
+  if (!hasCode) return false;
+  if (provider === "pathao") {
+    const pt = ext.couriers.pathao;
+    return Boolean(pt.clientId.trim() && pt.clientSecret.trim() && pt.username.trim() && pt.password.trim());
+  }
+  if (provider === "redx") {
+    const rx = ext.couriers.redx;
+    return Boolean(rx.apiToken.trim());
+  }
+  return false;
 }
 async function fetchCourierTrackingStatus(ext, order) {
   const code = (order.trackingCode || order.consignmentId || "").trim();
@@ -3463,6 +4609,7 @@ async function fetchCourierTrackingStatus(ext, order) {
       "Secret-Key": sf.secretKey.trim()
     };
     let status2 = "";
+    let reason = "";
     let foundCid = "";
     let foundTrk = "";
     const pickCid = (root, cons) => {
@@ -3488,6 +4635,7 @@ async function fetchCourierTrackingStatus(ext, order) {
         if (invRes.ok) {
           const cons = invRes.data.consignment || invRes.data;
           status2 = String(invRes.data.delivery_status || cons.delivery_status || cons.status || "").trim();
+          reason = pickFirstCourierReason([cons, invRes.data]);
           foundCid = pickCid(invRes.data, cons);
           foundTrk = String(invRes.data.tracking_code ?? cons.tracking_code ?? "").trim();
         }
@@ -3503,6 +4651,7 @@ async function fetchCourierTrackingStatus(ext, order) {
         if (cidRes.ok) {
           const cons = cidRes.data.consignment || cidRes.data;
           status2 = status2 || String(cidRes.data.delivery_status || cons.delivery_status || cons.status || "").trim();
+          reason = reason || pickFirstCourierReason([cons, cidRes.data]);
           foundCid = foundCid || pickCid(cidRes.data, cons) || String(order.consignmentId).trim();
           foundTrk = foundTrk || String(cidRes.data.tracking_code ?? cons.tracking_code ?? "").trim();
         }
@@ -3517,6 +4666,7 @@ async function fetchCourierTrackingStatus(ext, order) {
       const cons = res2.data.consignment || res2.data;
       if (res2.ok) {
         status2 = status2 || String(res2.data.delivery_status || cons.delivery_status || res2.data.status || "").trim();
+        reason = reason || pickFirstCourierReason([cons, res2.data]);
         foundCid = foundCid || pickCid(res2.data, cons);
         foundTrk = foundTrk || String(res2.data.tracking_code ?? cons.tracking_code ?? "").trim();
       } else if (!status2) {
@@ -3530,8 +4680,13 @@ async function fetchCourierTrackingStatus(ext, order) {
     }
     sf.lastError = null;
     sf.lastSyncAt = (/* @__PURE__ */ new Date()).toISOString();
+    const interpreted2 = interpretCourierStatus(status2 || order.courierStatus || "in_review", reason);
     return {
-      statusText: status2 || order.courierStatus || "in_review",
+      statusText: interpreted2.statusText || status2 || order.courierStatus || "in_review",
+      rawStatus: interpreted2.rawStatus,
+      mappedOrderStatus: interpreted2.mappedOrderStatus,
+      isHold: interpreted2.isHold,
+      holdReason: interpreted2.holdReason,
       provider,
       consignmentId: foundCid || void 0,
       trackingCode: foundTrk || void 0
@@ -3553,6 +4708,7 @@ async function fetchCourierTrackingStatus(ext, order) {
     });
     const inner = res2.data.data || {};
     const status2 = String(inner.order_status || "").trim();
+    const reason = pickFirstCourierReason([inner, res2.data]);
     if (!res2.ok || !status2) {
       const msg = String(res2.data.message || `HTTP ${res2.status}`);
       pt.lastError = msg.slice(0, 200);
@@ -3560,7 +4716,15 @@ async function fetchCourierTrackingStatus(ext, order) {
     }
     pt.lastError = null;
     pt.lastSyncAt = (/* @__PURE__ */ new Date()).toISOString();
-    return { statusText: status2, provider };
+    const interpreted2 = interpretCourierStatus(status2, reason);
+    return {
+      statusText: interpreted2.statusText || status2,
+      rawStatus: interpreted2.rawStatus,
+      mappedOrderStatus: interpreted2.mappedOrderStatus,
+      isHold: interpreted2.isHold,
+      holdReason: interpreted2.holdReason,
+      provider
+    };
   }
   const rx = ext.couriers.redx;
   if (!rx.apiToken.trim()) {
@@ -3573,7 +4737,9 @@ async function fetchCourierTrackingStatus(ext, order) {
   });
   const trackingList = Array.isArray(res.data.tracking) ? res.data.tracking : [];
   const latest = trackingList.length > 0 ? trackingList[trackingList.length - 1] : null;
-  const status = String(latest?.message_bn || latest?.message_en || res.data.status || "").trim();
+  const rawAction = String(latest?.status || res.data.status || "").trim();
+  const noteMsg = cleanCourierNoteText(latest?.message_bn || latest?.message_en || res.data.reason || "");
+  const status = rawAction || noteMsg;
   if (!res.ok || !status) {
     const msg = String(res.data.message || `HTTP ${res.status}`);
     rx.lastError = msg.slice(0, 200);
@@ -3581,7 +4747,15 @@ async function fetchCourierTrackingStatus(ext, order) {
   }
   rx.lastError = null;
   rx.lastSyncAt = (/* @__PURE__ */ new Date()).toISOString();
-  return { statusText: status, provider };
+  const interpreted = interpretCourierStatus(status, noteMsg !== status ? noteMsg : "");
+  return {
+    statusText: interpreted.statusText || status,
+    rawStatus: interpreted.rawStatus,
+    mappedOrderStatus: interpreted.mappedOrderStatus,
+    isHold: interpreted.isHold,
+    holdReason: interpreted.holdReason,
+    provider
+  };
 }
 async function testCourierConnection(ext, provider) {
   if (provider === "steadfast") {
@@ -3621,7 +4795,7 @@ async function testCourierConnection(ext, provider) {
   rx.lastSyncAt = (/* @__PURE__ */ new Date()).toISOString();
   return "RedX API \u09B8\u0982\u09AF\u09CB\u0997 \u09B8\u09AB\u09B2!";
 }
-async function sendTelegramAlert(ext, text, opts) {
+async function sendTelegramAlert(ext, text2, opts) {
   const tg = ext.telegram;
   if (!opts?.force && !tg.enabled) return { ok: false };
   if (!tg.botToken.trim() || !tg.chatId.trim()) {
@@ -3636,7 +4810,7 @@ async function sendTelegramAlert(ext, text, opts) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: tg.chatId.trim(),
-        text: text.slice(0, 3900)
+        text: text2.slice(0, 3900)
       })
     });
     if (!res.ok || res.data.ok === false) {
@@ -3669,6 +4843,440 @@ function formatTelegramOrderMessage(shopName, order) {
     `\u09AE\u09CB\u099F \u09AC\u09BF\u09B2: \u09F3${order.totalAmount}`,
     order.trackingCode ? `\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 CN: ${order.courierName} (${order.trackingCode})` : ""
   ].filter((l, idx, arr) => l === "" ? idx > 0 && arr[idx - 1] !== "" : true).join("\n").trim();
+}
+var STEADFAST_MIN_GAP_MS = 750;
+var steadfastFraudCooldownUntil = 0;
+var steadfastLastFraudCallAt = 0;
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function parsePercentNumber(raw) {
+  if (raw === null || raw === void 0 || raw === "") return null;
+  const cleaned = String(raw).replace(/%/g, "").trim();
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.min(100, Math.round(num * 10) / 10);
+}
+function getSteadfastFraudCooldownSec() {
+  const rem = steadfastFraudCooldownUntil - Date.now();
+  return rem > 0 ? Math.ceil(rem / 1e3) : 0;
+}
+async function fetchSteadfastFraudCheck(ext, rawPhone) {
+  const phone = normalizeBdPhoneLocal(rawPhone) || safePhoneForCourier(rawPhone);
+  const sf = ext.couriers.steadfast;
+  if (!sf?.apiKey?.trim() || !sf?.secretKey?.trim()) {
+    return {
+      configured: false,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: "Steadfast API \u0995\u09C0 \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987 \u2014 \u09B6\u09C1\u09A7\u09C1 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B6\u09AA\u09C7\u09B0 \u09B9\u09BF\u09B8\u09CD\u099F\u09CD\u09B0\u09BF \u09A6\u09C7\u0996\u09BE\u09A8\u09CB \u09B9\u099A\u09CD\u099B\u09C7\u0964"
+    };
+  }
+  if (!phone || phone.length < 10) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: "\u09B8\u09A0\u09BF\u0995 \u09E7\u09E7 \u09A1\u09BF\u099C\u09BF\u099F\u09C7\u09B0 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A8\u09C7\u0987\u0964"
+    };
+  }
+  const cooldownSec = getSteadfastFraudCooldownSec();
+  if (cooldownSec > 0) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      rateLimited: true,
+      retryAfterSec: cooldownSec,
+      message: `Steadfast \u09B8\u09BE\u09AE\u09AF\u09BC\u09BF\u0995 \u09B0\u09C7\u099F \u09B2\u09BF\u09AE\u09BF\u099F\u09C7 \u0986\u099B\u09C7 \u2014 ${cooldownSec} \u09B8\u09C7\u0995\u09C7\u09A8\u09CD\u09A1 \u09AA\u09B0 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964`
+    };
+  }
+  const elapsed = Date.now() - steadfastLastFraudCallAt;
+  if (elapsed < STEADFAST_MIN_GAP_MS) {
+    await sleepMs(STEADFAST_MIN_GAP_MS - elapsed);
+  }
+  steadfastLastFraudCallAt = Date.now();
+  const base = cleanBaseUrl(sf.baseUrl, "https://portal.packzy.com/api/v1");
+  const headers = {
+    "Api-Key": sf.apiKey.trim(),
+    "Secret-Key": sf.secretKey.trim(),
+    Accept: "application/json"
+  };
+  const makeRateLimitedResult = (retryAfterMs) => {
+    const waitMs = Math.max(15e3, Math.min(9e4, retryAfterMs ?? 45e3));
+    steadfastFraudCooldownUntil = Date.now() + waitMs;
+    const waitSec = Math.ceil(waitMs / 1e3);
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      rateLimited: true,
+      retryAfterSec: waitSec,
+      message: `Steadfast \u09B8\u09BE\u09AE\u09AF\u09BC\u09BF\u0995 \u09B0\u09C7\u099F \u09B2\u09BF\u09AE\u09BF\u099F (HTTP 429) \u2014 ${waitSec} \u09B8\u09C7\u0995\u09C7\u09A8\u09CD\u09A1 \u09AA\u09B0 \u09B0\u09BF\u09AB\u09CD\u09B0\u09C7\u09B6 \u0995\u09B0\u09C1\u09A8\u0964`
+    };
+  };
+  const parseSteadfastPayload = (rawData, preferScoreMode) => {
+    const payload = rawData?.data && typeof rawData.data === "object" ? rawData.data : rawData;
+    const delivered = Math.max(
+      0,
+      Math.round(Number(payload.total_delivered ?? payload.delivered ?? 0) || 0)
+    );
+    const cancelled = Math.max(
+      0,
+      Math.round(
+        Number(payload.total_cancelled ?? payload.total_canceled ?? payload.cancelled ?? 0) || 0
+      )
+    );
+    const rawTotal = Math.max(
+      0,
+      Math.round(Number(payload.total_parcels ?? payload.total_orders ?? payload.total ?? 0) || 0)
+    );
+    const totalParcels = Math.max(rawTotal, delivered + cancelled);
+    const decided = delivered + cancelled;
+    const deliveryRatio = parsePercentNumber(
+      payload.delivery_ratio ?? payload.delivery_success_rate ?? payload.success_rate
+    );
+    const cancelRatio = parsePercentNumber(
+      payload.cancellation_ratio ?? payload.cancel_ratio ?? payload.cancel_rate
+    );
+    const returnRatio = parsePercentNumber(payload.return_ratio);
+    const volumeBand = String(payload.volume_band ?? "").trim().slice(0, 40);
+    const volumeRange = String(payload.volume_range ?? "").trim().slice(0, 60);
+    const fraudCategories = Array.isArray(payload.fraud_categories) ? payload.fraud_categories.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 6) : [];
+    const hasScoreFields = deliveryRatio !== null || cancelRatio !== null || returnRatio !== null || Boolean(volumeBand) || Boolean(volumeRange);
+    let successRate = null;
+    let cancelRate = null;
+    let mode = "counts";
+    if (decided > 0) {
+      successRate = deliveryRatio !== null ? deliveryRatio : Math.round(delivered / decided * 1e3) / 10;
+      cancelRate = cancelRatio !== null ? cancelRatio : Math.round(Math.max(0, 100 - successRate) * 10) / 10;
+      mode = "counts";
+    } else if (hasScoreFields || preferScoreMode) {
+      const noVolume = /^(none|zero|no_data|unknown|n\/a)$/i.test(volumeBand);
+      if (!noVolume || deliveryRatio !== null && deliveryRatio > 0 || cancelRatio !== null && cancelRatio > 0) {
+        if (deliveryRatio !== null) {
+          successRate = deliveryRatio;
+          cancelRate = cancelRatio !== null ? cancelRatio : returnRatio !== null ? returnRatio : Math.round(Math.max(0, 100 - deliveryRatio) * 10) / 10;
+        } else if (cancelRatio !== null) {
+          cancelRate = cancelRatio;
+          successRate = Math.round(Math.max(0, 100 - cancelRatio) * 10) / 10;
+        }
+      }
+      mode = "score";
+    }
+    return {
+      configured: true,
+      available: true,
+      phone,
+      totalParcels,
+      delivered,
+      cancelled,
+      successRate,
+      cancelRate,
+      returnRatio,
+      mode,
+      volumeBand: volumeBand || void 0,
+      volumeRange: volumeRange || void 0,
+      fraudCategories: fraudCategories.length > 0 ? fraudCategories : void 0
+    };
+  };
+  try {
+    const scoreRes = await fetchJsonWithTimeout(
+      `${base}/fraud_check/score/${encodeURIComponent(phone)}`,
+      { method: "GET", headers }
+    );
+    if (scoreRes.status === 429) {
+      return makeRateLimitedResult(scoreRes.retryAfterMs);
+    }
+    if (scoreRes.ok) {
+      return parseSteadfastPayload(scoreRes.data, true);
+    }
+    if (scoreRes.status === 401 || scoreRes.status === 403) {
+      return {
+        configured: true,
+        available: false,
+        phone,
+        totalParcels: 0,
+        delivered: 0,
+        cancelled: 0,
+        successRate: null,
+        cancelRate: null,
+        message: `Steadfast API \u0995\u09C0 \u09B8\u09A0\u09BF\u0995 \u09A8\u09AF\u09BC (HTTP ${scoreRes.status})\u0964`
+      };
+    }
+    if (scoreRes.status === 404 || scoreRes.status === 405) {
+      await sleepMs(400);
+      steadfastLastFraudCallAt = Date.now();
+      const legacyRes = await fetchJsonWithTimeout(
+        `${base}/fraud_check/${encodeURIComponent(phone)}`,
+        { method: "GET", headers }
+      );
+      if (legacyRes.status === 429) {
+        return makeRateLimitedResult(legacyRes.retryAfterMs);
+      }
+      if (!legacyRes.ok) {
+        return {
+          configured: true,
+          available: false,
+          phone,
+          totalParcels: 0,
+          delivered: 0,
+          cancelled: 0,
+          successRate: null,
+          cancelRate: null,
+          message: String(
+            legacyRes.data?.message || `Steadfast \u09B8\u09BE\u09A1\u09BC\u09BE \u09A6\u09C7\u09AF\u09BC\u09A8\u09BF (HTTP ${legacyRes.status})`
+          ).slice(0, 140)
+        };
+      }
+      return parseSteadfastPayload(legacyRes.data, false);
+    }
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: String(
+        scoreRes.data?.message || `Steadfast \u09B8\u09BE\u09A1\u09BC\u09BE \u09A6\u09C7\u09AF\u09BC\u09A8\u09BF (HTTP ${scoreRes.status})`
+      ).slice(0, 140)
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      message: err instanceof Error ? err.message.slice(0, 140) : "Steadfast \u099A\u09C7\u0995 \u0995\u09B0\u09A4\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964"
+    };
+  }
+}
+var KNOWN_COURIER_LABELS = {
+  pathao: "Pathao",
+  steadfast: "Steadfast",
+  redx: "RedX",
+  paperfly: "Paperfly",
+  carrybee: "Carrybee",
+  parceldex: "Parceldex",
+  ecourier: "eCourier",
+  sundarban: "Sundarban"
+};
+function parseCourierBreakdownEntry(key, raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const lk = key.trim().toLowerCase();
+  if (!lk || lk === "summary" || lk === "total" || lk === "overall" || lk === "meta" || lk === "status") {
+    return null;
+  }
+  const obj = raw;
+  const delivered = Math.max(
+    0,
+    Math.round(
+      Number(obj.success_parcel ?? obj.total_delivered ?? obj.delivered ?? obj.success ?? 0) || 0
+    )
+  );
+  const cancelled = Math.max(
+    0,
+    Math.round(
+      Number(
+        obj.cancelled_parcel ?? obj.canceled_parcel ?? obj.total_cancelled ?? obj.total_canceled ?? obj.cancelled ?? obj.returned ?? obj.cancel ?? 0
+      ) || 0
+    )
+  );
+  const rawTotal = Math.max(
+    0,
+    Math.round(
+      Number(obj.total_parcel ?? obj.total_parcels ?? obj.orders ?? obj.total_orders ?? obj.total ?? 0) || 0
+    )
+  );
+  const totalParcels = Math.max(rawTotal, delivered + cancelled);
+  const decided = delivered + cancelled;
+  const rawRate = Number(obj.success_ratio ?? obj.delivery_success_rate ?? obj.success_rate);
+  const successRate = Number.isFinite(rawRate) && rawRate >= 0 && rawRate <= 100 && decided > 0 ? Math.round(rawRate * 10) / 10 : decided > 0 ? Math.round(delivered / decided * 1e3) / 10 : null;
+  const cancelRate = successRate !== null ? Math.round(Math.max(0, 100 - successRate) * 10) / 10 : null;
+  const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : KNOWN_COURIER_LABELS[lk] || key.charAt(0).toUpperCase() + key.slice(1);
+  return {
+    key: lk,
+    name,
+    totalParcels,
+    delivered,
+    cancelled,
+    successRate,
+    cancelRate
+  };
+}
+async function fetchMultiCourierFraudCheck(ext, rawPhone) {
+  const phone = normalizeBdPhoneLocal(rawPhone) || safePhoneForCourier(rawPhone);
+  const fc = ext.couriers.fraudChecker;
+  if (!fc?.apiKey?.trim()) {
+    return {
+      configured: false,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: "Multi-Courier API \u0995\u09C0 \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987\u0964"
+    };
+  }
+  if (!fc.enabled) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: "Multi-Courier \u09AB\u09CD\u09B0\u09A1 \u099A\u09C7\u0995\u09BE\u09B0 \u09AC\u09A8\u09CD\u09A7 \u0986\u099B\u09C7 \u2014 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 API \u09AA\u09C7\u099C\u09C7 \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09C1\u09A8\u0964"
+    };
+  }
+  if (!phone || phone.length < 10) {
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: "\u09B8\u09A0\u09BF\u0995 \u09E7\u09E7 \u09A1\u09BF\u099C\u09BF\u099F\u09C7\u09B0 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A8\u09C7\u0987\u0964"
+    };
+  }
+  const endpoint = cleanBaseUrl(fc.baseUrl, "https://api.bdcourier.com/courier-check");
+  try {
+    const res = await fetchJsonWithTimeout(
+      endpoint,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${fc.apiKey.trim()}`,
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: JSON.stringify({ phone })
+      },
+      12e3
+    );
+    if (!res.ok) {
+      const errMsg = String(
+        res.data?.message || res.data?.error || `Multi-Courier API \u09B8\u09BE\u09A1\u09BC\u09BE \u09A6\u09C7\u09AF\u09BC\u09A8\u09BF (HTTP ${res.status})`
+      ).slice(0, 140);
+      fc.lastError = errMsg;
+      return {
+        configured: true,
+        available: false,
+        phone,
+        totalParcels: 0,
+        delivered: 0,
+        cancelled: 0,
+        successRate: null,
+        cancelRate: null,
+        couriers: [],
+        message: errMsg
+      };
+    }
+    const root = res.data?.data && typeof res.data.data === "object" ? res.data.data : res.data?.courierData && typeof res.data.courierData === "object" ? res.data.courierData : res.data;
+    const breakdownSource = root.courier_breakdown && typeof root.courier_breakdown === "object" ? root.courier_breakdown : root;
+    const couriers = [];
+    for (const [k, v] of Object.entries(breakdownSource)) {
+      const parsed = parseCourierBreakdownEntry(k, v);
+      if (parsed) couriers.push(parsed);
+    }
+    let delivered = couriers.reduce((s, c) => s + c.delivered, 0);
+    let cancelled = couriers.reduce((s, c) => s + c.cancelled, 0);
+    let totalParcels = couriers.reduce((s, c) => s + c.totalParcels, 0);
+    if (couriers.length === 0) {
+      delivered = Math.max(0, Math.round(Number(root.total_delivered ?? root.success_parcel ?? 0) || 0));
+      cancelled = Math.max(0, Math.round(Number(root.total_returned ?? root.total_cancelled ?? root.cancelled_parcel ?? 0) || 0));
+      totalParcels = Math.max(
+        Math.round(Number(root.total_parcels ?? root.total_parcel ?? 0) || 0),
+        delivered + cancelled
+      );
+    }
+    const decided = delivered + cancelled;
+    const successRate = decided > 0 ? Math.round(delivered / decided * 1e3) / 10 : null;
+    const cancelRate = successRate !== null ? Math.round(Math.max(0, 100 - successRate) * 10) / 10 : null;
+    fc.lastCheckAt = (/* @__PURE__ */ new Date()).toISOString();
+    fc.lastError = null;
+    return {
+      configured: true,
+      available: true,
+      phone,
+      totalParcels,
+      delivered,
+      cancelled,
+      successRate,
+      cancelRate,
+      couriers
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.slice(0, 140) : "Multi-Courier \u099A\u09C7\u0995 \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964";
+    fc.lastError = msg;
+    return {
+      configured: true,
+      available: false,
+      phone,
+      totalParcels: 0,
+      delivered: 0,
+      cancelled: 0,
+      successRate: null,
+      cancelRate: null,
+      couriers: [],
+      message: msg
+    };
+  }
+}
+async function testMultiCourierFraudChecker(ext) {
+  const fc = ext.couriers.fraudChecker;
+  if (!fc?.apiKey?.trim()) {
+    throw new Error("\u09AA\u09CD\u09B0\u09A5\u09AE\u09C7 Multi-Courier API \u0995\u09C0 \u09AC\u09B8\u09BF\u09AF\u09BC\u09C7 \u09B8\u09C7\u09AD \u0995\u09B0\u09C1\u09A8\u0964");
+  }
+  const prevEnabled = fc.enabled;
+  fc.enabled = true;
+  try {
+    const res = await fetchMultiCourierFraudCheck(ext, "01700000000");
+    if (!res.available) {
+      throw new Error(res.message || "Multi-Courier API \u09B8\u0982\u09AF\u09CB\u0997 \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964");
+    }
+    return `Multi-Courier API \u09B8\u0982\u09AF\u09CB\u0997 \u09B8\u09AB\u09B2! (${res.couriers.length > 0 ? res.couriers.map((c) => c.name).join(", ") : "\u09B8\u0995\u09B2 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09B8\u0995\u09CD\u09B0\u09BF\u09AF\u09BC"})`;
+  } finally {
+    fc.enabled = prevEnabled;
+  }
 }
 
 // src/utils/wholesale.ts
@@ -3870,10 +5478,10 @@ function formatCourierRateLabel(courier) {
   }
   return courier.baseCharge === 0 ? "\u09AB\u09CD\u09B0\u09BF" : `\u09F3${formatNumberBn(courier.baseCharge)} (\u09AB\u09CD\u09B2\u09CD\u09AF\u09BE\u099F)`;
 }
-function getActiveWholesaleEntries(config, products) {
+function getActiveWholesaleEntries(config, products2) {
   if (!config || !config.enabled) return [];
   const pMap = /* @__PURE__ */ new Map();
-  for (const p of products) pMap.set(p.id, p);
+  for (const p of products2) pMap.set(p.id, p);
   const out = [];
   for (const r of config.items || []) {
     if (!r.enabled) continue;
@@ -3919,14 +5527,9 @@ function getActiveWholesaleEntries(config, products) {
   }
   return out;
 }
-function matchWholesaleEntry(message, candidates) {
+function matchWholesaleEntries(message, candidates) {
   const norm = normalizeBanglaOrthography(message).trim();
-  if (!norm || candidates.length === 0) return null;
-  const exact = candidates.find((c) => {
-    const pn = normalizeBanglaOrthography(c.name).trim();
-    return pn.length >= 3 && norm.includes(pn);
-  });
-  if (exact) return exact;
+  if (!norm || candidates.length === 0) return [];
   const stop = /* @__PURE__ */ new Set([
     "\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF",
     "\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09C0",
@@ -3951,30 +5554,54 @@ function matchWholesaleEntry(message, candidates) {
     "wholesale",
     "paikari"
   ]);
-  let best = null;
+  const keywordChecks = [
+    { msgRe: /(মুড়ি|মুরি)/, nameRe: /(মুড়ি|মুরি)/ },
+    { msgRe: /(চিড়া|চিরা)/, nameRe: /(চিড়া|চিরা)/ },
+    { msgRe: /খই/, nameRe: /খই/ },
+    { msgRe: /ঘি/, nameRe: /ঘি/ },
+    { msgRe: /সরিষা|তেল/, nameRe: /সরিষা|তেল/ },
+    { msgRe: /চিনি/, nameRe: /চিনি/ },
+    { msgRe: /আটা/, nameRe: /আটা/ },
+    { msgRe: /ছাতু/, nameRe: /ছাতু/ },
+    { msgRe: /কাউন/, nameRe: /কাউন/ },
+    { msgRe: /গাঞ্জি/, nameRe: /গাঞ্জি/ },
+    { msgRe: /টেপা|বোরো/, nameRe: /টেপা|বোরো/ }
+  ];
+  const scored = [];
   for (const c of candidates) {
-    const tokens = normalizeBanglaOrthography(`${c.name} ${c.subtitle}`).split(/[\s\-_|/,()]+/).filter((t) => t.length >= 2 && !stop.has(t));
+    const pn = normalizeBanglaOrthography(c.name).trim();
     let score = 0;
+    if (pn.length >= 3 && norm.includes(pn)) {
+      score += 20;
+    }
+    const tokens = normalizeBanglaOrthography(`${c.name} ${c.subtitle}`).split(/[\s\-_|/,()]+/).filter((t) => t.length >= 2 && !stop.has(t));
     for (const t of tokens) {
       if (norm.includes(t)) score += t.length >= 3 ? 5 : 3;
     }
-    if (/(মুড়ি|মুরি)/.test(norm) && /(মুড়ি|মুরি)/.test(c.name)) score += 6;
-    if (/(চিড়া|চিরা)/.test(norm) && /(চিড়া|চিরা)/.test(c.name)) score += 6;
-    if (/খই/.test(norm) && /খই/.test(c.name)) score += 6;
-    if (/ঘি/.test(norm) && /ঘি/.test(c.name)) score += 6;
-    if (/সরিষা|তেল/.test(norm) && /সরিষা|তেল/.test(c.name)) score += 6;
-    if (/চিনি/.test(norm) && /চিনি/.test(c.name)) score += 6;
-    if (/আটা/.test(norm) && /আটা/.test(c.name)) score += 6;
-    if (/ছাতু/.test(norm) && /ছাতু/.test(c.name)) score += 6;
-    if (/কাউন/.test(norm) && /কাউন/.test(c.name)) score += 6;
-    if (/গাঞ্জি/.test(norm) && /গাঞ্জি/.test(c.name)) score += 6;
-    if (/টেপা|বোরো/.test(norm) && /টেপা|বোরো/.test(c.name)) score += 6;
-    if (/আমন/.test(norm) && /আমন/.test(c.name) && /চাল/.test(norm) && /চাল/.test(c.name)) score += 6;
-    if (score >= 5 && (!best || score > best.score)) {
-      best = { c, score };
+    for (const kc of keywordChecks) {
+      if (kc.msgRe.test(norm) && kc.nameRe.test(c.name)) score += 6;
+    }
+    if (/আমন/.test(norm) && /আমন/.test(c.name) && /চাল/.test(norm) && /চাল/.test(c.name)) {
+      score += 6;
+    }
+    if (score >= 5) {
+      scored.push({ c, score });
     }
   }
-  return best ? best.c : null;
+  if (scored.length === 0) return [];
+  scored.sort((a, b) => b.score - a.score);
+  const topScore = scored[0].score;
+  const threshold = topScore >= 20 ? 6 : 6;
+  const unique = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of scored) {
+    if (item.score < threshold && unique.length > 0) continue;
+    if (seen.has(item.c.productId)) continue;
+    seen.add(item.c.productId);
+    unique.push(item.c);
+    if (unique.length >= 6) break;
+  }
+  return unique.length > 0 ? unique : [scored[0].c];
 }
 function extractRequestedWholesaleLot(message) {
   const ascii = bnToAsciiDigits(message || "").toLowerCase();
@@ -4015,13 +5642,14 @@ function buildPublicContactFooter(shopName, orderPhone) {
     "\u09B8\u09CD\u09AC\u09BE\u09A6\u09C7 \u09A6\u09C7\u09B6\u09BF, \u0997\u09C1\u09A3\u09C7 \u0996\u09BE\u0981\u099F\u09BF\u0964"
   ].join("\n");
 }
-function buildWholesaleCatalogReply(config, products, opts) {
+function buildWholesaleCatalogReply(config, products2, opts) {
   if (!config || !config.enabled) return null;
-  const entries = getActiveWholesaleEntries(config, products);
+  const entries = getActiveWholesaleEntries(config, products2);
   if (entries.length === 0) return null;
   const activeCouriers = (config.couriers || []).filter((c) => c.enabled);
   const message = (opts?.message || "").trim();
-  const matched = message ? matchWholesaleEntry(message, entries) : null;
+  const isFullListIntent = !message || /(তালিকা|লিস্ট|list|সব\s*পণ্য|all\s*product|price\s*list|catalog|ক্যাটালগ)/i.test(message);
+  const matchedList = !isFullListIntent ? matchWholesaleEntries(message, entries) : [];
   const reqLot = message ? extractRequestedWholesaleLot(message) : null;
   const cleanPhone = (opts?.orderPhone || "01855663845").replace(/[^\d+]/g, "") || "01855663845";
   const localPhone = cleanPhone.startsWith("880") ? `0${cleanPhone.slice(3)}` : cleanPhone;
@@ -4037,7 +5665,34 @@ function buildWholesaleCatalogReply(config, products, opts) {
 \u{1F69A} \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u2014 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u0985\u09AB\u09BF\u09B8 \u09A5\u09C7\u0995\u09C7 \u09B8\u0982\u0997\u09CD\u09B0\u09B9):
 ${rows.join("\n")}`;
   };
-  if (matched) {
+  if (matchedList.length >= 2) {
+    const blocks = matchedList.map((item) => {
+      const isSingle = item.packs.length === 1;
+      const stockTag = item.inStock ? "" : " [\u09B8\u09CD\u099F\u0995 \u09B6\u09C7\u09B7]";
+      const subLine = item.subtitle ? `
+${item.subtitle}` : "";
+      const noteLine = item.rule.deliveryNote?.trim() ? `
+\u09A8\u09CB\u099F: ${item.rule.deliveryNote.trim()}` : "";
+      const packLines = item.packs.map((pk) => formatPublicPackLine(pk, isSingle)).join("\n");
+      return `\u{1F539} *${item.name}*${stockTag}${subLine}
+${packLines}${noteLine}`;
+    });
+    const combinedKg = matchedList.reduce(
+      (sum, item) => sum + (item.packs[0]?.unit === "kg" ? item.packs[0].packQty : 0),
+      0
+    );
+    return [
+      "\u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0993\u09AF\u09BC\u09BE \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A6\u09B0:",
+      "",
+      blocks.join("\n\n"),
+      buildCourierLines(combinedKg).trimStart(),
+      "",
+      "\u098F\u0995\u09B8\u09BE\u09A5\u09C7 \u0995\u09CB\u09A8 \u0995\u09CB\u09A8 \u09AA\u09CD\u09AF\u09BE\u0995 \u0995\u09A4\u099F\u09BF \u09B2\u09BE\u0997\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u09AE\u09CB\u099F \u09B9\u09BF\u09B8\u09BE\u09AC \u0993 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u099A\u09BE\u09B0\u09CD\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964",
+      `\u{1F4DE} \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0: ${localPhone} | WhatsApp: https://wa.me/${waNum}`
+    ].filter((s) => s !== void 0 && s !== null && s !== "").join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  if (matchedList.length === 1) {
+    const matched = matchedList[0];
     const isSingle = matched.packs.length === 1;
     const stockTag = matched.inStock ? "" : " [\u09B8\u09CD\u099F\u0995 \u09B6\u09C7\u09B7]";
     const subLine = matched.subtitle ? `
@@ -4120,8 +5775,8 @@ ${blocks.join("\n\n")}`);
   const footer = buildPublicContactFooter(opts?.shopName, opts?.orderPhone);
   return [headerLines, "", body, "", footer].join("\n").trim();
 }
-function buildWholesaleContextForAi(config, products) {
-  const entries = getActiveWholesaleEntries(config, products);
+function buildWholesaleContextForAi(config, products2) {
+  const entries = getActiveWholesaleEntries(config, products2);
   if (!config || entries.length === 0) return "";
   const rows = entries.map((e, i) => {
     const packsStr = e.packs.map((pk) => {
@@ -4237,15 +5892,23 @@ function normalizeProfitLossConfig(raw) {
       if (!o || typeof o !== "object") continue;
       const at = clampOptionalNonNeg(o.actualTotal);
       const cc = clampOptionalNonNeg(o.courierCost);
+      const rc = clampOptionalNonNeg(o.returnCharge);
       const ec = clampOptionalNonNeg(o.extraCost);
+      const adv = clampOptionalNonNeg(o.advanceAmount);
+      const advRef = typeof o.advanceRefunded === "boolean" ? o.advanceRefunded : void 0;
       const deliveryMode = o.deliveryMode === "point" || o.deliveryMode === "home" ? o.deliveryMode : void 0;
       const channel = o.channel === "wholesale" || o.channel === "retail" ? o.channel : void 0;
-      if (at === void 0 && cc === void 0 && ec === void 0 && !deliveryMode && !channel) continue;
+      if (at === void 0 && cc === void 0 && rc === void 0 && ec === void 0 && adv === void 0 && advRef === void 0 && !deliveryMode && !channel) {
+        continue;
+      }
       orderOverrides[String(oid).slice(0, 128)] = {
         orderId: String(oid).slice(0, 128),
         ...at !== void 0 ? { actualTotal: Math.round(at) } : {},
         ...cc !== void 0 ? { courierCost: Math.round(cc) } : {},
+        ...rc !== void 0 ? { returnCharge: Math.round(rc) } : {},
         ...ec !== void 0 ? { extraCost: Math.round(ec) } : {},
+        ...adv !== void 0 ? { advanceAmount: Math.round(adv) } : {},
+        ...advRef !== void 0 ? { advanceRefunded: advRef } : {},
         ...deliveryMode ? { deliveryMode } : {},
         ...channel ? { channel } : {}
       };
@@ -4451,12 +6114,13 @@ function normalizeInventoryConfig(raw) {
     const orderId = trimText(op.orderId, 80);
     if (!orderId || seenOrderPurchaseIds.has(orderId)) return acc;
     seenOrderPurchaseIds.add(orderId);
-    const source = sanitizeSourcingSource(op.source);
+    const rawSource = sanitizeSourcingSource(op.source);
     const returnDisposition = sanitizeReturnDisposition(op.returnDisposition);
     const items = Array.isArray(op.items) ? op.items.filter((it) => it && typeof it === "object").slice(0, 30).map((it) => {
       const qty = Math.max(0, roundQty(it.quantity, 0));
-      const unitCost = source === "own_stock" ? 0 : roundMoney(it.unitCost, 0);
-      const lineCost = source === "own_stock" ? 0 : roundMoney(qty * unitCost, 0);
+      const itemSource = it.source === "own_stock" || it.source === "supplier" ? it.source : rawSource;
+      const unitCost = itemSource === "own_stock" ? 0 : roundMoney(it.unitCost, 0);
+      const lineCost = itemSource === "own_stock" ? 0 : roundMoney(qty * unitCost, 0);
       return {
         productId: trimText(it.productId, 128),
         productName: trimText(it.productName, 120) || "\u09AA\u09A3\u09CD\u09AF",
@@ -4464,11 +6128,20 @@ function normalizeInventoryConfig(raw) {
         unit: sanitizeInventoryUnit(it.unit),
         unitCost,
         lineCost,
+        source: itemSource,
+        ownStockDeductedQty: Math.max(0, roundQty(it.ownStockDeductedQty, 0)),
         restockedQty: Math.max(0, roundQty(it.restockedQty, 0))
       };
     }) : [];
+    const supplierItemCount = items.filter((it) => it.source !== "own_stock").length;
+    const ownStockItemCount = items.filter((it) => it.source === "own_stock").length;
+    const isMixedSource = supplierItemCount > 0 && ownStockItemCount > 0;
+    const source = supplierItemCount > 0 ? "supplier" : ownStockItemCount > 0 ? "own_stock" : rawSource;
     const totalCost = source === "own_stock" ? 0 : roundMoney(
-      items.reduce((s, it) => s + it.lineCost, 0),
+      items.reduce(
+        (s, it) => it.source === "own_stock" ? s : s + it.lineCost,
+        0
+      ),
       0
     );
     const rawPaid = roundMoney(op.paidAmount, 0);
@@ -4482,6 +6155,9 @@ function normalizeInventoryConfig(raw) {
       orderDate: sanitizeDateStr(op.orderDate),
       customerName: trimText(op.customerName, 120) || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
       source,
+      isMixedSource,
+      supplierItemCount,
+      ownStockItemCount,
       supplierId: source === "supplier" ? trimText(op.supplierId, 80) : "",
       supplierName: source === "supplier" ? trimText(op.supplierName, 100) || "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0" : "\u09A8\u09BF\u099C\u09C7\u09B0 \u09B8\u09CD\u099F\u0995",
       items,
@@ -4529,23 +6205,23 @@ function getOrCreateItemState(config, product) {
   config.itemStates.push(created);
   return created;
 }
-function matchProductForOrderItem(products, productId, productName) {
+function matchProductForOrderItem(products2, productId, productName) {
   if (productId) {
-    const byId = products.find((p) => p.id === productId);
+    const byId = products2.find((p) => p.id === productId);
     if (byId) return byId;
   }
   const cleanName = (productName || "").trim().toLowerCase();
   if (!cleanName) return null;
-  const exact = products.find((p) => p.name.trim().toLowerCase() === cleanName);
+  const exact = products2.find((p) => p.name.trim().toLowerCase() === cleanName);
   if (exact) return exact;
-  return products.find(
+  return products2.find(
     (p) => cleanName.includes(p.name.trim().toLowerCase()) || p.name.trim().toLowerCase().includes(cleanName)
   ) || null;
 }
 function makeMoveId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
-function applyOrderDeduction(rawConfig, order, products) {
+function applyOrderDeduction(rawConfig, order, products2) {
   const config = normalizeInventoryConfig(rawConfig);
   if (!order.id || order.status === "cancelled") return { config, changed: false };
   if (config.deductedOrderIds.includes(order.id)) return { config, changed: false };
@@ -4557,7 +6233,7 @@ function applyOrderDeduction(rawConfig, order, products) {
   for (const item of items) {
     const qty = Math.max(0, roundQty(item.quantity, 0));
     if (qty <= 0) continue;
-    const prod = matchProductForOrderItem(products, item.productId, item.productName);
+    const prod = matchProductForOrderItem(products2, item.productId, item.productName);
     const pid = prod ? prod.id : item.productId || `unmatched:${item.productName.slice(0, 40)}`;
     const unit = prod ? getOrCreateItemState(config, prod).unit : "kg";
     let qtyDelta = -qty;
@@ -4597,7 +6273,7 @@ function applyOrderDeduction(rawConfig, order, products) {
   }
   return { config, changed: matchedAny };
 }
-function restoreCancelledOrder(rawConfig, order, products) {
+function restoreCancelledOrder(rawConfig, order, products2) {
   const config = normalizeInventoryConfig(rawConfig);
   if (!order.id || !config.deductedOrderIds.includes(order.id)) {
     return { config, changed: false };
@@ -4608,7 +6284,7 @@ function restoreCancelledOrder(rawConfig, order, products) {
   for (const item of items) {
     const qty = Math.max(0, roundQty(item.quantity, 0));
     if (qty <= 0) continue;
-    const prod = matchProductForOrderItem(products, item.productId, item.productName);
+    const prod = matchProductForOrderItem(products2, item.productId, item.productName);
     const pid = prod ? prod.id : item.productId || `unmatched:${item.productName.slice(0, 40)}`;
     const unit = prod ? getOrCreateItemState(config, prod).unit : "kg";
     const originalSale = config.movements.find(
@@ -4642,7 +6318,7 @@ function restoreCancelledOrder(rawConfig, order, products) {
   config.updatedAt = nowIso;
   return { config, changed: true };
 }
-function upsertOrderPurchaseAtomic(rawConfig, input, order, products) {
+function upsertOrderPurchaseAtomic(rawConfig, input, order, products2) {
   const config = normalizeInventoryConfig(rawConfig);
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   const list = [...config.orderPurchases || []];
@@ -4651,35 +6327,51 @@ function upsertOrderPurchaseAtomic(rawConfig, input, order, products) {
   if (prev) {
     for (const prevItem of prev.items) {
       const prevRestocked = Math.max(0, roundQty(prevItem.restockedQty || 0, 0));
-      if (prevRestocked > 0 && prevItem.productId) {
-        const prod = products.find((p) => p.id === prevItem.productId);
+      const prevOwnDeducted = Math.max(0, roundQty(prevItem.ownStockDeductedQty || 0, 0));
+      if ((prevRestocked > 0 || prevOwnDeducted > 0) && prevItem.productId) {
+        const prod = products2.find((p) => p.id === prevItem.productId);
         if (prod) {
           const st = getOrCreateItemState(config, prod);
-          st.currentStock = Math.max(0, roundQty(st.currentStock - prevRestocked, 0));
+          st.currentStock = Math.max(
+            0,
+            roundQty(st.currentStock - prevRestocked + prevOwnDeducted, 0)
+          );
           st.updatedAt = nowIso;
         }
       }
     }
   }
-  const source = sanitizeSourcingSource(input.source);
+  const defaultSource = sanitizeSourcingSource(input.source);
   const returnDisposition = sanitizeReturnDisposition(input.returnDisposition);
-  const supplierId = source === "supplier" ? trimText(input.supplierId, 80) : "";
-  const supplier = supplierId ? config.suppliers.find((s) => s.id === supplierId) : void 0;
-  const supplierName = source === "supplier" ? supplier?.name || trimText(input.supplierName, 100) || "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 (\u09A8\u09BE\u09AE \u09A8\u09C7\u0987)" : "\u09A8\u09BF\u099C\u09C7\u09B0 \u09B8\u09CD\u099F\u0995";
   const items = (input.items || []).slice(0, 30).map((it) => {
     const qty = Math.max(0, roundQty(it.quantity, 0));
-    const matched = matchProductForOrderItem(products, it.productId, it.productName);
+    const matched = matchProductForOrderItem(products2, it.productId, it.productName);
     const pid = matched ? matched.id : trimText(it.productId, 128);
     const pname = matched ? matched.name : trimText(it.productName, 120) || "\u09AA\u09A3\u09CD\u09AF";
     const unit = sanitizeInventoryUnit(it.unit);
-    const unitCost = source === "own_stock" ? 0 : roundMoney(it.unitCost, 0);
-    const lineCost = source === "own_stock" ? 0 : roundMoney(qty * unitCost, 0);
+    const itemSource = it.source === "own_stock" || it.source === "supplier" ? it.source : defaultSource;
+    const unitCost = itemSource === "own_stock" ? 0 : roundMoney(it.unitCost, 0);
+    const lineCost = itemSource === "own_stock" ? 0 : roundMoney(qty * unitCost, 0);
     let restockedQty = 0;
-    if (returnDisposition === "restock_good" && qty > 0 && matched) {
-      const st = getOrCreateItemState(config, matched);
-      st.currentStock = Math.max(0, roundQty(st.currentStock + qty, 0));
-      st.updatedAt = nowIso;
-      restockedQty = qty;
+    let ownStockDeductedQty = 0;
+    if (qty > 0 && matched) {
+      if (returnDisposition === "restock_good") {
+        const st = getOrCreateItemState(config, matched);
+        st.currentStock = Math.max(0, roundQty(st.currentStock + qty, 0));
+        st.updatedAt = nowIso;
+        restockedQty = qty;
+      } else if (itemSource === "own_stock" && order.status !== "cancelled") {
+        const originalSale = config.movements.find(
+          (m) => m.type === "order_sale" && m.orderId === order.id && m.productId === matched.id
+        );
+        const alreadyDeductedOnOrder = Boolean(originalSale && originalSale.qtyDelta < 0);
+        if (!alreadyDeductedOnOrder) {
+          const st = getOrCreateItemState(config, matched);
+          st.currentStock = Math.max(0, roundQty(st.currentStock - qty, 0));
+          st.updatedAt = nowIso;
+          ownStockDeductedQty = qty;
+        }
+      }
     }
     return {
       productId: pid,
@@ -4688,11 +6380,20 @@ function upsertOrderPurchaseAtomic(rawConfig, input, order, products) {
       unit,
       unitCost,
       lineCost,
+      source: itemSource,
+      ownStockDeductedQty,
       restockedQty
     };
   }).filter((it) => it.quantity > 0);
+  const supplierItemCount = items.filter((it) => it.source !== "own_stock").length;
+  const ownStockItemCount = items.filter((it) => it.source === "own_stock").length;
+  const isMixedSource = supplierItemCount > 0 && ownStockItemCount > 0;
+  const source = supplierItemCount > 0 ? "supplier" : ownStockItemCount > 0 ? "own_stock" : defaultSource;
+  const supplierId = source === "supplier" ? trimText(input.supplierId, 80) : "";
+  const supplier = supplierId ? config.suppliers.find((s) => s.id === supplierId) : void 0;
+  const supplierName = source === "supplier" ? supplier?.name || trimText(input.supplierName, 100) || "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 (\u09A8\u09BE\u09AE \u09A8\u09C7\u0987)" : "\u09A8\u09BF\u099C\u09C7\u09B0 \u09B8\u09CD\u099F\u0995";
   const totalCost = source === "own_stock" ? 0 : roundMoney(
-    items.reduce((s, it) => s + it.lineCost, 0),
+    items.reduce((s, it) => it.source === "own_stock" ? s : s + it.lineCost, 0),
     0
   );
   let paidAmount = 0;
@@ -4722,6 +6423,9 @@ function upsertOrderPurchaseAtomic(rawConfig, input, order, products) {
     orderDate: getDhakaDateStr(order.createdAt || nowIso),
     customerName: trimText(order.customerName || order.senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0", 120),
     source,
+    isMixedSource,
+    supplierItemCount,
+    ownStockItemCount,
     supplierId,
     supplierName,
     items,
@@ -4758,7 +6462,7 @@ function upsertOrderPurchaseAtomic(rawConfig, input, order, products) {
         unit: it.unit,
         orderId: order.id,
         orderCode: order.orderCode,
-        note: returnDisposition === "restock_good" ? `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AB\u09C7\u09B0\u09A4: \u09A0\u09BF\u0995 \u0986\u099B\u09C7 (\u09B8\u09CD\u099F\u0995\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4) \u2014 ${order.orderCode}` : `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AB\u09C7\u09B0\u09A4: \u09A8\u09B7\u09CD\u099F (\u09B8\u09CD\u099F\u0995\u09C7 \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF) \u2014 ${order.orderCode}`
+        note: returnDisposition === "restock_good" ? `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AB\u09C7\u09B0\u09A4: \u09A0\u09BF\u0995 \u0986\u099B\u09C7 (\u09B8\u09CD\u099F\u0995\u09C7 \u09AF\u09C1\u0995\u09CD\u09A4) \u2014 ${order.orderCode}` : `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AB\u09C7\u09B0\u09A4: \u09A8\u09B7\u09CD\u099F (\u09B8\u09CD\u099F\u0995\u09C7 \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF) \u2014 ${order.orderCode}`
       });
     }
     config.movements = config.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
@@ -4766,7 +6470,7 @@ function upsertOrderPurchaseAtomic(rawConfig, input, order, products) {
   config.updatedAt = nowIso;
   return config;
 }
-function deleteOrderPurchaseAtomic(rawConfig, orderId, products) {
+function deleteOrderPurchaseAtomic(rawConfig, orderId, products2) {
   const config = normalizeInventoryConfig(rawConfig);
   const list = [...config.orderPurchases || []];
   const prev = list.find((op) => op.orderId === orderId);
@@ -4774,11 +6478,15 @@ function deleteOrderPurchaseAtomic(rawConfig, orderId, products) {
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
   for (const prevItem of prev.items) {
     const prevRestocked = Math.max(0, roundQty(prevItem.restockedQty || 0, 0));
-    if (prevRestocked > 0 && prevItem.productId) {
-      const prod = products.find((p) => p.id === prevItem.productId);
+    const prevOwnDeducted = Math.max(0, roundQty(prevItem.ownStockDeductedQty || 0, 0));
+    if ((prevRestocked > 0 || prevOwnDeducted > 0) && prevItem.productId) {
+      const prod = products2.find((p) => p.id === prevItem.productId);
       if (prod) {
         const st = getOrCreateItemState(config, prod);
-        st.currentStock = Math.max(0, roundQty(st.currentStock - prevRestocked, 0));
+        st.currentStock = Math.max(
+          0,
+          roundQty(st.currentStock - prevRestocked + prevOwnDeducted, 0)
+        );
         st.updatedAt = nowIso;
       }
     }
@@ -4792,21 +6500,24 @@ function deleteOrderPurchaseAtomic(rawConfig, orderId, products) {
 var PRIMARY_OWNER_EMAIL = (process.env.ADMIN_OWNER_EMAIL?.trim() || "techpointitbd@gmail.com").toLowerCase();
 var DEFAULT_WORKSPACE_ID = "main-shop";
 var PORT = Number(process.env.PORT) || 3e3;
-var DATA_DIR = path2.resolve(process.cwd(), "data");
-var STORE_FILE = path2.join(DATA_DIR, "store.json");
-var STORE_BACKUP_FILE = path2.join(DATA_DIR, "store.backup.json");
-var BACKUP_DIR = path2.join(DATA_DIR, "backups");
+var DATA_DIR = path.resolve(process.cwd(), "data");
+var STORE_FILE = path.join(DATA_DIR, "store.json");
+var STORE_BACKUP_FILE = path.join(DATA_DIR, "store.backup.json");
+var BACKUP_DIR = path.join(DATA_DIR, "backups");
 var MAX_LOGS = 200;
 var MAX_ORDERS = 2500;
 var MAX_ESCALATIONS = 300;
 var MAX_CUSTOMERS = 5e3;
-var MAX_CUSTOMER_MESSAGES = 40;
+var MAX_AUDIT_LOGS = 300;
+var MAX_CUSTOMER_MESSAGES = 60;
 var CONVERSATION_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
-var MAX_CONVERSATION_TURNS = 20;
+var MAX_CONVERSATION_TURNS = 30;
 function createDefaultMetaCloud() {
   return {
-    verifyToken: `barta_${crypto2.randomBytes(12).toString("hex")}`,
+    verifyToken: `barta_${crypto.randomBytes(12).toString("hex")}`,
     pages: [],
+    whatsappPhoneNumberId: "",
+    whatsappAccessToken: "",
     lastVerifyAt: null,
     verifyCount: 0,
     lastVerifyError: null,
@@ -4858,13 +6569,13 @@ function normalizeWorkspaceStatus(raw, active) {
   return active ? "active" : "paused";
 }
 function generateShopAccessToken() {
-  return `shop_${crypto2.randomBytes(24).toString("hex")}`;
+  return `shop_${crypto.randomBytes(24).toString("hex")}`;
 }
 function isValidShopAccessToken(raw) {
   return typeof raw === "string" && /^shop_[a-fA-F0-9]{24,96}$/.test(raw.trim());
 }
 function normalizeWorkspace(raw) {
-  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `shop-${crypto2.randomBytes(4).toString("hex")}`;
+  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `shop-${crypto.randomBytes(4).toString("hex")}`;
   const isPrimary = id === DEFAULT_WORKSPACE_ID;
   const active = raw.status ? raw.status === "active" : raw.active !== false;
   const status = normalizeWorkspaceStatus(raw.status, active);
@@ -4915,7 +6626,7 @@ function createDefaultWorkspaces() {
 function createDefaultPhoneBridge() {
   return {
     enabled: true,
-    pairingToken: crypto2.randomBytes(12).toString("hex"),
+    pairingToken: crypto.randomBytes(12).toString("hex"),
     ignoreGroups: true,
     cooldownSeconds: 0,
     allowWhatsapp: false,
@@ -4964,36 +6675,37 @@ var DEFAULT_STORE = {
   deletedOrderIds: [],
   wholesaleConfig: structuredClone(DEFAULT_WHOLESALE_CONFIG),
   inventoryConfig: structuredClone(DEFAULT_INVENTORY_CONFIG),
-  financeConfig: structuredClone(DEFAULT_PROFIT_LOSS_CONFIG)
+  financeConfig: structuredClone(DEFAULT_PROFIT_LOSS_CONFIG),
+  auditLogs: []
 };
 function ensureStoreFile() {
   try {
-    if (!fs2.existsSync(DATA_DIR)) {
-      fs2.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
     }
-    if (!fs2.existsSync(STORE_FILE)) {
-      if (fs2.existsSync(STORE_BACKUP_FILE)) {
-        const backupRaw = fs2.readFileSync(STORE_BACKUP_FILE, "utf-8");
+    if (!fs.existsSync(STORE_FILE)) {
+      if (fs.existsSync(STORE_BACKUP_FILE)) {
+        const backupRaw = fs.readFileSync(STORE_BACKUP_FILE, "utf-8");
         JSON.parse(backupRaw);
-        fs2.writeFileSync(STORE_FILE, backupRaw, "utf-8");
+        fs.writeFileSync(STORE_FILE, backupRaw, "utf-8");
       } else {
         const fresh = structuredClone(DEFAULT_STORE);
         fresh.phoneBridge = createDefaultPhoneBridge();
-        fs2.writeFileSync(STORE_FILE, JSON.stringify(fresh, null, 2), "utf-8");
-        fs2.writeFileSync(STORE_BACKUP_FILE, JSON.stringify(fresh, null, 2), "utf-8");
+        fs.writeFileSync(STORE_FILE, JSON.stringify(fresh, null, 2), "utf-8");
+        fs.writeFileSync(STORE_BACKUP_FILE, JSON.stringify(fresh, null, 2), "utf-8");
         return fresh;
       }
     }
-    let raw = fs2.readFileSync(STORE_FILE, "utf-8");
+    let raw = fs.readFileSync(STORE_FILE, "utf-8");
     let parsed;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (fs2.existsSync(STORE_BACKUP_FILE)) {
+      if (fs.existsSync(STORE_BACKUP_FILE)) {
         console.error("Primary store.json corrupted; recovering automatically from store.backup.json");
-        raw = fs2.readFileSync(STORE_BACKUP_FILE, "utf-8");
+        raw = fs.readFileSync(STORE_BACKUP_FILE, "utf-8");
         parsed = JSON.parse(raw);
-        fs2.writeFileSync(STORE_FILE, raw, "utf-8");
+        fs.writeFileSync(STORE_FILE, raw, "utf-8");
       } else {
         throw new Error("store.json corrupted and no backup copy found");
       }
@@ -5006,11 +6718,11 @@ function ensureStoreFile() {
       allowMetaBusiness: parsed.phoneBridge.allowMetaBusiness !== false
     } : createDefaultPhoneBridge();
     if (!bridge.pairingToken) {
-      bridge.pairingToken = crypto2.randomBytes(12).toString("hex");
+      bridge.pairingToken = crypto.randomBytes(12).toString("hex");
     }
-    const teamMembers = Array.isArray(parsed.teamMembers) && parsed.teamMembers.length > 0 ? parsed.teamMembers : createDefaultTeamMembers();
-    if (!teamMembers.some((m) => m.email.toLowerCase() === PRIMARY_OWNER_EMAIL)) {
-      teamMembers.unshift(createDefaultTeamMembers()[0]);
+    const teamMembers2 = Array.isArray(parsed.teamMembers) && parsed.teamMembers.length > 0 ? parsed.teamMembers : createDefaultTeamMembers();
+    if (!teamMembers2.some((m) => m.email.toLowerCase() === PRIMARY_OWNER_EMAIL)) {
+      teamMembers2.unshift(createDefaultTeamMembers()[0]);
     }
     return {
       products: Array.isArray(parsed.products) ? parsed.products : structuredClone(DEFAULT_STORE.products),
@@ -5028,12 +6740,14 @@ function ensureStoreFile() {
       customers: parsed.customers && typeof parsed.customers === "object" && !Array.isArray(parsed.customers) ? parsed.customers : {},
       orderCounter: typeof parsed.orderCounter === "number" && parsed.orderCounter >= 1001 ? parsed.orderCounter : 1001,
       phoneBridge: bridge,
-      teamMembers,
+      teamMembers: teamMembers2,
       workspaces: Array.isArray(parsed.workspaces) && parsed.workspaces.length > 0 ? parsed.workspaces.map((w) => normalizeWorkspace(w)) : createDefaultWorkspaces(),
       replyStats: parsed.replyStats ? { ...createDefaultReplyStats(), ...parsed.replyStats } : createDefaultReplyStats(),
       metaCloud: parsed.metaCloud && typeof parsed.metaCloud === "object" ? {
         verifyToken: typeof parsed.metaCloud.verifyToken === "string" && parsed.metaCloud.verifyToken.trim().length >= 8 ? parsed.metaCloud.verifyToken.trim() : createDefaultMetaCloud().verifyToken,
         pages: Array.isArray(parsed.metaCloud.pages) ? parsed.metaCloud.pages.filter((p) => Boolean(p && p.id && p.accessToken)) : [],
+        whatsappPhoneNumberId: typeof parsed.metaCloud.whatsappPhoneNumberId === "string" ? parsed.metaCloud.whatsappPhoneNumberId.trim() : "",
+        whatsappAccessToken: typeof parsed.metaCloud.whatsappAccessToken === "string" ? parsed.metaCloud.whatsappAccessToken.trim() : "",
         lastVerifyAt: typeof parsed.metaCloud.lastVerifyAt === "string" ? parsed.metaCloud.lastVerifyAt : null,
         verifyCount: typeof parsed.metaCloud.verifyCount === "number" ? parsed.metaCloud.verifyCount : 0,
         lastVerifyError: typeof parsed.metaCloud.lastVerifyError === "string" ? parsed.metaCloud.lastVerifyError : null,
@@ -5048,7 +6762,9 @@ function ensureStoreFile() {
       deletedOrderIds: Array.isArray(parsed.deletedOrderIds) ? parsed.deletedOrderIds.map((x) => String(x || "")).filter(Boolean).slice(-500) : [],
       wholesaleConfig: normalizeWholesaleConfig(parsed.wholesaleConfig),
       inventoryConfig: normalizeInventoryConfig(parsed.inventoryConfig),
-      financeConfig: normalizeProfitLossConfig(parsed.financeConfig)
+      financeConfig: normalizeProfitLossConfig(parsed.financeConfig),
+      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs.slice(0, MAX_AUDIT_LOGS) : [],
+      ownerUid: typeof parsed.ownerUid === "string" ? parsed.ownerUid.trim() : ""
     };
   } catch (err) {
     console.error("Failed to read store.json, using defaults:", err);
@@ -5187,8 +6903,8 @@ try {
       needsCustomerHealSave = true;
     }
   }
-  if (fs2.existsSync(STORE_FILE)) {
-    const rawOnDisk = JSON.parse(fs2.readFileSync(STORE_FILE, "utf-8"));
+  if (fs.existsSync(STORE_FILE)) {
+    const rawOnDisk = JSON.parse(fs.readFileSync(STORE_FILE, "utf-8"));
     const rawWorkspaces = Array.isArray(rawOnDisk.workspaces) ? rawOnDisk.workspaces : [];
     const needsTokenSave = rawWorkspaces.some(
       (w) => w.id !== DEFAULT_WORKSPACE_ID && !isValidShopAccessToken(w.accessToken)
@@ -5196,7 +6912,7 @@ try {
     const needsMetaSave = !rawOnDisk.metaCloud || typeof rawOnDisk.metaCloud.verifyToken !== "string" || rawOnDisk.metaCloud.verifyToken.trim().length < 8;
     if (needsTokenSave || needsMetaSave || needsCustomerHealSave) {
       store.workspaces = store.workspaces.map((w) => normalizeWorkspace(w));
-      fs2.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), "utf-8");
+      fs.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), "utf-8");
     }
   }
 } catch (err) {
@@ -5206,23 +6922,126 @@ var recentNotificationHashes = /* @__PURE__ */ new Map();
 var senderLastReplyAt = /* @__PURE__ */ new Map();
 var conversationMemory = /* @__PURE__ */ new Map();
 var recentAutoOrderKeys = /* @__PURE__ */ new Map();
+var sseClients = /* @__PURE__ */ new Set();
 var storeRevision = 1;
+var dbHydrated = false;
+var dbHydratePromise = null;
+var dbDirtyPending = false;
+var dbPersistChain = Promise.resolve();
+var syncedUserKeys = /* @__PURE__ */ new Set();
+function buildPersistedPayload() {
+  return {
+    products: store.products,
+    settings: store.settings,
+    logs: store.logs,
+    orders: store.orders,
+    escalations: store.escalations,
+    customers: store.customers,
+    orderCounter: store.orderCounter,
+    phoneBridge: store.phoneBridge,
+    teamMembers: store.teamMembers,
+    workspaces: store.workspaces,
+    replyStats: store.replyStats,
+    metaCloud: store.metaCloud,
+    integrations: store.integrations,
+    deletedProductIds: Array.isArray(store.deletedProductIds) ? store.deletedProductIds : [],
+    deletedOrderIds: Array.isArray(store.deletedOrderIds) ? store.deletedOrderIds : [],
+    wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
+    inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
+    financeConfig: normalizeProfitLossConfig(store.financeConfig),
+    auditLogs: Array.isArray(store.auditLogs) ? store.auditLogs.slice(0, MAX_AUDIT_LOGS) : [],
+    ownerUid: store.ownerUid || ""
+  };
+}
+function broadcastLiveRevision(revision) {
+  const payload = `data: ${JSON.stringify({ type: "revision", revision })}
+
+`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+async function ensureDbLoaded() {
+  if (dbHydrated) return;
+  if (dbHydratePromise) return dbHydratePromise;
+  dbHydratePromise = (async () => {
+    const dbRes = await loadStoreFromPostgres();
+    if (dbRes.exists) {
+      const p = dbRes.payload;
+      if (Array.isArray(p.products)) store.products = p.products;
+      if (p.settings) store.settings = { ...DEFAULT_STORE.settings, ...p.settings };
+      if (Array.isArray(p.logs)) store.logs = p.logs;
+      if (Array.isArray(p.orders)) store.orders = p.orders;
+      if (Array.isArray(p.escalations)) store.escalations = p.escalations;
+      if (p.customers && typeof p.customers === "object") store.customers = p.customers;
+      if (typeof p.orderCounter === "number" && p.orderCounter >= 1001) {
+        store.orderCounter = p.orderCounter;
+      }
+      if (p.phoneBridge) store.phoneBridge = { ...createDefaultPhoneBridge(), ...p.phoneBridge };
+      if (Array.isArray(p.teamMembers) && p.teamMembers.length > 0) {
+        store.teamMembers = p.teamMembers;
+      }
+      if (!store.teamMembers.some((m) => m.email.toLowerCase() === PRIMARY_OWNER_EMAIL)) {
+        store.teamMembers.unshift(createDefaultTeamMembers()[0]);
+      }
+      if (Array.isArray(p.workspaces) && p.workspaces.length > 0) {
+        store.workspaces = p.workspaces.map((w) => normalizeWorkspace(w));
+      }
+      if (p.replyStats) store.replyStats = { ...createDefaultReplyStats(), ...p.replyStats };
+      if (p.metaCloud && typeof p.metaCloud === "object") {
+        store.metaCloud = {
+          ...createDefaultMetaCloud(),
+          ...p.metaCloud
+        };
+      }
+      if (p.integrations) {
+        store.integrations = normalizeExternalIntegrations(
+          p.integrations
+        );
+      }
+      if (Array.isArray(p.deletedProductIds)) store.deletedProductIds = p.deletedProductIds;
+      if (Array.isArray(p.deletedOrderIds)) store.deletedOrderIds = p.deletedOrderIds;
+      if (p.wholesaleConfig) store.wholesaleConfig = normalizeWholesaleConfig(p.wholesaleConfig);
+      if (p.inventoryConfig) store.inventoryConfig = normalizeInventoryConfig(p.inventoryConfig);
+      if (p.financeConfig) store.financeConfig = normalizeProfitLossConfig(p.financeConfig);
+      if (Array.isArray(p.auditLogs)) store.auditLogs = p.auditLogs.slice(0, MAX_AUDIT_LOGS);
+      if (typeof p.ownerUid === "string" && p.ownerUid) store.ownerUid = p.ownerUid;
+      storeRevision = Math.max(storeRevision, dbRes.revision);
+      syncOrderCounterAndDeduplicateCodes();
+    } else {
+      await persistStoreToPostgres(buildPersistedPayload(), storeRevision);
+    }
+    dbHydrated = true;
+  })().catch((err) => {
+    dbHydratePromise = null;
+    throw err;
+  });
+  return dbHydratePromise;
+}
+async function flushStoreToDb() {
+  if (!dbDirtyPending) return;
+  await dbPersistChain;
+}
 var lastDailyBackupDate = "";
 function writeDailySnapshot(serialized, forceNewName = false) {
-  if (!fs2.existsSync(BACKUP_DIR)) {
-    fs2.mkdirSync(BACKUP_DIR, { recursive: true });
+  if (!fs.existsSync(BACKUP_DIR)) {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
   }
   const now = /* @__PURE__ */ new Date();
   const dateStr = now.toISOString().slice(0, 10);
   const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const fileName = forceNewName ? `store-manual-${stamp}.json` : `store-${dateStr}.json`;
-  const target = path2.join(BACKUP_DIR, fileName);
-  fs2.writeFileSync(target, serialized, "utf-8");
+  const target = path.join(BACKUP_DIR, fileName);
+  fs.writeFileSync(target, serialized, "utf-8");
   lastDailyBackupDate = dateStr;
-  const files = fs2.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json") && f.startsWith("store-")).sort().reverse();
+  const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json") && f.startsWith("store-")).sort().reverse();
   for (const old of files.slice(30)) {
     try {
-      fs2.unlinkSync(path2.join(BACKUP_DIR, old));
+      fs.unlinkSync(path.join(BACKUP_DIR, old));
     } catch {
     }
   }
@@ -5230,27 +7049,197 @@ function writeDailySnapshot(serialized, forceNewName = false) {
 }
 function saveStore() {
   storeRevision += 1;
+  const targetRevision = storeRevision;
+  broadcastLiveRevision(targetRevision);
+  if (dbHydrated) {
+    dbDirtyPending = true;
+    const snapshot = buildPersistedPayload();
+    dbPersistChain = dbPersistChain.catch(() => {
+    }).then(async () => {
+      await persistStoreToPostgres(snapshot, targetRevision);
+      dbDirtyPending = false;
+    });
+  }
   try {
-    if (!fs2.existsSync(DATA_DIR)) {
-      fs2.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     const serialized = JSON.stringify(store, null, 2);
     const tmpFile = `${STORE_FILE}.tmp`;
-    fs2.writeFileSync(tmpFile, serialized, "utf-8");
-    fs2.renameSync(tmpFile, STORE_FILE);
+    fs.writeFileSync(tmpFile, serialized, "utf-8");
+    fs.renameSync(tmpFile, STORE_FILE);
     const tmpBackup = `${STORE_BACKUP_FILE}.tmp`;
-    fs2.writeFileSync(tmpBackup, serialized, "utf-8");
-    fs2.renameSync(tmpBackup, STORE_BACKUP_FILE);
+    fs.writeFileSync(tmpBackup, serialized, "utf-8");
+    fs.renameSync(tmpBackup, STORE_BACKUP_FILE);
     const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
     if (lastDailyBackupDate !== todayStr) {
       writeDailySnapshot(serialized, false);
     }
   } catch (err) {
-    console.error("Failed to persist store.json:", err);
+    console.error("Failed to persist local store fallback:", err);
+  }
+}
+var courierAutoSyncRunning = false;
+function applyCourierSyncResultToOrder(idx, live) {
+  const existing = store.orders[idx];
+  const savedMode = existing.courierDeliveryType || (/পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(existing.courierStatus || "")) ? "point" : /হোম ডেলিভারি|home delivery/i.test(String(existing.courierStatus || "")) ? "home" : void 0);
+  const modeSuffix = savedMode === "point" ? " \xB7 \u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : savedMode === "home" ? " \xB7 \u09B9\u09CB\u09AE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "";
+  const baseStatusText = String(live.statusText || existing.courierStatus || "").trim();
+  const mergedStatus = baseStatusText && modeSuffix && !/(পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|হোম ডেলিভারি)/i.test(baseStatusText) ? `${baseStatusText}${modeSuffix}`.slice(0, 120) : (baseStatusText || existing.courierStatus || "").slice(0, 120);
+  let nextStatus = existing.status;
+  if (live.mappedOrderStatus === "delivered") {
+    nextStatus = "delivered";
+  } else if (live.mappedOrderStatus === "cancelled") {
+    nextStatus = "cancelled";
+  } else if (live.mappedOrderStatus === "shipped" && (existing.status === "pending" || existing.status === "confirmed") && Boolean(live.trackingCode || live.consignmentId || existing.trackingCode || existing.consignmentId)) {
+    nextStatus = "shipped";
+  }
+  const nextHold = Boolean(live.isHold && nextStatus !== "delivered" && nextStatus !== "cancelled");
+  let nextHoldReason = "";
+  if (nextHold) {
+    nextHoldReason = String(live.holdReason || "").trim().slice(0, 300);
+  } else if (nextStatus === "delivered" && live.holdReason && /আংশিক/.test(baseStatusText)) {
+    nextHoldReason = String(live.holdReason).trim().slice(0, 300);
+  } else if (nextStatus === "cancelled") {
+    nextHoldReason = String(live.holdReason || existing.courierHoldReason || "").trim().slice(0, 300);
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const statusChanged = nextStatus !== existing.status;
+  const holdEntered = !existing.courierHold && nextHold;
+  const textChanged = mergedStatus !== (existing.courierStatus || "") || nextHold !== Boolean(existing.courierHold) || nextHoldReason !== (existing.courierHoldReason || "") || Boolean(live.consignmentId) && live.consignmentId !== (existing.consignmentId || "") || Boolean(live.trackingCode) && live.trackingCode !== (existing.trackingCode || "");
+  const updated = {
+    ...existing,
+    status: nextStatus,
+    courierDeliveryType: savedMode,
+    courierStatus: mergedStatus,
+    courierHold: nextHold,
+    courierHoldReason: nextHoldReason,
+    courierSyncedAt: nowIso,
+    consignmentId: live.consignmentId || existing.consignmentId || "",
+    trackingCode: live.trackingCode || existing.trackingCode || "",
+    cancelRequested: nextStatus === "cancelled" ? false : existing.cancelRequested,
+    updatedAt: statusChanged || textChanged ? nowIso : existing.updatedAt
+  };
+  store.orders[idx] = updated;
+  if (existing.status !== "cancelled" && updated.status === "cancelled") {
+    const restored = restoreCancelledOrder(store.inventoryConfig, updated, store.products);
+    if (restored.changed) store.inventoryConfig = restored.config;
+  } else if (existing.status === "cancelled" && updated.status !== "cancelled") {
+    const deducted = applyOrderDeduction(store.inventoryConfig, updated, store.products);
+    if (deducted.changed) store.inventoryConfig = deducted.config;
+  }
+  if (store.integrations?.telegram?.enabled && store.integrations.telegram.botToken && store.integrations.telegram.chatId && (statusChanged && (nextStatus === "delivered" || nextStatus === "cancelled") || holdEntered)) {
+    const headline = holdEntered ? "\u26A0\uFE0F \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 \u09B9\u09CB\u09B2\u09CD\u09A1 / \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE" : nextStatus === "delivered" ? "\u2705 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09CD\u09A1 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7" : "\u274C \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2 / \u09B0\u09BF\u099F\u09BE\u09B0\u09CD\u09A8 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7";
+    const tgMsg = [
+      `${headline} \u2014 ${store.settings.shopName}`,
+      `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ${updated.orderCode}`,
+      `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0: ${updated.customerName} (${updated.phone})`,
+      `\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0: ${updated.courierName || "\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0"} \xB7 ${mergedStatus}`,
+      nextHoldReason ? `\u0995\u09BE\u09B0\u09A3/\u09A8\u09CB\u099F: ${nextHoldReason}` : "",
+      `\u09AC\u09BF\u09B2: \u09F3${updated.totalAmount}`
+    ].filter(Boolean).join("\n");
+    void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
+  }
+  return {
+    order: updated,
+    statusChanged,
+    holdEntered,
+    changed: statusChanged || textChanged
+  };
+}
+async function syncActiveCourierOrdersBatch(options) {
+  if (courierAutoSyncRunning) {
+    return {
+      totalChecked: 0,
+      updatedCount: 0,
+      statusChangedCount: 0,
+      holdCount: 0,
+      errors: [],
+      skippedBusy: true
+    };
+  }
+  courierAutoSyncRunning = true;
+  try {
+    const limit = Math.max(1, Math.min(80, Number(options?.limit) || 25));
+    const minStaleMs = Math.max(0, Number(options?.minStaleMs ?? 9e4));
+    const force = Boolean(options?.force);
+    const nowMs = Date.now();
+    const candidates = store.orders.filter((o) => {
+      if (o.status === "delivered" || o.status === "cancelled") return false;
+      const isCourierActive = o.status === "shipped" || Boolean(o.trackingCode?.trim() || o.consignmentId?.trim());
+      if (!isCourierActive) return false;
+      if (!hasCourierTrackingCredentials(store.integrations, o)) return false;
+      if (!force && o.courierSyncedAt) {
+        const lastMs = Date.parse(o.courierSyncedAt);
+        if (Number.isFinite(lastMs) && nowMs - lastMs < minStaleMs) return false;
+      }
+      return true;
+    }).sort((a, b) => {
+      const aTime = a.courierSyncedAt ? Date.parse(a.courierSyncedAt) : 0;
+      const bTime = b.courierSyncedAt ? Date.parse(b.courierSyncedAt) : 0;
+      return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
+    }).slice(0, limit);
+    let updatedCount = 0;
+    let statusChangedCount = 0;
+    let holdCount = 0;
+    const errors = [];
+    let cursor = 0;
+    const concurrency = Math.min(1, candidates.length);
+    async function worker() {
+      while (cursor < candidates.length) {
+        const target = candidates[cursor++];
+        try {
+          const live = await fetchCourierTrackingStatus(store.integrations, target);
+          const idx = store.orders.findIndex((o) => o.id === target.id);
+          if (idx >= 0) {
+            const res = applyCourierSyncResultToOrder(idx, live);
+            if (res.changed) updatedCount += 1;
+            if (res.statusChanged) statusChangedCount += 1;
+            if (res.order.courierHold) holdCount += 1;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "\u098F\u09B0\u09B0";
+          errors.push(`${target.orderCode}: ${msg}`);
+          if (/429|too many/i.test(msg)) {
+            break;
+          }
+        }
+        if (cursor < candidates.length) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
+    }
+    if (concurrency > 0) {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      saveStore();
+    }
+    return {
+      totalChecked: candidates.length,
+      updatedCount,
+      statusChangedCount,
+      holdCount,
+      errors: errors.slice(0, 10),
+      skippedBusy: false
+    };
+  } finally {
+    courierAutoSyncRunning = false;
   }
 }
 var recentMetaMessageIds = /* @__PURE__ */ new Map();
 var recentBotEchoKeys = /* @__PURE__ */ new Map();
+var recentBotMediaEchoIds = /* @__PURE__ */ new Map();
+function getEffectiveWhatsappCredentials() {
+  const envToken = (process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
+  const envPhoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
+  if (envToken && envPhoneId) {
+    return { token: envToken, phoneId: envPhoneId, fromEnv: true };
+  }
+  return {
+    token: (store.metaCloud.whatsappAccessToken || envToken || "").trim(),
+    phoneId: (store.metaCloud.whatsappPhoneNumberId || envPhoneId || "").trim(),
+    fromEnv: Boolean(envToken && envPhoneId)
+  };
+}
 function getEffectiveMetaVerifyToken() {
   return (process.env.META_VERIFY_TOKEN || store.metaCloud.verifyToken || "").trim();
 }
@@ -5265,13 +7254,15 @@ function getEnabledCloudMetaPageNames() {
   }).map((p) => p.name.trim()).filter(Boolean);
 }
 function getPublicMetaCloudStatus() {
+  const waCreds = getEffectiveWhatsappCredentials();
   return {
     verifyToken: getEffectiveMetaVerifyToken(),
     verifyTokenFromEnv: Boolean(process.env.META_VERIFY_TOKEN),
     webhookPath: "/api/webhooks/meta",
-    whatsappConfigured: Boolean(
-      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
-    ),
+    whatsappConfigured: Boolean(waCreds.token && waCreds.phoneId),
+    whatsappPhoneNumberId: waCreds.phoneId || null,
+    whatsappTokenLast4: waCreds.token ? waCreds.token.slice(-4) : null,
+    whatsappFromEnv: waCreds.fromEnv,
     envMessengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN),
     lastVerifyAt: store.metaCloud.lastVerifyAt,
     verifyCount: store.metaCloud.verifyCount,
@@ -5295,10 +7286,9 @@ function getPublicMetaCloudStatus() {
 }
 function getReadiness() {
   const hasEnabledCloudPage = store.metaCloud.pages.some((p) => p.enabled);
+  const waCreds = getEffectiveWhatsappCredentials();
   return {
-    whatsappConfigured: Boolean(
-      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
-    ),
+    whatsappConfigured: Boolean(waCreds.token && waCreds.phoneId),
     messengerConfigured: Boolean(process.env.MESSENGER_PAGE_ACCESS_TOKEN) || hasEnabledCloudPage,
     verifyTokenConfigured: Boolean(getEffectiveMetaVerifyToken()),
     notificationSecretConfigured: Boolean(process.env.NOTIFICATION_WEBHOOK_SECRET)
@@ -5308,7 +7298,7 @@ function safeCompare(a, b) {
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
   if (bufA.length !== bufB.length) return false;
-  return crypto2.timingSafeEqual(bufA, bufB);
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 function getEffectiveWebhookToken() {
   const raw = (process.env.NOTIFICATION_WEBHOOK_SECRET || "").trim();
@@ -5346,6 +7336,163 @@ function getAiClient() {
   }
   return aiClient;
 }
+var audioAiClient = null;
+function getAudioAiClient() {
+  if (!audioAiClient) {
+    audioAiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: { "User-Agent": "aistudio-build" },
+        retryOptions: { attempts: 1 }
+      }
+    });
+  }
+  return audioAiClient;
+}
+function normalizeMediaMimeType(rawMime, fallbackKind) {
+  const base = String(rawMime || "").split(";")[0].trim().toLowerCase();
+  if (!base) {
+    return fallbackKind === "audio" ? "audio/ogg" : "image/jpeg";
+  }
+  if (base === "audio/oga" || base === "application/ogg") return "audio/ogg";
+  if (base === "audio/mp3") return "audio/mpeg";
+  if (base === "audio/x-m4a" || base === "audio/m4a" || base === "audio/aac") return "audio/mp4";
+  if (base === "audio/x-wav" || base === "audio/wave") return "audio/wav";
+  if (base === "video/webm") return "audio/webm";
+  if (base === "image/jpg") return "image/jpeg";
+  return base;
+}
+async function transcribeAudioWithGemini(base64, mimeType) {
+  if (!process.env.GEMINI_API_KEY?.trim() || !base64) return "";
+  const cleanMime = normalizeMediaMimeType(mimeType, "audio");
+  try {
+    const res = await getAudioAiClient().interactions.create({
+      model: "gemini-3.5-transcribe",
+      input: [
+        { type: "text", text: "Transcribe this customer voice message accurately in Bengali/English script." },
+        { type: "audio", data: base64, mime_type: cleanMime }
+      ],
+      store: false
+    });
+    return (res.output_text || "").trim().slice(0, 900);
+  } catch (err) {
+    console.warn("gemini-3.5-transcribe fallback error:", err);
+    return "";
+  }
+}
+function isSafeProductImageUrl(raw) {
+  if (typeof raw !== "string") return false;
+  const s = raw.trim();
+  if (!s || s.length > 15e4) return false;
+  if (s.startsWith("/") && !s.startsWith("//")) return true;
+  if (/^https?:\/\/\S+$/i.test(s)) return true;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return true;
+  return false;
+}
+function sanitizeProductImageFields(body, fallback) {
+  const hasExplicitImages = Array.isArray(body.images);
+  const hasExplicitImageUrl = body.imageUrl !== void 0;
+  if (!hasExplicitImages && !hasExplicitImageUrl && fallback) {
+    const prevList = getProductImagesList({
+      imageUrl: fallback.imageUrl,
+      images: fallback.images
+    });
+    return {
+      imageUrl: prevList[0] || void 0,
+      images: prevList.length > 0 ? prevList : void 0
+    };
+  }
+  const deduped = [];
+  if (hasExplicitImages) {
+    for (const item of body.images) {
+      if (isSafeProductImageUrl(item)) {
+        const trimmed = item.trim();
+        if (!deduped.includes(trimmed)) deduped.push(trimmed);
+      }
+      if (deduped.length >= 4) break;
+    }
+  }
+  if (hasExplicitImageUrl && isSafeProductImageUrl(body.imageUrl)) {
+    const main = body.imageUrl.trim();
+    if (!deduped.includes(main)) {
+      deduped.unshift(main);
+    }
+  }
+  const finalList = deduped.slice(0, 4);
+  return {
+    imageUrl: finalList[0] || void 0,
+    images: finalList.length > 0 ? finalList : void 0
+  };
+}
+function getProductImagesList(product) {
+  if (!product) return [];
+  const out = [];
+  if (typeof product.imageUrl === "string" && isSafeProductImageUrl(product.imageUrl)) {
+    out.push(product.imageUrl.trim());
+  }
+  if (Array.isArray(product.images)) {
+    for (const u of product.images) {
+      if (isSafeProductImageUrl(u)) {
+        const s = u.trim();
+        if (!out.includes(s)) out.push(s);
+      }
+      if (out.length >= 4) break;
+    }
+  }
+  return out.slice(0, 4);
+}
+function resolveReplyImages(params) {
+  const { productIds = [], products: products2, intent = "", customerMessage = "", mediaSummary = "" } = params;
+  const combinedQuery = `${customerMessage} ${mediaSummary || ""}`.trim();
+  const explicitPhotoAsk = /(ছবি|পিক|পিকচার|ফটো|ইমেজ|pic|pics|picture|photo|photos|image|images|দেখান|দেখি|দেখতে\s*চাই)/i.test(
+    combinedQuery
+  );
+  const nonProductIntents = [
+    "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2 \u0985\u09A8\u09C1\u09B0\u09CB\u09A7",
+    "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982",
+    "\u0985\u09AD\u09BF\u09AC\u09BE\u09A6\u09A8",
+    "\u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09A4\u09A5\u09CD\u09AF",
+    "\u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u09A4\u09A5\u09CD\u09AF",
+    "MOQ \u09A8\u09C0\u09A4\u09BF\u09AE\u09BE\u09B2\u09BE",
+    "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A4\u09A5\u09CD\u09AF"
+  ];
+  if (!explicitPhotoAsk && nonProductIntents.some((prefix) => intent.startsWith(prefix))) {
+    return [];
+  }
+  const matchedProducts = [];
+  const seenProdIds = /* @__PURE__ */ new Set();
+  for (const pid of productIds) {
+    if (!pid || seenProdIds.has(pid)) continue;
+    const found = products2.find((p) => p.id === pid);
+    if (found) {
+      seenProdIds.add(found.id);
+      matchedProducts.push(found);
+    }
+  }
+  if (matchedProducts.length === 0 && combinedQuery) {
+    const direct = findBestMatchingProduct(combinedQuery, products2, 6);
+    if (direct && !seenProdIds.has(direct.product.id)) {
+      seenProdIds.add(direct.product.id);
+      matchedProducts.push(direct.product);
+    }
+  }
+  const items = [];
+  const seenUrls = /* @__PURE__ */ new Set();
+  for (const prod of matchedProducts.slice(0, 4)) {
+    for (const url of getProductImagesList(prod)) {
+      if (seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      items.push({
+        productId: prod.id,
+        productName: prod.name,
+        url
+      });
+      if (items.length >= 4) return items;
+    }
+  }
+  return items;
+}
 function detectEscalationCategory(message) {
   const lower = (message || "").toLowerCase();
   const discountRe = /(দাম\s*কমা|কমানো|কমাতে|কমান|কমে\s*দেন|কমে\s*হবে|কমে\s*রাখ|কম\s*দাম|কম\s*রাখ|দরদাম|ডিসকাউন্ট|ছাড়|অফার\s*দাম|discount|bargain|negotiate|reduce\s*price|lower\s*price|best\s*price|last\s*price|kom\s*dam|koman|kome\s*den|kome\s*hobe|kom\s*rakh|char\s*den)/i;
@@ -5366,8 +7513,8 @@ function mergeEscalationCategories(a, b) {
   if (validA && validB && validA !== validB) return "both";
   return validA || validB;
 }
-function extractPhoneFromText(text) {
-  return extractBdPhoneFromText(text || "");
+function extractPhoneFromText(text2) {
+  return extractBdPhoneFromText(text2 || "");
 }
 function normalizePhoneField(raw) {
   const clean = (raw || "").trim();
@@ -5403,7 +7550,7 @@ ${params.customerMessage}`.slice(-600),
     return updated;
   }
   const created = {
-    id: `esc-${crypto2.randomUUID().slice(0, 8)}`,
+    id: `esc-${crypto.randomUUID().slice(0, 8)}`,
     createdAt: nowIso,
     updatedAt: nowIso,
     platform: params.platform,
@@ -5440,14 +7587,15 @@ var TONE_MAP = {
   formal: "\u09AE\u09BE\u09B0\u09CD\u099C\u09BF\u09A4, \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u0993 \u09B8\u09AE\u09CD\u09AE\u09BE\u09A8\u099C\u09A8\u0995 \u09AC\u09BE\u0982\u09B2\u09BE\u0964",
   concise: "\u0985\u09A4\u09CD\u09AF\u09A8\u09CD\u09A4 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 (\u09E7\u2013\u09E8 \u09B2\u09BE\u0987\u09A8), \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u099F\u09C1-\u09A6\u09CD\u09AF-\u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u0989\u09A4\u09CD\u09A4\u09B0\u0964"
 };
-function normalizeProductList(products) {
-  if (!products.length) return "\u09AC\u09B0\u09CD\u09A4\u09AE\u09BE\u09A8\u09C7 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AF\u09CB\u0997 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09A8\u09BF\u0964";
-  return products.map((p) => {
+function normalizeProductList(products2) {
+  if (!products2.length) return "\u09AC\u09B0\u09CD\u09A4\u09AE\u09BE\u09A8\u09C7 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AF\u09CB\u0997 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09A8\u09BF\u0964";
+  const header = "\u26A0\uFE0F \u0995\u09A0\u09CB\u09B0 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 \u09A8\u09BF\u09AF\u09BC\u09AE: \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09A8\u09BF\u099A\u09C7\u09B0 \u09AA\u09A3\u09CD\u09AF, \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u098F\u09AC\u0982 \u09A6\u09BE\u09AE\u0987 \u0986\u09B8\u09B2\u0964 \u098F\u0996\u09BE\u09A8\u09C7 \u09A8\u09C7\u0987 \u098F\u09AE\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF, \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F/\u09B8\u09BE\u0987\u099C \u09AC\u09BE \u09A6\u09BE\u09AE \u0995\u0996\u09A8\u09CB\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE \u09AC\u09BE \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964";
+  const body = products2.map((p) => {
     const stockText = p.inStock && p.stock > 0 ? `\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7 (${p.stock} \u099F\u09BF)` : "\u09B8\u09CD\u099F\u0995 \u0986\u0989\u099F (\u09B8\u09BE\u09AE\u09AF\u09BC\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 \u09B6\u09C7\u09B7)";
     const spec = parseProductMoqSpec(p);
     const priceLine = spec.pricingMode === "package" && spec.isMoqManaged ? `  \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09AE\u09C2\u09B2\u09CD\u09AF: ${spec.packageLabel} = \u09F3${spec.packagePrice} | \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${spec.unitPrice}/${spec.unitLabelBn} | MOQ: ${spec.moqLabel} | \u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed \u0993\u099C\u09A8 \u09AF\u09CB\u0997\u09CD\u09AF: ${spec.eligibleForMixedWeight ? "\u09B9\u09CD\u09AF\u09BE\u0981" : "\u09A8\u09BE (\u09B2\u09BF\u099F\u09BE\u09B0 \u2014 \u0986\u09B2\u09BE\u09A6\u09BE \u09B9\u09BF\u09B8\u09BE\u09AC)"}` : `  \u098F\u0995\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF: \u09F3${spec.unitPrice}/${spec.unitLabelBn}${spec.moqQty > 0 ? ` | MOQ: ${spec.moqLabel}` : " | MOQ: \u09A8\u09C7\u0987"}`;
     const freeLine = spec.freeDelivery ? "  \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u098F\u0987 \u09AA\u09A3\u09CD\u09AF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09F30)" : "";
-    const varInfo = spec.variations.length > 0 ? `  \u0989\u09AA\u09B2\u09AC\u09CD\u09A7 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F (\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099C\u09BF\u099C\u09CD\u099E\u09C7\u09B8 \u0995\u09B0\u09B2\u09C7 \u098F\u0997\u09C1\u09B2\u09CB \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09AC\u09B2\u09C7 \u09A6\u09BF\u09A8 \u09AF\u09C7 \u098F\u0987 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u098F\u0987 \u098F\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u0986\u099B\u09C7): ${spec.variations.map((v) => v.price ? `${v.label} (\u09F3${v.price})` : v.label).join(", ")}` : "";
+    const varInfo = spec.variations.length > 0 ? `  \u098F\u0995\u09AE\u09BE\u09A4\u09CD\u09B0 \u0989\u09AA\u09B2\u09AC\u09CD\u09A7 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u0993 \u0986\u09B8\u09B2 \u09A6\u09BE\u09AE: ${spec.variations.map((v) => v.price ? `${v.label} = \u09F3${v.price}` : v.label).join(" | ")}` : "  \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F: \u0986\u09B2\u09BE\u09A6\u09BE \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A8\u09C7\u0987 (\u09B6\u09C1\u09A7\u09C1 \u09AE\u09C2\u09B2 \u09A6\u09BE\u09AE \u09AA\u09CD\u09B0\u09AF\u09CB\u099C\u09CD\u09AF)";
     return [
       `- ID: ${p.id}`,
       `  \u09A8\u09BE\u09AE: ${p.name}`,
@@ -5458,9 +7606,13 @@ function normalizeProductList(products) {
       varInfo,
       `  \u0985\u09AC\u09B8\u09CD\u09A5\u09BE: ${stockText}`,
       `  \u09A4\u09A5\u09CD\u09AF: ${p.variants || "\u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u09A8\u09C7\u0987"}`,
+      `  \u099B\u09AC\u09BF: ${getProductImagesList(p).length > 0 ? `${getProductImagesList(p).length}\u099F\u09BF \u09AF\u09C1\u0995\u09CD\u09A4 \u0986\u099B\u09C7` : "\u09A8\u09C7\u0987"}`,
       `  \u09AC\u09BF\u09AC\u09B0\u09A3: ${p.shortDescription}`
     ].filter(Boolean).join("\n");
   }).join("\n\n");
+  return `${header}
+
+${body}`;
 }
 function normalizeCustomerKey(key) {
   return key.trim().toLowerCase().slice(0, 140);
@@ -5474,13 +7626,14 @@ function getConversationTurns(key) {
       text: m.text
     }));
   }
-  const entry = conversationMemory.get(key);
+  const entry = conversationMemory.get(key) || conversationMemory.get(norm);
   if (!entry) return [];
   if (Date.now() - entry.lastAt > CONVERSATION_TTL_MS) {
     conversationMemory.delete(key);
+    conversationMemory.delete(norm);
     return [];
   }
-  return entry.turns;
+  return entry.turns.slice(-MAX_CONVERSATION_TURNS);
 }
 function appendConversationTurn(key, customerText, assistantText, meta) {
   const nowIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -5491,13 +7644,13 @@ function appendConversationTurn(key, customerText, assistantText, meta) {
     ...prevMsgs,
     {
       role: "customer",
-      text: customerText.slice(0, 400),
+      text: customerText.slice(0, 900),
       timestamp: nowIso,
       mediaType: meta?.mediaType || "text"
     },
     {
       role: "assistant",
-      text: assistantText.slice(0, 450),
+      text: assistantText.slice(0, 1e3),
       timestamp: nowIso,
       mediaType: "text"
     }
@@ -5643,7 +7796,7 @@ function setCustomerAiPause(params) {
     } else if (cleanPhone) {
       rawKey = `phone:${cleanPhone}`;
     } else {
-      rawKey = `manual:${crypto2.randomUUID().slice(0, 8)}`;
+      rawKey = `manual:${crypto.randomUUID().slice(0, 8)}`;
     }
   }
   const normKey = normalizeCustomerKey(rawKey);
@@ -5727,31 +7880,31 @@ function getSortedCustomersList() {
   return Object.values(store.customers).map((c) => sanitizeCustomerProfile(c).profile).sort((a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || "")));
 }
 function stripRepeatedGreeting(rawReply, alreadyGreeted) {
-  let text = rawReply.replace(/\*\*/g, "").trim();
-  if (!alreadyGreeted) return text;
+  let text2 = rawReply.replace(/\*\*/g, "").trim();
+  if (!alreadyGreeted) return text2;
   const patterns = [
     /^(আসসালামু\s*আলাইকুম|ওয়ালাইকুম\s*আসসালাম|হ্যালো|হাই|নমস্কার|Assalamu\s*Alaikum|Wa\s*Alaikum\s*Assalam|Hello|Hi)[!,.\s।]*/i,
     /^[^\n।!?]{0,45}(স্বাগতম|welcome|যোগাযোগ করার জন্য ধন্যবাদ)[!,.\s।]*/i
   ];
   for (let pass = 0; pass < 2; pass++) {
     for (const pat of patterns) {
-      const candidate = text.replace(pat, "").trim();
+      const candidate = text2.replace(pat, "").trim();
       if (candidate.length >= 6) {
-        text = candidate;
+        text2 = candidate;
       }
     }
   }
-  return text.trim();
+  return text2.trim();
 }
-function computeOrderSummary(orders) {
+function computeOrderSummary(orders2) {
   return {
-    total: orders.length,
-    pending: orders.filter((o) => o.status === "pending").length,
-    confirmed: orders.filter((o) => o.status === "confirmed").length,
-    shipped: orders.filter((o) => o.status === "shipped").length,
-    delivered: orders.filter((o) => o.status === "delivered").length,
-    cancelled: orders.filter((o) => o.status === "cancelled").length,
-    revenue: orders.filter((o) => o.status !== "cancelled").reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0)
+    total: orders2.length,
+    pending: orders2.filter((o) => o.status === "pending").length,
+    confirmed: orders2.filter((o) => o.status === "confirmed").length,
+    shipped: orders2.filter((o) => o.status === "shipped").length,
+    delivered: orders2.filter((o) => o.status === "delivered").length,
+    cancelled: orders2.filter((o) => o.status === "cancelled").length,
+    revenue: orders2.filter((o) => o.status !== "cancelled").reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0)
   };
 }
 function inferDeliveryArea(address, explicit) {
@@ -5836,11 +7989,18 @@ function createOrderRecord(params) {
   const deliveryCharge = typeof params.deliveryChargeOverride === "number" && Number.isFinite(params.deliveryChargeOverride) && params.deliveryChargeOverride >= 0 ? Math.round(params.deliveryChargeOverride) : deliveryCalc.charge;
   const discount = typeof params.discount === "number" && Number.isFinite(params.discount) && params.discount > 0 ? Math.min(summary.subtotal + deliveryCharge, Math.round(params.discount)) : 0;
   const totalAmount = Math.max(0, summary.subtotal + deliveryCharge - discount);
+  const payment = resolveOrderPaymentBreakdown({
+    totalAmount,
+    deliveryCharge,
+    advanceAmount: params.advanceAmount,
+    paymentType: params.paymentType,
+    paymentMethod: params.paymentMethod
+  });
   const orderCode = allocateUniqueOrderCode();
   const cleanName = cleanParsedCustomerName(params.customerName || params.senderName) || (params.customerName || params.senderName).trim().slice(0, 80);
   const cleanAddr = cleanParsedAddress(params.address);
   const order = {
-    id: `ord-${crypto2.randomUUID().slice(0, 8)}`,
+    id: `ord-${crypto.randomUUID().slice(0, 8)}`,
     orderCode,
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     platform: params.platform,
@@ -5856,7 +8016,12 @@ function createOrderRecord(params) {
     items,
     deliveryArea,
     deliveryCharge,
+    courierDeliveryType: params.courierDeliveryType,
     discount,
+    advanceAmount: payment.advanceAmount,
+    paymentType: payment.paymentType,
+    paymentMethod: payment.paymentMethod,
+    codAmount: payment.codAmount,
     totalAmount,
     status: "pending",
     courierName: "",
@@ -5930,7 +8095,7 @@ function autoTagCustomerOnOrder(order) {
   }
   const prevLogs = Array.isArray(existing?.interactionLog) ? existing.interactionLog : [];
   const logEntry = {
-    id: `ordlog-${crypto2.randomUUID().slice(0, 8)}`,
+    id: `ordlog-${crypto.randomUUID().slice(0, 8)}`,
     text: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${order.orderCode} (${order.productName}) \u2014 \u09F3${order.totalAmount}`,
     createdAt: nowIso,
     channel: "order"
@@ -6008,15 +8173,15 @@ function isUsableOrderCustomerName(name) {
   }
   return true;
 }
-function looksLikeAddressText(text) {
-  const s = String(text || "").trim();
+function looksLikeAddressText(text2) {
+  const s = String(text2 || "").trim();
   if (s.length < 6) return false;
   return /(?:ঠিকানা|গ্রাম|বাড়ি|বাড়ি|বাসা|হোল্ডিং|রোড|রাস্তা|ব্লক|সেক্টর|পাড়া|পাড়া|মহল্লা|থানা|উপজেলা|জেলা|পোস্ট|ডাকঘর|মার্কেট|বাজার|মসজিদ|মোড়|মোড়|মিরপুর|উত্তরা|ধানমন্ডি|মোহাম্মদপুর|বনানী|গুলশান|বাড্ডা|রামপুরা|খিলগাঁও|যাত্রাবাড়ী|যাত্রাবাড়ি|ডেমরা|কেরানীগঞ্জ|সাভার|আশুলিয়া|গাজীপুর|টঙ্গী|নারায়ণগঞ্জ|নারায়ণগঞ্জ|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|কুমিল্লা|বগুড়া|বগুড়া|ফরিদপুর|টাঙ্গাইল|নরসিংদী|address|house|road|village|thana|district|sector|block|mirpur|uttara|dhanmondi|mohammadpur|banani|gulshan|dhaka|chattogram|chittagong|sylhet|rajshahi|khulna|barishal|rangpur|mymensingh)/i.test(
     s
   );
 }
-function looksLikeShortStandaloneName(text) {
-  const s = String(text || "").trim();
+function looksLikeShortStandaloneName(text2) {
+  const s = String(text2 || "").trim();
   if (s.length < 2 || s.length > 45) return false;
   if (/[0-9০-৯?؟!৳]/.test(s)) return false;
   const words = s.split(/\s+/).filter(Boolean);
@@ -6027,8 +8192,8 @@ function looksLikeShortStandaloneName(text) {
   }
   return isUsableOrderCustomerName(s);
 }
-function extractLatestProductAndQtyFromHistory(currentMessage, history, products, aiDraftQty) {
-  const direct = findBestMatchingProduct(currentMessage, products, 4);
+function extractLatestProductAndQtyFromHistory(currentMessage, history, products2, aiDraftQty) {
+  const direct = findBestMatchingProduct(currentMessage, products2, 4);
   if (direct) {
     return {
       product: direct.product,
@@ -6037,7 +8202,7 @@ function extractLatestProductAndQtyFromHistory(currentMessage, history, products
   }
   const recentCustomer = history.slice(-10).reverse().filter((t) => t.role === "customer");
   for (const turn of recentCustomer) {
-    const hit = findBestMatchingProduct(turn.text, products, 4);
+    const hit = findBestMatchingProduct(turn.text, products2, 4);
     if (hit) {
       return {
         product: hit.product,
@@ -6045,7 +8210,7 @@ function extractLatestProductAndQtyFromHistory(currentMessage, history, products
       };
     }
   }
-  const ctxProd = resolveContextProductFromHistory(currentMessage, history, products);
+  const ctxProd = resolveContextProductFromHistory(currentMessage, history, products2);
   return {
     product: ctxProd,
     quantity: extractRequestedQuantity(currentMessage) || (aiDraftQty && aiDraftQty > 0 ? aiDraftQty : null)
@@ -6062,7 +8227,7 @@ function collectVerifiedOrderDetailsFromChat(params) {
     savedContact,
     profile,
     reuseSavedAddr,
-    products
+    products: products2
   } = params;
   const recentCustomerTurns = history.slice(-12).reverse().filter((t) => t.role === "customer");
   const lastAssistantTurn = [...history].reverse().find((t) => t.role === "assistant");
@@ -6113,7 +8278,7 @@ function collectVerifiedOrderDetailsFromChat(params) {
       }
     }
   }
-  if (!realName && lastAssistantTurn && /(নাম|name)/i.test(lastAssistantTurn.text) && looksLikeShortStandaloneName(customerMessage) && !findBestMatchingProduct(customerMessage, products, 5)) {
+  if (!realName && lastAssistantTurn && /(নাম|name)/i.test(lastAssistantTurn.text) && looksLikeShortStandaloneName(customerMessage) && !findBestMatchingProduct(customerMessage, products2, 5)) {
     realName = cleanParsedCustomerName(customerMessage) || customerMessage.trim();
     justGotName = true;
   }
@@ -6404,6 +8569,7 @@ function consolidateIntoRecentPendingOrder(existingOrder, params) {
     unitPrice: summary.unitPrice,
     deliveryArea: nextArea,
     deliveryCharge,
+    courierDeliveryType: params.courierDeliveryType ?? existingOrder.courierDeliveryType,
     discount,
     totalAmount,
     modificationNote: updateNote.slice(0, 260),
@@ -6502,7 +8668,7 @@ function flagOrderCancelRequest(params) {
   });
 }
 async function generateProductReply(customerMessage, platform, senderName, options) {
-  const { settings, products } = store;
+  const { settings, products: products2 } = store;
   const convKey = options?.conversationKey || "";
   const history = convKey ? getConversationTurns(convKey) : [];
   const alreadyGreeted = history.some(
@@ -6511,7 +8677,11 @@ async function generateProductReply(customerMessage, platform, senderName, optio
   const customerOrders = getCustomerOrdersList(senderName, convKey);
   const openOrders = customerOrders.filter((o) => o.status === "pending" || o.status === "confirmed");
   const latestOpenOrder = openOrders[0] || null;
-  const hasMediaData = Boolean(options?.mediaBase64 && options?.mediaMimeType);
+  const mediaMimeNorm = options?.mediaMimeType ? normalizeMediaMimeType(
+    options.mediaMimeType,
+    options.mediaType === "voice" ? "audio" : "image"
+  ) : void 0;
+  const hasMediaData = Boolean(options?.mediaBase64 && mediaMimeNorm);
   const escSource = options?.source === "simulator" ? "simulator" : options?.source === "phone_notification" ? "phone_notification" : "meta_webhook";
   const storedCustomerPhone = convKey ? store.customers[normalizeCustomerKey(convKey)]?.phone || "" : "";
   const senderCleanInfo = cleanCustomerNameAndPhone(senderName, options?.phone || storedCustomerPhone, options?.profileName);
@@ -6555,7 +8725,7 @@ async function generateProductReply(customerMessage, platform, senderName, optio
   if (!hasMediaData) {
     const quickEscCat = detectEscalationCategory(customerMessage);
     if (quickEscCat === "wholesale" || quickEscCat === "both") {
-      const liveWholesaleReply = buildWholesaleCatalogReply(store.wholesaleConfig, products, {
+      const liveWholesaleReply = buildWholesaleCatalogReply(store.wholesaleConfig, products2, {
         message: customerMessage,
         shopName: settings.shopName,
         orderPhone: settings.orderPhone
@@ -6658,10 +8828,10 @@ ${advOpts.discountReplyText}` : liveWholesaleReply;
   const explicitAddToOrder = !hasMediaData && isExplicitAddToExistingOrder(customerMessage);
   const wrongProductComplaint = !hasMediaData && isWrongProductComplaint(customerMessage);
   const reuseSavedAddr = !hasMediaData && isReuseSavedAddressIntent(customerMessage);
-  const localProductMatch = !hasMediaData ? findBestMatchingProduct(customerMessage, products, 4) : null;
+  const localProductMatch = !hasMediaData ? findBestMatchingProduct(customerMessage, products2, 4) : null;
   const localMsgQty = !hasMediaData ? extractRequestedQuantity(customerMessage) : null;
   if (wrongProductComplaint && latestOpenOrder) {
-    const wantedProd = findRequestedProductInComplaint(customerMessage, products) || (localProductMatch && !orderContainsProduct(latestOpenOrder, localProductMatch.product) ? localProductMatch.product : null);
+    const wantedProd = findRequestedProductInComplaint(customerMessage, products2) || (localProductMatch && !orderContainsProduct(latestOpenOrder, localProductMatch.product) ? localProductMatch.product : null);
     const wantedText = wantedProd ? `\u0986\u09AA\u09A8\u09BF "${wantedProd.name}" (\u09F3${wantedProd.price}) \u09A8\u09BF\u09A4\u09C7 \u099A\u09BE\u099A\u09CD\u099B\u09C7\u09A8\u2014\u0986\u09AE\u09B0\u09BE \u09B8\u09C7\u099F\u09BF \u09AC\u09C1\u099D\u09A4\u09C7 \u09AA\u09C7\u09B0\u09C7\u099B\u09BF\u0964 \u0986\u09AA\u09A8\u09BF \u099A\u09BE\u0987\u09B2\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8: "\u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B9\u09BF\u09B8\u09C7\u09AC\u09C7 ${wantedProd.name} \u09E7 \u0995\u09C7\u099C\u09BF \u09A6\u09BF\u09A8", \u0985\u09A5\u09AC\u09BE \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (${latestOpenOrder.orderCode}) \u09AC\u09BE\u09A4\u09BF\u09B2 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09B2\u09C1\u09A8, \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u099F\u09BF\u09AE \u09A0\u09BF\u0995 \u0995\u09B0\u09C7 \u09A6\u09C7\u09AC\u09C7\u0964` : `\u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u099B\u09A8\u09CD\u09A6\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09AA\u09A3\u09CD\u09AF\u099F\u09BF\u09B0 \u09A8\u09BE\u09AE \u0993 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09A8 (\u09AF\u09C7\u09AE\u09A8: "\u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B9\u09BF\u09B8\u09C7\u09AC\u09C7 \u09E7 \u0995\u09C7\u099C\u09BF \u0998\u09BF \u09A6\u09BF\u09A8")\u2014\u0986\u09AE\u09B0\u09BE \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 (${latestOpenOrder.orderCode}) \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u09B0\u09C7\u0996\u09C7 \u09A8\u09A4\u09C1\u09A8 \u0995\u09B0\u09C7 \u09A0\u09BF\u0995 \u0995\u09B0\u09C7 \u09A6\u09C7\u09AC\u0964`;
     const reply = `\u09A6\u09C1\u0983\u0996\u09BF\u09A4 \u09AD\u09C1\u09B2 \u09AC\u09CB\u099D\u09BE\u09AC\u09C1\u099D\u09BF\u09B0 \u099C\u09A8\u09CD\u09AF! \u0986\u09AA\u09A8\u09BE\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF (${latestOpenOrder.orderCode}: ${latestOpenOrder.productName} \xD7 ${latestOpenOrder.quantity}) \u0995\u09CB\u09A8\u09CB \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09A8\u09BF\u0964
 
@@ -6680,10 +8850,12 @@ ${wantedText}`;
       reply,
       matchedProductId: wantedProd?.id ?? null,
       matchedProductName: wantedProd?.name ?? null,
+      matchedProductIds: wantedProd ? [wantedProd.id] : [],
+      replyImages: wantedProd ? resolveReplyImages({ productIds: [wantedProd.id], products: products2, intent: "\u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF \u09B8\u0982\u09B6\u09CB\u09A7\u09A8", customerMessage }) : [],
       intent: "\u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF \u09B8\u0982\u09B6\u09CB\u09A7\u09A8 (\u09B8\u09C1\u09B0\u0995\u09CD\u09B7\u09BF\u09A4)"
     };
   }
-  const moqAnalysis = !hasMediaData ? analyzeMoqInquiry(customerMessage, products, settings) : null;
+  const moqAnalysis = !hasMediaData ? analyzeMoqInquiry(customerMessage, products2, settings) : null;
   if (moqAnalysis?.verdictCode === "faq" && moqAnalysis.policyFaqReply) {
     const reply = moqAnalysis.policyFaqReply;
     if (convKey && options?.recordMemory !== false) {
@@ -6748,6 +8920,13 @@ ${formatOrderInvoice(updatedOrder2)}`;
       reply,
       matchedProductId: localProductMatch.product.id,
       matchedProductName: localProductMatch.product.name,
+      matchedProductIds: [localProductMatch.product.id],
+      replyImages: resolveReplyImages({
+        productIds: [localProductMatch.product.id],
+        products: products2,
+        intent: "\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09AA\u09A3\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4",
+        customerMessage
+      }),
       intent: "\u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09AA\u09A3\u09CD\u09AF \u09AF\u09C1\u0995\u09CD\u09A4",
       updatedOrder: updatedOrder2
     };
@@ -6905,7 +9084,7 @@ ${formatOrderInvoice(newOrder)}`;
       ];
       const targetProdId = localProductMatch?.product.id || latestOpenOrder.productId;
       const simulatedCart = baseItems.map((it) => {
-        const prod = products.find((p) => p.id === it.productId || p.name === it.productName);
+        const prod = products2.find((p) => p.id === it.productId || p.name === it.productName);
         if (!prod) return null;
         const spec = parseProductMoqSpec(prod);
         if (!spec.isMoqManaged) return null;
@@ -6991,7 +9170,7 @@ ${formatOrderInvoice(updatedOrder2)}`;
       savedContact,
       profile: customerProfile,
       reuseSavedAddr,
-      products
+      products: products2
     });
     const hasAllRequiredForOrder = verifiedDetails.hasName && verifiedDetails.hasPhone && verifiedDetails.hasAddress;
     const hasAnyContactHintInMsg = verifiedDetails.justGotPhone || verifiedDetails.justGotAddress || verifiedDetails.justGotName || reuseSavedAddr;
@@ -7008,10 +9187,18 @@ ${formatOrderInvoice(updatedOrder2)}`;
       store.replyStats.localRepliesCount += 1;
       store.replyStats.lastProvider = "local-moq-guard";
       saveStore();
+      const rejIds = parsedItems.map((it) => it.product.id);
       return {
         reply: reply2,
-        matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
-        matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
+        matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : parsedItems[0]?.product.id || null,
+        matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : parsedItems[0]?.product.name || null,
+        matchedProductIds: rejIds,
+        replyImages: resolveReplyImages({
+          productIds: rejIds,
+          products: products2,
+          intent: "MOQ \u09AF\u09BE\u099A\u09BE\u0987 (\u09B0\u09BF\u099C\u09C7\u0995\u09CD\u099F\u09C7\u09A1)",
+          customerMessage
+        }),
         intent: "MOQ \u09AF\u09BE\u099A\u09BE\u0987 (\u09B0\u09BF\u099C\u09C7\u0995\u09CD\u099F\u09C7\u09A1)"
       };
     }
@@ -7146,33 +9333,34 @@ ${formatOrderInvoice(mergedOrder)}`;
     store.replyStats.localRepliesCount += 1;
     store.replyStats.lastProvider = "local-moq-summary";
     saveStore();
+    const matchedIds = parsedItems.map((it) => it.product.id);
+    const moqIntent = validation.reason === "mixed_10kg_rule_ok" ? "\u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed Order \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF" : "MOQ \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u09B8\u09BE\u09AE\u09BE\u09B0\u09BF";
     return {
       reply,
-      matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : null,
-      matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : null,
-      intent: validation.reason === "mixed_10kg_rule_ok" ? "\u09E7\u09E6 \u0995\u09C7\u099C\u09BF Mixed Order \u0997\u09CD\u09B0\u09B9\u09A3\u09AF\u09CB\u0997\u09CD\u09AF" : "MOQ \u0993 \u09AE\u09C2\u09B2\u09CD\u09AF \u09B8\u09BE\u09AE\u09BE\u09B0\u09BF"
+      matchedProductId: parsedItems.length === 1 ? parsedItems[0].product.id : parsedItems[0]?.product.id || null,
+      matchedProductName: parsedItems.length === 1 ? parsedItems[0].product.name : parsedItems[0]?.product.name || null,
+      matchedProductIds: matchedIds,
+      replyImages: resolveReplyImages({
+        productIds: matchedIds,
+        products: products2,
+        intent: moqIntent,
+        customerMessage
+      }),
+      intent: moqIntent
     };
   }
   if (store.integrations?.couriers?.autoTrackSync && customerOrders.length > 0 && /(ORD-\d+|আমার\s*অর্ডার|অর্ডারের?\s*(অবস্থা|স্ট্যাটাস|আপডেট)|কোথায়\s*আছে|কুরিয়ার|ট্র্যাকিং|tracking|cn\b|kobe\s*pabo|amar\s*order)/i.test(
     customerMessage
   )) {
     const codeMatch = customerMessage.match(/ORD-\d+/i);
-    const targetOrder = codeMatch ? customerOrders.find((o) => o.orderCode.toUpperCase() === codeMatch[0].toUpperCase()) : customerOrders.find((o) => Boolean(o.trackingCode)) || customerOrders[0];
-    if (targetOrder && targetOrder.trackingCode) {
+    const targetOrder = codeMatch ? customerOrders.find((o) => o.orderCode.toUpperCase() === codeMatch[0].toUpperCase()) : customerOrders.find((o) => Boolean(o.trackingCode || o.consignmentId)) || customerOrders[0];
+    if (targetOrder && hasCourierTrackingCredentials(store.integrations, targetOrder)) {
       try {
         const live = await fetchCourierTrackingStatus(store.integrations, targetOrder);
         const ordIdx = store.orders.findIndex((o) => o.id === targetOrder.id);
         if (ordIdx >= 0) {
-          store.orders[ordIdx] = {
-            ...store.orders[ordIdx],
-            courierStatus: live.statusText,
-            consignmentId: live.consignmentId || store.orders[ordIdx].consignmentId || "",
-            trackingCode: live.trackingCode || store.orders[ordIdx].trackingCode || "",
-            updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-          };
-          targetOrder.courierStatus = live.statusText;
-          targetOrder.consignmentId = store.orders[ordIdx].consignmentId;
-          targetOrder.trackingCode = store.orders[ordIdx].trackingCode;
+          const applied = applyCourierSyncResultToOrder(ordIdx, live);
+          Object.assign(targetOrder, applied.order);
           saveStore();
         }
       } catch {
@@ -7182,7 +9370,7 @@ ${formatOrderInvoice(mergedOrder)}`;
   if (!hasMediaData) {
     const localHit = tryLocalZeroTokenReply({
       message: customerMessage,
-      products,
+      products: products2,
       settings,
       customerOrders,
       alreadyGreeted,
@@ -7199,171 +9387,272 @@ ${formatOrderInvoice(mergedOrder)}`;
       store.replyStats.localRepliesCount += 1;
       store.replyStats.lastProvider = "zero-token-local";
       saveStore();
+      const localIds = localHit.matchedProductIds?.length ? localHit.matchedProductIds : localHit.matchedProductId ? [localHit.matchedProductId] : [];
       return {
         reply: localHit.reply,
         matchedProductId: localHit.matchedProductId,
         matchedProductName: localHit.matchedProductName,
+        matchedProductIds: localIds,
+        replyImages: resolveReplyImages({
+          productIds: localIds,
+          products: products2,
+          intent: localHit.intent,
+          customerMessage
+        }),
         intent: localHit.intent
       };
     }
   }
   const historyText = history.length > 0 ? `
 
-\u0986\u0997\u09C7\u09B0 \u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8 (\u09B6\u09C1\u09B0\u09C1 \u09A5\u09C7\u0995\u09C7 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09AA\u09B0\u09CD\u09AF\u09A8\u09CD\u09A4 \u2014 \u09AA\u09C1\u09A8\u09B0\u09BE\u09AC\u09C3\u09A4\u09CD\u09A4\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE):
+\u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u0986\u0997\u09C7\u09B0 \u0995\u09A5\u09CB\u09AA\u0995\u09A5\u09A8 (${history.length}\u099F\u09BF \u09AE\u09C7\u09B8\u09C7\u099C, \u09B6\u09C1\u09B0\u09C1 \u09A5\u09C7\u0995\u09C7 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u2014 \u09AA\u09C1\u09A8\u09B0\u09BE\u09AC\u09C3\u09A4\u09CD\u09A4\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE \u0993 \u09B8\u09AC \u09A4\u09A5\u09CD\u09AF \u09AE\u09A8\u09C7 \u09B0\u09BE\u0996\u09C1\u09A8):
 ${history.map((t) => `${t.role === "customer" ? "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" : "\u0986\u09AA\u09A8\u09BF"}: ${t.text}`).join("\n")}` : "";
   const customerOrdersText = getCustomerOrdersContext(senderName, convKey);
-  const knowledgeBlock = settings.knowledgeParagraph?.trim() ? `
+  const rawSavedKnowledge = (settings.knowledgeParagraph || "").trim().slice(0, 16e3);
+  const strippedMarkersCheck = rawSavedKnowledge.replace(/\[(?:অ্যাডভান্সড অটোমেশন অপশন|ওজনভিত্তিক ডেলিভারি নিয়ম|ডেলিভারি পলিসি প্যারাগ্রাফ|ডেলিভারি চার্জ রিপ্লাই|ফ্রি ডেলিভারি রিপ্লাই)\][\s\S]*?\[\/(?:অ্যাডভান্সড অটোমেশন অপশন|ওজনভিত্তিক ডেলিভারি নিয়ম|ডেলিভারি পলিসি প্যারাগ্রাফ|ডেলিভারি চার্জ রিপ্লাই|ফ্রি ডেলিভারি রিপ্লাই)\]/g, "").trim();
+  const hasUserEditableInstructions = strippedMarkersCheck.length >= 20;
+  const effectiveInstructionsBlock = hasUserEditableInstructions ? `
 
-\u09A6\u09CB\u0995\u09BE\u09A8\u09A6\u09BE\u09B0\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09B8\u09C7\u09AD \u0995\u09B0\u09BE AI \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE \u0993 \u09A8\u09C0\u09A4\u09BF\u09AE\u09BE\u09B2\u09BE (\u09B8\u09B0\u09CD\u09AC\u09CB\u099A\u09CD\u099A \u0985\u0997\u09CD\u09B0\u09BE\u09A7\u09BF\u0995\u09BE\u09B0 \u2014 \u0986\u09AA\u09A1\u09C7\u099F \u09B8\u09AE\u09AF\u09BC: ${settings.updatedAt || "\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7"}):
-${settings.knowledgeParagraph.trim().slice(0, 5e3)}` : "";
+\u09A6\u09CB\u0995\u09BE\u09A8\u09A6\u09BE\u09B0\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09B8\u09C7\u09AD \u0995\u09B0\u09BE \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 AI \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE (\u09B8\u09B0\u09CD\u09AC\u09CB\u099A\u09CD\u099A \u0985\u0997\u09CD\u09B0\u09BE\u09A7\u09BF\u0995\u09BE\u09B0 \u2014 \u0986\u09AA\u09A1\u09C7\u099F \u09B8\u09AE\u09AF\u09BC: ${settings.updatedAt || "\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7"} \u2014 \u09B9\u09C1\u09AC\u09B9\u09C1 \u098F\u0987 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE\u0987 \u09AE\u09C7\u09A8\u09C7 \u099A\u09B2\u09C1\u09A8):
+${rawSavedKnowledge}` : `
+
+\u09A1\u09BF\u09AB\u09B2\u09CD\u099F AI \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE (\u09A6\u09CB\u0995\u09BE\u09A8\u09A6\u09BE\u09B0 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE \u09AC\u0995\u09CD\u09B8\u09C7 \u098F\u0996\u09A8\u09CB \u0995\u09BE\u09B8\u09CD\u099F\u09AE \u09A8\u09BF\u09AF\u09BC\u09AE \u09B8\u09C7\u09AD \u0995\u09B0\u09C7\u09A8\u09A8\u09BF):
+${DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS}${rawSavedKnowledge ? `
+
+${rawSavedKnowledge}` : ""}`;
   const platformLabel = platform === "whatsapp" ? "WhatsApp" : platform === "messenger" ? "Facebook Messenger" : "\u09AB\u09CB\u09A8 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 (WhatsApp/Messenger)";
-  const greetingRule = history.length > 0 || alreadyGreeted ? '\u09E7. \u0995\u09A0\u09CB\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE: \u0986\u0997\u09C7\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C\u09C7 \u09B8\u09BE\u09B2\u09BE\u09AE \u09AC\u09BE \u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u09C7 \u0997\u09C7\u099B\u09C7\u0964 \u09A4\u09BE\u0987 \u098F\u09AC\u09BE\u09B0 \u0995\u0996\u09A8\u09CB\u0987 "\u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE\u09C1 \u0986\u09B2\u09BE\u0987\u0995\u09C1\u09AE", "\u0993\u09AF\u09BC\u09BE\u09B2\u09BE\u0987\u0995\u09C1\u09AE \u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE", "\u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE" \u09AC\u09BE \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u09AE\u09C2\u09B2 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964' : '\u09E7. \u098F\u099F\u09BF \u09AA\u09CD\u09B0\u09A5\u09AE \u09AE\u09C7\u09B8\u09C7\u099C\u0964 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09B8\u09BE\u09B2\u09BE\u09AE \u09A6\u09BF\u09B2\u09C7 \u09B6\u09C1\u09A7\u09C1 \u099B\u09CB\u099F\u09CD\u099F \u0995\u09B0\u09C7 "\u0993\u09AF\u09BC\u09BE\u09B2\u09BE\u0987\u0995\u09C1\u09AE \u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE!" \u09AC\u09B2\u09C7\u0987 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8; \u09AC\u09A1\u09BC \u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09AC\u09BE\u0995\u09CD\u09AF \u09AC\u09BE \u0985\u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u09C0\u09AF\u09BC \u09AD\u09C2\u09AE\u09BF\u0995\u09BE \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964';
-  const mediaHint = options?.mediaType === "image" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u099B\u09AC\u09BF\u099F\u09BF\u09B0 \u09AA\u09C2\u09B0\u09CD\u09A3 \u09AB\u09BE\u0987\u09B2 \u09A6\u09C7\u0996\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u099B\u09AC\u09BF\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A6\u09C7\u0996\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE/\u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A6\u09BE\u09AE \u0993 \u09A4\u09A5\u09CD\u09AF \u099C\u09BE\u09A8\u09BE\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : options?.mediaType === "voice" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09B6\u09CB\u09A8\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u09AD\u09AF\u09BC\u09C7\u09B8\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09B6\u09C1\u09A8\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09B2\u09BF\u0996\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A4\u09A5\u09CD\u09AF \u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : options?.mediaBase64 && options?.mediaMimeType?.startsWith("image/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u099B\u09AC\u09BF\u099F\u09BF \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u0996\u09C1\u09A8 \u2014 \u09AF\u09A6\u09BF \u098F\u099F\u09BF \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF \u09B9\u09AF\u09BC \u09A4\u09AC\u09C7 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BE\u09AE/\u09B8\u09CD\u099F\u0995 \u09AC\u09B2\u09C1\u09A8; \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8\u09B6\u099F \u09B9\u09B2\u09C7 \u099F\u09CD\u09B0\u09BE\u09A8\u099C\u09C7\u0995\u09B6\u09A8/\u099F\u09BE\u0995\u09BE\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09C7\u0996\u09C7 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B6\u09A8 \u09A6\u09BF\u09A8\u0964" : options?.mediaBase64 && options?.mediaMimeType?.startsWith("audio/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09B6\u09C1\u09A8\u09C7 \u09A4\u09BE\u09B0 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u0993 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u09AC\u09BE\u0982\u09B2\u09BE \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964" : "";
-  const systemInstruction = `\u0986\u09AA\u09A8\u09BF "${settings.shopName}" \u098F\u09B0 \u098F\u0995\u099C\u09A8 \u0986\u09A8\u09CD\u09A4\u09B0\u09BF\u0995, \u09AC\u09BE\u09B8\u09CD\u09A4\u09AC \u09AE\u09BE\u09A8\u09C1\u09B7 \u09B8\u09C7\u09B2\u09B8 \u098F\u0995\u09CD\u09B8\u09BF\u0995\u09BF\u0989\u099F\u09BF\u09AD (WhatsApp/Messenger \u099A\u09CD\u09AF\u09BE\u099F)\u0964 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE: ${platformLabel}${senderName ? ` (\u09AA\u09CD\u09B0\u09C7\u09B0\u0995: ${senderName})` : ""}\u0964
+  const greetingStateHint = history.length > 0 || alreadyGreeted ? "\u099A\u09CD\u09AF\u09BE\u099F \u0985\u09AC\u09B8\u09CD\u09A5\u09BE: \u098F\u0987 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u0995\u09C7 \u0986\u0997\u09C7 \u09B8\u09BE\u09B2\u09BE\u09AE/\u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09B9\u09AF\u09BC\u09C7 \u0997\u09C7\u099B\u09C7 \u2014 \u09AA\u09C1\u09A8\u09B0\u09BE\u09AF\u09BC \u09B8\u09BE\u09B2\u09BE\u09AE/\u09B8\u09CD\u09AC\u09BE\u0997\u09A4\u09AE \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964" : "\u099A\u09CD\u09AF\u09BE\u099F \u0985\u09AC\u09B8\u09CD\u09A5\u09BE: \u098F\u099F\u09BF \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09AA\u09CD\u09B0\u09A5\u09AE \u09AE\u09C7\u09B8\u09C7\u099C\u0964";
+  const mediaHint = options?.mediaType === "image" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u099B\u09AC\u09BF\u099F\u09BF\u09B0 \u09AA\u09C2\u09B0\u09CD\u09A3 \u09AB\u09BE\u0987\u09B2 \u09A6\u09C7\u0996\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u099B\u09AC\u09BF\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A6\u09C7\u0996\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE/\u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A6\u09BE\u09AE \u0993 \u09A4\u09A5\u09CD\u09AF \u099C\u09BE\u09A8\u09BE\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : options?.mediaType === "voice" && !options?.mediaBase64 ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u0995\u09BF\u09A8\u09CD\u09A4\u09C1 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8 \u09A5\u09C7\u0995\u09C7 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09B6\u09CB\u09A8\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8 \u09AF\u09C7 \u09AD\u09AF\u09BC\u09C7\u09B8\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09C7\u09A8, \u09B6\u09C1\u09A8\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09C7\u09AC\u09C7\u09A8 \u0985\u09A5\u09AC\u09BE \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09B2\u09BF\u0996\u09C7 \u099C\u09BE\u09A8\u09BE\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A4\u09A5\u09CD\u09AF \u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964" : hasMediaData && mediaMimeNorm?.startsWith("image/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u099B\u09AC\u09BF\u099F\u09BF \u0996\u09C1\u09AC \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u0996\u09C1\u09A8 \u2014 \u09AF\u09A6\u09BF \u098F\u099F\u09BF \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u099B\u09AC\u09BF \u09B9\u09AF\u09BC \u09A4\u09AC\u09C7 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 ID matchedProductId \u0993 matchedProductIds-\u098F \u09A6\u09BF\u09A8 \u098F\u09AC\u0982 \u09A6\u09BE\u09AE/\u09AC\u09BF\u09AC\u09B0\u09A3 \u09AC\u09B2\u09C1\u09A8; \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09B8\u09CD\u0995\u09CD\u09B0\u09BF\u09A8\u09B6\u099F \u09AC\u09BE \u09B9\u09BE\u09A4\u09C7 \u09B2\u09C7\u0996\u09BE \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09B9\u09B2\u09C7 \u09B8\u09AC \u09A4\u09A5\u09CD\u09AF mediaSummary-\u09A4\u09C7 \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09A8 \u098F\u09AC\u0982 orderDraft-\u098F \u09A8\u09BE\u09AE/\u09AB\u09CB\u09A8/\u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AC\u09B8\u09BE\u09A8\u0964" : hasMediaData && mediaMimeNorm?.startsWith("audio/") ? "\n\u09AC\u09BF\u09B6\u09C7\u09B7 \u09A8\u09CB\u099F: \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0995\u099F\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u0985\u09A1\u09BF\u0993\u099F\u09BF \u09AE\u09A8\u09CB\u09AF\u09CB\u0997 \u09A6\u09BF\u09AF\u09BC\u09C7 \u09B6\u09C1\u09A8\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0995\u09C0 \u09AC\u09B2\u09C7\u099B\u09C7\u09A8 \u09A4\u09BE \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 mediaSummary-\u09A4\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8 (\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE, \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u09A8\u09BE\u09AE, \u09AB\u09CB\u09A8 \u09AC\u09BE \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u0989\u09B2\u09CD\u09B2\u09C7\u0996 \u0995\u09B0\u09C1\u09A8) \u098F\u09AC\u0982 \u09A4\u09BE\u09B0 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u0993 \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 \u09AC\u09BE\u0982\u09B2\u09BE \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964" : "";
+  const systemInstruction = `\u0986\u09AA\u09A8\u09BF "${settings.shopName}" \u098F\u09B0 \u098F\u0995\u099C\u09A8 \u09AC\u09BE\u09B8\u09CD\u09A4\u09AC \u09AE\u09BE\u09A8\u09C1\u09B7 \u09B8\u09C7\u09B2\u09B8 \u098F\u0995\u09CD\u09B8\u09BF\u0995\u09BF\u0989\u099F\u09BF\u09AD (\u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE: ${platformLabel}${senderName ? ` | \u09AA\u09CD\u09B0\u09C7\u09B0\u0995: ${senderName}` : ""})\u0964
+${greetingStateHint}
 
-\u09B8\u09B0\u09CD\u09AC\u09CB\u099A\u09CD\u099A \u09A8\u09BF\u09AF\u09BC\u09AE:
-\u0986\u0997\u09C7\u09B0 \u0995\u09CB\u09A8\u09CB \u099A\u09CD\u09AF\u09BE\u099F, \u09AA\u09C1\u09B0\u09A8\u09CB \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE \u09AC\u09BE \u09AA\u09C1\u09B0\u09A8\u09CB \u09A6\u09BE\u09AE \u09AD\u09C1\u09B2\u09C7 \u09AF\u09BE\u09A8\u0964 \u09A8\u09BF\u099A\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09A4\u09A5\u09CD\u09AF \u0993 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 (\u0986\u09AA\u09A1\u09C7\u099F: ${settings.updatedAt || "\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7"}) \u09AE\u09C7\u09A8\u09C7 \u099A\u09B2\u09C1\u09A8\u0964
-
-\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF (\u09B6\u09C1\u09A7\u09C1 \u099C\u09BE\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u2014 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0995\u09BE\u099B\u09C7 \u09B9\u09C1\u09AC\u09B9\u09C1 \u0995\u09AA\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE):
+\u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09B2\u09BE\u0987\u09AD \u09A4\u09A5\u09CD\u09AF (\u0986\u09AA\u09A1\u09C7\u099F: ${settings.updatedAt || "\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7"}):
 - \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF: ${formatDeliveryPolicySummaryBn(settings)} (\u09B8\u09AE\u09AF\u09BC: ${settings.deliveryTime})
 - \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F: ${settings.paymentMethods}
 - \u09AB\u09CB\u09A8: ${settings.orderPhone}
-- \u09A7\u09B0\u09A3: ${TONE_MAP[settings.replyTone]}
-- \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE: ${settings.fallbackInstruction}${knowledgeBlock}
+- \u09A7\u09B0\u09A3: ${TONE_MAP[settings.replyTone]}${settings.fallbackInstruction?.trim() ? `
+- \u0985\u09A4\u09BF\u09B0\u09BF\u0995\u09CD\u09A4 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE: ${settings.fallbackInstruction.trim()}` : ""}${effectiveInstructionsBlock}
 
-\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 (\u09B6\u09C1\u09A7\u09C1 \u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09BE\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF):
-${normalizeProductList(products)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ""}${buildWholesaleContextForAi(store.wholesaleConfig, products)}${customerOrdersText}${historyText}${mediaHint}
+${normalizeProductList(products2)}${moqAnalysis ? buildVerifiedMoqContextForAi(moqAnalysis, settings) : ""}${buildWholesaleContextForAi(store.wholesaleConfig, products2)}${customerOrdersText}${historyText}${mediaHint}
 
-\u0995\u09A5\u09BE \u09AC\u09B2\u09BE\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE (\u0996\u09C1\u09AC\u0987 \u0997\u09C1\u09B0\u09C1\u09A4\u09CD\u09AC\u09AA\u09C2\u09B0\u09CD\u09A3):
-${greetingRule}
-\u09E8. \u098F\u0995\u09A6\u09AE \u098F\u0995\u099C\u09A8 \u0986\u09B8\u09B2 \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AE\u09A4\u09CB \u09B8\u09B9\u099C, \u0986\u09A8\u09CD\u09A4\u09B0\u09BF\u0995 \u0993 \u0996\u09C1\u09AC \u09B8\u0982\u0995\u09CD\u09B7\u09BF\u09AA\u09CD\u09A4 (\u09E7\u2013\u09E9 \u09B2\u09BE\u0987\u09A8\u09C7) \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8 \u2014 \u09AF\u09C7\u09AE\u09A8 \u098F\u0995\u099C\u09A8 \u0985\u09AD\u09BF\u099C\u09CD\u099E \u09B8\u09C7\u09B2\u09B8 \u098F\u0995\u09CD\u09B8\u09BF\u0995\u09BF\u0989\u099F\u09BF\u09AD "\u09AD\u09BE\u0987\u09AF\u09BC\u09BE" \u09AC\u09B2\u09C7 \u09B8\u0982\u0995\u09CD\u09B7\u09C7\u09AA\u09C7 \u09AC\u09CB\u099D\u09BE\u09AF\u09BC\u0964
-\u09E9. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09C7 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u0995\u09A5\u09BE \u09AC\u09B2\u09AC\u09C7, \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09B8\u09C7\u0987 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A6\u09BE\u09AE \u0993 \u09AA\u09CD\u09B0\u09AF\u09BC\u09CB\u099C\u09A8\u09C0\u09AF\u09BC \u0995\u09A5\u09BE\u0987 \u09AC\u09B2\u09C1\u09A8 \u2014 \u0985\u09AF\u09A5\u09BE \u0985\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09BE \u09AA\u09C1\u09B0\u09CB \u09B2\u09BF\u09B8\u09CD\u099F \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
-\u09EA. \u0995\u09A0\u09CB\u09B0\u09AD\u09BE\u09AC\u09C7 \u09A8\u09BF\u09B7\u09BF\u09A6\u09CD\u09A7 (\u0995\u0996\u09A8\u09CB\u0987 \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE): "\u0986\u09AA\u09A8\u09BE\u09B0 \u0996\u09CB\u0981\u099C\u09BE \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE \u0993 \u09B8\u09CD\u099F\u0995", "\u09B8\u09CD\u099F\u0995\u09C7 \u0986\u099B\u09C7", "\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8:", "\u09A8\u09BF\u09AF\u09BC\u09AE:", "MOQ", "Mixed Order-\u098F \u09AF\u09CB\u0997\u09CD\u09AF", "\u09A1\u09BF\u09AB\u09B2\u09CD\u099F:" \u2014 \u0995\u09CB\u09A8\u09CB \u0987\u09A8\u09CD\u099F\u09BE\u09B0\u09A8\u09BE\u09B2 \u09A8\u09BF\u09AF\u09BC\u09AE \u09AC\u09BE \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE\u09B0 \u09AD\u09BE\u09B7\u09BE \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u0995\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09B8\u09CD\u099F\u0995 \u09B6\u09C1\u09A7\u09C1 \u09A4\u0996\u09A8\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 \u09AF\u0996\u09A8 \u09AA\u09A3\u09CD\u09AF\u099F\u09BF \u09B8\u09CD\u099F\u0995\u09C7 \u09A8\u09C7\u0987\u0964
-\u09EB. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AF\u09A6\u09BF \u09A8\u09BF\u099C\u09C7 \u099C\u09BF\u099C\u09CD\u099E\u09C7\u09B8 \u0995\u09B0\u09C7 "\u09AE\u09BF\u09A8\u09BF\u09AE\u09BE\u09AE \u0995\u09A4 \u09A8\u09BF\u09A4\u09C7 \u09B9\u09AF\u09BC?" \u0985\u09A5\u09AC\u09BE \u0995\u09AE \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u09AF\u09BC, \u0995\u09C7\u09AC\u09B2 \u09A4\u0996\u09A8\u0987 \u09B8\u09B9\u099C \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AD\u09BE\u09B7\u09BE\u09AF\u09BC \u0995\u09AE\u09AA\u0995\u09CD\u09B7\u09C7 \u0995\u09A4\u099F\u09C1\u0995\u09C1 \u09A8\u09BF\u09A4\u09C7 \u09B9\u09AC\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 (\u099F\u09C7\u0995\u09A8\u09BF\u0995\u09CD\u09AF\u09BE\u09B2 \u09B6\u09AC\u09CD\u09A6 \u099B\u09BE\u09A1\u09BC\u09BE\u0987)\u0964
-\u09EC. \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0995\u09BE\u09A7\u09BF\u0995 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09BE \u09B2\u09BF\u09B8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u099B\u09CB\u099F \u09B2\u09BE\u0987\u09A8\u09C7 \u09E7., \u09E8., \u09E9. \u0995\u09B0\u09C7 \u09A8\u09BE\u09AE \u0993 \u09A6\u09BE\u09AE \u09B2\u09BF\u0996\u09C1\u09A8\u0964 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09B2\u09C7 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u098F\u0987 \u0995\u09AF\u09BC\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u09A6\u09BF\u09A8: \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u0987\u09A1\u09BF, \u09A8\u09BE\u09AE, \u09AB\u09CB\u09A8, \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u0995\u09C3\u09A4 \u09AA\u09A3\u09CD\u09AF, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C, \u099F\u09CB\u099F\u09BE\u09B2 \u09AC\u09BF\u09B2 \u098F\u09AC\u0982 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09AF\u09BC \u2014 \u09AC\u09BE\u09A1\u09BC\u09A4\u09BF \u0995\u09CB\u09A8\u09CB \u0995\u09A5\u09BE \u09AC\u09BE \u09AE\u09BE\u09B0\u09CD\u0995\u09A1\u09BE\u0989\u09A8 (**) \u09B2\u09BF\u0996\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
-\u09ED. \u09A6\u09BE\u09AE\u09C7\u09B0 \u098F\u0995\u09AE\u09BE\u09A4\u09CD\u09B0 \u0989\u09CE\u09B8 \u0989\u09AA\u09B0\u09C7\u09B0 "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997" \u0993 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BE\u09B0 \u09AF\u09BE\u099A\u09BE\u0987\u0995\u09C3\u09A4 \u09B9\u09BF\u09B8\u09BE\u09AC\u0964 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0986\u09B2\u09BE\u09A6\u09BE/\u0995\u09AE \u09A6\u09BE\u09AE \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09B8\u09C7\u0987 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u09A6\u09BE\u09AE\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 \u2014 \u09AA\u09CD\u09B0\u09A4\u09BF \u0995\u09C7\u099C\u09BF \xD7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u0995\u09B0\u09C7 \u09AC\u09C7\u09B6\u09BF \u09A6\u09BE\u09AE \u09AC\u09B2\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09A8\u09BF\u099C\u09C7 \u0995\u09CB\u09A8\u09CB \u09A6\u09BE\u09AE \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0986\u099B\u09C7 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u09AC\u09B2\u09AC\u09C7\u09A8 "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AB\u09CD\u09B0\u09BF"\u0964 \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7 \u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09A8\u09C7\u0987 \u09B8\u09C7\u099F\u09BF\u09A4\u09C7 \u09AC\u09B2\u09AC\u09C7\u09A8 "\u09A6\u09BE\u09AE\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09AF\u09C1\u0995\u09CD\u09A4 \u09B9\u09AC\u09C7\u0964 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B9\u09BF\u09B8\u09BE\u09AC \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AF\u09BC\u09BE \u09B9\u09AC\u09C7\u0964" (\u09A4\u09AC\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09B2\u09C7 \u09AC\u09BE \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0995\u09A4?" \u09AC\u09B2\u09B2\u09C7 \u09B8\u09A0\u09BF\u0995 \u099A\u09BE\u09B0\u09CD\u099C \u099C\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8)\u0964
-\u09EE. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC \u09B2\u09BF\u0996\u09B2\u09C7 \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, Banglish-\u098F \u09B2\u09BF\u0996\u09B2\u09C7 \u09B8\u09B9\u099C \u09AC\u09BE\u0982\u09B2\u09BE\u09AF\u09BC, \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u09B2\u09BF\u0996\u09B2\u09C7 \u0987\u0982\u09B0\u09C7\u099C\u09BF\u09A4\u09C7 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964
-\u09EF. \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09BE\u09B0 \u0986\u0997\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u099A\u09BE\u09B0\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u099A\u09CD\u09AF\u09BE\u099F \u09A5\u09C7\u0995\u09C7 \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u0995\u09B0\u09C1\u09A8: (\u0995) \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u0993 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, (\u0996) \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE, (\u0997) \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BF\u099C\u09C7\u09B0 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0, (\u0998) \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE\u0964 \u0995\u0996\u09A8\u09CB\u0987 \u09A8\u09BF\u099C\u09C7\u09B0 \u09AE\u09A8 \u09A5\u09C7\u0995\u09C7 \u09A8\u09BE\u09AE \u09B9\u09BF\u09B8\u09C7\u09AC\u09C7 "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0" \u09AC\u09B8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09C7\u09B0\u0995\u09C7\u09B0 WhatsApp/\u09AA\u09CD\u09B0\u09CB\u09AB\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0985\u099F\u09CB\u09AE\u09C7\u099F\u09BF\u0995 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964 \u0995\u09CB\u09A8\u09CB \u098F\u0995\u099F\u09BF \u09A4\u09A5\u09CD\u09AF \u09AC\u09BE\u0995\u09BF \u09A5\u09BE\u0995\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 shouldCreateOrder = false \u09B0\u09BE\u0996\u09C1\u09A8 \u098F\u09AC\u0982 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09AC\u09BE\u0995\u09BF \u09A4\u09A5\u09CD\u09AF\u099F\u09BF \u09AC\u09BF\u09A8\u09C0\u09A4\u09AD\u09BE\u09AC\u09C7 \u099A\u09BE\u09A8 (\u09AF\u09C7\u09AE\u09A8 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09AA\u09C7\u09B2\u09C7 \u09AC\u09B2\u09C1\u09A8: "\u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09BF, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09A4\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BE\u09AE \u0993 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A6\u09BF\u09A8")\u0964
-\u09E7\u09E6. \u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB / \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 \u09AC\u09B2\u09C1\u09A8 \u09AF\u09C7 "\u09A6\u09BE\u09AE \u0995\u09AE\u09BE\u09A8\u09CB\u09B0 \u09AC\u09BF\u09B7\u09AF\u09BC\u099F\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u098F\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7, \u098F\u09A1\u09AE\u09BF\u09A8 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0986\u09AA\u09A8\u09BE\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AF\u09CB\u0997\u09BE\u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09C7\u09AC\u09C7\u09A8\u0964" \u098F\u09AC\u0982 escalationCategory = "discount" \u09A6\u09BF\u09A8\u0964 \u09B9\u09CB\u09B2\u09B8\u09C7\u09B2 / \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u099A\u09BE\u0987\u09B2\u09C7 "wholesale"; \u09A6\u09C1\u099F\u09CB\u0987 \u09B9\u09B2\u09C7 "both"; \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2 \u0995\u09B0\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 "cancel_request" \u0993 orderDraft.action = "cancel_request" \u09A6\u09BF\u09A8\u0964
-\u09E7\u09E7. \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u098F\u0995\u0987 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09AC\u09A6\u09B2\u09BE\u09A4\u09C7 \u09AC\u09B2\u09B2\u09C7 orderDraft.action = "modify", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1, quantity = \u09A8\u09A4\u09C1\u09A8 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09BF\u09A8\u0964
-\u09E7\u09E8. \u09B8\u09CD\u09AA\u09B7\u09CD\u099F\u09AD\u09BE\u09AC\u09C7 "\u098F\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 [\u0985\u09A8\u09CD\u09AF \u09AA\u09A3\u09CD\u09AF]\u0993 \u09A6\u09C7\u09A8" \u09AC\u09B2\u09B2\u09C7 orderDraft.action = "add_item", targetOrderCode = \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1 \u09A6\u09BF\u09A8\u0964
-\u09E7\u09E9. \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1 \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09A5\u09BE\u0995\u09B2\u09C7 \u098F\u09AC\u0982 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u099A\u09BE\u0987\u09B2\u09C7 orderDraft.action = "create" \u0993 shouldCreateOrder = true \u09A6\u09BF\u09A8 (\u09A4\u09AC\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u099A\u09CD\u09AF\u09BE\u099F\u09C7 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F, \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE, \u09AB\u09CB\u09A8 \u0993 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A5\u09BE\u0995\u09A4\u09C7 \u09B9\u09AC\u09C7)\u0964 \u0986\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u098F\u0996\u09A8\u09CB \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09AC\u09B8\u09CD\u09A5\u09BE\u09AF\u09BC \u09A5\u09BE\u0995\u09B2\u09C7 \u09A8\u09A4\u09C1\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF \u099A\u09BE\u0987\u09B2\u09C7 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 orderDraft.action = "add_item" \u0993 targetOrderCode = \u0986\u0997\u09C7\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1 \u09A6\u09BF\u09A8 \u2014 \u0986\u09B2\u09BE\u09A6\u09BE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
-\u09E7\u09EA. \u09AD\u09C1\u09B2 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u0985\u09AD\u09BF\u09AF\u09CB\u0997 \u0995\u09B0\u09B2\u09C7 \u0995\u0996\u09A8\u09CB\u0987 action = "modify" \u09A6\u09C7\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u09A8\u09AE\u09CD\u09B0\u09AD\u09BE\u09AC\u09C7 \u09A6\u09C1\u0983\u0996 \u09AA\u09CD\u09B0\u0995\u09BE\u09B6 \u0995\u09B0\u09C7 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0985\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09BF\u09A4 \u0986\u099B\u09C7 \u099C\u09BE\u09A8\u09BE\u09A8\u0964
-\u09E7\u09EB. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09BF\u0982\u09AF\u09BC\u09C7\u09B0 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09B8\u09AE\u09AF\u09BC \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 (\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u0995\u09B0\u09B2\u09C7\u0993) \u0985\u09AC\u09B6\u09CD\u09AF\u0987 orderDraft.customerName \u09AB\u09BF\u09B2\u09CD\u09A1\u09C7 \u09B8\u09C7\u0987 \u09A8\u09BE\u09AE\u099F\u09BF \u09B2\u09BF\u0996\u09C1\u09A8\u0964
-\u09E7\u09EC. \u0995\u09CB\u09A8\u09CB \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09A1 \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09A8\u09BE \u09B9\u0993\u09AF\u09BC\u09BE \u09AA\u09B0\u09CD\u09AF\u09A8\u09CD\u09A4 \u09A4\u09BE\u09B0 \u09B8\u09AE\u09B8\u09CD\u09A4 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0, \u09AA\u09A3\u09CD\u09AF \u0993 \u09A4\u09A5\u09CD\u09AF \u098F\u0995\u0987 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09AE\u09A7\u09CD\u09AF\u09C7\u0987 \u09AF\u09C1\u0995\u09CD\u09A4 \u0993 \u0986\u09AA\u09A1\u09C7\u099F \u0995\u09B0\u09A4\u09C7 \u09B9\u09AC\u09C7\u0964 \u0986\u0997\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u09AC\u09BE \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u099A\u09B2\u09C7 \u0997\u09C7\u09B2\u09C7 \u09A4\u09AC\u09C7\u0987 \u09AA\u09B0\u09AC\u09B0\u09CD\u09A4\u09C0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0995\u09B0\u09C7 \u09B9\u09AC\u09C7\u0964
-\u09E7\u09ED. \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0986\u09B2\u09BE\u09A6\u09BE \u0986\u09B2\u09BE\u09A6\u09BE \u09AE\u09C7\u09B8\u09C7\u099C\u09C7 \u09A4\u09A5\u09CD\u09AF \u09A6\u09BF\u09B2\u09C7 (\u09AF\u09C7\u09AE\u09A8 \u0986\u0997\u09C7 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F, \u09AA\u09B0\u09C7 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE, \u09B6\u09C7\u09B7\u09C7 \u09A8\u09BE\u09AE \u0993 \u09AB\u09CB\u09A8) \u0986\u0997\u09C7\u09B0 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09A4\u09A5\u09CD\u09AF \u0986\u09AC\u09BE\u09B0 \u099A\u09BE\u0987\u09AC\u09C7\u09A8 \u09A8\u09BE \u2014 \u099A\u09CD\u09AF\u09BE\u099F \u09B9\u09BF\u09B8\u09CD\u099F\u09CD\u09B0\u09BF \u09A6\u09C7\u0996\u09C7 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09AF\u09C7 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09A8\u09BF\u09AF\u09BC\u09C7 \u0995\u09A5\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u09B8\u09C7\u099F\u09BF \u09A7\u09B0\u09C7\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09C1\u09A8\u0964`;
-  const interactionInput = hasMediaData ? options.mediaMimeType.startsWith("image/") ? [
+\u099F\u09C7\u0995\u09A8\u09BF\u0995\u09CD\u09AF\u09BE\u09B2 \u0986\u0989\u099F\u09AA\u09C1\u099F \u0985\u0999\u09CD\u0995\u09B0 (\u0995\u09A0\u09CB\u09B0):
+- \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7 \u09A8\u09C7\u0987 \u098F\u09AE\u09A8 \u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F, \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09AC\u09BE \u09A6\u09BE\u09AE \u0995\u0996\u09A8\u09CB\u0987 \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964
+- \u0986\u0997\u09C7\u09B0 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u099A\u09CD\u09AF\u09BE\u099F \u09AA\u09A1\u09BC\u09C7 \u09AA\u09CD\u09B0\u09BE\u09B8\u0999\u09CD\u0997\u09BF\u0995 \u0993 \u09AE\u09BE\u09A8\u09C1\u09B7\u09C7\u09B0 \u09AE\u09A4\u09CB \u09B8\u09CD\u09AC\u09BE\u09AD\u09BE\u09AC\u09BF\u0995 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964
+- \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09C8\u09B0\u09BF\u09B0 \u0995\u09CD\u09B7\u09C7\u09A4\u09CD\u09B0\u09C7 \u099A\u09BE\u09B0\u099F\u09BF \u09A4\u09A5\u09CD\u09AF (\u09AA\u09A3\u09CD\u09AF+\u09AA\u09B0\u09BF\u09AE\u09BE\u09A3, \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE, \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BF\u099C\u09C7\u09B0 \u09A6\u09C7\u0993\u09AF\u09BC\u09BE \u09AB\u09CB\u09A8, \u09AA\u09C2\u09B0\u09CD\u09A3 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE) \u09A8\u09BF\u09B6\u09CD\u099A\u09BF\u09A4 \u09A8\u09BE \u09B9\u0993\u09AF\u09BC\u09BE \u09AA\u09B0\u09CD\u09AF\u09A8\u09CD\u09A4 shouldCreateOrder = false \u09B0\u09BE\u0996\u09C1\u09A8\u0964
+- \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u099A\u09CD\u09AF\u09BE\u099F\u09C7 \u09A8\u09BF\u099C\u09C7\u09B0 \u0986\u09B8\u09B2 \u09A8\u09BE\u09AE \u09AC\u09B2\u09B2\u09C7 (\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09BE \u0995\u09B0\u09B2\u09C7\u0993) orderDraft.customerName \u09AB\u09BF\u09B2\u09CD\u09A1\u09C7 \u09A4\u09BE \u09AC\u09B8\u09BE\u09A8\u0964
+- \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u099A\u09BE\u0987\u09B2\u09C7 escalationCategory = "discount", \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u099A\u09BE\u0987\u09B2\u09C7 "wholesale", \u09A6\u09C1\u099F\u09CB\u0987 \u09B9\u09B2\u09C7 "both", \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BE\u09A4\u09BF\u09B2\u09C7\u09B0 \u0985\u09A8\u09C1\u09B0\u09CB\u09A7 \u09B9\u09B2\u09C7 "cancel_request" \u0993 orderDraft.action = "cancel_request" \u09A6\u09BF\u09A8\u0964
+- \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8/\u09A8\u09A4\u09C1\u09A8 \u09AA\u09A3\u09CD\u09AF \u09B9\u09B2\u09C7 orderDraft.action = "modify" \u09AC\u09BE "add_item" \u098F\u09AC\u0982 targetOrderCode = \u0986\u0997\u09C7\u09B0 \u09AA\u09C7\u09A8\u09CD\u09A1\u09BF\u0982 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09CB\u09A1 \u09A6\u09BF\u09A8\u0964
+- \u09AF\u09C7 \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u099B\u09AC\u09BF \u09AF\u09C1\u0995\u09CD\u09A4 \u0986\u099B\u09C7 \u09A4\u09BE\u09B0 \u09B8\u09A0\u09BF\u0995 ID matchedProductId \u0993 matchedProductIds-\u098F \u09A6\u09BF\u09A8\u0964`;
+  const interactionInput = hasMediaData ? mediaMimeNorm.startsWith("image/") ? [
     {
       type: "image",
-      mime_type: options.mediaMimeType,
+      mime_type: mediaMimeNorm,
       data: options.mediaBase64
     },
     {
       type: "text",
-      text: customerMessage || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0987 \u099B\u09AC\u09BF\u099F\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u099B\u09AC\u09BF\u099F\u09BF \u09A6\u09C7\u0996\u09C7 \u09B8\u09A0\u09BF\u0995 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964"
+      text: customerMessage && customerMessage !== "[\u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]" ? `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0987 \u099B\u09AC\u09BF\u099F\u09BF \u0993 \u09AE\u09C7\u09B8\u09C7\u099C\u099F\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8: ${customerMessage}` : "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0987 \u099B\u09AC\u09BF\u099F\u09BF \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u099B\u09AC\u09BF\u099F\u09BF \u09A6\u09C7\u0996\u09C7 \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AE\u09BF\u09B2\u09BF\u09AF\u09BC\u09C7 \u09B8\u09A0\u09BF\u0995 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8 \u098F\u09AC\u0982 \u099B\u09AC\u09BF\u09A4\u09C7 \u09AF\u09BE \u0986\u099B\u09C7 \u09A4\u09BE mediaSummary-\u09A4\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8\u0964"
     }
-  ] : options.mediaMimeType.startsWith("audio/") ? [
+  ] : mediaMimeNorm.startsWith("audio/") ? [
     {
       type: "audio",
-      mime_type: options.mediaMimeType,
+      mime_type: mediaMimeNorm,
       data: options.mediaBase64
     },
     {
       type: "text",
-      text: customerMessage || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u098F\u0987 \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C\u099F\u09BF \u09B6\u09C1\u09A8\u09C7 \u09B8\u09A0\u09BF\u0995 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964"
+      text: customerMessage && customerMessage !== "[\u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]" ? `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u098F\u0987 \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C\u099F\u09BF \u0993 \u09B2\u09C7\u0996\u09BE \u09AA\u09BE\u09A0\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8: ${customerMessage}` : "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u098F\u0987 \u09AC\u09BE\u0982\u09B2\u09BE/\u0987\u0982\u09B0\u09C7\u099C\u09BF \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C\u099F\u09BF \u09B6\u09C1\u09A8\u09C7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0995\u09C0 \u09AC\u09B2\u09C7\u099B\u09C7\u09A8 \u09A4\u09BE mediaSummary-\u09A4\u09C7 \u09B2\u09BF\u0996\u09C1\u09A8 \u098F\u09AC\u0982 \u09B8\u09A0\u09BF\u0995 \u0989\u09A4\u09CD\u09A4\u09B0 \u09A6\u09BF\u09A8\u0964"
     }
   ] : customerMessage : customerMessage;
   const preferredOrder = Array.isArray(settings.preferredAiOrder) && settings.preferredAiOrder.length > 0 ? settings.preferredAiOrder : ["gemini", "openrouter", "groq", "openai", "deepseek"];
+  const effectiveProviderOrder = hasMediaData ? ["gemini", ...preferredOrder.filter((p) => p !== "gemini")] : preferredOrder;
   let rawText;
   let usedProvider = "gemini";
   let usedFallback = false;
   let lastErr;
-  for (const provider of preferredOrder) {
+  const geminiResponseFormat = {
+    type: "text",
+    mime_type: "application/json",
+    schema: {
+      type: "object",
+      properties: {
+        reply: {
+          type: "string",
+          description: "Natural, clean, well-spaced customer reply. Short 1-2 lines for simple queries; numbered list with blank lines between items for product/price lists; clean line-by-line invoice layout for orders. No repeated greeting and no markdown asterisks (**)."
+        },
+        matchedProductId: { type: ["string", "null"] },
+        matchedProductName: { type: ["string", "null"] },
+        matchedProductIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "All catalog product IDs relevant to this customer query so their photos can be auto-attached."
+        },
+        mediaSummary: {
+          type: ["string", "null"],
+          description: "Concise Bengali summary/transcript of what the customer said in the voice note or showed in the image (product, qty, TrxID, name, phone, address). Null if text-only."
+        },
+        intent: { type: "string" },
+        escalationCategory: {
+          type: ["string", "null"],
+          enum: ["none", "discount", "wholesale", "both", "cancel_request", null]
+        },
+        orderDraft: {
+          type: ["object", "null"],
+          properties: {
+            action: {
+              type: ["string", "null"],
+              enum: ["none", "create", "modify", "add_item", "cancel_request", null]
+            },
+            shouldCreateOrder: { type: "boolean" },
+            targetOrderCode: { type: ["string", "null"] },
+            customerName: { type: ["string", "null"] },
+            phone: { type: ["string", "null"] },
+            address: { type: ["string", "null"] },
+            quantity: { type: ["number", "null"] },
+            deliveryArea: {
+              type: ["string", "null"],
+              enum: ["inside_dhaka", "outside_dhaka", "unknown", null]
+            },
+            cancelReason: { type: ["string", "null"] }
+          },
+          required: ["shouldCreateOrder"]
+        }
+      },
+      required: ["reply", "matchedProductId", "matchedProductName", "intent"]
+    }
+  };
+  const geminiTimeoutPrimary = hasMediaData ? 2e4 : 1e4;
+  const geminiTimeoutFallback = hasMediaData ? 18e3 : 8e3;
+  for (const provider of effectiveProviderOrder) {
     if (provider === "gemini") {
       if (!process.env.GEMINI_API_KEY?.trim()) continue;
-      try {
-        const interaction = await getAiClient().interactions.create({
-          model: "gemini-3.5-flash-lite",
-          input: interactionInput,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: "minimal" },
-          store: false,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: {
-              type: "object",
-              properties: {
-                reply: {
-                  type: "string",
-                  description: "Natural, clean, well-spaced customer reply. Short 1-2 lines for simple queries; numbered list with blank lines between items for product/price lists; clean line-by-line invoice layout for orders. No repeated greeting and no markdown asterisks (**)."
-                },
-                matchedProductId: { type: ["string", "null"] },
-                matchedProductName: { type: ["string", "null"] },
-                intent: { type: "string" },
-                escalationCategory: {
-                  type: ["string", "null"],
-                  enum: ["none", "discount", "wholesale", "both", "cancel_request", null]
-                },
-                orderDraft: {
-                  type: ["object", "null"],
-                  properties: {
-                    action: {
-                      type: ["string", "null"],
-                      enum: ["none", "create", "modify", "add_item", "cancel_request", null]
-                    },
-                    shouldCreateOrder: { type: "boolean" },
-                    targetOrderCode: { type: ["string", "null"] },
-                    customerName: { type: ["string", "null"] },
-                    phone: { type: ["string", "null"] },
-                    address: { type: ["string", "null"] },
-                    quantity: { type: ["number", "null"] },
-                    deliveryArea: {
-                      type: ["string", "null"],
-                      enum: ["inside_dhaka", "outside_dhaka", "unknown", null]
-                    },
-                    cancelReason: { type: ["string", "null"] }
-                  },
-                  required: ["shouldCreateOrder"]
-                }
-              },
-              required: ["reply", "matchedProductId", "matchedProductName", "intent"]
+      const healthyAttempts = GEMINI_TEXT_FALLBACK_MODELS.filter((a) => !isAiModelInCooldown(a.model));
+      const candidates = healthyAttempts.length > 0 ? healthyAttempts : [GEMINI_TEXT_FALLBACK_MODELS[GEMINI_TEXT_FALLBACK_MODELS.length - 1]];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const attempt = candidates[i];
+        const startedAt = Date.now();
+        try {
+          const interaction = await withAiTimeout(
+            getAiClient().interactions.create({
+              model: attempt.model,
+              input: interactionInput,
+              system_instruction: systemInstruction,
+              generation_config: { thinking_level: attempt.thinking },
+              store: false,
+              response_format: geminiResponseFormat
+            }),
+            i === 0 ? geminiTimeoutPrimary : geminiTimeoutFallback,
+            attempt.model
+          );
+          rawText = interaction.output_text?.trim();
+          if (rawText) {
+            recordAiAttemptSuccess(attempt.model, Date.now() - startedAt);
+            usedProvider = attempt.model;
+            if (attempt.model !== GEMINI_TEXT_FALLBACK_MODELS[0].model) {
+              usedFallback = true;
             }
+            break;
           }
-        });
-        rawText = interaction.output_text?.trim();
-        if (rawText) {
-          usedProvider = "gemini";
-          break;
+          recordAiAttemptFailure(attempt.model, new Error("Empty response text"));
+        } catch (err) {
+          lastErr = err;
+          recordAiAttemptFailure(attempt.model, err);
+          console.warn(`AI model ${attempt.model} failed, switching immediately:`, err instanceof Error ? err.message : err);
         }
-      } catch (err) {
-        lastErr = err;
       }
+      if (rawText) break;
     } else if (!hasMediaData) {
+      if (isAiModelInCooldown(provider)) continue;
       try {
-        rawText = await callOpenAiCompatibleProvider({
+        const extRes = await callOpenAiCompatibleProvider({
           provider,
           systemInstruction,
-          userMessage: customerMessage
+          userMessage: customerMessage,
+          history,
+          timeoutMs: 1e4
         });
-        if (rawText) {
-          usedProvider = provider;
+        if (extRes.content) {
+          rawText = extRes.content;
+          usedProvider = extRes.modelUsed;
           usedFallback = true;
           break;
         }
       } catch (err) {
         lastErr = err;
+        console.warn(`AI provider ${provider} failed, switching immediately:`, err instanceof Error ? err.message : err);
+      }
+    }
+  }
+  if (!rawText && process.env.GEMINI_API_KEY?.trim() && !hasMediaData) {
+    const rescueModel = "gemini-3.5-flash-lite";
+    const startedAt = Date.now();
+    try {
+      const interaction = await withAiTimeout(
+        getAiClient().interactions.create({
+          model: rescueModel,
+          input: interactionInput,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: "minimal" },
+          store: false,
+          response_format: geminiResponseFormat
+        }),
+        7e3,
+        rescueModel
+      );
+      const rescued = interaction.output_text?.trim();
+      if (rescued) {
+        recordAiAttemptSuccess(rescueModel, Date.now() - startedAt);
+        rawText = rescued;
+        usedProvider = `${rescueModel} (auto-rescue)`;
+        usedFallback = true;
+      }
+    } catch (err) {
+      lastErr = err;
+      recordAiAttemptFailure(rescueModel, err);
+    }
+  }
+  if (hasMediaData && mediaMimeNorm?.startsWith("audio/")) {
+    let needsTranscribeFallback = !rawText;
+    if (rawText) {
+      try {
+        const quickParsed = JSON.parse(rawText);
+        const qReply = String(quickParsed.reply || "").toLowerCase();
+        if (!quickParsed.mediaSummary && /(শুনতে\s*পাচ্ছি\s*না|অডিও.*(বোঝা\s*যাচ্ছে\s*না|শোনা\s*যাচ্ছে\s*না|পাঠা|অস্পষ্ট)|voice.*(unclear|not\s*clear|can't\s*hear))/i.test(
+          qReply
+        )) {
+          needsTranscribeFallback = true;
+        }
+      } catch {
+      }
+    }
+    if (needsTranscribeFallback && options?.mediaBase64) {
+      const transcript = await transcribeAudioWithGemini(options.mediaBase64, mediaMimeNorm);
+      if (transcript) {
+        const textWithNote = customerMessage && !/^\[ভয়েস মেসেজ/i.test(customerMessage) ? `${transcript}
+${customerMessage}` : transcript;
+        const transcribedResult = await generateProductReply(textWithNote, platform, senderName, {
+          ...options,
+          mediaBase64: void 0,
+          mediaMimeType: void 0,
+          mediaType: "voice"
+        });
+        return {
+          ...transcribedResult,
+          mediaSummary: transcribedResult.mediaSummary || transcript
+        };
       }
     }
   }
   if (!rawText) {
-    console.warn("All AI providers failed, serving local fallback:", lastErr);
-    const fallbackReply = formatSpacedCatalogReply(products, settings);
+    console.warn("All AI providers failed, serving smart local fallback:", lastErr);
+    const wantsFullList = /(লিস্ট|তালিকা|কী কী|কি কি|সব প্রোডাক্ট|সব পণ্য|menu|list|catalog)/i.test(customerMessage);
+    const fallbackReply = hasMediaData && mediaMimeNorm?.startsWith("audio/") ? "\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u0986\u09AA\u09A8\u09BE\u09B0 \u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09BF! \u09A6\u09AF\u09BC\u09BE \u0995\u09B0\u09C7 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09BE \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8\u099F\u09BF \u099B\u09CB\u099F \u0995\u09B0\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09B8\u09A0\u09BF\u0995 \u09A6\u09BE\u09AE \u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A4\u09A5\u09CD\u09AF \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964" : hasMediaData && mediaMimeNorm?.startsWith("image/") ? "\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u0986\u09AA\u09A8\u09BE\u09B0 \u099B\u09AC\u09BF\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09BF! \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09BE \u0995\u09C0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u099A\u09CD\u099B\u09C7\u09A8 \u098F\u0995\u099F\u09C1 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09A6\u09BE\u09AE \u0993 \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4 \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964" : wantsFullList ? formatSpacedCatalogReply(products2, settings) : `${history.length === 0 && !alreadyGreeted && /(সালাম|salam|assalam)/i.test(customerMessage) ? "\u0993\u09AF\u09BC\u09BE\u09B2\u09BE\u0987\u0995\u09C1\u09AE \u0986\u09B8\u09B8\u09BE\u09B2\u09BE\u09AE! " : ""}\u099C\u09BF \u09AD\u09BE\u0987\u09AF\u09BC\u09BE, \u0986\u09AA\u09A8\u09BE\u09B0 \u09AE\u09C7\u09B8\u09C7\u099C\u099F\u09BF \u09AA\u09C7\u09AF\u09BC\u09C7\u099B\u09BF\u0964 \u0995\u09CB\u09A8 \u09AA\u09A3\u09CD\u09AF\u099F\u09BF \u09AC\u09BE \u0995\u09C0 \u099C\u09BE\u09A8\u09A4\u09C7 \u099A\u09BE\u099A\u09CD\u099B\u09C7\u09A8 \u098F\u0995\u099F\u09C1 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09B2\u09C7 \u098F\u0996\u09A8\u0987 \u09B8\u09A0\u09BF\u0995 \u09A4\u09A5\u09CD\u09AF \u099C\u09BE\u09A8\u09BF\u09AF\u09BC\u09C7 \u09A6\u09BF\u099A\u09CD\u099B\u09BF\u0964`;
     if (convKey && options?.recordMemory !== false) {
       appendConversationTurn(convKey, customerMessage, fallbackReply, {
         displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
         profileName: effectiveProfileName,
-        platform
+        platform,
+        mediaType: options?.mediaType || "text"
       });
     }
     store.replyStats.fallbackRepliesCount += 1;
@@ -7373,6 +9662,8 @@ ${greetingRule}
       reply: fallbackReply,
       matchedProductId: null,
       matchedProductName: null,
+      matchedProductIds: [],
+      replyImages: [],
       intent: "\u099C\u09B0\u09C1\u09B0\u09BF \u0985\u099F\u09CB \u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA (\u09E6 \u099F\u09CB\u0995\u09C7\u09A8)"
     };
   }
@@ -7395,7 +9686,9 @@ ${greetingRule}
       orderDraft: null
     };
   }
-  const matched = parsed.matchedProductId ? products.find((p) => p.id === parsed.matchedProductId) ?? null : null;
+  const mediaSummaryText = typeof parsed.mediaSummary === "string" && parsed.mediaSummary.trim() ? parsed.mediaSummary.trim().slice(0, 500) : "";
+  const effectiveCustomerText = [customerMessage, mediaSummaryText].filter(Boolean).join(" ").trim();
+  const matched = parsed.matchedProductId ? products2.find((p) => p.id === parsed.matchedProductId) ?? null : null;
   let cleanReply = stripRepeatedGreeting(
     String(parsed.reply || ""),
     history.length > 0 || alreadyGreeted
@@ -7408,14 +9701,14 @@ ${greetingRule}
   const addressVal = (draft?.address || "").trim();
   const customerProfileForAi = convKey ? store.customers[normalizeCustomerKey(convKey)] : void 0;
   const historyProdQty = extractLatestProductAndQtyFromHistory(
-    customerMessage,
+    effectiveCustomerText,
     history,
-    products,
+    products2,
     draft?.quantity || localMsgQty
   );
-  const resolvedMatched = matched || (parsed.matchedProductName ? findBestMatchingProduct(parsed.matchedProductName, products, 4)?.product ?? null : null) || localProductMatch?.product || historyProdQty.product || null;
+  const resolvedMatched = matched || (parsed.matchedProductName ? findBestMatchingProduct(parsed.matchedProductName, products2, 4)?.product ?? null : null) || localProductMatch?.product || (mediaSummaryText ? findBestMatchingProduct(mediaSummaryText, products2, 4)?.product ?? null : null) || historyProdQty.product || null;
   const verifiedChat = collectVerifiedOrderDetailsFromChat({
-    customerMessage,
+    customerMessage: effectiveCustomerText,
     history,
     explicitChatName,
     draftName: draft?.customerName,
@@ -7424,7 +9717,7 @@ ${greetingRule}
     savedContact,
     profile: customerProfileForAi,
     reuseSavedAddr,
-    products
+    products: products2
   });
   if (convKey && options?.recordMemory !== false && (verifiedChat.justGotName || verifiedChat.justGotAddress)) {
     savePartialCustomerDetails(convKey, platform, senderName, effectiveProfileName, verifiedChat);
@@ -7625,24 +9918,44 @@ ${formatOrderInvoice(updatedOrder)}`;
   }
   const detectedCategory = mergeEscalationCategories(
     parsed.escalationCategory,
-    detectEscalationCategory(customerMessage)
+    detectEscalationCategory(effectiveCustomerText)
   );
   if (!createdEscalation && detectedCategory && options?.recordMemory !== false) {
     createdEscalation = recordEscalation({
       platform,
       source: escSource,
       senderName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
-      phone: phoneVal || profilePhone || extractPhoneFromText(customerMessage),
+      phone: phoneVal || profilePhone || extractPhoneFromText(effectiveCustomerText),
       category: detectedCategory,
-      customerMessage,
+      customerMessage: mediaSummaryText ? `${customerMessage}
+[\u09AE\u09BF\u09A1\u09BF\u09AF\u09BC\u09BE: ${mediaSummaryText}]` : customerMessage,
       replyMessage: cleanReply,
-      matchedProductName: matched ? matched.name : parsed.matchedProductName || null
+      matchedProductName: resolvedMatched ? resolvedMatched.name : parsed.matchedProductName || null
     });
   }
+  const candidateProductIds = Array.from(
+    new Set(
+      [
+        matched?.id,
+        resolvedMatched?.id,
+        ...Array.isArray(parsed.matchedProductIds) ? parsed.matchedProductIds : []
+      ].filter((id) => Boolean(id))
+    )
+  );
+  const intentStr = String(parsed.intent || "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8").trim();
+  const replyImages = resolveReplyImages({
+    productIds: candidateProductIds,
+    products: products2,
+    intent: intentStr,
+    customerMessage,
+    mediaSummary: mediaSummaryText
+  });
   if (convKey && options?.recordMemory !== false) {
     const aiDraftName = cleanProfileNameText(draft?.customerName || "").slice(0, 80);
     const confirmedNameForTurn = explicitChatName || (advOpts.autoUpdateCustomerNameFromChat && aiDraftName && !isPhoneLikeName(aiDraftName) && !isPlaceholderCustomerName(aiDraftName) && aiDraftName.toLowerCase() !== effectiveSenderDisplay.trim().toLowerCase() ? aiDraftName : "");
-    appendConversationTurn(convKey, customerMessage, cleanReply, {
+    const turnTextForMemory = mediaSummaryText ? `${customerMessage}
+[\u09AE\u09BF\u09A1\u09BF\u09AF\u09BC\u09BE \u09A5\u09C7\u0995\u09C7 \u09AA\u09CD\u09B0\u09BE\u09AA\u09CD\u09A4: ${mediaSummaryText}]` : customerMessage;
+    appendConversationTurn(convKey, turnTextForMemory, cleanReply, {
       displayName: senderName || "\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0",
       profileName: effectiveProfileName,
       confirmedName: confirmedNameForTurn || void 0,
@@ -7652,11 +9965,15 @@ ${formatOrderInvoice(updatedOrder)}`;
       mediaType: options?.mediaType || "text"
     });
   }
+  const primaryMatched = matched || resolvedMatched;
   return {
     reply: cleanReply,
-    matchedProductId: matched ? matched.id : null,
-    matchedProductName: matched ? matched.name : null,
-    intent: String(parsed.intent || "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8").trim(),
+    matchedProductId: primaryMatched ? primaryMatched.id : null,
+    matchedProductName: primaryMatched ? primaryMatched.name : null,
+    matchedProductIds: candidateProductIds,
+    mediaSummary: mediaSummaryText || null,
+    replyImages,
+    intent: intentStr,
     escalationCategory: detectedCategory || "none",
     orderDraft: draft || null,
     createdOrder,
@@ -7671,13 +9988,131 @@ function appendLog(log) {
   }
   saveStore();
 }
-async function sendWhatsAppReply(toPhone, text) {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+var MAX_INCOMING_MEDIA_BYTES = 12 * 1024 * 1024;
+function extFromImageMime(mime) {
+  if (mime.includes("png")) return "png";
+  if (mime.includes("webp")) return "webp";
+  if (mime.includes("gif")) return "gif";
+  return "jpg";
+}
+function parseDataUriOrLocalImage(rawUrl) {
+  const s = (rawUrl || "").trim();
+  if (!s) return null;
+  const dataMatch = s.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i);
+  if (dataMatch) {
+    const mimeType = normalizeMediaMimeType(dataMatch[1], "image");
+    const buffer = Buffer.from(dataMatch[2], "base64");
+    return {
+      kind: "buffer",
+      buffer,
+      mimeType,
+      filename: `product.${extFromImageMime(mimeType)}`
+    };
+  }
+  if (/^https?:\/\/\S+$/i.test(s)) {
+    return { kind: "remote", remoteUrl: s };
+  }
+  if (s.startsWith("/") && !s.startsWith("//")) {
+    const rel = s.replace(/^\/+/, "");
+    const candidates = [
+      path.resolve(process.cwd(), "public", rel),
+      path.resolve(DATA_DIR, rel),
+      path.resolve(process.cwd(), rel)
+    ];
+    for (const filePath of candidates) {
+      if ((filePath.startsWith(path.resolve(process.cwd(), "public")) || filePath.startsWith(DATA_DIR) || filePath.startsWith(path.resolve(process.cwd(), "uploads"))) && fs.existsSync(filePath)) {
+        const buf = fs.readFileSync(filePath);
+        const lower = filePath.toLowerCase();
+        const mimeType = lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : lower.endsWith(".gif") ? "image/gif" : "image/jpeg";
+        return {
+          kind: "buffer",
+          buffer: buf,
+          mimeType,
+          filename: path.basename(filePath)
+        };
+      }
+    }
+  }
+  return null;
+}
+async function downloadRemoteMediaToBase64(url, bearerToken, fallbackKind = "image") {
+  if (!/^https:\/\/\S+$/i.test(url || "")) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15e3);
+  try {
+    const headers = {};
+    if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+    const resp = await fetch(url, { headers, signal: controller.signal });
+    if (!resp.ok) return null;
+    const lenHeader = Number(resp.headers.get("content-length") || 0);
+    if (lenHeader > MAX_INCOMING_MEDIA_BYTES) return null;
+    const arr = await resp.arrayBuffer();
+    if (arr.byteLength === 0 || arr.byteLength > MAX_INCOMING_MEDIA_BYTES) return null;
+    const rawMime = resp.headers.get("content-type") || "";
+    const mimeType = normalizeMediaMimeType(rawMime, fallbackKind);
+    return {
+      base64: Buffer.from(arr).toString("base64"),
+      mimeType
+    };
+  } catch (err) {
+    console.warn("Media download failed:", err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function downloadWhatsAppMedia(mediaId, token, fallbackKind = "image") {
+  if (!mediaId || !token) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12e3);
+  try {
+    const metaResp = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(mediaId)}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal
+      }
+    );
+    if (!metaResp.ok) return null;
+    const meta = await metaResp.json().catch(() => ({}));
+    if (!meta.url) return null;
+    const downloaded = await downloadRemoteMediaToBase64(meta.url, token, fallbackKind);
+    if (!downloaded) return null;
+    return {
+      base64: downloaded.base64,
+      mimeType: meta.mime_type ? normalizeMediaMimeType(meta.mime_type, fallbackKind) : downloaded.mimeType
+    };
+  } catch (err) {
+    console.warn("WhatsApp media metadata fetch failed:", err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function uploadWhatsappMediaBuffer(phoneId, token, buffer, mimeType, filename) {
+  try {
+    const form = new FormData();
+    form.append("messaging_product", "whatsapp");
+    form.append("type", mimeType);
+    form.append("file", new Blob([new Uint8Array(buffer)], { type: mimeType }), filename);
+    const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/media`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json().catch(() => ({}));
+    return data.id ? String(data.id) : null;
+  } catch {
+    return null;
+  }
+}
+async function sendWhatsAppReply(toPhone, text2, images) {
+  const { token, phoneId } = getEffectiveWhatsappCredentials();
   if (!token || !phoneId) {
     return { ok: false, error: "WHATSAPP_ACCESS_TOKEN \u09AC\u09BE WHATSAPP_PHONE_NUMBER_ID \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987\u0964" };
   }
-  const resp = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
+  const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -7687,12 +10122,84 @@ async function sendWhatsAppReply(toPhone, text) {
       messaging_product: "whatsapp",
       to: toPhone,
       type: "text",
-      text: { body: text }
+      text: { body: text2 }
     })
   });
   if (!resp.ok) {
     const errText = await resp.text();
     return { ok: false, error: `WhatsApp Graph API error (${resp.status}): ${errText.slice(0, 180)}` };
+  }
+  for (const img of (images || []).slice(0, 4)) {
+    try {
+      const parsed = parseDataUriOrLocalImage(img.url);
+      if (!parsed) continue;
+      if (parsed.kind === "remote") {
+        const imgResp = await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              messaging_product: "whatsapp",
+              to: toPhone,
+              type: "image",
+              image: { link: parsed.remoteUrl, caption: img.productName }
+            })
+          }
+        );
+        if (imgResp.ok) continue;
+        const dl = await downloadRemoteMediaToBase64(parsed.remoteUrl, void 0, "image");
+        if (!dl) continue;
+        const uploadedId = await uploadWhatsappMediaBuffer(
+          phoneId,
+          token,
+          Buffer.from(dl.base64, "base64"),
+          dl.mimeType,
+          `product.${extFromImageMime(dl.mimeType)}`
+        );
+        if (!uploadedId) continue;
+        await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            to: toPhone,
+            type: "image",
+            image: { id: uploadedId, caption: img.productName }
+          })
+        });
+      } else {
+        const uploadedId = await uploadWhatsappMediaBuffer(
+          phoneId,
+          token,
+          parsed.buffer,
+          parsed.mimeType,
+          parsed.filename
+        );
+        if (!uploadedId) continue;
+        await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            to: toPhone,
+            type: "image",
+            image: { id: uploadedId, caption: img.productName }
+          })
+        });
+      }
+    } catch (err) {
+      console.warn("WhatsApp product photo send failed:", err);
+    }
   }
   return { ok: true };
 }
@@ -7759,7 +10266,7 @@ async function fetchMetaSenderName(senderId, pageAccessToken) {
     return `\u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 ${senderId.slice(-4)}`;
   }
 }
-async function sendMessengerReply(recipientId, text, overrideToken, pageId) {
+async function sendMessengerReply(recipientId, text2, overrideToken, pageId, images) {
   const token = (overrideToken || process.env.MESSENGER_PAGE_ACCESS_TOKEN || "").trim();
   if (!token) {
     return { ok: false, error: "Page Access Token \u09B8\u09C7\u099F \u0995\u09B0\u09BE \u09A8\u09C7\u0987\u0964" };
@@ -7769,6 +10276,7 @@ async function sendMessengerReply(recipientId, text, overrideToken, pageId) {
     "https://graph.facebook.com/v21.0/me/messages"
   ] : ["https://graph.facebook.com/v21.0/me/messages"];
   let lastErr = "";
+  let activeEndpoint = "";
   for (const targetEndpoint of endpoints) {
     const resp = await fetch(targetEndpoint, {
       method: "POST",
@@ -7779,17 +10287,87 @@ async function sendMessengerReply(recipientId, text, overrideToken, pageId) {
       body: JSON.stringify({
         recipient: { id: recipientId },
         messaging_type: "RESPONSE",
-        message: { text }
+        message: { text: text2 }
       })
     });
     if (resp.ok) {
-      return { ok: true };
+      activeEndpoint = targetEndpoint;
+      break;
     }
     const errText = await resp.text();
     lastErr = `Meta Graph API error (${resp.status}): ${errText.slice(0, 220)}`;
     if (resp.status !== 400 && resp.status !== 404) break;
   }
-  return { ok: false, error: lastErr || "Meta Graph API \u09A5\u09C7\u0995\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" };
+  if (!activeEndpoint) {
+    return { ok: false, error: lastErr || "Meta Graph API \u09A5\u09C7\u0995\u09C7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" };
+  }
+  for (const img of (images || []).slice(0, 4)) {
+    try {
+      const parsed = parseDataUriOrLocalImage(img.url);
+      if (!parsed) continue;
+      recentBotMediaEchoIds.set(recipientId, Date.now());
+      if (parsed.kind === "remote") {
+        const imgResp = await fetch(activeEndpoint, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            recipient: { id: recipientId },
+            messaging_type: "RESPONSE",
+            message: {
+              attachment: {
+                type: "image",
+                payload: { url: parsed.remoteUrl, is_reusable: true }
+              }
+            }
+          })
+        });
+        if (imgResp.ok) continue;
+        const dl = await downloadRemoteMediaToBase64(parsed.remoteUrl, void 0, "image");
+        if (!dl) continue;
+        const form = new FormData();
+        form.append("recipient", JSON.stringify({ id: recipientId }));
+        form.append("messaging_type", "RESPONSE");
+        form.append(
+          "message",
+          JSON.stringify({ attachment: { type: "image", payload: { is_reusable: true } } })
+        );
+        form.append(
+          "filedata",
+          new Blob([new Uint8Array(Buffer.from(dl.base64, "base64"))], { type: dl.mimeType }),
+          `product.${extFromImageMime(dl.mimeType)}`
+        );
+        await fetch(activeEndpoint, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: form
+        });
+      } else {
+        const form = new FormData();
+        form.append("recipient", JSON.stringify({ id: recipientId }));
+        form.append("messaging_type", "RESPONSE");
+        form.append(
+          "message",
+          JSON.stringify({ attachment: { type: "image", payload: { is_reusable: true } } })
+        );
+        form.append(
+          "filedata",
+          new Blob([new Uint8Array(parsed.buffer)], { type: parsed.mimeType }),
+          parsed.filename
+        );
+        await fetch(activeEndpoint, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: form
+        });
+      }
+    } catch (err) {
+      console.warn("Messenger product photo send failed:", err);
+    }
+  }
+  return { ok: true };
 }
 function formatGeminiError(err) {
   const raw = err instanceof Error ? err.message : String(err);
@@ -7840,7 +10418,7 @@ function findWorkspaceByAccessToken(candidate) {
   for (const ws of store.workspaces) {
     if (ws.id === DEFAULT_WORKSPACE_ID || !isValidShopAccessToken(ws.accessToken)) continue;
     const storedBuf = Buffer.from(ws.accessToken.trim(), "utf-8");
-    if (storedBuf.length === candidateBuf.length && crypto2.timingSafeEqual(storedBuf, candidateBuf)) {
+    if (storedBuf.length === candidateBuf.length && crypto.timingSafeEqual(storedBuf, candidateBuf)) {
       matched = ws;
     }
   }
@@ -7921,6 +10499,17 @@ function requireDashboardAuth(minRole = "staff", blockShopLink = false) {
       res.status(403).json({ error: "\u098F\u0987 \u0995\u09BE\u099C\u099F\u09BF \u0995\u09B0\u09BE\u09B0 \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u0986\u09AA\u09A8\u09BE\u09B0 \u09B0\u09CB\u09B2\u09C7 \u09A8\u09C7\u0987\u0964" });
       return;
     }
+    if (role === "owner" && verified.email === PRIMARY_OWNER_EMAIL && store.ownerUid !== verified.uid) {
+      store.ownerUid = verified.uid;
+      saveStore();
+    }
+    const userSyncKey = `${verified.uid}:${verified.email}:${role}:${verified.name}`;
+    if (!syncedUserKeys.has(userSyncKey)) {
+      syncedUserKeys.add(userSyncKey);
+      void upsertAuthUser(verified.uid, verified.email, verified.name, role).catch(() => {
+        syncedUserKeys.delete(userSyncKey);
+      });
+    }
     req.authUser = verified;
     req.authRole = role;
     req.authViaShopLink = false;
@@ -7956,13 +10545,65 @@ function buildBootstrapResponse(role, viaShopLink = false, authWorkspace) {
     replyStats: store.replyStats,
     wholesaleConfig: normalizeWholesaleConfig(store.wholesaleConfig),
     inventoryConfig: normalizeInventoryConfig(store.inventoryConfig),
-    ...ROLE_RANK[effectiveRole] >= ROLE_RANK.admin ? { financeConfig: normalizeProfitLossConfig(store.financeConfig) } : {}
+    ...!viaShopLink && store.ownerUid ? { ownerUid: store.ownerUid } : {},
+    ...ROLE_RANK[effectiveRole] >= ROLE_RANK.admin ? {
+      financeConfig: normalizeProfitLossConfig(store.financeConfig),
+      auditLogs: Array.isArray(store.auditLogs) ? store.auditLogs.slice(0, MAX_AUDIT_LOGS) : []
+    } : {}
   };
+}
+function appendAuditLog(params) {
+  const authed = params.req;
+  const actorEmail = authed?.authUser?.email || authed?.authWorkspace?.ownerEmail || PRIMARY_OWNER_EMAIL;
+  const actorRole = authed?.authRole || "owner";
+  const entry = {
+    id: `aud-${Date.now().toString(36)}-${crypto.randomBytes(3).toString("hex")}`,
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+    area: params.area,
+    action: String(params.action || "updated").slice(0, 80),
+    actorEmail: String(actorEmail || "").slice(0, 160),
+    actorRole,
+    summary: String(params.summary || "\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u0995\u09B0\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7").slice(0, 500),
+    ...params.beforeSummary ? { beforeSummary: String(params.beforeSummary).slice(0, 800) } : {},
+    ...params.afterSummary ? { afterSummary: String(params.afterSummary).slice(0, 800) } : {}
+  };
+  if (!Array.isArray(store.auditLogs)) {
+    store.auditLogs = [];
+  }
+  store.auditLogs.unshift(entry);
+  if (store.auditLogs.length > MAX_AUDIT_LOGS) {
+    store.auditLogs = store.auditLogs.slice(0, MAX_AUDIT_LOGS);
+  }
+  return entry;
 }
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "12mb" }));
-  app.use("/api", (req, res, next) => {
+  app.use("/api", async (req, res, next) => {
+    try {
+      await ensureDbLoaded();
+    } catch (err) {
+      console.error("Initial PostgreSQL load failed:", err);
+      res.status(503).json({ error: "\u09A1\u09BE\u099F\u09BE\u09AC\u09C7\u09B8 \u09B8\u0982\u09AF\u09CB\u0997 \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4 \u09A8\u09AF\u09BC \u2014 \u098F\u0995\u099F\u09C1 \u09AA\u09B0\u09C7 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964" });
+      return;
+    }
+    if (req.method !== "GET" && req.method !== "HEAD" && req.path !== "/events") {
+      const origJson = res.json.bind(res);
+      res.json = ((body) => {
+        if (!dbDirtyPending) {
+          return origJson(body);
+        }
+        void flushStoreToDb().then(() => {
+          if (!res.headersSent) origJson(body);
+        }).catch((err) => {
+          console.error("PostgreSQL commit failed before HTTP response:", err);
+          if (!res.headersSent) {
+            res.status(500).json({ error: "\u09A1\u09BE\u099F\u09BE\u09AC\u09C7\u09B8\u09C7 \u09B8\u09C7\u09AD \u0995\u09B0\u09A4\u09C7 \u09B8\u09AE\u09B8\u09CD\u09AF\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 \u0986\u09AC\u09BE\u09B0 \u099A\u09C7\u09B7\u09CD\u099F\u09BE \u0995\u09B0\u09C1\u09A8\u0964" });
+          }
+        });
+        return res;
+      });
+    }
     const p = req.path;
     const isPublicOrTokenAuth = p.startsWith("/webhooks/") || p.startsWith("/mobile/") || p.startsWith("/app-update/") || p.startsWith("/phone-bridge/download/");
     if (isPublicOrTokenAuth) {
@@ -7980,12 +10621,34 @@ async function startServer() {
     } else if (p === "/sync/hydrate" || p === "/integrations/export-for-cloud" || p.startsWith("/backup")) {
       minRole = "admin";
       blockShopLink = true;
-    } else if (p === "/settings" || p === "/phone-bridge" || p === "/phone-bridge/rotate-token" || p === "/ai/parse-knowledge" || p === "/ai/apply-delivery-policy" || p === "/ai/apply-advanced-options" || p === "/ai/reset-memory" || p === "/ai/debug-moq" || p === "/wholesale" && req.method !== "GET" || p.startsWith("/inventory") && req.method !== "GET" || p.startsWith("/finance") || p.startsWith("/integrations") || p.startsWith("/products") && req.method !== "GET") {
+    } else if (p === "/settings" || p === "/phone-bridge" || p === "/phone-bridge/rotate-token" || p.startsWith("/meta-cloud/") && req.method !== "GET" || p === "/ai/parse-knowledge" || p === "/ai/apply-delivery-policy" || p === "/ai/apply-advanced-options" || p === "/ai/reset-memory" || p === "/ai/debug-moq" || p === "/wholesale" && req.method !== "GET" || p.startsWith("/inventory") && req.method !== "GET" || p.startsWith("/finance") || p.startsWith("/integrations") || p.startsWith("/products") && req.method !== "GET") {
       minRole = "admin";
     } else if (p === "/simulate" || p === "/logs" || p === "/orders/bulk-delete" || p.startsWith("/orders") && req.method === "DELETE" || p.startsWith("/escalations") && req.method === "DELETE") {
       minRole = "moderator";
     }
     void requireDashboardAuth(minRole, blockShopLink)(req, res, next);
+  });
+  app.get("/api/events", (_req, res) => {
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+    sseClients.add(res);
+    res.write(`data: ${JSON.stringify({ type: "hello", revision: storeRevision })}
+
+`);
+    const keepalive = setInterval(() => {
+      try {
+        res.write(": keepalive\n\n");
+      } catch {
+        clearInterval(keepalive);
+        sseClients.delete(res);
+      }
+    }, 25e3);
+    res.on("close", () => {
+      clearInterval(keepalive);
+      sseClients.delete(res);
+    });
   });
   app.get("/api/team", (_req, res) => {
     res.json({ teamMembers: store.teamMembers });
@@ -7997,7 +10660,7 @@ async function startServer() {
     const allowedRoles = ["admin", "moderator", "staff"];
     const role = allowedRoles.includes(b.role) ? b.role : "moderator";
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 Google \u0987\u09AE\u09C7\u0987\u09B2 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09A8\u0964" });
+      res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u0987\u09AE\u09C7\u0987\u09B2 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u09A6\u09BF\u09A8\u0964" });
       return;
     }
     if (email === PRIMARY_OWNER_EMAIL) {
@@ -8005,19 +10668,28 @@ async function startServer() {
       return;
     }
     const existingIdx = store.teamMembers.findIndex((m) => m.email.toLowerCase() === email);
+    const prevMember = existingIdx >= 0 ? store.teamMembers[existingIdx] : null;
     const member = {
       email,
-      displayName: displayName || email.split("@")[0],
+      displayName: displayName || prevMember?.displayName || email.split("@")[0],
       role,
       active: b.active !== false,
       addedBy: req.authUser?.email || PRIMARY_OWNER_EMAIL,
-      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      createdAt: prevMember?.createdAt || (/* @__PURE__ */ new Date()).toISOString()
     };
     if (existingIdx >= 0) {
       store.teamMembers[existingIdx] = member;
     } else {
       store.teamMembers.push(member);
     }
+    appendAuditLog({
+      area: "settings",
+      action: prevMember ? "team_update" : "team_add",
+      req,
+      summary: prevMember ? `\u099F\u09BF\u09AE \u09AE\u09C7\u09AE\u09CD\u09AC\u09BE\u09B0 \u0986\u09AA\u09A1\u09C7\u099F: ${member.displayName} (${member.role})` : `\u09A8\u09A4\u09C1\u09A8 \u099F\u09BF\u09AE \u09AE\u09C7\u09AE\u09CD\u09AC\u09BE\u09B0 \u09AF\u09C1\u0995\u09CD\u09A4: ${member.displayName} (${member.role})`,
+      beforeSummary: prevMember ? `${prevMember.displayName} \xB7 ${prevMember.role}` : void 0,
+      afterSummary: `${member.displayName} \xB7 ${member.role} (${email})`
+    });
     saveStore();
     res.status(201).json({ teamMembers: store.teamMembers });
   });
@@ -8027,7 +10699,17 @@ async function startServer() {
       res.status(400).json({ error: "\u09AE\u09C2\u09B2 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8\u0995\u09C7 \u09AE\u09C1\u099B\u09C7 \u09AB\u09C7\u09B2\u09BE \u09AF\u09BE\u09AC\u09C7 \u09A8\u09BE\u0964" });
       return;
     }
+    const removed = store.teamMembers.find((m) => m.email.toLowerCase() === email);
     store.teamMembers = store.teamMembers.filter((m) => m.email.toLowerCase() !== email);
+    if (removed) {
+      appendAuditLog({
+        area: "settings",
+        action: "team_remove",
+        req,
+        summary: `\u099F\u09BF\u09AE \u09AE\u09C7\u09AE\u09CD\u09AC\u09BE\u09B0 \u0985\u09AA\u09B8\u09BE\u09B0\u09A3: ${removed.displayName}`,
+        beforeSummary: `${removed.displayName} \xB7 ${removed.role} (${email})`
+      });
+    }
     saveStore();
     res.json({ teamMembers: store.teamMembers });
   });
@@ -8049,7 +10731,7 @@ async function startServer() {
     }
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const ws = normalizeWorkspace({
-      id: `shop-${crypto2.randomBytes(4).toString("hex")}`,
+      id: `shop-${crypto.randomBytes(4).toString("hex")}`,
       name,
       ownerEmail,
       createdAt: nowIso,
@@ -8324,7 +11006,7 @@ async function startServer() {
       const localWsTime = store.wholesaleConfig?.updatedAt ? Date.parse(store.wholesaleConfig.updatedAt) || 0 : 0;
       const cloudWsTime = incomingWs.updatedAt ? Date.parse(incomingWs.updatedAt) || 0 : 0;
       const hasLocalItems = Array.isArray(store.wholesaleConfig?.items) && store.wholesaleConfig.items.length > 0;
-      if (!hasLocalItems || cloudWsTime >= localWsTime || mode === "restore") {
+      if (!hasLocalItems || !localWsTime || cloudWsTime > localWsTime || mode === "restore") {
         store.wholesaleConfig = incomingWs;
       }
     }
@@ -8334,9 +11016,35 @@ async function startServer() {
       const cloudInvTime = incomingInv.updatedAt ? Date.parse(incomingInv.updatedAt) || 0 : 0;
       const localInv = normalizeInventoryConfig(store.inventoryConfig);
       const hasLocalInv = localInv.suppliers.length > 0 || localInv.purchases.length > 0 || localInv.itemStates.length > 0 || localInv.movements.length > 0 || localInv.returns.length > 0 || (localInv.orderPurchases?.length || 0) > 0;
-      if (!hasLocalInv || cloudInvTime >= localInvTime || mode === "restore") {
+      if (!hasLocalInv || !localInvTime || cloudInvTime > localInvTime || mode === "restore") {
         store.inventoryConfig = incomingInv;
       }
+    }
+    if (b.financeConfig && typeof b.financeConfig === "object") {
+      const incomingFin = normalizeProfitLossConfig(b.financeConfig);
+      const localFinTime = store.financeConfig?.updatedAt ? Date.parse(store.financeConfig.updatedAt) || 0 : 0;
+      const cloudFinTime = incomingFin.updatedAt ? Date.parse(incomingFin.updatedAt) || 0 : 0;
+      const localFin = normalizeProfitLossConfig(store.financeConfig);
+      const hasLocalFin = Object.keys(localFin.dailyEntries || {}).length > 0 || Object.keys(localFin.orderOverrides || {}).length > 0 || Object.keys(localFin.productCostOverrides || {}).length > 0 || Boolean(localFinTime);
+      if (!hasLocalFin || !localFinTime || cloudFinTime > localFinTime || mode === "restore") {
+        store.financeConfig = incomingFin;
+      }
+    }
+    if (Array.isArray(b.auditLogs) && b.auditLogs.length > 0) {
+      const map = /* @__PURE__ */ new Map();
+      for (const entry of b.auditLogs) {
+        if (entry && typeof entry.id === "string" && entry.id.trim()) {
+          map.set(entry.id, entry);
+        }
+      }
+      if (mode !== "restore") {
+        for (const entry of Array.isArray(store.auditLogs) ? store.auditLogs : []) {
+          if (entry && typeof entry.id === "string" && !map.has(entry.id)) {
+            map.set(entry.id, entry);
+          }
+        }
+      }
+      store.auditLogs = Array.from(map.values()).sort((a, z) => String(z.timestamp || "").localeCompare(String(a.timestamp || ""))).slice(0, MAX_AUDIT_LOGS);
     }
     if (b.integrations && typeof b.integrations === "object") {
       const incomingInt = normalizeExternalIntegrations(b.integrations);
@@ -8370,14 +11078,16 @@ async function startServer() {
       const cloudNameIsReal = !isDefaultShopName(incomingSettings.shopName);
       const localPhoneIsDefault = isDefaultPhone(store.settings.orderPhone);
       const cloudPhoneIsReal = !isDefaultPhone(incomingSettings.orderPhone);
-      const useCloudSettings = mode === "restore" || !localUpdatedAt || localNameIsDefault && cloudNameIsReal || cloudUpdatedAt >= localUpdatedAt;
+      const localUpdatedMs = localUpdatedAt ? Date.parse(localUpdatedAt) || 0 : 0;
+      const cloudUpdatedMs = cloudUpdatedAt ? Date.parse(cloudUpdatedAt) || 0 : 0;
+      const useCloudSettings = mode === "restore" || !localUpdatedMs || localNameIsDefault && cloudNameIsReal && cloudUpdatedMs >= localUpdatedMs || cloudUpdatedMs > localUpdatedMs;
       if (useCloudSettings) {
         store.settings = {
           ...store.settings,
           ...incomingSettings,
-          shopName: cloudNameIsReal ? String(incomingSettings.shopName).trim() : localNameIsDefault ? store.settings.shopName : store.settings.shopName,
+          shopName: cloudNameIsReal ? String(incomingSettings.shopName).trim() : store.settings.shopName,
           orderPhone: cloudPhoneIsReal ? String(incomingSettings.orderPhone).trim() : localPhoneIsDefault ? String(incomingSettings.orderPhone || "").trim() : store.settings.orderPhone,
-          knowledgeParagraph: cloudKnowledge || localKnowledge,
+          knowledgeParagraph: typeof incomingSettings.knowledgeParagraph === "string" && cloudUpdatedMs > localUpdatedMs ? cloudKnowledge || localKnowledge : cloudKnowledge || localKnowledge,
           quickReplies: cloudQuickCount > 0 ? incomingSettings.quickReplies : store.settings.quickReplies || [],
           preferredAiOrder: Array.isArray(incomingSettings.preferredAiOrder) && incomingSettings.preferredAiOrder.length > 0 ? incomingSettings.preferredAiOrder : store.settings.preferredAiOrder || [
             "gemini",
@@ -8422,7 +11132,12 @@ async function startServer() {
               courierName: winner.courierName || loser.courierName || "",
               trackingCode: winner.trackingCode || loser.trackingCode || "",
               consignmentId: winner.consignmentId || loser.consignmentId || "",
-              courierStatus: winner.courierStatus || loser.courierStatus || ""
+              courierStatus: winner.courierStatus || loser.courierStatus || "",
+              courierBookedAt: winner.courierBookedAt || loser.courierBookedAt || "",
+              advanceAmount: typeof winner.advanceAmount === "number" && winner.advanceAmount > 0 ? winner.advanceAmount : loser.advanceAmount ?? 0,
+              paymentType: winner.paymentType || loser.paymentType || "cod",
+              paymentMethod: winner.paymentMethod || loser.paymentMethod || "cod",
+              codAmount: typeof winner.codAmount === "number" ? winner.codAmount : loser.codAmount
             });
           }
         }
@@ -8624,7 +11339,7 @@ async function startServer() {
   app.post("/api/phone-bridge/rotate-token", (_req, res) => {
     store.phoneBridge = {
       ...store.phoneBridge,
-      pairingToken: crypto2.randomBytes(12).toString("hex"),
+      pairingToken: crypto.randomBytes(12).toString("hex"),
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     saveStore();
@@ -8829,7 +11544,7 @@ class BartaNotificationService : NotificationListenerService() {
       });
       const latencyMs = Date.now() - startedAt;
       const logEntry = {
-        id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+        id: `log-${crypto.randomUUID().slice(0, 8)}`,
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
         platform,
         source: "simulator",
@@ -8882,6 +11597,8 @@ class BartaNotificationService : NotificationListenerService() {
       };
       res.json({
         log: logEntry,
+        replyImages: result.replyImages || [],
+        mediaSummary: result.mediaSummary || null,
         webhookPayload: sampleWebhookPayload
       });
     } catch (err) {
@@ -8894,9 +11611,28 @@ class BartaNotificationService : NotificationListenerService() {
     res.json(getPublicMetaCloudStatus());
   });
   app.post("/api/meta-cloud/rotate-verify-token", (_req, res) => {
-    store.metaCloud.verifyToken = `barta_${crypto2.randomBytes(12).toString("hex")}`;
+    store.metaCloud.verifyToken = `barta_${crypto.randomBytes(12).toString("hex")}`;
     saveStore();
     res.json(getPublicMetaCloudStatus());
+  });
+  app.post("/api/meta-cloud/whatsapp-connect", (req, res) => {
+    if (req.body?.clear) {
+      store.metaCloud.whatsappPhoneNumberId = "";
+      store.metaCloud.whatsappAccessToken = "";
+      saveStore();
+      res.json({ ok: true, status: getPublicMetaCloudStatus() });
+      return;
+    }
+    const phoneNumberId = typeof req.body?.phoneNumberId === "string" ? req.body.phoneNumberId.replace(/\D/g, "").trim() : "";
+    const accessToken = typeof req.body?.accessToken === "string" ? req.body.accessToken.trim() : "";
+    if (phoneNumberId.length < 6 || accessToken.length < 20) {
+      res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 WhatsApp Phone Number ID \u0993 Permanent Access Token \u09A6\u09BF\u09A8\u0964" });
+      return;
+    }
+    store.metaCloud.whatsappPhoneNumberId = phoneNumberId;
+    store.metaCloud.whatsappAccessToken = accessToken;
+    saveStore();
+    res.json({ ok: true, status: getPublicMetaCloudStatus() });
   });
   app.post("/api/meta-cloud/connect-token", async (req, res) => {
     const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
@@ -9081,22 +11817,59 @@ class BartaNotificationService : NotificationListenerService() {
       if (nowMs - seenAt > 10 * 60 * 1e3) recentMetaMessageIds.delete(mid);
     }
     if (body.object === "whatsapp_business_account" && Array.isArray(body.entry)) {
+      const waCreds = getEffectiveWhatsappCredentials();
       for (const entry of body.entry) {
         const changes = Array.isArray(entry?.changes) ? entry.changes : [];
         for (const change of changes) {
           const messages = Array.isArray(change?.value?.messages) ? change.value.messages : [];
           const contacts = Array.isArray(change?.value?.contacts) ? change.value.contacts : [];
           for (const msg of messages) {
-            if (msg?.type !== "text" || !msg?.text?.body || !msg?.from) continue;
+            if (!msg?.from) continue;
             const mid = msg?.id ? String(msg.id) : "";
             if (mid && recentMetaMessageIds.has(mid)) continue;
+            const msgType = String(msg?.type || "");
+            let textBody = "";
+            let mediaType = "text";
+            let mediaIdToDownload = "";
+            let mediaMimeHint = "";
+            if (msgType === "text" && msg?.text?.body) {
+              textBody = String(msg.text.body).slice(0, 1e3);
+            } else if (msgType === "interactive") {
+              textBody = String(
+                msg?.interactive?.button_reply?.title || msg?.interactive?.list_reply?.title || ""
+              ).slice(0, 1e3);
+            } else if (msgType === "button") {
+              textBody = String(msg?.button?.text || msg?.button?.payload || "").slice(0, 1e3);
+            } else if (msgType === "image" && msg?.image?.id) {
+              mediaType = "image";
+              mediaIdToDownload = String(msg.image.id);
+              mediaMimeHint = String(msg.image.mime_type || "image/jpeg");
+              textBody = String(msg.image.caption || "").trim().slice(0, 1e3) || "[\u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]";
+            } else if (msgType === "audio" && msg?.audio?.id) {
+              mediaType = "voice";
+              mediaIdToDownload = String(msg.audio.id);
+              mediaMimeHint = String(msg.audio.mime_type || "audio/ogg");
+              textBody = "[\u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]";
+            } else if (msgType === "document" && msg?.document?.id) {
+              const docMime = String(msg.document.mime_type || "").toLowerCase();
+              if (docMime.startsWith("image/") || docMime.startsWith("audio/")) {
+                mediaType = docMime.startsWith("audio/") ? "voice" : "image";
+                mediaIdToDownload = String(msg.document.id);
+                mediaMimeHint = docMime;
+                textBody = String(msg.document.caption || "").trim().slice(0, 1e3) || (mediaType === "voice" ? "[\u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]" : "[\u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]");
+              } else {
+                continue;
+              }
+            } else {
+              continue;
+            }
+            if (!textBody) continue;
             if (mid) recentMetaMessageIds.set(mid, Date.now());
             const senderPhone = normalizeBdPhoneLocal(String(msg.from)) || String(msg.from);
             const rawWaProfileName = cleanProfileNameText(String(contacts[0]?.profile?.name || ""));
             const waProfileName = rawWaProfileName && !isPhoneLikeName(rawWaProfileName) ? rawWaProfileName : "";
             const senderClean = cleanCustomerNameAndPhone(waProfileName || senderPhone, senderPhone, waProfileName);
             const senderName = senderClean.displayName;
-            const textBody = String(msg.text.body).slice(0, 1e3);
             const waConvKey = `wa-cloud:${senderPhone}`;
             const pauseState = isCustomerAiPaused(waConvKey, senderName, senderPhone);
             if (pauseState.paused) {
@@ -9104,10 +11877,11 @@ class BartaNotificationService : NotificationListenerService() {
                 displayName: senderName,
                 profileName: waProfileName || void 0,
                 platform: "whatsapp",
-                phone: senderPhone
+                phone: senderPhone,
+                mediaType
               });
               appendLog({
-                id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+                id: `log-${crypto.randomUUID().slice(0, 8)}`,
                 timestamp: (/* @__PURE__ */ new Date()).toISOString(),
                 platform: "whatsapp",
                 source: "meta_webhook",
@@ -9124,22 +11898,43 @@ class BartaNotificationService : NotificationListenerService() {
             }
             const startedAt = Date.now();
             try {
+              let mediaBase64;
+              let mediaMimeType;
+              if (mediaIdToDownload && waCreds.token) {
+                const dl = await downloadWhatsAppMedia(
+                  mediaIdToDownload,
+                  waCreds.token,
+                  mediaType === "voice" ? "audio" : "image"
+                );
+                if (dl) {
+                  mediaBase64 = dl.base64;
+                  mediaMimeType = dl.mimeType || mediaMimeHint;
+                }
+              }
               const generated = await generateProductReply(textBody, "whatsapp", senderName, {
                 conversationKey: waConvKey,
                 source: "phone_notification",
                 recordMemory: true,
                 autoCreateOrder: true,
                 phone: senderPhone,
-                profileName: waProfileName || void 0
+                profileName: waProfileName || void 0,
+                mediaBase64,
+                mediaMimeType,
+                mediaType
               });
-              const sendRes = await sendWhatsAppReply(senderPhone, generated.reply);
+              const sendRes = await sendWhatsAppReply(
+                senderPhone,
+                generated.reply,
+                generated.replyImages
+              );
+              const loggedMessage = generated.mediaSummary ? `${mediaType === "voice" ? "[\u09AD\u09AF\u09BC\u09C7\u09B8]" : "[\u099B\u09AC\u09BF]"} ${generated.mediaSummary}` : textBody;
               appendLog({
-                id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+                id: `log-${crypto.randomUUID().slice(0, 8)}`,
                 timestamp: (/* @__PURE__ */ new Date()).toISOString(),
                 platform: "whatsapp",
                 source: "meta_webhook",
                 senderName,
-                customerMessage: textBody,
+                customerMessage: loggedMessage,
                 replyMessage: generated.reply,
                 matchedProductId: generated.matchedProductId,
                 matchedProductName: generated.matchedProductName,
@@ -9152,7 +11947,7 @@ class BartaNotificationService : NotificationListenerService() {
               console.error("WhatsApp webhook processing error:", err);
               const { message: errMsg } = formatGeminiError(err);
               appendLog({
-                id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+                id: `log-${crypto.randomUUID().slice(0, 8)}`,
                 timestamp: (/* @__PURE__ */ new Date()).toISOString(),
                 platform: "whatsapp",
                 source: "meta_webhook",
@@ -9199,9 +11994,13 @@ class BartaNotificationService : NotificationListenerService() {
             for (const [k, t] of recentBotEchoKeys) {
               if (nowEcho - t > 6e4) recentBotEchoKeys.delete(k);
             }
-            const isBotOwnEcho = Boolean(echoSig && recentBotEchoKeys.has(echoSig));
-            if (isBotOwnEcho) {
-              recentBotEchoKeys.delete(echoSig);
+            for (const [k, t] of recentBotMediaEchoIds) {
+              if (nowEcho - t > 45e3) recentBotMediaEchoIds.delete(k);
+            }
+            const isBotTextEcho = Boolean(echoText && recentBotEchoKeys.has(echoSig));
+            const isBotMediaEcho = Boolean(!echoText && echoRecipientId && recentBotMediaEchoIds.has(echoRecipientId));
+            if (isBotTextEcho || isBotMediaEcho) {
+              if (isBotTextEcho) recentBotEchoKeys.delete(echoSig);
               store.metaCloud.lastWebhookSummary = "\u09AA\u09C7\u0987\u099C\u09C7\u09B0 \u0987\u0995\u09CB \u0987\u09AD\u09C7\u09A8\u09CD\u099F \u098F\u09B8\u09C7\u099B\u09C7 (\u09AC\u099F\u09C7\u09B0 \u09A8\u09BF\u099C\u09C7\u09B0 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987)\u0964";
               saveStore();
               continue;
@@ -9233,9 +12032,21 @@ class BartaNotificationService : NotificationListenerService() {
           }
           const mid = event?.message?.mid ? String(event.message.mid) : "";
           if (mid && recentMetaMessageIds.has(mid)) continue;
-          if (mid) recentMetaMessageIds.set(mid, Date.now());
           const senderId = event?.sender?.id ? String(event.sender.id) : "";
-          const textBody = event?.message?.text ? String(event.message.text).slice(0, 1e3) : "";
+          const rawAttachments = Array.isArray(event?.message?.attachments) ? event.message.attachments : [];
+          const isThumbsUpSticker = !event?.message?.text && (event?.message?.sticker_id === 369239263222822 || rawAttachments.every(
+            (a) => a?.payload?.sticker_id === 369239263222822 || a?.type === "fallback"
+          ));
+          const mediaAttachment = rawAttachments.find(
+            (a) => a?.payload?.url && (a.type === "image" || a.type === "audio" || a.type === "file") && a.payload?.sticker_id !== 369239263222822
+          );
+          const detectedMediaType = mediaAttachment?.type === "audio" ? "voice" : mediaAttachment?.type === "image" ? "image" : "text";
+          let textBody = String(
+            event?.message?.text || event?.message?.quick_reply?.payload || ""
+          ).trim().slice(0, 1e3);
+          if (!textBody && mediaAttachment && !isThumbsUpSticker) {
+            textBody = detectedMediaType === "voice" ? "[\u09AD\u09AF\u09BC\u09C7\u09B8 \u09AE\u09C7\u09B8\u09C7\u099C \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]" : "[\u099B\u09AC\u09BF \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7]";
+          }
           if (!senderId || !textBody) {
             if (item.viaStandby) {
               store.metaCloud.lastWebhookSummary = "Standby \u0987\u09AD\u09C7\u09A8\u09CD\u099F \u098F\u09B8\u09C7\u099B\u09C7 (Meta Business Suite Handover Protocol)\u0964";
@@ -9243,6 +12054,7 @@ class BartaNotificationService : NotificationListenerService() {
             }
             continue;
           }
+          if (mid) recentMetaMessageIds.set(mid, Date.now());
           if (connectedPage && senderId === connectedPage.id) continue;
           if (connectedPage) {
             connectedPage.lastEventAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -9256,10 +12068,11 @@ class BartaNotificationService : NotificationListenerService() {
           if (pauseState.paused) {
             appendCustomerOnlyMessage(pageConvKey, textBody, {
               displayName: customerName,
-              platform: "messenger"
+              platform: "messenger",
+              mediaType: detectedMediaType
             });
             appendLog({
-              id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+              id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: (/* @__PURE__ */ new Date()).toISOString(),
               platform: "messenger",
               source: "meta_webhook",
@@ -9275,18 +12088,35 @@ class BartaNotificationService : NotificationListenerService() {
             continue;
           }
           try {
+            let mediaBase64;
+            let mediaMimeType;
+            if (mediaAttachment?.payload?.url) {
+              const dl = await downloadRemoteMediaToBase64(
+                mediaAttachment.payload.url,
+                void 0,
+                detectedMediaType === "voice" ? "audio" : "image"
+              );
+              if (dl) {
+                mediaBase64 = dl.base64;
+                mediaMimeType = dl.mimeType;
+              }
+            }
             const generated = await generateProductReply(textBody, "messenger", customerName, {
               conversationKey: pageConvKey,
               source: "phone_notification",
               recordMemory: true,
-              autoCreateOrder: true
+              autoCreateOrder: true,
+              mediaBase64,
+              mediaMimeType,
+              mediaType: detectedMediaType
             });
             recentBotEchoKeys.set(`${senderId}|${generated.reply.trim().slice(0, 60)}`, Date.now());
             const sendRes = await sendMessengerReply(
               senderId,
               generated.reply,
               effectivePageToken,
-              connectedPage?.id
+              connectedPage?.id,
+              generated.replyImages
             );
             store.metaCloud.lastWebhookSummary = sendRes.ok ? `\u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7: ${customerName}${item.viaStandby ? " (standby)" : ""}` : `\u09B0\u09BF\u09AA\u09CD\u09B2\u09BE\u0987 \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5 (${customerName}${item.viaStandby ? ", standby" : ""}): ${sendRes.error || "\u0985\u099C\u09BE\u09A8\u09BE \u09A4\u09CD\u09B0\u09C1\u099F\u09BF"}`;
             if (connectedPage) {
@@ -9294,13 +12124,14 @@ class BartaNotificationService : NotificationListenerService() {
               connectedPage.lastError = sendRes.ok ? null : sendRes.error || null;
             }
             saveStore();
+            const loggedMessage = generated.mediaSummary ? `${detectedMediaType === "voice" ? "[\u09AD\u09AF\u09BC\u09C7\u09B8]" : "[\u099B\u09AC\u09BF]"} ${generated.mediaSummary}` : textBody;
             appendLog({
-              id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+              id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: (/* @__PURE__ */ new Date()).toISOString(),
               platform: "messenger",
               source: "meta_webhook",
               senderName: displaySender,
-              customerMessage: textBody,
+              customerMessage: loggedMessage,
               replyMessage: generated.reply,
               matchedProductId: generated.matchedProductId,
               matchedProductName: generated.matchedProductName,
@@ -9318,7 +12149,7 @@ class BartaNotificationService : NotificationListenerService() {
             }
             saveStore();
             appendLog({
-              id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+              id: `log-${crypto.randomUUID().slice(0, 8)}`,
               timestamp: (/* @__PURE__ */ new Date()).toISOString(),
               platform: "messenger",
               source: "meta_webhook",
@@ -9490,7 +12321,7 @@ class BartaNotificationService : NotificationListenerService() {
           platform
         });
         appendLog({
-          id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+          id: `log-${crypto.randomUUID().slice(0, 8)}`,
           timestamp: (/* @__PURE__ */ new Date()).toISOString(),
           platform,
           source: "phone_notification",
@@ -9553,7 +12384,7 @@ class BartaNotificationService : NotificationListenerService() {
         senderLastReplyAt.set(senderKey, doneAt);
       }
       appendLog({
-        id: `log-${crypto2.randomUUID().slice(0, 8)}`,
+        id: `log-${crypto.randomUUID().slice(0, 8)}`,
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
         platform,
         source: "phone_notification",
@@ -9573,6 +12404,7 @@ class BartaNotificationService : NotificationListenerService() {
       res.json({
         reply: generated.reply,
         matchedProductName: generated.matchedProductName,
+        replyImages: generated.replyImages || [],
         intent: generated.intent,
         createdOrderCode: generated.createdOrder?.orderCode ?? null,
         escalationCategory: generated.escalationCategory ?? "none",
@@ -9593,8 +12425,9 @@ class BartaNotificationService : NotificationListenerService() {
       res.status(400).json({ error: "\u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F\u09C7\u09B0 \u09A8\u09BE\u09AE \u098F\u09AC\u0982 \u09B8\u09A0\u09BF\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF \u09AA\u09CD\u09B0\u09A6\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
       return;
     }
+    const imgFields = sanitizeProductImageFields(b);
     const newProduct = {
-      id: `prod-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `prod-${crypto.randomUUID().slice(0, 8)}`,
       name: name.slice(0, 120),
       sku: String(b.sku || `SKU-${Math.floor(1e3 + Math.random() * 9e3)}`).trim().slice(0, 40),
       category: String(b.category || "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3").trim().slice(0, 60),
@@ -9603,9 +12436,16 @@ class BartaNotificationService : NotificationListenerService() {
       inStock: b.inStock !== void 0 ? Boolean(b.inStock) : stock > 0,
       shortDescription: String(b.shortDescription || "").trim().slice(0, 500),
       variants: String(b.variants || "").trim().slice(0, 200),
-      imageUrl: typeof b.imageUrl === "string" && b.imageUrl.startsWith("/") ? b.imageUrl : void 0
+      ...imgFields
     };
     store.products.unshift(newProduct);
+    appendAuditLog({
+      area: "products",
+      action: "create",
+      req,
+      summary: `\u09A8\u09A4\u09C1\u09A8 \u09AA\u09A3\u09CD\u09AF \u09AF\u09CB\u0997: ${newProduct.name}`,
+      afterSummary: `\u09A6\u09BE\u09AE \u09F3${newProduct.price}, \u09B8\u09CD\u099F\u0995 ${newProduct.stock}`
+    });
     saveStore();
     res.status(201).json(newProduct);
   });
@@ -9623,6 +12463,7 @@ class BartaNotificationService : NotificationListenerService() {
       res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF \u09AA\u09CD\u09B0\u09A6\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
       return;
     }
+    const imgFields = sanitizeProductImageFields(b, existing);
     const updated = {
       ...existing,
       name: typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 120) : existing.name,
@@ -9632,14 +12473,26 @@ class BartaNotificationService : NotificationListenerService() {
       stock: Math.max(0, Math.round(Number.isNaN(stock) ? existing.stock : stock)),
       inStock: b.inStock !== void 0 ? Boolean(b.inStock) : existing.inStock,
       shortDescription: typeof b.shortDescription === "string" ? b.shortDescription.trim().slice(0, 500) : existing.shortDescription,
-      variants: typeof b.variants === "string" ? b.variants.trim().slice(0, 200) : existing.variants
+      variants: typeof b.variants === "string" ? b.variants.trim().slice(0, 200) : existing.variants,
+      ...imgFields
     };
     store.products[idx] = updated;
+    if (existing.price !== updated.price || existing.stock !== updated.stock || existing.inStock !== updated.inStock || existing.name !== updated.name) {
+      appendAuditLog({
+        area: "products",
+        action: "update",
+        req,
+        summary: `\u09AA\u09A3\u09CD\u09AF \u0986\u09AA\u09A1\u09C7\u099F: ${updated.name}`,
+        beforeSummary: `\u09A8\u09BE\u09AE: ${existing.name}, \u09A6\u09BE\u09AE \u09F3${existing.price}, \u09B8\u09CD\u099F\u0995 ${existing.stock}${existing.inStock ? " (\u0987\u09A8 \u09B8\u09CD\u099F\u0995)" : " (\u0986\u0989\u099F)"}`,
+        afterSummary: `\u09A8\u09BE\u09AE: ${updated.name}, \u09A6\u09BE\u09AE \u09F3${updated.price}, \u09B8\u09CD\u099F\u0995 ${updated.stock}${updated.inStock ? " (\u0987\u09A8 \u09B8\u09CD\u099F\u0995)" : " (\u0986\u0989\u099F)"}`
+      });
+    }
     saveStore();
     res.json(updated);
   });
   app.delete("/api/products/:id", (req, res) => {
     const targetId = String(req.params.id || "").trim();
+    const targetProd = store.products.find((p) => p.id === targetId);
     const before = store.products.length;
     store.products = store.products.filter((p) => p.id !== targetId);
     if (store.products.length === before) {
@@ -9649,6 +12502,13 @@ class BartaNotificationService : NotificationListenerService() {
     store.deletedProductIds = Array.from(
       /* @__PURE__ */ new Set([...store.deletedProductIds || [], targetId])
     ).slice(-500);
+    appendAuditLog({
+      area: "products",
+      action: "delete",
+      req,
+      summary: `\u09AA\u09A3\u09CD\u09AF \u09AE\u09C1\u099B\u09C7 \u09AB\u09C7\u09B2\u09BE: ${targetProd?.name || targetId}`,
+      beforeSummary: targetProd ? `\u09A6\u09BE\u09AE \u09F3${targetProd.price}, \u09B8\u09CD\u099F\u0995 ${targetProd.stock}` : void 0
+    });
     saveStore();
     res.json({ ok: true });
   });
@@ -9659,11 +12519,19 @@ class BartaNotificationService : NotificationListenerService() {
       res.status(400).json({ error: "\u09AE\u09C1\u099B\u09A4\u09C7 \u0985\u09A8\u09CD\u09A4\u09A4 \u098F\u0995\u099F\u09BF \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u0995\u09B0\u09C1\u09A8\u0964" });
       return;
     }
-    const deletedIds = store.products.filter((p) => idSet.has(p.id)).map((p) => p.id);
+    const deletedProds = store.products.filter((p) => idSet.has(p.id));
+    const deletedIds = deletedProds.map((p) => p.id);
     store.products = store.products.filter((p) => !idSet.has(p.id));
     store.deletedProductIds = Array.from(
       /* @__PURE__ */ new Set([...store.deletedProductIds || [], ...deletedIds])
     ).slice(-500);
+    appendAuditLog({
+      area: "products",
+      action: "bulk_delete",
+      req,
+      summary: `\u098F\u0995\u09B8\u09BE\u09A5\u09C7 ${deletedIds.length}\u099F\u09BF \u09AA\u09A3\u09CD\u09AF \u09AE\u09C1\u099B\u09C7 \u09AB\u09C7\u09B2\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7`,
+      beforeSummary: deletedProds.slice(0, 8).map((p) => p.name).join(", ")
+    });
     saveStore();
     res.json({ ok: true, deletedIds, deletedCount: deletedIds.length, products: store.products });
   });
@@ -9732,11 +12600,11 @@ class BartaNotificationService : NotificationListenerService() {
       orderPhone: typeof b.orderPhone === "string" ? normalizePhoneField(b.orderPhone) : store.settings.orderPhone,
       replyTone: tone,
       fallbackInstruction: typeof b.fallbackInstruction === "string" ? b.fallbackInstruction.trim().slice(0, 1200) : store.settings.fallbackInstruction,
-      knowledgeParagraph: typeof b.knowledgeParagraph === "string" ? b.knowledgeParagraph.trim().slice(0, 1e4) : store.settings.knowledgeParagraph || "",
+      knowledgeParagraph: typeof b.knowledgeParagraph === "string" ? b.knowledgeParagraph.trim().slice(0, 16e3) : store.settings.knowledgeParagraph || "",
       autoReplyEnabled: b.autoReplyEnabled !== void 0 ? Boolean(b.autoReplyEnabled) : store.settings.autoReplyEnabled,
       zeroTokenEnabled: b.zeroTokenEnabled !== void 0 ? Boolean(b.zeroTokenEnabled) : store.settings.zeroTokenEnabled !== false,
       quickReplies: Array.isArray(b.quickReplies) ? b.quickReplies.slice(0, 80).map((r) => ({
-        id: typeof r.id === "string" && r.id.trim() ? r.id.trim().slice(0, 40) : `qr-${crypto2.randomUUID().slice(0, 6)}`,
+        id: typeof r.id === "string" && r.id.trim() ? r.id.trim().slice(0, 40) : `qr-${crypto.randomUUID().slice(0, 6)}`,
         keywords: String(r.keywords || "").trim().slice(0, 200),
         reply: String(r.reply || "").trim().slice(0, 800),
         enabled: r.enabled !== false
@@ -9748,14 +12616,58 @@ class BartaNotificationService : NotificationListenerService() {
     };
     const policyChanged = prevPolicySnapshot.knowledgeParagraph !== (store.settings.knowledgeParagraph || "") || prevPolicySnapshot.fallbackInstruction !== store.settings.fallbackInstruction || prevPolicySnapshot.replyTone !== store.settings.replyTone || prevPolicySnapshot.deliveryInsideDhaka !== store.settings.deliveryInsideDhaka || prevPolicySnapshot.deliveryOutsideDhaka !== store.settings.deliveryOutsideDhaka || prevPolicySnapshot.deliveryTime !== store.settings.deliveryTime || prevPolicySnapshot.paymentMethods !== store.settings.paymentMethods;
     if (policyChanged) {
-      conversationMemory.clear();
+      const changedParts = [];
+      if (prevPolicySnapshot.deliveryInsideDhaka !== store.settings.deliveryInsideDhaka) {
+        changedParts.push(`\u09A2\u09BE\u0995\u09BE \u099A\u09BE\u09B0\u09CD\u099C \u09F3${prevPolicySnapshot.deliveryInsideDhaka}\u2192\u09F3${store.settings.deliveryInsideDhaka}`);
+      }
+      if (prevPolicySnapshot.deliveryOutsideDhaka !== store.settings.deliveryOutsideDhaka) {
+        changedParts.push(`\u09AC\u09BE\u0987\u09B0\u09C7 \u099A\u09BE\u09B0\u09CD\u099C \u09F3${prevPolicySnapshot.deliveryOutsideDhaka}\u2192\u09F3${store.settings.deliveryOutsideDhaka}`);
+      }
+      if (prevPolicySnapshot.knowledgeParagraph !== (store.settings.knowledgeParagraph || "")) {
+        changedParts.push(
+          `AI \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE \u0986\u09AA\u09A1\u09C7\u099F (${prevPolicySnapshot.knowledgeParagraph.length}\u2192${(store.settings.knowledgeParagraph || "").length} \u0985\u0995\u09CD\u09B7\u09B0)`
+        );
+      }
+      if (prevPolicySnapshot.fallbackInstruction !== store.settings.fallbackInstruction) {
+        changedParts.push("\u09AB\u09B2\u09AC\u09CD\u09AF\u09BE\u0995 \u09A8\u09BF\u09B0\u09CD\u09A6\u09C7\u09B6\u09A8\u09BE \u0986\u09AA\u09A1\u09C7\u099F");
+      }
+      if (prevPolicySnapshot.replyTone !== store.settings.replyTone) {
+        changedParts.push(`\u099F\u09CB\u09A8 ${prevPolicySnapshot.replyTone}\u2192${store.settings.replyTone}`);
+      }
+      appendAuditLog({
+        area: "settings",
+        action: "update",
+        req,
+        summary: changedParts.length ? `\u09B8\u09C7\u099F\u09BF\u0982\u09B8 \u0986\u09AA\u09A1\u09C7\u099F: ${changedParts.join(", ")}` : "\u09A6\u09CB\u0995\u09BE\u09A8 \u09B8\u09C7\u099F\u09BF\u0982\u09B8 \u0993 \u09A8\u09C0\u09A4\u09BF\u09AE\u09BE\u09B2\u09BE \u0986\u09AA\u09A1\u09C7\u099F"
+      });
     }
     saveStore();
-    res.json({ ...store.settings, memoryReset: policyChanged });
+    res.json({ ...store.settings, policyUpdated: policyChanged, memoryReset: false });
   });
   app.post("/api/ai/reset-memory", (_req, res) => {
     conversationMemory.clear();
     res.json({ ok: true, clearedAt: (/* @__PURE__ */ new Date()).toISOString() });
+  });
+  app.get("/api/ai/health", (_req, res) => {
+    res.json({
+      aiProviders: getAiProvidersStatus(),
+      replyStats: store.replyStats,
+      checkedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  });
+  app.post("/api/ai/clear-cooldowns", (_req, res) => {
+    clearAiHealthCooldowns();
+    res.json({
+      ok: true,
+      aiProviders: getAiProvidersStatus(),
+      clearedAt: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  });
+  app.get("/api/settings/default-instructions", (_req, res) => {
+    res.json({
+      instructions: DEFAULT_FULL_AI_BEHAVIOR_INSTRUCTIONS,
+      shopName: store.settings.shopName
+    });
   });
   app.post("/api/ai/apply-delivery-policy", (req, res) => {
     if (typeof req.body?.text !== "string") {
@@ -9790,9 +12702,8 @@ class BartaNotificationService : NotificationListenerService() {
         freeMinAmount: null
       });
     }
-    store.settings.knowledgeParagraph = nextParagraph.slice(0, 1e4);
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 16e3);
     store.settings.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    conversationMemory.clear();
     saveStore();
     res.json({ ok: true, settings: store.settings, parsed });
   });
@@ -9803,9 +12714,8 @@ class BartaNotificationService : NotificationListenerService() {
       standardReply,
       freeProductReply
     });
-    store.settings.knowledgeParagraph = nextParagraph.slice(0, 8e3);
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 16e3);
     store.settings.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    conversationMemory.clear();
     saveStore();
     res.json({ ok: true, settings: store.settings });
   });
@@ -9822,9 +12732,8 @@ class BartaNotificationService : NotificationListenerService() {
       moqMixedThresholdKg: b.moqMixedThresholdKg !== void 0 ? Number(b.moqMixedThresholdKg) : void 0,
       moqFreeAfterItemCount: b.moqFreeAfterItemCount !== void 0 ? Number(b.moqFreeAfterItemCount) : void 0
     });
-    store.settings.knowledgeParagraph = nextParagraph.slice(0, 8e3);
+    store.settings.knowledgeParagraph = nextParagraph.slice(0, 16e3);
     store.settings.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    conversationMemory.clear();
     saveStore();
     const options = parseAdvancedAutomationOptions(store.settings.knowledgeParagraph);
     res.json({ ok: true, settings: store.settings, options });
@@ -9833,22 +12742,67 @@ class BartaNotificationService : NotificationListenerService() {
     res.json(normalizeWholesaleConfig(store.wholesaleConfig));
   });
   app.put("/api/wholesale", (req, res) => {
+    const prevWs = normalizeWholesaleConfig(store.wholesaleConfig);
     const normalized = normalizeWholesaleConfig(req.body);
     normalized.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const prevMap = new Map(prevWs.items.map((it) => [it.productId, it]));
+    const changedItems = [];
+    for (const nextIt of normalized.items) {
+      const oldIt = prevMap.get(nextIt.productId);
+      const name = nextIt.productName || nextIt.productId;
+      if (!oldIt) {
+        changedItems.push(`${name}: \u09A8\u09A4\u09C1\u09A8 \u09AF\u09CB\u0997 (\u09F3${nextIt.wholesalePrice})`);
+      } else if (oldIt.wholesalePrice !== nextIt.wholesalePrice || oldIt.enabled !== nextIt.enabled || oldIt.costPrice !== nextIt.costPrice || (oldIt.packs || []).length !== (nextIt.packs || []).length) {
+        changedItems.push(`${name}: \u09F3${oldIt.wholesalePrice}\u2192\u09F3${nextIt.wholesalePrice}`);
+      }
+    }
     store.wholesaleConfig = normalized;
-    conversationMemory.clear();
+    const auditEntry = appendAuditLog({
+      area: "wholesale",
+      action: "update",
+      req,
+      summary: changedItems.length > 0 ? `\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09A6\u09BE\u09AE/\u09A4\u09BE\u09B2\u09BF\u0995\u09BE \u0986\u09AA\u09A1\u09C7\u099F (${changedItems.length}\u099F\u09BF \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8)` : "\u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09B8\u09C7\u099F\u09BF\u0982\u09B8 \u09B8\u0982\u09B0\u0995\u09CD\u09B7\u09A3",
+      beforeSummary: `\u09AE\u09CB\u099F \u09AA\u09A3\u09CD\u09AF: ${prevWs.items.length}\u099F\u09BF`,
+      afterSummary: changedItems.length > 0 ? changedItems.slice(0, 8).join(", ") : `\u09AE\u09CB\u099F \u09AA\u09A3\u09CD\u09AF: ${normalized.items.length}\u099F\u09BF`
+    });
     saveStore();
-    res.json({ ok: true, wholesaleConfig: store.wholesaleConfig });
+    res.json({ ok: true, wholesaleConfig: store.wholesaleConfig, auditEntry });
   });
   app.get("/api/finance", (_req, res) => {
     res.json(normalizeProfitLossConfig(store.financeConfig));
   });
   app.put("/api/finance", (req, res) => {
+    const prevFin = normalizeProfitLossConfig(store.financeConfig);
     const normalized = normalizeProfitLossConfig(req.body);
     normalized.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     store.financeConfig = normalized;
+    const prevDaily = Object.keys(prevFin.dailyEntries || {}).length;
+    const nextDaily = Object.keys(normalized.dailyEntries || {}).length;
+    const prevOv = Object.keys(prevFin.orderOverrides || {}).length;
+    const nextOv = Object.keys(normalized.orderOverrides || {}).length;
+    const prevCost = Object.keys(prevFin.productCostOverrides || {}).length;
+    const nextCost = Object.keys(normalized.productCostOverrides || {}).length;
+    const auditEntry = appendAuditLog({
+      area: "finance",
+      action: "update",
+      req,
+      summary: "\u09B2\u09BE\u09AD-\u0995\u09CD\u09B7\u09A4\u09BF \u09B9\u09BF\u09B8\u09BE\u09AC \u0993 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE \u0986\u09AA\u09A1\u09C7\u099F",
+      beforeSummary: `\u09A6\u09C8\u09A8\u09BF\u0995 \u098F\u09A8\u09CD\u099F\u09CD\u09B0\u09BF ${prevDaily}, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0993\u09AD\u09BE\u09B0\u09B0\u09BE\u0987\u09A1 ${prevOv}, \u0996\u09B0\u099A \u09B0\u09C7\u099F ${prevCost}`,
+      afterSummary: `\u09A6\u09C8\u09A8\u09BF\u0995 \u098F\u09A8\u09CD\u099F\u09CD\u09B0\u09BF ${nextDaily}, \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0993\u09AD\u09BE\u09B0\u09B0\u09BE\u0987\u09A1 ${nextOv}, \u0996\u09B0\u099A \u09B0\u09C7\u099F ${nextCost}`
+    });
     saveStore();
-    res.json({ ok: true, financeConfig: store.financeConfig });
+    res.json({ ok: true, financeConfig: store.financeConfig, auditEntry });
+  });
+  app.get("/api/audit-logs", (req, res) => {
+    const authed = req;
+    const role = authed.authRole || "owner";
+    if (ROLE_RANK[role] < ROLE_RANK.admin) {
+      res.status(403).json({ error: "\u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 \u09B2\u0997 \u09A6\u09C7\u0996\u09BE\u09B0 \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u09A8\u09C7\u0987\u0964" });
+      return;
+    }
+    res.json({
+      auditLogs: Array.isArray(store.auditLogs) ? store.auditLogs.slice(0, MAX_AUDIT_LOGS) : []
+    });
   });
   app.get("/api/inventory", (_req, res) => {
     res.json(normalizeInventoryConfig(store.inventoryConfig));
@@ -9877,7 +12831,7 @@ class BartaNotificationService : NotificationListenerService() {
       };
     } else {
       inv.suppliers.unshift({
-        id: `sup-${crypto2.randomUUID().slice(0, 8)}`,
+        id: `sup-${crypto.randomUUID().slice(0, 8)}`,
         name,
         phone,
         address,
@@ -9888,15 +12842,31 @@ class BartaNotificationService : NotificationListenerService() {
     }
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: "inventory",
+      action: existingIdx >= 0 ? "supplier_update" : "supplier_add",
+      req,
+      summary: existingIdx >= 0 ? `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u0986\u09AA\u09A1\u09C7\u099F: ${name}` : `\u09A8\u09A4\u09C1\u09A8 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09AF\u09C1\u0995\u09CD\u09A4: ${name}`,
+      afterSummary: `${name}${phone ? ` (${phone})` : ""}`
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
   app.delete("/api/inventory/suppliers/:id", (req, res) => {
     const targetId = String(req.params.id || "").trim();
     const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const target = inv.suppliers.find((s) => s.id === targetId);
     inv.suppliers = inv.suppliers.filter((s) => s.id !== targetId);
     inv.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     store.inventoryConfig = inv;
+    if (target) {
+      appendAuditLog({
+        area: "inventory",
+        action: "supplier_delete",
+        req,
+        summary: `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09AE\u09C1\u099B\u09C7 \u09AB\u09C7\u09B2\u09BE \u09B9\u09AF\u09BC\u09C7\u099B\u09C7: ${target.name}`
+      });
+    }
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -9937,7 +12907,7 @@ class BartaNotificationService : NotificationListenerService() {
     state.currentStock = newStock;
     state.unit = unit;
     state.updatedAt = nowIso;
-    const purchaseId = `pur-${crypto2.randomUUID().slice(0, 8)}`;
+    const purchaseId = `pur-${crypto.randomUUID().slice(0, 8)}`;
     inv.purchases.unshift({
       id: purchaseId,
       createdAt: nowIso,
@@ -9957,7 +12927,7 @@ class BartaNotificationService : NotificationListenerService() {
     });
     inv.purchases = inv.purchases.slice(0, MAX_INVENTORY_PURCHASES);
     inv.movements.unshift({
-      id: `mv-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `mv-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: nowIso,
       date: dateStr,
       type: "purchase",
@@ -9973,6 +12943,13 @@ class BartaNotificationService : NotificationListenerService() {
     inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: "inventory",
+      action: "purchase_add",
+      req,
+      summary: `\u09B8\u09CD\u099F\u0995 \u0995\u09CD\u09B0\u09AF\u09BC: ${product.name} (${quantity} ${unit}, \u09F3${totalCost})`,
+      afterSummary: `\u09AE\u09CB\u099F \u09F3${totalCost}, \u09AA\u09B0\u09BF\u09B6\u09CB\u09A7 \u09F3${paidAmount}, \u09AC\u09BE\u0995\u09BF \u09F3${dueAmount}`
+    });
     saveStore();
     res.status(201).json({ ok: true, inventoryConfig: inv });
   });
@@ -9992,7 +12969,7 @@ class BartaNotificationService : NotificationListenerService() {
     }
     inv.purchases = inv.purchases.filter((p) => p.id !== targetId);
     inv.movements.unshift({
-      id: `adj-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `adj-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: nowIso,
       date: getDhakaDateStr(nowIso),
       type: "manual_adjust",
@@ -10006,6 +12983,12 @@ class BartaNotificationService : NotificationListenerService() {
     inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: "inventory",
+      action: "purchase_delete",
+      req,
+      summary: `\u0995\u09CD\u09B0\u09AF\u09BC \u098F\u09A8\u09CD\u099F\u09CD\u09B0\u09BF \u09AC\u09BE\u09A4\u09BF\u09B2: ${found.productName} (${found.quantity} ${found.unit})`
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -10023,7 +13006,7 @@ class BartaNotificationService : NotificationListenerService() {
     const dateStr = typeof b.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.date.trim()) ? b.date.trim() : getDhakaDateStr(nowIso);
     const method = b.method === "bkash" || b.method === "nagad" || b.method === "bank" ? b.method : "cash";
     inv.payments.unshift({
-      id: `pay-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `pay-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: nowIso,
       date: dateStr,
       supplierId: supplier.id,
@@ -10035,15 +13018,30 @@ class BartaNotificationService : NotificationListenerService() {
     inv.payments = inv.payments.slice(0, MAX_INVENTORY_PAYMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: "inventory",
+      action: "supplier_payment",
+      req,
+      summary: `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F: ${supplier.name} \u2014 \u09F3${amount}`
+    });
     saveStore();
     res.status(201).json({ ok: true, inventoryConfig: inv });
   });
   app.delete("/api/inventory/payments/:id", (req, res) => {
     const targetId = String(req.params.id || "").trim();
     const inv = normalizeInventoryConfig(store.inventoryConfig);
+    const removed = inv.payments.find((p) => p.id === targetId);
     inv.payments = inv.payments.filter((p) => p.id !== targetId);
     inv.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     store.inventoryConfig = inv;
+    if (removed) {
+      appendAuditLog({
+        area: "inventory",
+        action: "payment_delete",
+        req,
+        summary: `\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09AC\u09BE\u09A4\u09BF\u09B2: ${removed.supplierName} \u2014 \u09F3${removed.amount}`
+      });
+    }
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -10074,7 +13072,7 @@ class BartaNotificationService : NotificationListenerService() {
       state.updatedAt = nowIso;
     }
     inv.returns.unshift({
-      id: `ret-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `ret-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: nowIso,
       date: dateStr,
       orderId: order?.id || orderId || void 0,
@@ -10089,7 +13087,7 @@ class BartaNotificationService : NotificationListenerService() {
     });
     inv.returns = inv.returns.slice(0, MAX_INVENTORY_RETURNS);
     inv.movements.unshift({
-      id: `rmv-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `rmv-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: nowIso,
       date: dateStr,
       type: condition === "good" ? "return_good" : "return_damaged",
@@ -10105,6 +13103,12 @@ class BartaNotificationService : NotificationListenerService() {
     inv.movements = inv.movements.slice(0, MAX_INVENTORY_MOVEMENTS);
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: "inventory",
+      action: "return_record",
+      req,
+      summary: `\u09B0\u09BF\u099F\u09BE\u09B0\u09CD\u09A8 \u09B0\u09C7\u0995\u09B0\u09CD\u09A1: ${product.name} (${quantity} ${unit}, ${condition === "good" ? "\u09AD\u09BE\u09B2\u09CB" : "\u09A8\u09B7\u09CD\u099F"})`
+    });
     saveStore();
     res.status(201).json({ ok: true, inventoryConfig: inv });
   });
@@ -10119,6 +13123,8 @@ class BartaNotificationService : NotificationListenerService() {
     const inv = normalizeInventoryConfig(store.inventoryConfig);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const state = getOrCreateItemState(inv, product);
+    const prevStock = state.currentStock;
+    const prevCost = state.avgCostPrice;
     if (b.unit !== void 0) {
       state.unit = sanitizeInventoryUnit(b.unit);
     }
@@ -10140,7 +13146,7 @@ class BartaNotificationService : NotificationListenerService() {
       if (diff !== 0) {
         state.currentStock = nextStock;
         inv.movements.unshift({
-          id: `adj-${crypto2.randomUUID().slice(0, 8)}`,
+          id: `adj-${crypto.randomUUID().slice(0, 8)}`,
           createdAt: nowIso,
           date: getDhakaDateStr(nowIso),
           type: "manual_adjust",
@@ -10157,6 +13163,14 @@ class BartaNotificationService : NotificationListenerService() {
     state.updatedAt = nowIso;
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: "inventory",
+      action: "item_update",
+      req,
+      summary: `\u09B8\u09CD\u099F\u0995/\u0996\u09B0\u099A \u0986\u09AA\u09A1\u09C7\u099F: ${product.name}`,
+      beforeSummary: `\u09B8\u09CD\u099F\u0995: ${prevStock}, \u0997\u09A1\u09BC \u0996\u09B0\u099A: \u09F3${prevCost}`,
+      afterSummary: `\u09B8\u09CD\u099F\u0995: ${state.currentStock}, \u0997\u09A1\u09BC \u0996\u09B0\u099A: \u09F3${state.avgCostPrice}`
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -10174,6 +13188,12 @@ class BartaNotificationService : NotificationListenerService() {
     }
     inv.updatedAt = nowIso;
     store.inventoryConfig = inv;
+    appendAuditLog({
+      area: "inventory",
+      action: "bulk_stock_mode",
+      req,
+      summary: `\u09B8\u09AC \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09B8\u09CD\u099F\u0995 \u09AE\u09CB\u09A1 \u09AA\u09B0\u09BF\u09AC\u09B0\u09CD\u09A4\u09A8 (${mode === "supplier" ? "\u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0" : "\u09A8\u09BF\u099C\u09B8\u09CD\u09AC \u09B8\u09CD\u099F\u0995"})`
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: inv });
   });
@@ -10204,7 +13224,8 @@ class BartaNotificationService : NotificationListenerService() {
           productName: String(it?.productName || "\u09AA\u09A3\u09CD\u09AF"),
           quantity: Math.max(0, roundQty(it?.quantity, 0)),
           unit: sanitizeInventoryUnit(it?.unit),
-          unitCost: roundMoney(it?.unitCost, 0)
+          unitCost: roundMoney(it?.unitCost, 0),
+          source: it?.source === "own_stock" || it?.source === "supplier" ? it.source : void 0
         })),
         paymentStatus,
         paidAmount: b.paidAmount !== void 0 ? roundMoney(b.paidAmount, 0) : void 0,
@@ -10216,6 +13237,12 @@ class BartaNotificationService : NotificationListenerService() {
       store.products
     );
     store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: "inventory",
+      action: "order_purchase_save",
+      req,
+      summary: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B9\u09BF\u09B8\u09BE\u09AC (${order.orderCode || orderId}): \u09F3${nextInv.orderPurchases?.find((op) => op.orderId === orderId)?.totalCost ?? 0}`
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
   });
@@ -10243,7 +13270,8 @@ class BartaNotificationService : NotificationListenerService() {
           productName: it.productName,
           quantity: it.quantity,
           unit: it.unit,
-          unitCost: it.unitCost
+          unitCost: it.unitCost,
+          source: it.source
         })),
         paymentStatus: status,
         paidAmount: status === "partial" ? roundMoney(b.paidAmount, existing.paidAmount) : void 0,
@@ -10255,6 +13283,12 @@ class BartaNotificationService : NotificationListenerService() {
       store.products
     );
     store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: "inventory",
+      action: "order_purchase_pay",
+      req,
+      summary: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F (${order.orderCode || orderId}): ${status}`
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
   });
@@ -10262,6 +13296,12 @@ class BartaNotificationService : NotificationListenerService() {
     const orderId = String(req.params.orderId || "").trim();
     const nextInv = deleteOrderPurchaseAtomic(store.inventoryConfig, orderId, store.products);
     store.inventoryConfig = nextInv;
+    appendAuditLog({
+      area: "inventory",
+      action: "order_purchase_delete",
+      req,
+      summary: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BE\u09AA\u09CD\u09B2\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B9\u09BF\u09B8\u09BE\u09AC \u09AC\u09BE\u09A4\u09BF\u09B2 (${orderId})`
+    });
     saveStore();
     res.json({ ok: true, inventoryConfig: nextInv });
   });
@@ -10328,8 +13368,20 @@ class BartaNotificationService : NotificationListenerService() {
   });
   app.post("/api/catalog/apply-fony-bazar", (_req, res) => {
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const prevByKey = /* @__PURE__ */ new Map();
+    for (const old of store.products) {
+      prevByKey.set(old.id, old);
+      prevByKey.set(old.name.trim().toLowerCase(), old);
+    }
     const presetIds = new Set(FONY_BAZAR_PRODUCTS.map((p) => p.id));
-    store.products = FONY_BAZAR_PRODUCTS.map((p) => ({ ...p }));
+    store.products = FONY_BAZAR_PRODUCTS.map((p) => {
+      const prev = prevByKey.get(p.id) || prevByKey.get(p.name.trim().toLowerCase());
+      const preservedImgs = prev ? getProductImagesList(prev) : [];
+      return {
+        ...p,
+        ...preservedImgs.length > 0 ? { imageUrl: preservedImgs[0], images: preservedImgs } : {}
+      };
+    });
     store.deletedProductIds = (store.deletedProductIds || []).filter((id) => !presetIds.has(id));
     store.settings = {
       ...store.settings,
@@ -10354,10 +13406,10 @@ class BartaNotificationService : NotificationListenerService() {
     }
     try {
       const interaction = await getAiClient().interactions.create({
-        model: "gemini-3.5-flash-lite",
+        model: "gemini-4-hydrogen",
         input: rawText.slice(0, 6e3),
         system_instruction: `\u0986\u09AA\u09A8\u09BF \u098F\u0995\u099F\u09BF \u09AC\u09BE\u0982\u09B2\u09BE \u0987-\u0995\u09AE\u09BE\u09B0\u09CD\u09B8 \u09B8\u09C7\u099F\u0986\u09AA \u0985\u09CD\u09AF\u09BE\u09B8\u09BF\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u09A8\u09CD\u099F\u0964 \u09A6\u09CB\u0995\u09BE\u09A8\u09A6\u09BE\u09B0 \u09A4\u09BE\u09B0 \u09A6\u09CB\u0995\u09BE\u09A8\u09C7\u09B0 \u09AA\u09A3\u09CD\u09AF, \u09A6\u09BE\u09AE, \u09B8\u09CD\u099F\u0995, \u09B8\u09BE\u0987\u099C/\u0995\u09BE\u09B2\u09BE\u09B0, \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C, \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u098F\u09AC\u0982 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u0986\u099A\u09B0\u09A3\u09C7\u09B0 \u09A8\u09BF\u09AF\u09BC\u09AE \u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u0986\u0995\u09BE\u09B0\u09C7 \u09B2\u09BF\u0996\u09C7 \u09A6\u09BF\u09AF\u09BC\u09C7\u099B\u09C7\u09A8\u0964 \u098F\u0997\u09C1\u09B2\u09CB \u09A5\u09C7\u0995\u09C7 \u09A8\u09BF\u0996\u09C1\u0981\u09A4 JSON \u09A1\u09BE\u099F\u09BE \u09AC\u09C7\u09B0 \u0995\u09B0\u09C1\u09A8\u0964 \u09AF\u09C7\u09B8\u09AC \u09A4\u09A5\u09CD\u09AF \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB\u09C7 \u09A8\u09C7\u0987 \u09B8\u09C7\u0997\u09C1\u09B2\u09CB null \u09B0\u09BE\u0996\u09C1\u09A8; \u09A8\u09BF\u099C\u09C7 \u09A5\u09C7\u0995\u09C7 \u09A6\u09BE\u09AE \u09AC\u09BE\u09A8\u09BE\u09AC\u09C7\u09A8 \u09A8\u09BE\u0964`,
-        generation_config: { thinking_level: "minimal" },
+        generation_config: { thinking_level: "low" },
         store: false,
         response_format: {
           type: "text",
@@ -10422,7 +13474,7 @@ class BartaNotificationService : NotificationListenerService() {
           updatedCount++;
         } else {
           store.products.unshift({
-            id: `prod-${crypto2.randomUUID().slice(0, 8)}`,
+            id: `prod-${crypto.randomUUID().slice(0, 8)}`,
             name: name.slice(0, 120),
             sku: `SKU-${Math.floor(1e3 + Math.random() * 9e3)}`,
             category: (item.category || "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3").trim().slice(0, 60),
@@ -10445,7 +13497,7 @@ class BartaNotificationService : NotificationListenerService() {
         paymentMethods: typeof parsed.paymentMethods === "string" && parsed.paymentMethods.trim() ? parsed.paymentMethods.trim().slice(0, 160) : store.settings.paymentMethods,
         orderPhone: typeof parsed.orderPhone === "string" && parsed.orderPhone.trim() ? parsed.orderPhone.trim().slice(0, 40) : store.settings.orderPhone,
         fallbackInstruction: typeof parsed.behaviorInstruction === "string" && parsed.behaviorInstruction.trim() ? parsed.behaviorInstruction.trim().slice(0, 600) : store.settings.fallbackInstruction,
-        knowledgeParagraph: rawText.slice(0, 6e3)
+        knowledgeParagraph: rawText.slice(0, 16e3)
       };
       saveStore();
       res.json({
@@ -10503,6 +13555,7 @@ class BartaNotificationService : NotificationListenerService() {
     const deliveryChargeOverride = b.deliveryCharge !== void 0 && b.deliveryCharge !== null && b.deliveryCharge !== "" && Number.isFinite(Number(b.deliveryCharge)) && Number(b.deliveryCharge) >= 0 ? Math.round(Number(b.deliveryCharge)) : void 0;
     const discountValue = b.discount !== void 0 && b.discount !== null && b.discount !== "" && Number.isFinite(Number(b.discount)) && Number(b.discount) >= 0 ? Math.round(Number(b.discount)) : void 0;
     const deliveryArea = b.deliveryArea === "inside_dhaka" ? "inside_dhaka" : "outside_dhaka";
+    const courierDeliveryType = b.courierDeliveryType === "point" || b.courierDeliveryType === "home" ? b.courierDeliveryType : void 0;
     const resolvedItems = items && items.length > 0 ? items : [
       {
         productId: product ? product.id : null,
@@ -10524,6 +13577,7 @@ class BartaNotificationService : NotificationListenerService() {
         address: address || existingPending.address,
         deliveryArea,
         deliveryChargeOverride,
+        courierDeliveryType,
         discountOverride: discountValue,
         items: resolvedItems,
         customerMessage: String(b.notes || `${resolvedItems.map((i) => i.productName).join(", ")}`),
@@ -10546,7 +13600,11 @@ class BartaNotificationService : NotificationListenerService() {
       items,
       deliveryArea,
       deliveryChargeOverride,
+      courierDeliveryType,
       discount: discountValue ?? 0,
+      advanceAmount: b.advanceAmount !== void 0 && b.advanceAmount !== null && b.advanceAmount !== "" && Number.isFinite(Number(b.advanceAmount)) && Number(b.advanceAmount) >= 0 ? Math.round(Number(b.advanceAmount)) : void 0,
+      paymentType: sanitizePaymentType(b.paymentType),
+      paymentMethod: sanitizePaymentMethod(b.paymentMethod),
       customerProblem: String(b.customerProblem || ""),
       notes: String(b.notes || "")
     });
@@ -10626,11 +13684,47 @@ class BartaNotificationService : NotificationListenerService() {
       deliveryArea: nextArea,
       deliveryCharge,
       discount,
+      ...(() => {
+        const hasAdvInput = b.advanceAmount !== void 0 && b.advanceAmount !== null && b.advanceAmount !== "" && Number.isFinite(Number(b.advanceAmount)) && Number(b.advanceAmount) >= 0;
+        const explicitType = sanitizePaymentType(b.paymentType);
+        const isPresetSwitch = !hasAdvInput && explicitType !== void 0 && explicitType !== "partial";
+        const pmt = resolveOrderPaymentBreakdown({
+          totalAmount,
+          deliveryCharge,
+          advanceAmount: hasAdvInput ? Math.round(Number(b.advanceAmount)) : isPresetSwitch ? void 0 : existing.advanceAmount,
+          paymentType: explicitType || existing.paymentType,
+          paymentMethod: sanitizePaymentMethod(b.paymentMethod) || existing.paymentMethod
+        });
+        return {
+          advanceAmount: pmt.advanceAmount,
+          paymentType: pmt.paymentType,
+          paymentMethod: pmt.paymentMethod,
+          codAmount: pmt.codAmount
+        };
+      })(),
       totalAmount,
       courierName: typeof b.courierName === "string" ? b.courierName.trim().slice(0, 80) : existing.courierName || "",
+      courierDeliveryType: b.courierDeliveryType === "" || b.courierDeliveryType === null ? void 0 : b.courierDeliveryType === "home" || b.courierDeliveryType === "point" ? b.courierDeliveryType : existing.courierDeliveryType,
       trackingCode: typeof b.trackingCode === "string" ? b.trackingCode.trim().slice(0, 80) : existing.trackingCode || "",
       consignmentId: typeof b.consignmentId === "string" ? b.consignmentId.trim().slice(0, 80) : existing.consignmentId || "",
       courierStatus: typeof b.courierStatus === "string" ? b.courierStatus.trim().slice(0, 140) : existing.courierStatus || "",
+      courierHold: b.courierHold !== void 0 ? Boolean(b.courierHold) : status === "delivered" || status === "cancelled" ? false : Boolean(existing.courierHold),
+      courierHoldReason: typeof b.courierHoldReason === "string" ? b.courierHoldReason.trim().slice(0, 300) : b.courierHold === false ? "" : existing.courierHoldReason || "",
+      courierSyncedAt: typeof b.courierSyncedAt === "string" ? b.courierSyncedAt.trim().slice(0, 60) : existing.courierSyncedAt || "",
+      courierBookedAt: (() => {
+        if (b.courierBookedAt === "" || b.courierBookedAt === null) return "";
+        if (typeof b.courierBookedAt === "string" && b.courierBookedAt.trim()) {
+          return b.courierBookedAt.trim().slice(0, 60);
+        }
+        const nextTracking = typeof b.trackingCode === "string" ? b.trackingCode.trim() : existing.trackingCode || "";
+        const nextConsignment = typeof b.consignmentId === "string" ? b.consignmentId.trim() : existing.consignmentId || "";
+        const hadCourier = existing.status === "shipped" || Boolean(existing.trackingCode?.trim() || existing.consignmentId?.trim());
+        const nowBooked = status === "shipped" || Boolean(nextTracking || nextConsignment);
+        if (!hadCourier && nowBooked) {
+          return (/* @__PURE__ */ new Date()).toISOString();
+        }
+        return existing.courierBookedAt || "";
+      })(),
       customerProblem: typeof b.customerProblem === "string" ? b.customerProblem.trim().slice(0, 500) : existing.customerProblem || "",
       cancelRequested: b.cancelRequested !== void 0 ? Boolean(b.cancelRequested) : status === "cancelled" ? false : Boolean(existing.cancelRequested),
       cancelReason: typeof b.cancelReason === "string" ? b.cancelReason.trim().slice(0, 300) : b.cancelRequested === false || status === "cancelled" ? "" : existing.cancelReason || "",
@@ -10645,11 +13739,36 @@ class BartaNotificationService : NotificationListenerService() {
       const deducted = applyOrderDeduction(store.inventoryConfig, updated, store.products);
       if (deducted.changed) store.inventoryConfig = deducted.config;
     }
+    const orderChanges = [];
+    if (existing.status !== updated.status) {
+      orderChanges.push(`\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 ${existing.status}\u2192${updated.status}`);
+    }
+    if ((existing.totalAmount || 0) !== (updated.totalAmount || 0)) {
+      orderChanges.push(`\u09AC\u09BF\u09B2 \u09F3${existing.totalAmount}\u2192\u09F3${updated.totalAmount}`);
+    }
+    if ((existing.advanceAmount || 0) !== (updated.advanceAmount || 0)) {
+      orderChanges.push(`\u0985\u09CD\u09AF\u09BE\u09A1\u09AD\u09BE\u09A8\u09CD\u09B8 \u09F3${existing.advanceAmount || 0}\u2192\u09F3${updated.advanceAmount || 0}`);
+    }
+    if ((existing.discount || 0) !== (updated.discount || 0)) {
+      orderChanges.push(`\u099B\u09BE\u09A1\u09BC \u09F3${existing.discount || 0}\u2192\u09F3${updated.discount || 0}`);
+    }
+    if ((existing.consignmentId || "") !== (updated.consignmentId || "") && updated.consignmentId) {
+      orderChanges.push(`\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 CN: ${updated.consignmentId}`);
+    }
+    if (orderChanges.length > 0) {
+      appendAuditLog({
+        area: "orders",
+        action: "update",
+        req,
+        summary: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 ${updated.orderCode} \u0986\u09AA\u09A1\u09C7\u099F: ${orderChanges.join(", ")}`
+      });
+    }
     saveStore();
     res.json(updated);
   }
   function handleDeleteOrder(req, res) {
     const targetId = String(req.params.id || "").trim();
+    const targetOrder = store.orders.find((o) => o.id === targetId);
     const before = store.orders.length;
     store.orders = store.orders.filter((o) => o.id !== targetId);
     if (store.orders.length === before) {
@@ -10659,6 +13778,13 @@ class BartaNotificationService : NotificationListenerService() {
     store.deletedOrderIds = Array.from(
       /* @__PURE__ */ new Set([...store.deletedOrderIds || [], targetId])
     ).slice(-500);
+    appendAuditLog({
+      area: "orders",
+      action: "delete",
+      req,
+      summary: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AE\u09C1\u099B\u09C7 \u09AB\u09C7\u09B2\u09BE: ${targetOrder?.orderCode || targetId}`,
+      beforeSummary: targetOrder ? `${targetOrder.customerName} (${targetOrder.phone}) \u2014 \u09F3${targetOrder.totalAmount}` : void 0
+    });
     saveStore();
     res.json({ ok: true });
   }
@@ -10728,7 +13854,7 @@ class BartaNotificationService : NotificationListenerService() {
           return `- id:${p.id} | ${p.name} | \u09F3${spec.unitPrice}/${spec.unitLabelBn}${varStr}`;
         }).join("\n");
         const aiRes = await getAiClient().interactions.create({
-          model: "gemini-3.5-flash-lite",
+          model: "gemini-4-hydrogen",
           input: `\u09A8\u09BF\u099A\u09C7\u09B0 \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09A5\u09C7\u0995\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF \u09A8\u09BF\u09B0\u09CD\u09AD\u09C1\u09B2\u09AD\u09BE\u09AC\u09C7 \u09AC\u09C7\u09B0 \u0995\u09B0\u09C1\u09A8:
 
 ${rawText}`,
@@ -10739,7 +13865,8 @@ ${catalogShort}
 - \u09AB\u09CB\u09A8 \u09A8\u09AE\u09CD\u09AC\u09B0 \u0985\u09AC\u09B6\u09CD\u09AF\u0987 \u0987\u0982\u09B0\u09C7\u099C\u09BF 11 \u09A1\u09BF\u099C\u09BF\u099F (01XXXXXXXXX) \u09A6\u09BF\u09A8\u0964
 - \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u09AE\u09BF\u09B2\u09B2\u09C7 \u09B8\u09A0\u09BF\u0995 productId \u098F\u09AC\u0982 \u09AA\u09CD\u09B0\u09A4\u09BF \u0987\u0989\u09A8\u09BF\u099F\u09C7\u09B0 (\u0995\u09C7\u099C\u09BF/\u09B2\u09BF\u099F\u09BE\u09B0/\u09AA\u09BF\u09B8) \u09A6\u09BE\u09AE unitPrice \u09A6\u09BF\u09A8 (\u0995\u09CB\u09A8\u09CB \u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09AD\u09C7\u09B0\u09BF\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09AA\u09CD\u09AF\u09BE\u0995 \u09A6\u09BE\u09AE \u09A5\u09BE\u0995\u09B2\u09C7 \u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099C \u09A6\u09BE\u09AE \xF7 \u09AA\u09B0\u09BF\u09AE\u09BE\u09A3 \u09A6\u09BF\u09A8)\u0964
 - \u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB\u09C7 \u0995\u09CB\u09A8\u09CB \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u09B2\u09C7\u0996\u09BE \u09A5\u09BE\u0995\u09B2\u09C7 customDeliveryCharge \u09A6\u09BF\u09A8, \u09A8\u09BE\u09B9\u09B2\u09C7 null \u09A6\u09BF\u09A8\u0964`,
-          generation_config: { thinking_level: "minimal" },
+          generation_config: { thinking_level: "low" },
+          store: false,
           response_format: {
             type: "object",
             schema: {
@@ -10835,15 +13962,19 @@ ${catalogShort}
     if (!phone || phone.replace(/\D+/g, "").length < 10) warnings.push("\u09B8\u09A0\u09BF\u0995 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964");
     if (!address || address.length < 5) warnings.push("\u09A0\u09BF\u0995\u09BE\u09A8\u09BE \u0985\u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u2014 \u09AF\u09BE\u099A\u09BE\u0987 \u0995\u09B0\u09C7 \u09A8\u09BF\u09A8\u0964");
     if (items.length === 0) warnings.push("\u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB\u09C7 \u0995\u09CB\u09A8\u09CB \u0995\u09CD\u09AF\u09BE\u099F\u09BE\u09B2\u0997 \u09AA\u09CD\u09B0\u09CB\u09A1\u09BE\u0995\u09CD\u099F \u09AE\u09C7\u09B2\u09C7\u09A8\u09BF \u2014 \u09A8\u09BF\u099A\u09C7 \u09A5\u09C7\u0995\u09C7 \u09B8\u09BF\u09B2\u09C7\u0995\u09CD\u099F \u09AC\u09BE \u09AF\u09CB\u0997 \u0995\u09B0\u09C1\u09A8\u0964");
+    const detectedPointDelivery = /(পয়েন্ট\s*ডেলিভারি|পয়েন্ট\s*ডেলিভারি|পয়েন্ট\s*বুকিং|পাইকারি|হোলসেল|point\s*delivery|wholesale|অফলাইন\s*বুকিং)/i.test(
+      rawText
+    );
     res.json({
       customerName: customerName.slice(0, 80),
       phone: normalizePhoneField(phone),
       address: address.slice(0, 260),
       deliveryArea,
+      courierDeliveryType: detectedPointDelivery ? "point" : "home",
       deliveryCharge,
       discount: cappedDiscount,
       customDeliveryCharge: customDeliveryCharge !== null,
-      deliveryReasonLabel: customDeliveryCharge !== null ? "\u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09A5\u09C7\u0995\u09C7 \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09BF\u09A4 \u099A\u09BE\u09B0\u09CD\u099C" : deliveryCalc.reasonLabel,
+      deliveryReasonLabel: customDeliveryCharge !== null ? "\u09AA\u09CD\u09AF\u09BE\u09B0\u09BE\u0997\u09CD\u09B0\u09BE\u09AB \u09A5\u09C7\u0995\u09C7 \u09A8\u09BF\u09B0\u09CD\u09A7\u09BE\u09B0\u09BF\u09A4 \u099A\u09BE\u09B0\u09CD\u099C" : detectedPointDelivery ? "\u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F / \u09AA\u09BE\u0987\u0995\u09BE\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B6\u09A8\u09BE\u0995\u09CD\u09A4 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7" : deliveryCalc.reasonLabel,
       items,
       subtotal,
       totalAmount,
@@ -10862,14 +13993,24 @@ ${catalogShort}
       res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u098F\u09AC\u0982 \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0995\u09B0\u09C1\u09A8\u0964" });
       return;
     }
-    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const rawNowMs = Date.now();
+    const prevMaxMs = store.orders.reduce((max, item) => {
+      const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+      return Number.isFinite(t) && t > max ? t : max;
+    }, 0);
+    const baseNowMs = Math.max(rawNowMs, prevMaxMs + 1);
+    const nowIso = new Date(rawNowMs).toISOString();
+    let shipOffset = 0;
     let updatedCount = 0;
     store.orders = store.orders.map((o) => {
       if (!idSet.has(o.id)) return o;
       updatedCount += 1;
+      const transitioningToShipped = o.status !== "shipped" && status === "shipped";
+      const bookedAt = transitioningToShipped ? new Date(baseNowMs + shipOffset++).toISOString() : o.courierBookedAt || "";
       const updatedOrder = {
         ...o,
         status,
+        ...bookedAt ? { courierBookedAt: bookedAt } : {},
         cancelRequested: status === "cancelled" ? false : o.cancelRequested,
         updatedAt: nowIso
       };
@@ -10939,15 +14080,28 @@ ${catalogShort}
           deliveryType
         );
         const statusWithMode = `${result.courierStatus} \xB7 ${deliveryTypeLabel}`.slice(0, 120);
+        const rawNowMs = Date.now();
+        const prevMaxMs = store.orders.reduce((max, item) => {
+          const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+          return Number.isFinite(t) && t > max ? t : max;
+        }, 0);
+        const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
         const updated = {
           ...order,
+          codAmount: result.codAmountSent,
+          advanceAmount: result.advanceAmount,
+          paymentType: result.paymentType,
           courierName: result.courierName,
           courierDeliveryType: deliveryType,
           trackingCode: result.trackingCode,
           consignmentId: result.consignmentId || "",
           courierStatus: statusWithMode,
+          courierHold: false,
+          courierHoldReason: "",
+          courierSyncedAt: nowIso,
+          courierBookedAt: nowIso,
           status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
-          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+          updatedAt: nowIso
         };
         store.orders[idx] = updated;
         succeeded.push({
@@ -10955,7 +14109,9 @@ ${catalogShort}
           trackingCode: result.trackingCode,
           consignmentId: result.consignmentId || "",
           courierName: result.courierName,
-          deliveryType
+          deliveryType,
+          codAmountSent: result.codAmountSent,
+          advanceAmount: result.advanceAmount
         });
       } catch (err) {
         failed.push({
@@ -10969,9 +14125,10 @@ ${catalogShort}
       const summaryMsg = [
         `\u{1F69A} \u09AC\u09BE\u09B2\u09CD\u0995 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09A1\u09BF\u09B8\u09AA\u09CD\u09AF\u09BE\u099A (${deliveryTypeLabel}) \u2014 ${store.settings.shopName}`,
         `\u09B8\u09AB\u09B2: ${succeeded.length}\u099F\u09BF | \u09B8\u09CD\u0995\u09BF\u09AA: ${skipped.length}\u099F\u09BF | \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5: ${failed.length}\u099F\u09BF`,
-        ...succeeded.slice(0, 12).map(
-          (s) => s.consignmentId ? `\u2022 ${s.orderCode} \u2192 \u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 ID: #${s.consignmentId} (${s.courierName})` : `\u2022 ${s.orderCode} (${s.courierName})`
-        )
+        ...succeeded.slice(0, 12).map((s) => {
+          const codTag = s.codAmountSent === 0 && s.advanceAmount > 0 ? "COD \u09F30 (\u09AB\u09C1\u09B2 \u09AA\u09C7\u0987\u09A1)" : `COD \u09F3${s.codAmountSent}`;
+          return s.consignmentId ? `\u2022 ${s.orderCode} \u2192 #${s.consignmentId} (${s.courierName} \xB7 ${codTag})` : `\u2022 ${s.orderCode} (${s.courierName} \xB7 ${codTag})`;
+        })
       ].join("\n");
       void sendTelegramAlert(store.integrations, summaryMsg).then(() => saveStore());
     }
@@ -10996,28 +14153,59 @@ ${catalogShort}
     const rawDeliveryType = String(req.body?.deliveryType || "").trim().toLowerCase();
     const deliveryType = rawDeliveryType === "point" ? "point" : "home";
     const deliveryTypeLabel = deliveryType === "point" ? "\u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "\u09B9\u09CB\u09AE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF";
+    const rawBody = req.body || {};
+    const hasAdvInput = rawBody.advanceAmount !== void 0 && rawBody.advanceAmount !== null && rawBody.advanceAmount !== "" && Number.isFinite(Number(rawBody.advanceAmount)) && Number(rawBody.advanceAmount) >= 0;
+    const explicitType = sanitizePaymentType(rawBody.paymentType);
+    const explicitMethod = sanitizePaymentMethod(rawBody.paymentMethod);
+    const isPresetSwitch = !hasAdvInput && explicitType !== void 0 && explicitType !== "partial";
+    const paymentForDispatch = resolveOrderPaymentBreakdown({
+      totalAmount: order.totalAmount || 0,
+      deliveryCharge: order.deliveryCharge || 0,
+      advanceAmount: hasAdvInput ? Math.round(Number(rawBody.advanceAmount)) : isPresetSwitch ? void 0 : order.advanceAmount,
+      paymentType: explicitType || order.paymentType,
+      paymentMethod: explicitMethod || order.paymentMethod,
+      codAmount: hasAdvInput || explicitType ? void 0 : order.codAmount
+    });
+    const orderForDispatch = {
+      ...order,
+      advanceAmount: paymentForDispatch.advanceAmount,
+      paymentType: paymentForDispatch.paymentType,
+      paymentMethod: paymentForDispatch.paymentMethod,
+      codAmount: paymentForDispatch.codAmount
+    };
     try {
       const result = await dispatchOrderViaCourierApi(
         store.integrations,
         provider,
-        order,
+        orderForDispatch,
         store.products,
         deliveryType
       );
       const statusWithMode = `${result.courierStatus} \xB7 ${deliveryTypeLabel}`.slice(0, 120);
+      const rawNowMs = Date.now();
+      const prevMaxMs = store.orders.reduce((max, item) => {
+        const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+        return Number.isFinite(t) && t > max ? t : max;
+      }, 0);
+      const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
       const updated = {
-        ...order,
+        ...orderForDispatch,
         courierName: result.courierName,
         courierDeliveryType: deliveryType,
         trackingCode: result.trackingCode,
         consignmentId: result.consignmentId || "",
         courierStatus: statusWithMode,
+        courierHold: false,
+        courierHoldReason: "",
+        courierSyncedAt: nowIso,
+        courierBookedAt: nowIso,
         status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
-        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        updatedAt: nowIso
       };
       store.orders[idx] = updated;
       saveStore();
       if (store.integrations.telegram.enabled && store.integrations.telegram.notifyOnCourierDispatch && store.integrations.telegram.botToken && store.integrations.telegram.chatId) {
+        const codLine = result.codAmountSent === 0 && result.advanceAmount > 0 ? `COD \u09AC\u09BF\u09B2: \u09F30 (\u09AB\u09C1\u09B2 \u09AA\u09CD\u09B0\u09BF\u09AA\u09C7\u0987\u09A1 \xB7 \u0985\u0997\u09CD\u09B0\u09BF\u09AE \u09F3${result.advanceAmount})` : result.advanceAmount > 0 ? `COD \u09AC\u09BF\u09B2: \u09F3${result.codAmountSent} (\u09AE\u09CB\u099F \u09F3${updated.totalAmount} \xB7 \u0985\u0997\u09CD\u09B0\u09BF\u09AE \u09F3${result.advanceAmount})` : `COD \u09AC\u09BF\u09B2: \u09F3${result.codAmountSent}`;
         const tgMsg = [
           `\u{1F69A} \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 ${store.settings.shopName}`,
           `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ${updated.orderCode}`,
@@ -11025,7 +14213,7 @@ ${catalogShort}
           `\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0: ${result.courierName} (${deliveryTypeLabel})`,
           updated.consignmentId ? `\u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 / \u0995\u09A8\u09B8\u09BE\u0987\u09A8\u09AE\u09C7\u09A8\u09CD\u099F ID: #${updated.consignmentId}` : "",
           `\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8: ${result.courierStatus}`,
-          `COD \u09AC\u09BF\u09B2: \u09F3${updated.totalAmount}`
+          codLine
         ].filter(Boolean).join("\n");
         void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
       }
@@ -11036,6 +14224,206 @@ ${catalogShort}
       res.status(400).json({ error: msg });
     }
   });
+  const fraudCheckCache = /* @__PURE__ */ new Map();
+  function normalizeCheckPhone11(raw) {
+    const digits = String(raw || "").replace(/[০-৯]/g, (d) => String("\u09E6\u09E7\u09E8\u09E9\u09EA\u09EB\u09EC\u09ED\u09EE\u09EF".indexOf(d))).replace(/\D+/g, "");
+    if (!digits) return "";
+    return digits.length >= 11 ? digits.startsWith("880") ? `0${digits.slice(3)}` : digits.slice(-11) : digits;
+  }
+  async function buildCustomerCourierCheck(phone11, forceFresh = false) {
+    const matching = store.orders.filter((o) => {
+      const op11 = normalizeCheckPhone11(o.phone || "");
+      return op11 && op11 === phone11;
+    });
+    let delivered = 0;
+    let inTransit = 0;
+    let cancelled = 0;
+    let pending = 0;
+    let totalSpent = 0;
+    for (const o of matching) {
+      if (o.status === "delivered") {
+        delivered++;
+        totalSpent += Math.max(0, Math.round(Number(o.totalAmount) || 0));
+      } else if (o.status === "shipped") {
+        inTransit++;
+      } else if (o.status === "cancelled") {
+        cancelled++;
+      } else {
+        pending++;
+      }
+    }
+    const shopDecided = delivered + cancelled;
+    const shopSuccessRate = shopDecided > 0 ? Math.round(delivered / shopDecided * 1e3) / 10 : null;
+    const shopCancelRate = shopSuccessRate !== null ? Math.round(Math.max(0, 100 - shopSuccessRate) * 10) / 10 : null;
+    const latest = [...matching].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+    const shopHistory = {
+      totalOrders: matching.length,
+      delivered,
+      inTransit,
+      cancelled,
+      pending,
+      totalSpent,
+      successRate: shopSuccessRate,
+      cancelRate: shopCancelRate,
+      lastOrderCode: latest?.orderCode || null,
+      lastOrderDate: latest?.createdAt || null
+    };
+    const prevCached = fraudCheckCache.get(phone11);
+    const cached = !forceFresh ? prevCached : void 0;
+    let steadfast;
+    let multi;
+    if (cached && cached.expiresAt > Date.now()) {
+      steadfast = cached.steadfast;
+      multi = cached.multi;
+    } else {
+      const [sfRes, mcRes] = await Promise.all([
+        fetchSteadfastFraudCheck(store.integrations, phone11),
+        fetchMultiCourierFraudCheck(store.integrations, phone11)
+      ]);
+      steadfast = sfRes.rateLimited && prevCached?.steadfast?.available ? prevCached.steadfast : sfRes;
+      multi = mcRes;
+      const sfCacheable = steadfast.available || !steadfast.configured;
+      const mcCacheable = multi.available || !multi.configured;
+      if (sfCacheable && mcCacheable) {
+        fraudCheckCache.set(phone11, {
+          expiresAt: Date.now() + 6 * 60 * 60 * 1e3,
+          steadfast,
+          multi
+        });
+      } else if (steadfast.available || multi.available && !sfRes.rateLimited) {
+        fraudCheckCache.set(phone11, {
+          expiresAt: Date.now() + 15 * 60 * 1e3,
+          steadfast,
+          multi
+        });
+      }
+    }
+    const breakdownMap = /* @__PURE__ */ new Map();
+    if (multi.available) {
+      for (const item of multi.couriers) {
+        breakdownMap.set(item.key, { ...item });
+      }
+    }
+    const sfHasCounts = steadfast.available && (steadfast.delivered > 0 || steadfast.cancelled > 0 || steadfast.totalParcels > 0);
+    const sfHasScoreOnly = steadfast.available && !sfHasCounts && steadfast.successRate !== null;
+    if (sfHasCounts) {
+      const existingSf = breakdownMap.get("steadfast");
+      if (!existingSf || steadfast.totalParcels >= existingSf.totalParcels) {
+        breakdownMap.set("steadfast", {
+          key: "steadfast",
+          name: "Steadfast",
+          totalParcels: steadfast.totalParcels,
+          delivered: steadfast.delivered,
+          cancelled: steadfast.cancelled,
+          successRate: steadfast.successRate,
+          cancelRate: steadfast.cancelRate
+        });
+      }
+    }
+    const couriers = Array.from(breakdownMap.values()).sort(
+      (a, b) => b.totalParcels - a.totalParcels
+    );
+    const extDelivered = couriers.length > 0 ? couriers.reduce((s, c) => s + c.delivered, 0) : multi.available ? multi.delivered : steadfast.available ? steadfast.delivered : 0;
+    const extCancelled = couriers.length > 0 ? couriers.reduce((s, c) => s + c.cancelled, 0) : multi.available ? multi.cancelled : steadfast.available ? steadfast.cancelled : 0;
+    const extTotalParcels = couriers.length > 0 ? couriers.reduce((s, c) => s + c.totalParcels, 0) : Math.max(extDelivered + extCancelled, multi.available ? multi.totalParcels : steadfast.available ? steadfast.totalParcels : 0);
+    const extDecided = extDelivered + extCancelled;
+    const extSuccessRate = extDecided > 0 ? Math.round(extDelivered / extDecided * 1e3) / 10 : sfHasScoreOnly ? steadfast.successRate : null;
+    const extCancelRate = extSuccessRate !== null ? Math.round(Math.max(0, 100 - extSuccessRate) * 10) / 10 : null;
+    const totalDeliveredAll = extDelivered + delivered;
+    const totalCancelledAll = extCancelled + cancelled;
+    const totalDecidedAll = totalDeliveredAll + totalCancelledAll;
+    const combinedSuccessRate = totalDecidedAll > 0 ? Math.round(totalDeliveredAll / totalDecidedAll * 1e3) / 10 : sfHasScoreOnly ? steadfast.successRate : null;
+    const combinedCancelRate = combinedSuccessRate !== null ? Math.round(Math.max(0, 100 - combinedSuccessRate) * 10) / 10 : null;
+    let riskLevel = "new";
+    let advice = "\u09A8\u09A4\u09C1\u09A8 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u2014 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB\u09B0 \u0986\u0997\u09C7 \u09AB\u09CB\u09A8\u09C7 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B0\u09C7 \u09A8\u09BF\u09A8\u0964";
+    if (combinedSuccessRate === null) {
+      riskLevel = "new";
+      advice = "\u09A8\u09A4\u09C1\u09A8 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u2014 \u09AA\u09C2\u09B0\u09CD\u09AC\u09C7\u09B0 \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0 \u09B0\u09C7\u0995\u09B0\u09CD\u09A1 \u09A8\u09C7\u0987, \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0995\u09B2 \u0995\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u0964";
+    } else if (combinedSuccessRate >= 80 && !(totalCancelledAll >= 3 && combinedCancelRate !== null && combinedCancelRate >= 20)) {
+      riskLevel = "safe";
+      advice = "\u09AC\u09BF\u09B6\u09CD\u09AC\u09B8\u09CD\u09A4 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u2014 \u09A8\u09BF\u09B0\u09BE\u09AA\u09A6\u09C7 \u0995\u09CD\u09AF\u09BE\u09B6 \u0985\u09A8 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF\u09A4\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09AF\u09BE\u09AC\u09C7\u0964";
+    } else if (combinedSuccessRate >= 55) {
+      riskLevel = "caution";
+      advice = "\u0995\u09CD\u09AF\u09BE\u09A8\u09B8\u09C7\u09B2 \u0987\u09A4\u09BF\u09B9\u09BE\u09B8 \u0986\u099B\u09C7 \u2014 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB\u09B0 \u0986\u0997\u09C7 \u0995\u09B2 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u09AC\u09BE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0985\u0997\u09CD\u09B0\u09BF\u09AE \u09A8\u09C7\u0993\u09AF\u09BC\u09BE\u09B0 \u09AA\u09B0\u09BE\u09AE\u09B0\u09CD\u09B6\u0964";
+    } else {
+      riskLevel = "high_risk";
+      advice = "\u0989\u099A\u09CD\u099A \u099D\u09C1\u0981\u0995\u09BF\u09AA\u09C2\u09B0\u09CD\u09A3! \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u099A\u09BE\u09B0\u09CD\u099C \u0985\u0997\u09CD\u09B0\u09BF\u09AE \u09A8\u09BE \u09A8\u09BF\u09AF\u09BC\u09C7 \u0995\u09CD\u09AF\u09BE\u09B6 \u0985\u09A8 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF\u09A4\u09C7 \u09A8\u09BE \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB\u09B0 \u09AA\u09B0\u09BE\u09AE\u09B0\u09CD\u09B6\u0964";
+    }
+    return {
+      phone: phone11,
+      checkedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      riskLevel,
+      advice,
+      combined: {
+        totalParcels: extTotalParcels + matching.length,
+        totalDelivered: totalDeliveredAll,
+        totalCancelled: totalCancelledAll,
+        totalDecided: totalDecidedAll,
+        successRate: combinedSuccessRate,
+        cancelRate: combinedCancelRate
+      },
+      allCouriers: {
+        totalParcels: extTotalParcels,
+        delivered: extDelivered,
+        cancelled: extCancelled,
+        successRate: extSuccessRate,
+        cancelRate: extCancelRate,
+        couriersCount: couriers.length
+      },
+      couriers,
+      shopHistory,
+      steadfast,
+      sources: {
+        multiCourierConfigured: multi.configured,
+        multiCourierAvailable: multi.available,
+        multiCourierMessage: multi.message || "",
+        steadfastConfigured: steadfast.configured,
+        steadfastAvailable: steadfast.available,
+        steadfastMessage: steadfast.message || ""
+      }
+    };
+  }
+  app.get("/api/courier/customer-check", async (req, res) => {
+    const phone11 = normalizeCheckPhone11(String(req.query.phone || "").trim());
+    if (!phone11 || phone11.length < 10) {
+      res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u09AE\u09CB\u09AC\u09BE\u0987\u09B2 \u09A8\u09AE\u09CD\u09AC\u09B0 \u09A6\u09BF\u09A8\u0964" });
+      return;
+    }
+    const forceFresh = String(req.query.refresh || "") === "1";
+    const data = await buildCustomerCourierCheck(phone11, forceFresh);
+    res.json(data);
+  });
+  app.post("/api/courier/customer-check-batch", async (req, res) => {
+    const rawPhones = Array.isArray(req.body?.phones) ? req.body.phones : [];
+    const forceFresh = Boolean(req.body?.refresh);
+    const uniquePhones = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const p of rawPhones) {
+      const p11 = normalizeCheckPhone11(String(p || ""));
+      if (p11.length >= 10 && !seen.has(p11)) {
+        seen.add(p11);
+        uniquePhones.push(p11);
+      }
+      if (uniquePhones.length >= 12) break;
+    }
+    if (uniquePhones.length === 0) {
+      res.json({ results: {}, rateLimited: false, retryAfterSec: 0 });
+      return;
+    }
+    const results = {};
+    let rateLimited = false;
+    let retryAfterSec = 0;
+    for (const phone11 of uniquePhones) {
+      const data = await buildCustomerCourierCheck(phone11, forceFresh);
+      results[phone11] = data;
+      if (data.steadfast?.rateLimited) {
+        rateLimited = true;
+        retryAfterSec = Math.max(retryAfterSec, data.steadfast.retryAfterSec || 45);
+        break;
+      }
+    }
+    res.json({ results, rateLimited, retryAfterSec });
+  });
   app.post("/api/orders/:id/sync-tracking", async (req, res) => {
     const idx = store.orders.findIndex((o) => o.id === req.params.id);
     if (idx === -1) {
@@ -11045,26 +14433,109 @@ ${catalogShort}
     const order = store.orders[idx];
     try {
       const live = await fetchCourierTrackingStatus(store.integrations, order);
-      const savedMode = order.courierDeliveryType || (/পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|point delivery/i.test(String(order.courierStatus || "")) ? "point" : /হোম ডেলিভারি|home delivery/i.test(String(order.courierStatus || "")) ? "home" : void 0);
-      const modeSuffix = savedMode === "point" ? " \xB7 \u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : savedMode === "home" ? " \xB7 \u09B9\u09CB\u09AE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "";
-      const mergedStatus = modeSuffix && !/(পয়েন্ট ডেলিভারি|পয়েন্ট ডেলিভারি|হোম ডেলিভারি)/i.test(live.statusText) ? `${live.statusText}${modeSuffix}`.slice(0, 120) : live.statusText;
-      const updated = {
-        ...order,
-        courierDeliveryType: savedMode,
-        courierStatus: mergedStatus,
-        consignmentId: live.consignmentId || order.consignmentId || "",
-        trackingCode: live.trackingCode || order.trackingCode || "",
-        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-      };
-      store.orders[idx] = updated;
+      const applied = applyCourierSyncResultToOrder(idx, live);
       saveStore();
-      res.json({ ok: true, order: updated, statusText: mergedStatus });
+      res.json({
+        ok: true,
+        order: applied.order,
+        statusText: applied.order.courierStatus || live.statusText,
+        statusChanged: applied.statusChanged,
+        holdEntered: applied.holdEntered
+      });
     } catch (err) {
       saveStore();
       const msg = err instanceof Error ? err.message : "\u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u0986\u09AA\u09A1\u09C7\u099F \u0986\u09A8\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964";
       res.status(400).json({ error: msg });
     }
   });
+  app.post("/api/orders/sync-all", async (_req, res) => {
+    const summary = await syncActiveCourierOrdersBatch({
+      limit: 60,
+      minStaleMs: 0,
+      force: true
+    });
+    res.json({
+      ok: true,
+      ...summary,
+      orders: store.orders
+    });
+  });
+  const handleCourierWebhook = (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const authHeader = String(req.headers.authorization || "").trim();
+    const bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    const providedToken = String(
+      req.query.token ?? req.headers["x-webhook-secret"] ?? bearerToken ?? ""
+    ).trim();
+    const expectedToken = getEffectiveWebhookToken();
+    if (!expectedToken || !providedToken || !safeCompare(providedToken, expectedToken)) {
+      res.status(401).json({ error: "\u099F\u09CB\u0995\u09C7\u09A8\u099F\u09BF \u09B8\u09A0\u09BF\u0995 \u09A8\u09AF\u09BC\u0964" });
+      return;
+    }
+    const eventName = String(body.event || "").trim();
+    if (eventName.toLowerCase() === "webhook_integration") {
+      res.json({ ok: true, verified: true });
+      return;
+    }
+    const consignmentRaw = String(
+      body.consignment_id ?? body.consignmentId ?? ""
+    ).trim();
+    const trackingRaw = String(
+      body.tracking_code ?? body.tracking_id ?? body.trackingCode ?? ""
+    ).trim();
+    const invoiceRaw = String(
+      body.invoice ?? body.merchant_order_id ?? body.merchant_invoice_id ?? body.orderCode ?? ""
+    ).trim();
+    let matchIdx = -1;
+    if (consignmentRaw) {
+      matchIdx = store.orders.findIndex((o) => String(o.consignmentId || "").trim() === consignmentRaw);
+    }
+    if (matchIdx === -1 && trackingRaw) {
+      matchIdx = store.orders.findIndex(
+        (o) => String(o.trackingCode || "").trim() === trackingRaw || String(o.consignmentId || "").trim() === trackingRaw
+      );
+    }
+    if (matchIdx === -1 && invoiceRaw) {
+      const upperInv = invoiceRaw.toUpperCase();
+      matchIdx = store.orders.findIndex((o) => String(o.orderCode || "").trim().toUpperCase() === upperInv);
+    }
+    if (matchIdx === -1) {
+      res.json({ ok: true, matched: false });
+      return;
+    }
+    const normalizedEventStatus = eventName.replace(/^order\./i, "").trim();
+    const rawStatus = String(
+      body.delivery_status ?? body.order_status ?? body.status ?? normalizedEventStatus ?? ""
+    ).trim();
+    const rawReason = String(
+      body.hold_reason ?? body.tracking_message ?? body.delivery_note ?? body.reason ?? body.message_bn ?? body.message_en ?? body.remarks ?? ""
+    ).trim();
+    const interpreted = interpretCourierStatus(rawStatus, rawReason);
+    if (!interpreted.statusText && !interpreted.mappedOrderStatus && !interpreted.isHold) {
+      res.json({ ok: true, matched: true, updated: false });
+      return;
+    }
+    const applied = applyCourierSyncResultToOrder(matchIdx, {
+      statusText: interpreted.statusText || rawStatus,
+      rawStatus: interpreted.rawStatus,
+      mappedOrderStatus: interpreted.mappedOrderStatus,
+      isHold: interpreted.isHold,
+      holdReason: interpreted.holdReason,
+      consignmentId: consignmentRaw || void 0,
+      trackingCode: trackingRaw || void 0
+    });
+    saveStore();
+    res.json({
+      ok: true,
+      matched: true,
+      updated: applied.changed,
+      orderCode: applied.order.orderCode,
+      status: applied.order.status,
+      courierHold: Boolean(applied.order.courierHold)
+    });
+  };
+  app.post("/api/webhooks/courier", handleCourierWebhook);
+  app.post("/api/webhooks/steadfast", handleCourierWebhook);
   app.get("/api/integrations", (_req, res) => {
     res.json(getPublicIntegrationsStatus(store.integrations));
   });
@@ -11134,9 +14605,44 @@ ${catalogShort}
         rx.apiToken = b.redx.apiToken.trim().slice(0, 600);
       }
     }
+    if (b.fraudChecker && typeof b.fraudChecker === "object") {
+      if (!store.integrations.couriers.fraudChecker) {
+        store.integrations.couriers.fraudChecker = {
+          enabled: false,
+          baseUrl: "https://api.bdcourier.com/courier-check",
+          apiKey: "",
+          lastCheckAt: null,
+          lastError: null
+        };
+      }
+      const fc = store.integrations.couriers.fraudChecker;
+      if (b.fraudChecker.enabled !== void 0) fc.enabled = Boolean(b.fraudChecker.enabled);
+      if (typeof b.fraudChecker.baseUrl === "string" && b.fraudChecker.baseUrl.trim()) {
+        fc.baseUrl = b.fraudChecker.baseUrl.trim().slice(0, 240);
+      }
+      if (typeof b.fraudChecker.apiKey === "string" && b.fraudChecker.apiKey.trim()) {
+        fc.apiKey = b.fraudChecker.apiKey.trim().slice(0, 400);
+      }
+      fraudCheckCache.clear();
+    }
     store.integrations.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     saveStore();
     res.json(getPublicIntegrationsStatus(store.integrations));
+  });
+  app.post("/api/integrations/fraud-checker/test", async (_req, res) => {
+    try {
+      const message = await testMultiCourierFraudChecker(store.integrations);
+      fraudCheckCache.clear();
+      saveStore();
+      res.json({ ok: true, message, status: getPublicIntegrationsStatus(store.integrations) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Multi-Courier API \u09AA\u09B0\u09C0\u0995\u09CD\u09B7\u09BE \u09AC\u09CD\u09AF\u09B0\u09CD\u09A5 \u09B9\u09AF\u09BC\u09C7\u099B\u09C7\u0964";
+      if (store.integrations.couriers.fraudChecker) {
+        store.integrations.couriers.fraudChecker.lastError = msg.slice(0, 200);
+      }
+      saveStore();
+      res.status(400).json({ error: msg });
+    }
   });
   app.post("/api/integrations/couriers/test", async (req, res) => {
     const validProviders = ["steadfast", "pathao", "redx"];
@@ -11157,35 +14663,19 @@ ${catalogShort}
     }
   });
   app.post("/api/integrations/couriers/sync-all", async (_req, res) => {
-    const targets = store.orders.filter(
-      (o) => Boolean(o.trackingCode || o.consignmentId) && o.status !== "cancelled" && o.status !== "delivered"
-    );
-    let updatedCount = 0;
-    const errors = [];
-    for (const o of targets.slice(0, 30)) {
-      try {
-        const live = await fetchCourierTrackingStatus(store.integrations, o);
-        const idx = store.orders.findIndex((item) => item.id === o.id);
-        if (idx >= 0) {
-          store.orders[idx] = {
-            ...store.orders[idx],
-            courierStatus: live.statusText,
-            consignmentId: live.consignmentId || store.orders[idx].consignmentId || "",
-            trackingCode: live.trackingCode || store.orders[idx].trackingCode || "",
-            updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-          };
-          updatedCount += 1;
-        }
-      } catch (err) {
-        errors.push(`${o.orderCode}: ${err instanceof Error ? err.message : "\u098F\u09B0\u09B0"}`);
-      }
-    }
-    saveStore();
+    const summary = await syncActiveCourierOrdersBatch({
+      limit: 60,
+      minStaleMs: 0,
+      force: true
+    });
     res.json({
       ok: true,
-      totalChecked: targets.length,
-      updatedCount,
-      errors: errors.slice(0, 10),
+      totalChecked: summary.totalChecked,
+      updatedCount: summary.updatedCount,
+      statusChangedCount: summary.statusChangedCount,
+      holdCount: summary.holdCount,
+      errors: summary.errors,
+      orders: store.orders,
       status: getPublicIntegrationsStatus(store.integrations)
     });
   });
@@ -11256,8 +14746,9 @@ ${catalogShort}
       res.status(400).json({ error: "\u09AA\u09A3\u09CD\u09AF\u09C7\u09B0 \u09A8\u09BE\u09AE \u0993 \u09B8\u09A0\u09BF\u0995 \u09AE\u09C2\u09B2\u09CD\u09AF \u09A6\u09BF\u09A8\u0964" });
       return;
     }
+    const imgFields = sanitizeProductImageFields(b);
     const created = {
-      id: `prod-${crypto2.randomUUID().slice(0, 8)}`,
+      id: `prod-${crypto.randomUUID().slice(0, 8)}`,
       name: name.slice(0, 120),
       sku: String(b.sku || `SKU-${Math.floor(1e3 + Math.random() * 9e3)}`).trim().slice(0, 40),
       category: String(b.category || "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3").trim().slice(0, 60),
@@ -11265,7 +14756,8 @@ ${catalogShort}
       stock: Math.max(0, Math.round(Number.isNaN(stock) ? 0 : stock)),
       inStock: b.inStock !== void 0 ? Boolean(b.inStock) : stock > 0,
       shortDescription: String(b.shortDescription || "").trim().slice(0, 500),
-      variants: String(b.variants || "").trim().slice(0, 200)
+      variants: String(b.variants || "").trim().slice(0, 200),
+      ...imgFields
     };
     store.products.unshift(created);
     saveStore();
@@ -11281,13 +14773,15 @@ ${catalogShort}
     const b = req.body ?? {};
     const price = b.price !== void 0 ? Number(b.price) : existing.price;
     const stock = b.stock !== void 0 ? Number(b.stock) : existing.stock;
+    const imgFields = sanitizeProductImageFields(b, existing);
     const updated = {
       ...existing,
       name: typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 120) : existing.name,
       price: Math.max(0, Math.round(Number.isNaN(price) ? existing.price : price)),
       stock: Math.max(0, Math.round(Number.isNaN(stock) ? existing.stock : stock)),
       inStock: b.inStock !== void 0 ? Boolean(b.inStock) : existing.inStock,
-      shortDescription: typeof b.shortDescription === "string" ? b.shortDescription.trim().slice(0, 500) : existing.shortDescription
+      shortDescription: typeof b.shortDescription === "string" ? b.shortDescription.trim().slice(0, 500) : existing.shortDescription,
+      ...imgFields
     };
     store.products[idx] = updated;
     saveStore();
@@ -11320,7 +14814,7 @@ ${catalogShort}
       orderPhone: typeof b.orderPhone === "string" ? b.orderPhone.trim().slice(0, 40) : store.settings.orderPhone,
       replyTone: validTones.includes(b.replyTone) ? b.replyTone : store.settings.replyTone,
       fallbackInstruction: typeof b.fallbackInstruction === "string" ? b.fallbackInstruction.trim().slice(0, 600) : store.settings.fallbackInstruction,
-      knowledgeParagraph: typeof b.knowledgeParagraph === "string" ? b.knowledgeParagraph.trim().slice(0, 6e3) : store.settings.knowledgeParagraph || "",
+      knowledgeParagraph: typeof b.knowledgeParagraph === "string" ? b.knowledgeParagraph.trim().slice(0, 16e3) : store.settings.knowledgeParagraph || "",
       autoReplyEnabled: b.autoReplyEnabled !== void 0 ? Boolean(b.autoReplyEnabled) : store.settings.autoReplyEnabled,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
@@ -11443,28 +14937,57 @@ ${catalogShort}
       const rawDeliveryType = String(req.body?.deliveryType || "").trim().toLowerCase();
       const deliveryType = rawDeliveryType === "point" ? "point" : "home";
       const deliveryTypeLabel = deliveryType === "point" ? "\u09AA\u09AF\u09BC\u09C7\u09A8\u09CD\u099F \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF" : "\u09B9\u09CB\u09AE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF";
+      const rawBody = req.body || {};
+      const hasAdvInput = rawBody.advanceAmount !== void 0 && rawBody.advanceAmount !== null && rawBody.advanceAmount !== "" && Number.isFinite(Number(rawBody.advanceAmount)) && Number(rawBody.advanceAmount) >= 0;
+      const explicitType = sanitizePaymentType(rawBody.paymentType);
+      const explicitMethod = sanitizePaymentMethod(rawBody.paymentMethod);
+      const isPresetSwitch = !hasAdvInput && explicitType !== void 0 && explicitType !== "partial";
+      const paymentForDispatch = resolveOrderPaymentBreakdown({
+        totalAmount: order.totalAmount || 0,
+        deliveryCharge: order.deliveryCharge || 0,
+        advanceAmount: hasAdvInput ? Math.round(Number(rawBody.advanceAmount)) : isPresetSwitch ? void 0 : order.advanceAmount,
+        paymentType: explicitType || order.paymentType,
+        paymentMethod: explicitMethod || order.paymentMethod,
+        codAmount: hasAdvInput || explicitType ? void 0 : order.codAmount
+      });
+      const orderForDispatch = {
+        ...order,
+        advanceAmount: paymentForDispatch.advanceAmount,
+        paymentType: paymentForDispatch.paymentType,
+        paymentMethod: paymentForDispatch.paymentMethod,
+        codAmount: paymentForDispatch.codAmount
+      };
       try {
         const result = await dispatchOrderViaCourierApi(
           store.integrations,
           provider,
-          order,
+          orderForDispatch,
           store.products,
           deliveryType
         );
         const statusWithMode = `${result.courierStatus} \xB7 ${deliveryTypeLabel}`.slice(0, 120);
+        const rawNowMs = Date.now();
+        const prevMaxMs = store.orders.reduce((max, item) => {
+          const t = item.courierBookedAt ? Date.parse(item.courierBookedAt) : 0;
+          return Number.isFinite(t) && t > max ? t : max;
+        }, 0);
+        const nowIso = new Date(Math.max(rawNowMs, prevMaxMs + 1)).toISOString();
         const updated = {
-          ...order,
+          ...orderForDispatch,
           courierName: result.courierName,
           courierDeliveryType: deliveryType,
           trackingCode: result.trackingCode,
           consignmentId: result.consignmentId || "",
           courierStatus: statusWithMode,
+          courierSyncedAt: nowIso,
+          courierBookedAt: nowIso,
           status: order.status === "pending" || order.status === "confirmed" ? "shipped" : order.status,
-          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+          updatedAt: nowIso
         };
         store.orders[idx] = updated;
         saveStore();
         if (store.integrations.telegram.enabled && store.integrations.telegram.notifyOnCourierDispatch && store.integrations.telegram.botToken && store.integrations.telegram.chatId) {
+          const codLine = result.codAmountSent === 0 && result.advanceAmount > 0 ? `COD \u09AC\u09BF\u09B2: \u09F30 (\u09AB\u09C1\u09B2 \u09AA\u09CD\u09B0\u09BF\u09AA\u09C7\u0987\u09A1 \xB7 \u0985\u0997\u09CD\u09B0\u09BF\u09AE \u09F3${result.advanceAmount})` : result.advanceAmount > 0 ? `COD \u09AC\u09BF\u09B2: \u09F3${result.codAmountSent} (\u09AE\u09CB\u099F \u09F3${updated.totalAmount} \xB7 \u0985\u0997\u09CD\u09B0\u09BF\u09AE \u09F3${result.advanceAmount})` : `COD \u09AC\u09BF\u09B2: \u09F3${result.codAmountSent}`;
           const tgMsg = [
             `\u{1F69A} \u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09AF\u09BC\u09C7\u099B\u09C7 \u2014 ${store.settings.shopName}`,
             `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u0982: ${updated.orderCode}`,
@@ -11472,7 +14995,7 @@ ${catalogShort}
             `\u0995\u09C1\u09B0\u09BF\u09AF\u09BC\u09BE\u09B0: ${result.courierName} (${deliveryTypeLabel})`,
             updated.consignmentId ? `\u09AA\u09BE\u09B0\u09CD\u09B8\u09C7\u09B2 / \u0995\u09A8\u09B8\u09BE\u0987\u09A8\u09AE\u09C7\u09A8\u09CD\u099F ID: #${updated.consignmentId}` : "",
             `\u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8: ${result.courierStatus}`,
-            `COD \u09AC\u09BF\u09B2: \u09F3${updated.totalAmount}`
+            codLine
           ].filter(Boolean).join("\n");
           void sendTelegramAlert(store.integrations, tgMsg).then(() => saveStore());
         }
@@ -11486,6 +15009,7 @@ ${catalogShort}
   );
   function buildMergedCrmCustomers() {
     const map = /* @__PURE__ */ new Map();
+    const isWholesaleTag = (tags) => Array.isArray(tags) && tags.some((t) => /হোলসেল|পাইকার|পয়েন্ট|পয়েন্ট|wholesale|point/i.test(String(t || "")));
     let healedAny = false;
     for (const c of Object.values(store.customers)) {
       const sanitized = sanitizeCustomerProfile(c);
@@ -11495,10 +15019,11 @@ ${catalogShort}
       }
       const p = sanitized.profile;
       const cleanPhone = normalizeBdPhoneLocal(p.phone || "") || (p.phone || "").trim();
+      const tags = Array.isArray(p.tags) ? p.tags : [];
       map.set(p.key, {
         ...p,
         phone: cleanPhone,
-        tags: Array.isArray(p.tags) ? p.tags : [],
+        tags,
         notes: p.notes || "",
         followUpDate: p.followUpDate || "",
         followUpNote: p.followUpNote || "",
@@ -11507,6 +15032,8 @@ ${catalogShort}
         orderCount: 0,
         deliveredCount: 0,
         undeliveredCount: 0,
+        pointOrderCount: 0,
+        customerSegment: isWholesaleTag(tags) ? "wholesale" : "retail",
         totalSpent: 0,
         lastOrderAt: null
       });
@@ -11549,6 +15076,8 @@ ${catalogShort}
           orderCount: 0,
           deliveredCount: 0,
           undeliveredCount: 0,
+          pointOrderCount: 0,
+          customerSegment: "retail",
           totalSpent: 0,
           lastOrderAt: null
         });
@@ -11566,6 +15095,13 @@ ${catalogShort}
         entry.displayName = entryClean.displayName;
       }
       entry.orderCount += 1;
+      const isPointOrder = o.courierDeliveryType === "point" || /পয়েন্ট|পয়েন্ট|point delivery|পাইকার|হোলসেল|wholesale/i.test(
+        `${o.courierStatus || ""} ${o.notes || ""}`
+      );
+      if (isPointOrder) {
+        entry.pointOrderCount += 1;
+        entry.customerSegment = "wholesale";
+      }
       if (o.status === "delivered") entry.deliveredCount += 1;
       if (o.status === "pending" || o.status === "confirmed" || o.status === "shipped") {
         entry.undeliveredCount += 1;
@@ -11718,18 +15254,18 @@ ${catalogShort}
   });
   app.post("/api/crm/customers/:key/log", (req, res) => {
     const rawKey = decodeURIComponent(req.params.key || "").trim();
-    const text = String(req.body?.text || "").trim().slice(0, 400);
+    const text2 = String(req.body?.text || "").trim().slice(0, 400);
     const channelRaw = String(req.body?.channel || "note").toLowerCase();
     const channel = channelRaw === "call" || channelRaw === "whatsapp" || channelRaw === "order" ? channelRaw : "note";
-    if (!rawKey || !text) {
+    if (!rawKey || !text2) {
       res.status(400).json({ error: "\u0995\u09A5\u09BE \u09AC\u09B2\u09BE\u09B0 \u09AC\u09BF\u09AC\u09B0\u09A3 \u09AC\u09BE \u09A8\u09CB\u099F \u09B2\u09BF\u0996\u09C1\u09A8\u0964" });
       return;
     }
     const existing = store.customers[rawKey];
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const entry = {
-      id: `log-${crypto2.randomUUID().slice(0, 8)}`,
-      text,
+      id: `log-${crypto.randomUUID().slice(0, 8)}`,
+      text: text2,
       createdAt: nowIso,
       channel
     };
@@ -11796,12 +15332,12 @@ ${catalogShort}
     res.send(csv);
   });
   function getBackupStatus() {
-    const primaryStat = fs2.existsSync(STORE_FILE) ? fs2.statSync(STORE_FILE) : null;
-    const backupStat = fs2.existsSync(STORE_BACKUP_FILE) ? fs2.statSync(STORE_BACKUP_FILE) : null;
+    const primaryStat = fs.existsSync(STORE_FILE) ? fs.statSync(STORE_FILE) : null;
+    const backupStat = fs.existsSync(STORE_BACKUP_FILE) ? fs.statSync(STORE_BACKUP_FILE) : null;
     let snapshots = [];
-    if (fs2.existsSync(BACKUP_DIR)) {
-      snapshots = fs2.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json") && f.startsWith("store-")).map((filename) => {
-        const st = fs2.statSync(path2.join(BACKUP_DIR, filename));
+    if (fs.existsSync(BACKUP_DIR)) {
+      snapshots = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json") && f.startsWith("store-")).map((filename) => {
+        const st = fs.statSync(path.join(BACKUP_DIR, filename));
         return {
           filename,
           createdAt: st.mtime.toISOString(),
@@ -11831,7 +15367,7 @@ ${catalogShort}
   app.post("/api/backup/create-snapshot", (_req, res) => {
     try {
       const serialized = JSON.stringify(store, null, 2);
-      fs2.writeFileSync(STORE_BACKUP_FILE, serialized, "utf-8");
+      fs.writeFileSync(STORE_BACKUP_FILE, serialized, "utf-8");
       const fileName = writeDailySnapshot(serialized, true);
       res.json({ ok: true, filename: fileName, status: getBackupStatus() });
     } catch (err) {
@@ -11858,17 +15394,17 @@ ${catalogShort}
     try {
       let incoming = null;
       if (typeof req.body?.snapshotFile === "string" && req.body.snapshotFile.trim()) {
-        const cleanName = path2.basename(req.body.snapshotFile.trim());
+        const cleanName = path.basename(req.body.snapshotFile.trim());
         if (!/^store-[a-zA-Z0-9._-]+\.json$/.test(cleanName)) {
           res.status(400).json({ error: "\u09B8\u09A0\u09BF\u0995 \u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA \u09AB\u09BE\u0987\u09B2\u09C7\u09B0 \u09A8\u09BE\u09AE \u09A8\u09AF\u09BC\u0964" });
           return;
         }
-        const targetPath = path2.join(BACKUP_DIR, cleanName);
-        if (!fs2.existsSync(targetPath)) {
+        const targetPath = path.join(BACKUP_DIR, cleanName);
+        if (!fs.existsSync(targetPath)) {
           res.status(404).json({ error: "\u09AC\u09CD\u09AF\u09BE\u0995\u0986\u09AA \u09AB\u09BE\u0987\u09B2\u099F\u09BF \u09AA\u09BE\u0993\u09AF\u09BC\u09BE \u09AF\u09BE\u09AF\u09BC\u09A8\u09BF\u0964" });
           return;
         }
-        incoming = JSON.parse(fs2.readFileSync(targetPath, "utf-8"));
+        incoming = JSON.parse(fs.readFileSync(targetPath, "utf-8"));
       } else if (req.body?.data && typeof req.body.data === "object") {
         incoming = req.body.data;
       } else {
@@ -11954,8 +15490,8 @@ ${catalogShort}
   const UPDATE_CACHE_MS = 12e4;
   function getLocalGradleVersion() {
     try {
-      const gradlePath = path2.resolve(process.cwd(), "android-apk/app/build.gradle.kts");
-      const raw = fs2.readFileSync(gradlePath, "utf8");
+      const gradlePath = path.resolve(process.cwd(), "android-apk/app/build.gradle.kts");
+      const raw = fs.readFileSync(gradlePath, "utf8");
       const codeMatch = raw.match(/versionCode\s*=\s*(\d+)/);
       const nameMatch = raw.match(/versionName\s*=\s*"([^"]+)"/);
       return {
@@ -12120,11 +15656,11 @@ ${catalogShort}
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path2.resolve(process.cwd(), "dist");
+    const distDir = path.resolve(process.cwd(), "dist");
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {
-          const base = path2.basename(filePath);
+          const base = path.basename(filePath);
           if (base === "index.html" || base === "sw.js" || base === "manifest.webmanifest" || base.startsWith("workbox-")) {
             res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
             res.setHeader("Pragma", "no-cache");
@@ -12137,11 +15673,26 @@ ${catalogShort}
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
-      res.sendFile(path2.join(distDir, "index.html"));
+      res.sendFile(path.join(distDir, "index.html"));
     });
   }
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Barta Auto server running on http://0.0.0.0:${PORT}`);
+    const runBackgroundCourierSync = async () => {
+      try {
+        await ensureDbLoaded();
+        if (store.integrations?.couriers?.autoTrackSync === false) return;
+        await syncActiveCourierOrdersBatch({
+          limit: 20,
+          minStaleMs: 54e4,
+          force: false
+        });
+      } catch (err) {
+        console.error("Background courier sync failed:", err);
+      }
+    };
+    setTimeout(() => void runBackgroundCourierSync(), 45e3).unref();
+    setInterval(() => void runBackgroundCourierSync(), 6e5).unref();
   });
 }
 startServer().catch((err) => {
