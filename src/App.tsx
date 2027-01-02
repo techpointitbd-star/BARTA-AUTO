@@ -27,6 +27,7 @@ import {
   MailCheck,
   RefreshCw,
   KeyRound,
+  Coins,
 } from 'lucide-react';
 import {
   auth,
@@ -68,6 +69,7 @@ import { DEFAULT_INVENTORY_CONFIG, normalizeInventoryConfig } from './utils/inve
 import {
   DEFAULT_PROFIT_LOSS_CONFIG,
   normalizeProfitLossConfig,
+  recordUniversalCostUpdate,
 } from './utils/profitLoss';
 import { PhoneBridgeView } from './components/PhoneBridgeView';
 import { OrdersView } from './components/OrdersView';
@@ -86,6 +88,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductCalculator } from './components/ProductCalculator';
 import { WholesaleView } from './components/WholesaleView';
 import { InventoryView } from './components/InventoryView';
+import { CostingSourcingView } from './components/CostingSourcingView';
 import { ProfitLossView } from './components/ProfitLossView';
 import { LoginScreen } from './components/LoginScreen';
 import { CommandOverview } from './components/CommandOverview';
@@ -103,6 +106,7 @@ type TabKey =
   | 'escalations'
   | 'simulator'
   | 'catalog'
+  | 'costing'
   | 'wholesale'
   | 'inventory'
   | 'ai-policy'
@@ -189,6 +193,14 @@ const NAV_ITEMS: {
     title: 'প্রোডাক্ট ক্যাটালগ',
     group: 'catalog',
     icon: Package,
+    minRole: 'admin',
+  },
+  {
+    key: 'costing',
+    label: 'কস্টিং ও সোর্সিং',
+    title: 'কস্টিং ও সোর্সিং হাব',
+    group: 'catalog',
+    icon: Coins,
     minRole: 'admin',
   },
   {
@@ -451,6 +463,38 @@ export default function App() {
       serverRevisionRef.current = Math.max(serverRevisionRef.current, data.revision);
     }
   }, []);
+
+  const handleUpdateUniversalCost = useCallback(
+    async (input: {
+      costKey: string;
+      unitCost: number;
+      effectiveDate?: string;
+      baselineCost?: number;
+      note?: string;
+    }) => {
+      const nextFin = recordUniversalCostUpdate(financeConfig, input);
+      setFinanceConfig(nextFin);
+      try {
+        const res = await apiFetch('/api/finance', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(nextFin),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data?.financeConfig) {
+          setFinanceConfig(normalizeProfitLossConfig(data.financeConfig));
+        }
+        if (data?.auditEntry) {
+          setAuditLogs((prev) => [data.auditEntry, ...prev].slice(0, 300));
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [financeConfig]
+  );
 
   // Load initial data ONCE on verified login + subscribe to live SSE revision pushes (zero 6s polling / zero buffering)
   useEffect(() => {
@@ -1030,7 +1074,7 @@ export default function App() {
                           key={item.key}
                           type="button"
                           onClick={() => handleSelectTab(item.key)}
-                          className={`w-full h-10 px-3 rounded-lg flex items-center gap-3 text-sm font-medium whitespace-nowrap cursor-pointer ${
+                          className={`w-full h-11 px-3 rounded-xl flex items-center gap-3 text-sm font-medium whitespace-nowrap cursor-pointer ${
                             active
                               ? 'bg-white/[0.1] text-white'
                               : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
@@ -1049,7 +1093,7 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-white/[0.06] space-y-3">
+            <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] border-t border-white/[0.06] space-y-3">
               <PWAInstallButton variant="dark" />
               {authUser && !isShopLinkSession && (
                 <button
@@ -1079,12 +1123,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 px-4 sm:px-6 lg:px-8 bg-white border-b border-slate-200/90 flex items-center justify-between gap-4 sticky top-0 z-40 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-14 sm:h-16 px-3 sm:px-6 lg:px-8 bg-white border-b border-slate-200/90 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-40 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer"
+              className="lg:hidden h-10 w-10 -ml-1 flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-xl cursor-pointer shrink-0"
               aria-label="মেনু খুলুন"
             >
               <Menu className="h-5 w-5" />
@@ -1149,7 +1193,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-28 lg:pb-24">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-3 py-4 sm:p-6 lg:p-8 pb-[calc(env(safe-area-inset-bottom,0px)+140px)] lg:pb-24">
           {error && (
             <div className="mb-6 flex items-start gap-2.5 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800">
               <AlertCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-red-600" />
@@ -1267,6 +1311,7 @@ export default function App() {
               products={products}
               settings={settings}
               wholesaleConfig={wholesaleConfig}
+              financeConfig={financeConfig}
               userRole={userRole}
               onWholesaleSaved={async (next, auditEntry) => {
                 setWholesaleConfig(next);
@@ -1281,6 +1326,7 @@ export default function App() {
               products={products}
               orders={orders}
               inventoryConfig={inventoryConfig}
+              financeConfig={financeConfig}
               userRole={userRole}
               shopName={settings.shopName}
               shopPhone={settings.orderPhone}
@@ -1302,12 +1348,36 @@ export default function App() {
           ) : activeTab === 'catalog' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <CatalogView
               products={products}
+              financeConfig={financeConfig}
+              inventoryConfig={inventoryConfig}
+              onUpdateUniversalCost={handleUpdateUniversalCost}
               onProductsChange={(nextProducts) => setProducts(nextProducts)}
               onKnowledgeImported={(nextProducts, nextSettings) => {
                 setProducts(nextProducts);
                 setSettings(nextSettings);
               }}
               onNavigateAiPolicy={() => handleSelectTab('ai-policy')}
+            />
+          ) : activeTab === 'costing' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
+            <CostingSourcingView
+              products={products}
+              financeConfig={financeConfig}
+              inventoryConfig={inventoryConfig}
+              wholesaleConfig={wholesaleConfig}
+              userRole={userRole}
+              onFinanceSaved={async (next, auditEntry) => {
+                const norm = normalizeProfitLossConfig(next);
+                setFinanceConfig(norm);
+                if (auditEntry) {
+                  setAuditLogs((prev) => [auditEntry, ...prev].slice(0, 300));
+                }
+                return { ok: true };
+              }}
+              onInventorySaved={async (next) => {
+                setInventoryConfig(next);
+                return true;
+              }}
+              onNavigateTab={(tab) => handleSelectTab(tab)}
             />
           ) : activeTab === 'ai-policy' && ROLE_RANK[userRole] >= ROLE_RANK.admin ? (
             <AiPolicyView
@@ -1360,16 +1430,25 @@ export default function App() {
         </main>
       </div>
 
-      {/* Compact Mobile Bottom Quick Navigation (<= 15% viewport height) */}
+      {/* Compact Role-Aware 5-Slot Mobile Bottom Quick Dock */}
       <nav
         aria-label="মোবাইল দ্রুত নেভিগেশন"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#0b1220]/95 backdrop-blur-xl border-t border-white/[0.08] grid grid-cols-4 px-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0b1220]/96 backdrop-blur-xl border-t border-white/[0.08] grid grid-cols-5 px-1 pb-[env(safe-area-inset-bottom,0px)]"
       >
-        {[
-          { key: 'overview' as const, label: 'হোম', icon: LayoutDashboard },
-          { key: 'orders' as const, label: 'অর্ডার', icon: ShoppingBag },
-          { key: 'reports' as const, label: 'রিপোর্ট', icon: BarChart3 },
-        ].map((nav) => {
+        {(ROLE_RANK[userRole] >= ROLE_RANK.admin
+          ? [
+              { key: 'overview' as const, label: 'হোম', icon: LayoutDashboard },
+              { key: 'orders' as const, label: 'অর্ডার', icon: ShoppingBag },
+              { key: 'costing' as const, label: 'কস্টিং', icon: Coins },
+              { key: 'profit-loss' as const, label: 'লাভ-ক্ষতি', icon: TrendingUp },
+            ]
+          : [
+              { key: 'overview' as const, label: 'হোম', icon: LayoutDashboard },
+              { key: 'orders' as const, label: 'অর্ডার', icon: ShoppingBag },
+              { key: 'reports' as const, label: 'রিপোর্ট', icon: BarChart3 },
+              { key: 'inventory' as const, label: 'স্টক', icon: Warehouse },
+            ]
+        ).map((nav) => {
           const Icon = nav.icon;
           const active = activeTab === nav.key;
           return (
@@ -1377,21 +1456,24 @@ export default function App() {
               key={nav.key}
               type="button"
               onClick={() => handleSelectTab(nav.key)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[58px] text-[10.5px] font-medium transition-colors cursor-pointer ${
                 active ? 'text-teal-300' : 'text-slate-400 hover:text-white'
               }`}
             >
-              <Icon className="h-4 w-4" strokeWidth={1.75} />
-              <span className="whitespace-nowrap">{nav.label}</span>
+              {active && (
+                <span className="absolute top-0 inset-x-3 h-0.5 rounded-full bg-teal-400" />
+              )}
+              <Icon className="h-4.5 w-4.5" strokeWidth={active ? 2.1 : 1.75} />
+              <span className="whitespace-nowrap truncate max-w-full px-0.5">{nav.label}</span>
             </button>
           );
         })}
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[58px] text-[10.5px] font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
         >
-          <Menu className="h-4 w-4" strokeWidth={1.75} />
+          <Menu className="h-4.5 w-4.5" strokeWidth={1.75} />
           <span className="whitespace-nowrap">মেনু</span>
         </button>
       </nav>
@@ -1416,6 +1498,8 @@ export default function App() {
         products={products}
         settings={settings}
         wholesaleConfig={wholesaleConfig}
+        inventoryConfig={inventoryConfig}
+        financeConfig={financeConfig}
       />
       <AuditLogModal
         open={auditLogOpen}

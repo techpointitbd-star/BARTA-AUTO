@@ -4,6 +4,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eye,
+  EyeOff,
   Lock,
   Minus,
   Package,
@@ -20,7 +22,9 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import type {
+  InventoryConfig,
   Product,
+  ProfitLossConfig,
   StoreSettings,
   WholesaleConfig,
   WholesalePackOption,
@@ -28,6 +32,12 @@ import type {
 } from '../types';
 import { parseAdvancedAutomationOptions } from '../utils/advancedSettings';
 import { computeDeliveryChargePair, isProductFreeDelivery } from '../utils/delivery';
+import { suggestProductBuyCost } from '../utils/inventory';
+import {
+  DEFAULT_PROFIT_LOSS_COURIER_RULES,
+  computeSteadfastHomeRate,
+  resolveItemUnitCost,
+} from '../utils/profitLoss';
 import {
   formatNumberBn,
   formatQtyDisplay,
@@ -48,6 +58,8 @@ interface ProductCalculatorProps {
   products: Product[];
   settings: StoreSettings;
   wholesaleConfig?: WholesaleConfig;
+  inventoryConfig?: InventoryConfig;
+  financeConfig?: ProfitLossConfig;
 }
 
 type CalcMode = 'retail' | 'wholesale';
@@ -88,6 +100,7 @@ interface CalcCartItem {
   quantity: number; // base unit (kg, l, pcs)
   displaySubUnit: SubUnitChoice;
   customTotalOverride: number | null; // manual override for line total
+  customUnitCost?: number | null; // optional private manual buying cost per unit
   selectedVariantLabel?: string;
 }
 
@@ -101,6 +114,8 @@ interface SavedCalcState {
   discountValue: string;
   quoteStyle: QuoteStyle;
   customerNote: string;
+  showProfitBar?: boolean;
+  freeDelZone?: 'inside_dhaka' | 'outside_dhaka';
   wholesaleItems?: WholesaleCalcItem[];
   wsCourierId?: string;
   wsCourierOverride?: string;
@@ -136,6 +151,8 @@ function readSavedState(): SavedCalcState | null {
       discountValue: typeof parsed.discountValue === 'string' ? parsed.discountValue : '',
       quoteStyle: parsed.quoteStyle === 'detailed' ? 'detailed' : 'short',
       customerNote: typeof parsed.customerNote === 'string' ? parsed.customerNote : '',
+      showProfitBar: parsed.showProfitBar !== false,
+      freeDelZone: parsed.freeDelZone === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka',
       wholesaleItems: Array.isArray(parsed.wholesaleItems)
         ? parsed.wholesaleItems.filter(
             (it) =>
@@ -206,12 +223,18 @@ export function ProductCalculator({
   products,
   settings,
   wholesaleConfig,
+  inventoryConfig,
+  financeConfig,
 }: ProductCalculatorProps) {
   const saved = useMemo(() => readSavedState(), []);
   const [open, setOpen] = useState(false);
   // Always defaults to Retail ("রিটেল") as requested
   const [calcMode, setCalcMode] = useState<CalcMode>('retail');
   const [mobileTab, setMobileTab] = useState<'picker' | 'quote'>('picker');
+  const [showProfitBar, setShowProfitBar] = useState<boolean>(saved?.showProfitBar ?? true);
+  const [freeDelZone, setFreeDelZone] = useState<'inside_dhaka' | 'outside_dhaka'>(
+    saved?.freeDelZone ?? 'outside_dhaka'
+  );
 
   const [items, setItems] = useState<CalcCartItem[]>(saved?.items ?? []);
   const [deliveryMode, setDeliveryMode] = useState<CalcDeliveryMode>(saved?.deliveryMode ?? 'inside');
@@ -277,6 +300,8 @@ export function ProductCalculator({
         discountValue,
         quoteStyle,
         customerNote,
+        showProfitBar,
+        freeDelZone,
         wholesaleItems,
         wsCourierId,
         wsCourierOverride,
@@ -297,6 +322,8 @@ export function ProductCalculator({
     discountValue,
     quoteStyle,
     customerNote,
+    showProfitBar,
+    freeDelZone,
     wholesaleItems,
     wsCourierId,
     wsCourierOverride,
@@ -417,31 +444,83 @@ export function ProductCalculator({
     });
   }, [wholesaleEntries, wsCategory, wsSearch]);
 
+  const resolvePrivateUnitCost = (
+    productId: string | null | undefined,
+    productName: string,
+    channel: 'retail' | 'wholesale'
+  ): { unitCost: number; sourceLabel: string } => {
+    const resolved = resolveItemUnitCost({
+      item: {
+        productId: productId || '',
+        productName,
+        quantity: 1,
+        unitPrice: 0,
+      },
+      channel,
+      products,
+      wholesaleConfig: wholesaleConfig || null,
+      inventoryConfig: inventoryConfig || null,
+      costOverrides: financeConfig?.productCostOverrides || {},
+      costHistory: financeConfig?.costHistory,
+    });
+    if (resolved.unitCost > 0) {
+      const sourceLabel =
+        resolved.source === 'override'
+          ? 'লাভ-ক্ষতি'
+          : resolved.source === 'inventory'
+            ? 'স্টক গড়'
+            : resolved.source === 'wholesale'
+              ? 'হোলসেল'
+              : '';
+      return { unitCost: resolved.unitCost, sourceLabel };
+    }
+    if (inventoryConfig && productId) {
+      const recentBuy = suggestProductBuyCost(inventoryConfig, productId);
+      if (recentBuy > 0) {
+        return { unitCost: recentBuy, sourceLabel: 'সাপ্লায়ার' };
+      }
+    }
+    return { unitCost: 0, sourceLabel: '' };
+  };
+
   const wsTotals = useMemo(() => {
     let subtotal = 0;
     let totalUnits = 0;
     let totalWeightKg = 0;
     let totalCost = 0;
+    let knownCostRev = 0;
     let hasAnyCost = false;
+    let missingCostCount = 0;
     let hasAllCosts = wholesaleItems.length > 0;
 
     for (const it of wholesaleItems) {
       const qty = Math.max(0, Number(it.qty) || 0);
       const price = Math.max(0, Number(it.unitPrice) || 0);
-      subtotal += qty * price;
+      const lineRev = qty * price;
+      subtotal += lineRev;
       totalUnits += qty;
       if (it.unit === 'kg' || it.unit === 'l') {
         totalWeightKg += qty * (it.packQty || 1);
       }
-      if (typeof it.costPrice === 'number' && it.costPrice > 0) {
-        totalCost += qty * it.costPrice;
+      let packCost = typeof it.costPrice === 'number' && it.costPrice > 0 ? it.costPrice : 0;
+      if (packCost <= 0 && !it.isCustom) {
+        const autoUnit = resolvePrivateUnitCost(it.productId, it.productName, 'wholesale');
+        if (autoUnit.unitCost > 0) {
+          packCost = Math.round(autoUnit.unitCost * (it.packQty || 1) * 100) / 100;
+        }
+      }
+      if (packCost > 0) {
+        totalCost += qty * packCost;
+        knownCostRev += lineRev;
         hasAnyCost = true;
       } else {
         hasAllCosts = false;
+        missingCostCount += 1;
       }
     }
 
     subtotal = Math.round(subtotal);
+    totalCost = Math.round(totalCost);
     totalWeightKg = Math.round(totalWeightKg * 100) / 100;
     const rawDisc = Math.max(0, Number(wsDiscountValue) || 0);
     const discountAmount =
@@ -465,11 +544,26 @@ export function ProductCalculator({
     const grandTotal = afterDisc + deliveryCharge;
     const advance = Math.max(0, Math.min(grandTotal, Math.round(Number(wsAdvance) || 0)));
     const dueAmount = Math.max(0, grandTotal - advance);
-    const netProfit = hasAnyCost ? Math.round(afterDisc - totalCost) : null;
+    // Real courier subsidy when merchant lowers/waives courier charge below the active courier's actual rate
+    const actualCourierCost = activeCourier ? autoCourierCharge : 0;
+    const courierSubsidy = Math.max(0, actualCourierCost - deliveryCharge);
+    const courierFormulaText = activeCourier
+      ? `${activeCourier.label}${totalWeightKg > 0 ? ` · ${formatNumberBn(totalWeightKg)} কেজি` : ''}`
+      : '';
+    const revBaseBeforeDisc = hasAllCosts ? subtotal : Math.round(knownCostRev);
+    const revBaseAfterDisc = hasAllCosts ? afterDisc : Math.round(knownCostRev) - discountAmount;
+    const netProfit = hasAnyCost
+      ? Math.round(revBaseAfterDisc - totalCost - courierSubsidy)
+      : null;
     const marginPercent =
-      netProfit !== null && afterDisc > 0
-        ? Math.round((netProfit / afterDisc) * 1000) / 10
+      netProfit !== null && revBaseAfterDisc > 0
+        ? Math.round((netProfit / revBaseAfterDisc) * 1000) / 10
         : null;
+    const maxSafeTotalDiscount = hasAnyCost
+      ? Math.max(0, Math.round(revBaseBeforeDisc - totalCost - courierSubsidy))
+      : null;
+    const remainingSafeDiscount =
+      hasAnyCost && netProfit !== null ? Math.round(netProfit) : null;
 
     return {
       subtotal,
@@ -480,14 +574,20 @@ export function ProductCalculator({
       activeCourier,
       autoCourierCharge,
       deliveryCharge,
+      actualCourierCost,
+      courierSubsidy,
+      courierFormulaText,
       grandTotal,
       advance,
       dueAmount,
-      totalCost: Math.round(totalCost),
+      totalCost,
       hasAnyCost,
       hasAllCosts,
+      missingCostCount,
       netProfit,
       marginPercent,
+      maxSafeTotalDiscount,
+      remainingSafeDiscount,
     };
   }, [
     wholesaleItems,
@@ -497,6 +597,10 @@ export function ProductCalculator({
     enabledWsCouriers,
     wsCourierOverride,
     wsAdvance,
+    products,
+    wholesaleConfig,
+    inventoryConfig,
+    financeConfig,
   ]);
 
   // Formatted copyable WHOLESALE quote message (strictly public — NEVER includes cost/profit!)
@@ -555,7 +659,7 @@ export function ProductCalculator({
     return lines.join('\n');
   }, [wholesaleItems, settings.shopName, settings.orderPhone, quoteStyle, wsTotals, wsDiscountType, wsDiscountValue, wsNote]);
 
-  // Compute every line item with exact shared variant & MOQ pricing
+  // Compute every line item with exact shared variant, MOQ pricing & private cost lookup
   const computedItems = useMemo(() => {
     return items.map((item) => {
       const prod = item.productId ? productMap.get(item.productId) : undefined;
@@ -570,6 +674,22 @@ export function ProductCalculator({
       const meetsOwnMoq =
         !spec || !spec.isMoqManaged || item.quantity + 1e-9 >= spec.moqQty;
 
+      // Private merchant cost (NEVER exported in customer quote!)
+      const hasManualCost =
+        typeof item.customUnitCost === 'number' &&
+        Number.isFinite(item.customUnitCost) &&
+        item.customUnitCost > 0;
+      const autoCost = resolvePrivateUnitCost(
+        item.productId,
+        item.name,
+        'retail'
+      );
+      const resolvedUnitCost = hasManualCost ? item.customUnitCost! : autoCost.unitCost;
+      const costSourceLabel = hasManualCost ? 'ম্যানুয়াল' : autoCost.sourceLabel;
+      const lineCost =
+        resolvedUnitCost > 0 ? Math.round(resolvedUnitCost * item.quantity) : null;
+      const lineProfit = lineCost !== null ? Math.round(lineTotal - lineCost) : null;
+
       return {
         ...item,
         product: prod,
@@ -583,9 +703,14 @@ export function ProductCalculator({
         meetsOwnMoq,
         freeDelivery: prod ? isProductFreeDelivery(prod) : false,
         qtyText: formatQtyDisplay(item.quantity, item.unit),
+        resolvedUnitCost,
+        costSourceLabel,
+        hasManualCost,
+        lineCost,
+        lineProfit,
       };
     });
-  }, [items, productMap, moqConfig.moqDefaultMinKg]);
+  }, [items, productMap, moqConfig.moqDefaultMinKg, products, wholesaleConfig, inventoryConfig, financeConfig]);
 
   const subtotal = useMemo(
     () => computedItems.reduce((sum, it) => sum + it.lineTotal, 0),
@@ -636,6 +761,89 @@ export function ProductCalculator({
   }, [computedItems.length, deliveryMode, deliveryPair]);
 
   const grandTotal = afterDiscount + deliveryCharge;
+
+  // Private live profit summary for RETAIL mode (strictly merchant-only — auto-deducts real courier subsidy!)
+  const retailProfit = useMemo(() => {
+    let totalCost = 0;
+    let knownCostRev = 0;
+    let parcelWeightKg = 0;
+    let hasAnyCost = false;
+    let missingCostCount = 0;
+    for (const it of computedItems) {
+      if (it.unit === 'kg' || it.unit === 'l') {
+        parcelWeightKg += Math.max(0, it.quantity);
+      }
+      if (it.lineCost !== null) {
+        totalCost += it.lineCost;
+        knownCostRev += it.lineTotal;
+        hasAnyCost = true;
+      } else {
+        missingCostCount += 1;
+      }
+    }
+    parcelWeightKg = Math.round(parcelWeightKg * 1000) / 1000;
+    const rules = financeConfig?.courierRules || DEFAULT_PROFIT_LOSS_COURIER_RULES;
+    const effectiveCourierZone: 'inside_dhaka' | 'outside_dhaka' =
+      deliveryMode === 'inside'
+        ? 'inside_dhaka'
+        : deliveryMode === 'outside'
+          ? 'outside_dhaka'
+          : freeDelZone;
+    const rateInfo =
+      computedItems.length > 0
+        ? computeSteadfastHomeRate(effectiveCourierZone, rules, parcelWeightKg)
+        : { cost: 0, formulaText: '' };
+    const actualCourierCost = rateInfo.cost;
+    const courierSubsidy =
+      computedItems.length > 0 ? Math.max(0, actualCourierCost - deliveryCharge) : 0;
+    const courierZoneNeedsChoice =
+      computedItems.length > 0 &&
+      (deliveryMode === 'free' || deliveryMode === 'custom' || deliveryCharge === 0);
+
+    const hasAllCosts = computedItems.length > 0 && missingCostCount === 0;
+    const revBaseBeforeDisc = hasAllCosts ? subtotal : Math.round(knownCostRev);
+    const revBaseAfterDisc = hasAllCosts ? afterDiscount : Math.round(knownCostRev) - discountAmount;
+    const netProfit = hasAnyCost
+      ? Math.round(revBaseAfterDisc - totalCost - courierSubsidy)
+      : null;
+    const marginPercent =
+      netProfit !== null && revBaseAfterDisc > 0
+        ? Math.round((netProfit / revBaseAfterDisc) * 1000) / 10
+        : null;
+    // Exact discount headroom before product profit (AFTER real courier subsidy!) hits ৳0
+    const maxSafeTotalDiscount = hasAnyCost
+      ? Math.max(0, Math.round(revBaseBeforeDisc - totalCost - courierSubsidy))
+      : null;
+    const remainingSafeDiscount =
+      hasAnyCost && netProfit !== null ? Math.round(netProfit) : null;
+
+    return {
+      totalCost: Math.round(totalCost),
+      knownCostRev: Math.round(knownCostRev),
+      parcelWeightKg,
+      effectiveCourierZone,
+      actualCourierCost,
+      courierSubsidy,
+      courierFormulaText: rateInfo.formulaText,
+      courierZoneNeedsChoice,
+      hasAnyCost,
+      hasAllCosts,
+      missingCostCount,
+      netProfit,
+      marginPercent,
+      maxSafeTotalDiscount,
+      remainingSafeDiscount,
+    };
+  }, [
+    computedItems,
+    afterDiscount,
+    discountAmount,
+    subtotal,
+    deliveryMode,
+    deliveryCharge,
+    freeDelZone,
+    financeConfig?.courierRules,
+  ]);
 
   // Live MOQ & Mixed Order Status (synced with AI নির্দেশনা rules!)
   const moqStatus = useMemo(() => {
@@ -828,6 +1036,7 @@ export function ProductCalculator({
     const nm = customName.trim();
     const q = Math.max(0.01, Number(customQty) || 1);
     const pr = Math.max(0, Math.round(Number(customPrice) || 0));
+    const totalCostNum = customCost.trim() ? Math.max(0, Number(customCost) || 0) : 0;
     if (!nm) return;
     setItems((prev) => [
       ...prev,
@@ -839,11 +1048,13 @@ export function ProductCalculator({
         quantity: q,
         displaySubUnit: defaultSubUnit(customUnit),
         customTotalOverride: pr,
+        customUnitCost: totalCostNum > 0 ? Math.round((totalCostNum / q) * 100) / 100 : null,
       },
     ]);
     setCustomName('');
     setCustomQty('1');
     setCustomPrice('');
+    setCustomCost('');
     setShowCustomAdder(false);
     setMobileTab('quote');
   }
@@ -903,6 +1114,34 @@ export function ProductCalculator({
           : it
       )
     );
+  }
+
+  function setItemManualUnitCost(id: string, unitCost: number | null) {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === id
+          ? {
+              ...it,
+              customUnitCost:
+                unitCost !== null && Number.isFinite(unitCost) && unitCost > 0
+                  ? Math.round(unitCost * 100) / 100
+                  : null,
+            }
+          : it
+      )
+    );
+  }
+
+  function capDiscountToBreakEven() {
+    if (calcMode === 'wholesale') {
+      const safe = wsTotals.maxSafeTotalDiscount ?? 0;
+      setWsDiscountType('flat');
+      setWsDiscountValue(safe > 0 ? String(safe) : '');
+      return;
+    }
+    const safe = retailProfit.maxSafeTotalDiscount ?? 0;
+    setDiscountType('flat');
+    setDiscountValue(safe > 0 ? String(safe) : '');
   }
 
   function removeItem(id: string) {
@@ -1010,7 +1249,7 @@ export function ProductCalculator({
           if (activeItemCount > 0) setMobileTab('quote');
         }}
         aria-label="প্রোডাক্ট ক্যালকুলেটর খুলুন"
-        className="fixed bottom-[72px] right-4 lg:bottom-6 lg:right-6 z-40 group flex items-center gap-2.5 h-12 lg:h-13 pl-3 pr-4 rounded-2xl bg-[#0b1220] hover:bg-slate-800 text-white shadow-lg border border-white/[0.12] active:scale-95 transition-all cursor-pointer"
+        className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+76px)] right-3.5 lg:bottom-6 lg:right-6 z-40 group flex items-center gap-2.5 h-12 lg:h-13 pl-3 pr-4 rounded-2xl bg-[#0b1220] hover:bg-slate-800 text-white shadow-lg border border-white/[0.12] active:scale-95 transition-all cursor-pointer"
       >
         <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-teal-500/15 text-teal-300 border border-teal-400/25">
           <Calculator className="h-4 w-4" />
@@ -1118,6 +1357,20 @@ export function ProductCalculator({
                   </button>
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => setShowProfitBar((v) => !v)}
+                  title={showProfitBar ? 'লাভ-ক্ষতি প্যানেল লুকান' : 'লাভ-ক্ষতি প্যানেল দেখুন'}
+                  aria-label={showProfitBar ? 'লাভ-ক্ষতি প্যানেল লুকান' : 'লাভ-ক্ষতি প্যানেল দেখুন'}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    showProfitBar
+                      ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 ring-1 ring-emerald-400/30'
+                      : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                  }`}
+                >
+                  {showProfitBar ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                  <span className="hidden sm:inline">{showProfitBar ? 'লাভ চালু' : 'লাভ লুকানো'}</span>
+                </button>
                 {activeItemCount > 0 && (
                   <button
                     type="button"
@@ -1139,6 +1392,163 @@ export function ProductCalculator({
                 </button>
               </div>
             </header>
+
+            {/* Pinned Merchant-Only Profit & Discount Guard Strip (NEVER included in copied quote) */}
+            {showProfitBar &&
+              activeItemCount > 0 &&
+              (() => {
+                const isWs = calcMode === 'wholesale';
+                const p = isWs ? wsTotals : retailProfit;
+                const appliedDiscount = isWs ? wsTotals.discountAmount : discountAmount;
+                const isLoss = p.hasAnyCost && p.netProfit !== null && p.netProfit < 0;
+                const isThin =
+                  p.hasAnyCost &&
+                  p.netProfit !== null &&
+                  p.netProfit >= 0 &&
+                  (p.marginPercent === null || p.marginPercent < 10);
+                const showZoneToggle = !isWs && retailProfit.courierZoneNeedsChoice;
+
+                return (
+                  <div
+                    className={`shrink-0 border-b px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs tabular-nums transition-colors ${
+                      !p.hasAnyCost
+                        ? 'bg-slate-100 border-slate-200 text-slate-700'
+                        : isLoss
+                          ? 'bg-rose-50 border-rose-200 text-rose-950'
+                          : isThin
+                            ? 'bg-amber-50 border-amber-200 text-amber-950'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold opacity-80">
+                        <Lock className="h-3 w-3 shrink-0" />
+                        <span>শুধু আপনার জন্য</span>
+                      </span>
+
+                      {!p.hasAnyCost ? (
+                        <span className="text-[11px] text-slate-600">
+                          কেনা খরচ সেট নেই — পণ্যের দামে ক্লিক করে কেনা দাম লিখলেই লাইভ লাভ-ক্ষতি দেখাবে।
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-[11px] opacity-85">
+                            কেনা{' '}
+                            <strong className="font-semibold">
+                              ৳{formatNumberBn(p.totalCost)}
+                            </strong>
+                            {!p.hasAllCosts && (
+                              <span className="ml-1 text-amber-800">
+                                ({formatNumberBn(p.missingCostCount)}টির খরচ বাকি)
+                              </span>
+                            )}
+                          </span>
+
+                          {p.courierSubsidy > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-900"
+                              title={p.courierFormulaText}
+                            >
+                              <Truck className="h-3 w-3 shrink-0 opacity-80" />
+                              কুরিয়ার ভর্তুকি -৳{formatNumberBn(p.courierSubsidy)}
+                              {!isWs && (
+                                <span className="font-normal opacity-80">
+                                  ({retailProfit.courierFormulaText})
+                                </span>
+                              )}
+                            </span>
+                          )}
+
+                          {showZoneToggle && (
+                            <span className="inline-flex items-center rounded-md bg-white/80 border border-slate-300/70 p-0.5 text-[10px] font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => setFreeDelZone('inside_dhaka')}
+                                className={`px-1.5 py-0.5 rounded cursor-pointer transition-colors ${
+                                  freeDelZone === 'inside_dhaka'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                ঢাকা
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setFreeDelZone('outside_dhaka')}
+                                className={`px-1.5 py-0.5 rounded cursor-pointer transition-colors ${
+                                  freeDelZone === 'outside_dhaka'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                বাইরে
+                              </button>
+                            </span>
+                          )}
+
+                          <span
+                            className={`text-xs font-bold inline-flex items-center gap-1 ${
+                              isLoss
+                                ? 'text-rose-700'
+                                : isThin
+                                  ? 'text-amber-800'
+                                  : 'text-emerald-800'
+                            }`}
+                          >
+                            {isLoss && <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
+                            {isLoss ? 'ক্ষতি' : 'লাভ'}:{' '}
+                            {p.netProfit !== null && p.netProfit >= 0 ? '+' : ''}
+                            ৳{formatNumberBn(p.netProfit ?? 0)}
+                            {p.marginPercent !== null ? ` (${formatNumberBn(p.marginPercent)}%)` : ''}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {p.hasAnyCost && (
+                      <div className="flex flex-wrap items-center gap-2 ml-auto">
+                        {isLoss ? (
+                          <>
+                            <span className="text-[11px] font-semibold text-rose-700">
+                              ক্ষতি এড়াতে ছাড় কমান (সর্বোচ্চ ৳{formatNumberBn(p.maxSafeTotalDiscount ?? 0)})
+                            </span>
+                            {appliedDiscount > 0 && (
+                              <button
+                                type="button"
+                                onClick={capDiscountToBreakEven}
+                                className="h-6 px-2 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                              >
+                                নিরাপদ সীমায় আনুন
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-[11px] font-medium opacity-90">
+                            {appliedDiscount > 0 ? (
+                              <>
+                                আরও নিরাপদ ছাড়:{' '}
+                                <strong className="font-bold">
+                                  ৳{formatNumberBn(Math.max(0, p.remainingSafeDiscount ?? 0))}
+                                </strong>{' '}
+                                <span className="opacity-70">
+                                  (মোট ৳{formatNumberBn(p.maxSafeTotalDiscount ?? 0)})
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                সর্বোচ্চ নিরাপদ ছাড়:{' '}
+                                <strong className="font-bold">
+                                  ৳{formatNumberBn(p.maxSafeTotalDiscount ?? 0)}
+                                </strong>
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
             {/* Mobile Tab Switcher */}
             <div className="lg:hidden shrink-0 grid grid-cols-2 bg-white border-b border-slate-200 p-1.5 gap-1.5">
@@ -1455,9 +1865,24 @@ export function ProductCalculator({
                           {wholesaleItems.map((it) => {
                             const entry = !it.isCustom ? wsEntryMap.get(it.productId) : undefined;
                             const lineTotal = Math.round(it.qty * it.unitPrice);
-                            const lineProfit =
+                            let effectivePackCost =
                               typeof it.costPrice === 'number' && it.costPrice > 0
-                                ? Math.round((it.unitPrice - it.costPrice) * it.qty)
+                                ? it.costPrice
+                                : 0;
+                            if (effectivePackCost <= 0 && !it.isCustom) {
+                              const autoUnit = resolvePrivateUnitCost(
+                                it.productId,
+                                it.productName,
+                                'wholesale'
+                              );
+                              if (autoUnit.unitCost > 0) {
+                                effectivePackCost =
+                                  Math.round(autoUnit.unitCost * (it.packQty || 1) * 100) / 100;
+                              }
+                            }
+                            const lineProfit =
+                              effectivePackCost > 0
+                                ? Math.round((it.unitPrice - effectivePackCost) * it.qty)
                                 : null;
                             const isEdited = it.unitPrice !== it.defaultUnitPrice;
 
@@ -1478,14 +1903,15 @@ export function ProductCalculator({
                                           ম্যানুয়াল দাম
                                         </span>
                                       )}
-                                      {lineProfit !== null && (
+                                      {showProfitBar && lineProfit !== null && (
                                         <span
                                           className={`inline-flex items-center gap-0.5 tabular-nums font-medium ${
-                                            lineProfit < 0 ? 'text-red-700' : 'text-emerald-700'
+                                            lineProfit < 0 ? 'text-rose-700' : 'text-emerald-700'
                                           }`}
                                         >
                                           <Lock className="h-2.5 w-2.5" />
-                                          লাভ {lineProfit >= 0 ? `+${formatBdtInt(lineProfit)}` : formatBdtInt(lineProfit)}
+                                          {lineProfit < 0 ? 'ক্ষতি ' : 'লাভ '}
+                                          {lineProfit >= 0 ? `+${formatBdtInt(lineProfit)}` : formatBdtInt(lineProfit)}
                                         </span>
                                       )}
                                     </div>
@@ -1604,10 +2030,40 @@ export function ProductCalculator({
                         {/* Courier Point Delivery, Discount & Advance */}
                         <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
                           <div className="space-y-1.5">
-                            <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
-                              <Truck className="h-3.5 w-3.5 text-teal-700" />
-                              কুরিয়ার চার্জ (পয়েন্ট ডেলিভারি)
-                            </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                                <Truck className="h-3.5 w-3.5 text-teal-700" />
+                                কুরিয়ার চার্জ (পয়েন্ট ডেলিভারি)
+                              </span>
+                              {wsTotals.activeCourier && wsTotals.autoCourierCharge > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                  {wsCourierOverride.trim() !== '' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setWsCourierOverride('')}
+                                      className="text-[10px] font-medium text-teal-700 hover:underline cursor-pointer"
+                                    >
+                                      অটো (৳{formatNumberBn(wsTotals.autoCourierCharge)})
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setWsCourierOverride(
+                                        wsTotals.deliveryCharge === 0 ? '' : '0'
+                                      )
+                                    }
+                                    className={`h-6 px-2 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                      wsTotals.deliveryCharge === 0
+                                        ? 'bg-slate-900 border-slate-900 text-white'
+                                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    ফ্রি (৳0)
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                             <div className="grid grid-cols-12 gap-2">
                               <select
                                 value={wsCourierId}
@@ -1637,6 +2093,13 @@ export function ProductCalculator({
                                 title="প্রয়োজনে কুরিয়ার চার্জ বদলান"
                               />
                             </div>
+                            {showProfitBar && wsTotals.courierSubsidy > 0 && (
+                              <p className="text-[11px] font-medium text-amber-800 inline-flex items-center gap-1 tabular-nums">
+                                <Lock className="h-3 w-3 shrink-0" />
+                                আসল কুরিয়ার বিল ৳{formatNumberBn(wsTotals.actualCourierCost)} — ৳
+                                {formatNumberBn(wsTotals.courierSubsidy)} লাভ থেকে কাটা হচ্ছে
+                              </p>
+                            )}
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
@@ -1694,34 +2157,6 @@ export function ProductCalculator({
                             </div>
                           </div>
                         </div>
-
-                        {/* Strictly Private Merchant Profit Summary */}
-                        {wsTotals.hasAnyCost && (
-                          <div
-                            className={`rounded-xl border px-3.5 py-2.5 text-xs tabular-nums flex flex-wrap items-center justify-between gap-2 ${
-                              wsTotals.netProfit !== null && wsTotals.netProfit < 0
-                                ? 'bg-red-50 border-red-200 text-red-900'
-                                : 'bg-white border-slate-200 text-slate-700'
-                            }`}
-                          >
-                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-600">
-                              <Lock className="h-3 w-3" />
-                              গোপন খরচ {formatBdtInt(wsTotals.totalCost)}
-                              {!wsTotals.hasAllCosts ? ' (অসম্পূর্ণ)' : ''}
-                            </span>
-                            <span
-                              className={`font-semibold ${
-                                wsTotals.netProfit !== null && wsTotals.netProfit < 0
-                                  ? 'text-red-700'
-                                  : 'text-emerald-800'
-                              }`}
-                            >
-                              লাভ: {wsTotals.netProfit !== null && wsTotals.netProfit >= 0 ? '+' : ''}
-                              {formatBdtInt(wsTotals.netProfit ?? 0)}
-                              {wsTotals.marginPercent !== null ? ` (${wsTotals.marginPercent}%)` : ''}
-                            </span>
-                          </div>
-                        )}
 
                         {/* Copyable Wholesale Quote Preview */}
                         <div className="bg-slate-950 text-slate-100 rounded-xl p-3.5 space-y-2.5 border border-teal-500/25">
@@ -1898,7 +2333,7 @@ export function ProductCalculator({
                         placeholder="আইটেমের নাম (যেমন: বিশেষ প্যাকেজিং)"
                         className="w-full h-8 px-2.5 text-xs bg-white border border-teal-200 rounded-lg focus:outline-none focus:border-teal-600"
                       />
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-4 gap-1.5">
                         <input
                           type="number"
                           min="0.05"
@@ -1911,7 +2346,7 @@ export function ProductCalculator({
                         <select
                           value={customUnit}
                           onChange={(e) => setCustomUnit(e.target.value as MoqUnit)}
-                          className="h-8 px-1.5 text-xs bg-white border border-teal-200 rounded-lg"
+                          className="h-8 px-1 text-xs bg-white border border-teal-200 rounded-lg"
                         >
                           <option value="kg">কেজি</option>
                           <option value="l">লিটার</option>
@@ -1922,7 +2357,15 @@ export function ProductCalculator({
                           min="0"
                           value={customPrice}
                           onChange={(e) => setCustomPrice(e.target.value)}
-                          placeholder="মোট ৳"
+                          placeholder="বিক্রি ৳"
+                          className="h-8 px-2 text-xs bg-white border border-teal-200 rounded-lg tabular-nums"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          value={customCost}
+                          onChange={(e) => setCustomCost(e.target.value)}
+                          placeholder="খরচ ৳"
                           className="h-8 px-2 text-xs bg-white border border-teal-200 rounded-lg tabular-nums"
                         />
                       </div>
@@ -2187,6 +2630,30 @@ export function ProductCalculator({
                                         MOQ {it.spec?.moqLabel}
                                       </span>
                                     )}
+                                    {showProfitBar &&
+                                      (it.lineProfit !== null ? (
+                                        <span
+                                          className={`inline-flex items-center gap-0.5 tabular-nums font-medium ${
+                                            it.lineProfit < 0 ? 'text-rose-700' : 'text-emerald-700'
+                                          }`}
+                                          title={`কেনা: ৳${formatNumberBn(it.lineCost ?? 0)}${it.costSourceLabel ? ` (${it.costSourceLabel})` : ''}`}
+                                        >
+                                          <Lock className="h-2.5 w-2.5" />
+                                          {it.lineProfit < 0 ? 'ক্ষতি ' : 'লাভ '}
+                                          {it.lineProfit >= 0
+                                            ? `+৳${formatNumberBn(it.lineProfit)}`
+                                            : `-৳${formatNumberBn(Math.abs(it.lineProfit))}`}
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingPriceId(it.id)}
+                                          className="inline-flex items-center gap-0.5 text-amber-700 hover:underline cursor-pointer"
+                                        >
+                                          <Lock className="h-2.5 w-2.5" />
+                                          খরচ দিন
+                                        </button>
+                                      ))}
                                   </div>
                                 </div>
 
@@ -2324,9 +2791,9 @@ export function ProductCalculator({
                                 </div>
                               )}
 
-                              {/* Editable Price Override Bar */}
+                              {/* Editable Price & Private Cost Override Bar */}
                               {editingPriceId === it.id && (
-                                <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded-lg grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded-lg grid grid-cols-1 sm:grid-cols-3 gap-2">
                                   <div>
                                     <label className="block text-[10px] font-medium text-amber-900 mb-1">
                                       একক দর বসান (৳/{it.unit === 'kg' ? 'কেজি' : it.unit === 'l' ? 'লিটার' : 'পিস'})
@@ -2346,7 +2813,7 @@ export function ProductCalculator({
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[10px] font-medium text-amber-900 mb-1 flex items-center justify-between">
+                                    <label className="block text-[10px] font-medium text-amber-900 mb-1 flex items-center justify-between gap-1">
                                       <span>মোট দাম (৳)</span>
                                       {it.isOverridden && it.productId && (
                                         <button
@@ -2354,7 +2821,7 @@ export function ProductCalculator({
                                           onClick={() => setItemTotalOverride(it.id, null)}
                                           className="text-teal-700 hover:underline cursor-pointer"
                                         >
-                                          আসল দামে ফিরুন (৳{formatNumberBn(it.autoLineTotal)})
+                                          রিসেট
                                         </button>
                                       )}
                                     </label>
@@ -2369,6 +2836,42 @@ export function ProductCalculator({
                                         }
                                       }}
                                       className="w-full h-8 px-2.5 text-xs font-semibold tabular-nums bg-white border border-amber-300 rounded-md"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-medium text-slate-700 mb-1 flex items-center justify-between gap-1">
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <Lock className="h-2.5 w-2.5" />
+                                        কেনা খরচ/একক (গোপন)
+                                      </span>
+                                      {it.hasManualCost && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setItemManualUnitCost(it.id, null)}
+                                          className="text-teal-700 hover:underline cursor-pointer"
+                                        >
+                                          অটো
+                                        </button>
+                                      )}
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={it.resolvedUnitCost > 0 ? it.resolvedUnitCost : ''}
+                                      placeholder="কেনা ৳"
+                                      onChange={(e) => {
+                                        const raw = e.target.value;
+                                        if (raw.trim() === '') {
+                                          setItemManualUnitCost(it.id, null);
+                                          return;
+                                        }
+                                        const v = Number(raw);
+                                        if (Number.isFinite(v) && v >= 0) {
+                                          setItemManualUnitCost(it.id, v > 0 ? v : null);
+                                        }
+                                      }}
+                                      className="w-full h-8 px-2.5 text-xs font-semibold tabular-nums bg-white border border-slate-300 rounded-md"
                                     />
                                   </div>
                                 </div>
@@ -2430,6 +2933,17 @@ export function ProductCalculator({
                               placeholder="কাস্টম ডেলিভারি চার্জ (৳)"
                               className="w-full h-9 px-3 text-xs font-semibold tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
                             />
+                          )}
+                          {showProfitBar && retailProfit.courierSubsidy > 0 && (
+                            <p className="text-[11px] font-medium text-amber-800 inline-flex flex-wrap items-center gap-1 tabular-nums">
+                              <Lock className="h-3 w-3 shrink-0" />
+                              আসল কুরিয়ার বিল ৳{formatNumberBn(retailProfit.actualCourierCost)} (
+                              {retailProfit.courierFormulaText}) —{' '}
+                              <strong className="font-semibold">
+                                ৳{formatNumberBn(retailProfit.courierSubsidy)}
+                              </strong>{' '}
+                              আপনার লাভ থেকে কাটা হচ্ছে
+                            </p>
                           )}
                         </div>
 

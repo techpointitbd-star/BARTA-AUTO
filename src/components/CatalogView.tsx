@@ -10,6 +10,7 @@ import {
   GripVertical,
   ImagePlus,
   Link2,
+  Lock,
   Pencil,
   Plus,
   RotateCcw,
@@ -21,14 +22,24 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import type { Product, StoreSettings } from '../types';
+import type { InventoryConfig, Product, ProfitLossConfig, StoreSettings } from '../types';
 import { ProductThumbnail } from './ProductThumbnail';
 import { apiFetch } from '../utils/api';
 import { digitsToEnglish } from '../utils/contact';
 import { isProductFreeDelivery, isProductPackageMode } from '../utils/delivery';
+import { getDhakaDateKey, getUniversalCostAtDate } from '../utils/profitLoss';
 
 interface CatalogViewProps {
   products: Product[];
+  financeConfig?: ProfitLossConfig;
+  inventoryConfig?: InventoryConfig;
+  onUpdateUniversalCost?: (input: {
+    costKey: string;
+    unitCost: number;
+    effectiveDate?: string;
+    baselineCost?: number;
+    note?: string;
+  }) => Promise<boolean> | boolean | void;
   onProductsChange: (next: Product[]) => void;
   onDeleteProduct?: (id: string) => void | Promise<boolean>;
   onKnowledgeImported?: (nextProducts: Product[], nextSettings: StoreSettings) => void;
@@ -455,17 +466,24 @@ function buildLiveReplyPreview(form: ProductFormState): string {
 
 export function CatalogView({
   products,
+  financeConfig,
+  inventoryConfig,
+  onUpdateUniversalCost,
   onProductsChange,
   onDeleteProduct,
   onKnowledgeImported,
   onNavigateAiPolicy,
 }: CatalogViewProps) {
+  const todayDhaka = useMemo(() => getDhakaDateKey(new Date()), []);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [stockFilter, setStockFilter] = useState<'all' | 'in' | 'out'>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
+  const [universalCostInput, setUniversalCostInput] = useState('');
+  const [universalCostDate, setUniversalCostDate] = useState(todayDhaka);
+  const [initialUniversalCost, setInitialUniversalCost] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -611,6 +629,9 @@ export function CatalogView({
       ...EMPTY_FORM,
       category: categoryFilter !== 'all' ? categoryFilter : categories[0] || 'সাধারণ',
     });
+    setUniversalCostInput('');
+    setUniversalCostDate(todayDhaka);
+    setInitialUniversalCost(0);
     setError(null);
     setModalOpen(true);
   }
@@ -618,6 +639,10 @@ export function CatalogView({
   function openEditModal(product: Product) {
     setEditingProduct(product);
     const meta = parseVariantsMetadata(product.variants || '', product.shortDescription || '');
+    const activeCost = getUniversalCostAtDate(financeConfig, product.id, product.name, todayDhaka);
+    const invCost =
+      inventoryConfig?.itemStates?.find((s) => s.productId === product.id)?.avgCostPrice || 0;
+    const baseCost = activeCost?.unitCost || (invCost > 0 ? invCost : 0);
     setForm({
       name: product.name,
       price: String(product.price),
@@ -636,6 +661,9 @@ export function CatalogView({
       images: getProductImageList(product),
       imageUrlInput: '',
     });
+    setUniversalCostInput(baseCost > 0 ? String(baseCost) : '');
+    setUniversalCostDate(todayDhaka);
+    setInitialUniversalCost(baseCost);
     setError(null);
     setModalOpen(true);
   }
@@ -843,6 +871,23 @@ export function CatalogView({
         onProductsChange(products.map((p) => (p.id === data.id ? data : p)));
       } else {
         onProductsChange([data, ...products]);
+      }
+
+      // Sync universal date-effective buying/production cost (never alters past orders!)
+      if (onUpdateUniversalCost && data?.id) {
+        const cleanCost = Number(digitsToEnglish(universalCostInput.trim()));
+        const nextCost =
+          universalCostInput.trim() !== '' && Number.isFinite(cleanCost) && cleanCost > 0
+            ? Math.round(cleanCost * 100) / 100
+            : 0;
+        if (Math.abs(nextCost - initialUniversalCost) > 1e-6) {
+          await onUpdateUniversalCost({
+            costKey: data.id,
+            unitCost: nextCost,
+            effectiveDate: universalCostDate || todayDhaka,
+            baselineCost: initialUniversalCost,
+          });
+        }
       }
       setModalOpen(false);
     } catch (err) {
@@ -1326,8 +1371,131 @@ export function CatalogView({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          <>
+            {/* Mobile-First Card View (Zero Sideways Scrolling on Phone) */}
+            <div className="md:hidden divide-y divide-slate-200">
+              {filtered.map((product) => {
+                const available = product.inStock && product.stock > 0;
+                const info = summarizeProduct(product);
+                const isSelected = selectedIds.has(product.id);
+                const imgs = getProductImageList(product);
+                const cHit = getUniversalCostAtDate(
+                  financeConfig,
+                  product.id,
+                  product.name,
+                  todayDhaka
+                );
+                const invC =
+                  inventoryConfig?.itemStates?.find((s) => s.productId === product.id)
+                    ?.avgCostPrice || 0;
+                const shownCost = cHit?.unitCost || invC;
+
+                return (
+                  <div
+                    key={product.id}
+                    className={`p-3.5 space-y-3 transition-colors ${
+                      isSelected ? 'bg-teal-50/50' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectProduct(product.id)}
+                        aria-label={`${product.name} সিলেক্ট করুন`}
+                        className="h-5 w-5 mt-1 accent-teal-700 rounded cursor-pointer shrink-0"
+                      />
+                      <div className="relative shrink-0">
+                        <ProductThumbnail src={imgs[0]} alt={product.name} />
+                        {imgs.length > 1 && (
+                          <span className="absolute -bottom-1 -right-1 px-1 rounded bg-slate-900 text-white text-[10px] font-semibold tabular-nums border border-white">
+                            +{imgs.length - 1}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-semibold text-sm text-slate-900 leading-snug">
+                            {product.name}
+                          </p>
+                          <div className="text-right shrink-0 tabular-nums">
+                            <span className="font-bold text-sm text-slate-900">
+                              ৳{product.price.toLocaleString('en-US')}
+                            </span>
+                            {shownCost > 0 && (
+                              <span className="flex items-center justify-end gap-0.5 text-[10px] text-slate-500">
+                                <Lock className="w-2.5 h-2.5" />
+                                কেনা ৳{shownCost.toLocaleString('en-US')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          {product.category || 'সাধারণ'}
+                          <span aria-hidden="true"> · </span>
+                          {info.qtyUnitText}
+                          {info.pricingMode === 'package' && info.unitPriceText ? (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              <span className="text-teal-700">{info.unitPriceText}</span>
+                            </>
+                          ) : null}
+                        </p>
+                        {info.variations.length > 0 && (
+                          <p className="text-xs text-teal-800 leading-relaxed tabular-nums line-clamp-2">
+                            {info.variations
+                              .map((v) =>
+                                v.price
+                                  ? `${v.label} ৳${Number(v.price).toLocaleString('en-US')}`
+                                  : v.label
+                              )
+                              .join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => toggleStock(product)}
+                        className={`h-9 px-3 rounded-lg text-xs font-semibold tabular-nums cursor-pointer ${
+                          available
+                            ? 'bg-teal-50 text-teal-800 border border-teal-200/70'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200/70'
+                        }`}
+                      >
+                        {available ? `স্টকে আছে (${product.stock})` : 'স্টক আউট'}
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(product)}
+                          className="h-9 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          সম্পাদনা
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(product.id)}
+                          disabled={deletingId === product.id}
+                          aria-label={`${product.name} মুছে ফেলুন`}
+                          className="h-9 w-9 rounded-lg border border-slate-200 text-slate-500 hover:text-red-700 hover:bg-red-50 inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
                   <th className="py-3 pl-4 pr-2 w-10">
@@ -1442,6 +1610,28 @@ export function CatalogView({
                             {info.unitPriceText}
                           </span>
                         )}
+                        {(() => {
+                          const cHit = getUniversalCostAtDate(
+                            financeConfig,
+                            product.id,
+                            product.name,
+                            todayDhaka
+                          );
+                          const invC =
+                            inventoryConfig?.itemStates?.find((s) => s.productId === product.id)
+                              ?.avgCostPrice || 0;
+                          const shownCost = cHit?.unitCost || invC;
+                          if (!shownCost || shownCost <= 0) return null;
+                          return (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 mt-0.5"
+                              title="শুধু আপনার জন্য (কেনা/তৈরির খরচ)"
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              কেনা ৳{shownCost.toLocaleString('en-US')}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="py-3.5 px-4 align-top text-right whitespace-nowrap tabular-nums">
                         <span className="block text-xs text-slate-700">{product.stock} টি</span>
@@ -1482,17 +1672,18 @@ export function CatalogView({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
-      {/* Redesigned Add / Edit Product Modal (Ordered Naturally) */}
+      {/* Redesigned Add / Edit Product Modal (Bottom Sheet on Phone) */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div
             role="dialog"
             aria-modal="true"
             aria-label={editingProduct ? 'প্রোডাক্ট আপডেট করুন' : 'নতুন প্রোডাক্ট যোগ করুন'}
-            className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl max-h-[92vh] overflow-y-auto"
+            className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl w-full max-w-2xl max-h-[94dvh] sm:max-h-[92vh] overflow-y-auto pb-[env(safe-area-inset-bottom,0px)] sm:pb-0"
           >
             <div className="sticky top-0 z-10 bg-white px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
@@ -1586,6 +1777,66 @@ export function CatalogView({
                     হিসাবকৃত একক মূল্য: ৳{liveUnitCalc.unitPrice.toLocaleString('en-US')}/{liveUnitCalc.baseUnit}
                     {liveUnitCalc.baseUnit === 'লিটার' ? ' (১০ কেজি Mixed ওজনে যুক্ত হবে না)' : ''}
                   </p>
+                )}
+
+                {onUpdateUniversalCost && (
+                  <div className="mt-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                        <Lock className="w-3 h-3 text-slate-500" />
+                        সার্বজনীন কেনা / তৈরির খরচ (গোপন · কাস্টমার দেখবে না)
+                      </span>
+                      {(() => {
+                        const cNum = Number(digitsToEnglish(universalCostInput));
+                        const pUnit =
+                          liveUnitCalc?.unitPrice ??
+                          (Number(digitsToEnglish(form.price)) || 0);
+                        if (!universalCostInput.trim() || !Number.isFinite(cNum) || cNum <= 0 || pUnit <= 0) {
+                          return null;
+                        }
+                        const diff = Math.round((pUnit - cNum) * 100) / 100;
+                        return (
+                          <span
+                            className={`text-[11px] font-semibold tabular-nums ${
+                              diff < 0 ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            প্রতি এককে {diff < 0 ? 'ক্ষতি' : 'লাভ'} ৳{Math.abs(diff).toLocaleString('en-US')}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">
+                          প্রতি এককের খরচ (৳/{liveUnitCalc?.baseUnit || form.pkgUnit})
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={universalCostInput}
+                          onChange={(e) => setUniversalCostInput(e.target.value)}
+                          placeholder="যেমন: 480"
+                          className="w-full h-9 px-2.5 text-xs font-semibold tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-1">
+                          কোন তারিখ থেকে কার্যকর?
+                        </label>
+                        <input
+                          type="date"
+                          value={universalCostDate}
+                          onChange={(e) => setUniversalCostDate(e.target.value || todayDhaka)}
+                          className="w-full h-9 px-2.5 text-xs font-semibold tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-slate-500">
+                      এখান থেকে সেভ করলেই ক্যালকুলেটর, হোলসেল ও লাভ-ক্ষতিতে অটো যুক্ত হবে — আগের অর্ডারের রেট বদলাবে না।
+                    </p>
+                  </div>
                 )}
               </div>
 

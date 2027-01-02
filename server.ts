@@ -8710,6 +8710,14 @@ class BartaNotificationService : NotificationListenerService() {
     if (b.stockMode !== undefined) {
       state.stockMode = sanitizeStockMode(b.stockMode);
     }
+    if (b.defaultSupplierId !== undefined) {
+      const nextSupId = String(b.defaultSupplierId || '').trim().slice(0, 80);
+      if (nextSupId && inv.suppliers.some((s) => s.id === nextSupId)) {
+        state.defaultSupplierId = nextSupId;
+      } else {
+        delete state.defaultSupplierId;
+      }
+    }
     if (b.markedOutOfStock !== undefined) {
       state.markedOutOfStock = Boolean(b.markedOutOfStock);
     }

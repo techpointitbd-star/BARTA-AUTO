@@ -3,12 +3,15 @@ import {
   AlertCircle,
   AlertTriangle,
   BarChart3,
+  Check,
   CheckCircle2,
+  History,
   Megaphone,
   Package,
   RotateCcw,
   Save,
   Settings2,
+  Trash2,
   TrendingDown,
   TrendingUp,
   Truck,
@@ -33,7 +36,11 @@ import {
   computeProfitLossReport,
   computeSteadfastHomeRate,
   getDhakaDateKey,
+  getUniversalCostAtDate,
+  getUniversalCostHistory,
   normalizeProfitLossConfig,
+  recordUniversalCostUpdate,
+  removeUniversalCostHistoryEntry,
   type ProfitTier,
 } from '../utils/profitLoss';
 
@@ -105,6 +112,10 @@ export function ProfitLossView({
   });
   const [subTab, setSubTab] = useState<PlSubTab>('daily');
   const [channelFilter, setChannelFilter] = useState<'all' | 'retail' | 'wholesale'>('all');
+  const [showAllCatalogProducts, setShowAllCatalogProducts] = useState(false);
+  const [costEffectiveDate, setCostEffectiveDate] = useState(todayKey);
+  const [costDraftInputs, setCostDraftInputs] = useState<Record<string, string>>({});
+  const [expandedHistoryKey, setExpandedHistoryKey] = useState<string | null>(null);
 
   // Quick daily entry editor state
   const [entryDate, setEntryDate] = useState(todayKey);
@@ -270,18 +281,39 @@ export function ProfitLossView({
     setDirty(true);
   }
 
-  function setProductCostOverride(costKey: string, val: string) {
-    setDraft((prev) => {
-      const nextMap = { ...prev.productCostOverrides };
-      if (val.trim() === '' || Number(val) <= 0) {
-        delete nextMap[costKey];
-      } else {
-        nextMap[costKey] = Math.round(Math.max(0, Number(val)) * 100) / 100;
-      }
-      return { ...prev, productCostOverrides: nextMap };
+  async function commitUniversalCost(
+    costKey: string,
+    rawVal: string,
+    baselineCost: number,
+    productName: string
+  ) {
+    const trimmed = rawVal.trim();
+    const num = trimmed === '' ? 0 : Math.round(Math.max(0, Number(trimmed) || 0) * 100) / 100;
+    if (trimmed !== '' && (!Number.isFinite(num) || num <= 0)) return;
+    const nextDraft = recordUniversalCostUpdate(draft, {
+      costKey,
+      unitCost: num,
+      effectiveDate: costEffectiveDate || todayKey,
+      baselineCost,
     });
-    setDirty(true);
-    setStatusMsg(null);
+    setCostDraftInputs((prev) => {
+      const next = { ...prev };
+      delete next[costKey];
+      return next;
+    });
+    setDraft(nextDraft);
+    await saveConfig(
+      nextDraft,
+      num > 0
+        ? `${productName}-এর কেনা খরচ ৳${num} (${costEffectiveDate || todayKey} থেকে কার্যকর) লাইভ সেভ হয়েছে — আগের অর্ডারের হিসাব বদলায়নি।`
+        : `${productName}-এর কেনা খরচ সরানো হয়েছে।`
+    );
+  }
+
+  async function deleteHistoryEntry(costKey: string, effectiveDate: string, productName: string) {
+    const nextDraft = removeUniversalCostHistoryEntry(draft, costKey, effectiveDate);
+    setDraft(nextDraft);
+    await saveConfig(nextDraft, `${productName}-এর ${effectiveDate} তারিখের রেট ইতিহাস থেকে মুছে ফেলা হয়েছে।`);
   }
 
   const [simGeneralKg, setSimGeneralKg] = useState(5);
@@ -837,139 +869,324 @@ export function ProfitLossView({
         </div>
       )}
 
-      {/* TAB 2: PRODUCT PROFITABILITY LEADERBOARD (RETAIL & WHOLESALE) */}
+      {/* TAB 2: PRODUCT PROFITABILITY & UNIVERSAL DATE-EFFECTIVE COST LEDGER */}
       {subTab === 'products' && (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                কোন প্রোডাক্টে কত লাভ (রিটেল ও হোলসেল)
+                কোন প্রোডাক্টে কত লাভ ও সার্বজনীন কেনা খরচ
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                খরচ অটো ইনভেন্টরি/পাইকারি থেকে আসে; চাইলে যেকোনো পণ্যের কেনা দাম এখানেই বসিয়ে সেভ করুন।
+                এখানে একবার কেনা/তৈরির খরচ আপডেট করলেই ক্যালকুলেটর, হোলসেল ও লাভ-ক্ষতিতে অটো যুক্ত হবে — যে তারিখ দেবেন শুধু সেদিন থেকেই প্রযোজ্য হবে, পুরোনো অর্ডার বদলাবে না।
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
-              {(
-                [
-                  { k: 'all', label: 'সব' },
-                  { k: 'retail', label: 'রিটেল' },
-                  { k: 'wholesale', label: 'হোলসেল' },
-                ] as const
-              ).map((c) => (
-                <button
-                  key={c.k}
-                  type="button"
-                  onClick={() => setChannelFilter(c.k)}
-                  className={`h-8 px-3 rounded-lg text-xs font-medium cursor-pointer ${
-                    channelFilter === c.k
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 h-8">
+                <span>কার্যকর তারিখ:</span>
+                <input
+                  type="date"
+                  value={costEffectiveDate}
+                  onChange={(e) => setCostEffectiveDate(e.target.value || todayKey)}
+                  className="bg-transparent text-xs font-semibold text-slate-900 focus:outline-none tabular-nums"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowAllCatalogProducts((v) => !v)}
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${
+                  showAllCatalogProducts
+                    ? 'bg-teal-700 border-teal-700 text-white'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {showAllCatalogProducts ? 'সব পণ্য (চালু)' : 'সব ক্যাটালগ পণ্য'}
+              </button>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { k: 'all', label: 'সব' },
+                    { k: 'retail', label: 'রিটেল' },
+                    { k: 'wholesale', label: 'হোলসেল' },
+                  ] as const
+                ).map((c) => (
+                  <button
+                    key={c.k}
+                    type="button"
+                    onClick={() => setChannelFilter(c.k)}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-medium cursor-pointer ${
+                      channelFilter === c.k
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          {filteredProducts.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              নির্বাচিত তারিখে কোনো বিক্রি পাওয়া যায়নি।
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
-                    <th className="py-2.5 px-3">পণ্য</th>
-                    <th className="py-2.5 px-3">চ্যানেল</th>
-                    <th className="py-2.5 px-3">পরিমাণ</th>
-                    <th className="py-2.5 px-3 text-right">গড় আসল দর</th>
-                    <th className="py-2.5 px-3">প্রতি একক কেনা খরচ (৳)</th>
-                    <th className="py-2.5 px-3 text-right">আসল বিক্রি</th>
-                    <th className="py-2.5 px-3 text-right">লাভ / লস</th>
-                    <th className="py-2.5 px-3">অবস্থা</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {filteredProducts.map((p) => {
-                    const tier = TIER_META[p.tier];
-                    const overrideVal = draft.productCostOverrides[p.costKey];
-                    return (
-                      <tr key={p.costKey} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3">
-                          <p className="font-semibold text-slate-900">{p.productName}</p>
-                          <p className="text-[10px] text-slate-400">{p.orderCount}টি অর্ডার</p>
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-700">
-                            {p.channel === 'mixed'
-                              ? 'রিটেল + হোলসেল'
-                              : p.channel === 'wholesale'
-                                ? 'হোলসেল'
-                                : 'রিটেল'}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-700">
-                          {formatOrderItemQty(p.qtySold, p.unit)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-700">
-                          {fmtTk(p.avgSoldUnitPrice)}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            placeholder={p.unitCost > 0 ? String(p.unitCost) : 'খরচ বসান'}
-                            value={overrideVal ?? ''}
-                            onChange={(e) => setProductCostOverride(p.costKey, e.target.value)}
-                            className="w-24 h-8 px-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600"
-                          />
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          <p className="font-medium text-slate-900">{fmtTk(p.revenue)}</p>
-                          {p.discountAllocated > 0 && (
-                            <p className="text-[10px] text-amber-700">
-                              ছাড় -{fmtTk(p.discountAllocated)}
+          {(() => {
+            const soldKeys = new Set(filteredProducts.map((r) => r.costKey));
+            const extraCatalogRows = showAllCatalogProducts
+              ? products
+                  .filter((prod) => !soldKeys.has(prod.id))
+                  .map((prod) => {
+                    const activeHit = getUniversalCostAtDate(draft, prod.id, prod.name, todayKey);
+                    return {
+                      costKey: prod.id,
+                      productName: prod.name,
+                      channel: 'retail' as const,
+                      orderCount: 0,
+                      qtySold: 0,
+                      unit: 'pcs' as const,
+                      avgSoldUnitPrice: prod.price || 0,
+                      unitCost: activeHit?.unitCost ?? 0,
+                      revenue: 0,
+                      discountAllocated: 0,
+                      profit: 0,
+                      marginPct: 0,
+                      hasCost: Boolean(activeHit && activeHit.unitCost > 0),
+                      tier: (activeHit && activeHit.unitCost > 0 ? 'good' : 'unset') as ProfitTier,
+                      isCatalogOnly: true,
+                    };
+                  })
+              : [];
+            const displayRows = [
+              ...filteredProducts.map((r) => ({ ...r, isCatalogOnly: false })),
+              ...extraCatalogRows,
+            ];
+
+            if (displayRows.length === 0) {
+              return (
+                <div className="p-10 text-center text-xs text-slate-500 space-y-2">
+                  <p>নির্বাচিত তারিখে কোনো বিক্রি পাওয়া যায়নি।</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCatalogProducts(true)}
+                    className="h-8 px-3 rounded-lg bg-slate-900 text-white text-xs font-medium cursor-pointer"
+                  >
+                    সব ক্যাটালগ পণ্যের কেনা দাম সেট করুন
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                      <th className="py-2.5 px-3">পণ্য</th>
+                      <th className="py-2.5 px-3">চ্যানেল</th>
+                      <th className="py-2.5 px-3">পরিমাণ</th>
+                      <th className="py-2.5 px-3 text-right">গড় আসল দর</th>
+                      <th className="py-2.5 px-3">কেনা / তৈরির খরচ (৳)</th>
+                      <th className="py-2.5 px-3 text-right">আসল বিক্রি</th>
+                      <th className="py-2.5 px-3 text-right">লাভ / লস</th>
+                      <th className="py-2.5 px-3">অবস্থা</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums">
+                    {displayRows.map((p) => {
+                      const tier = TIER_META[p.tier];
+                      const activeRateHit = getUniversalCostAtDate(
+                        draft,
+                        p.costKey,
+                        p.productName,
+                        todayKey
+                      );
+                      const historyList = getUniversalCostHistory(draft.costHistory, [p.costKey]);
+                      const isExpanded = expandedHistoryKey === p.costKey;
+                      const draftText = costDraftInputs[p.costKey];
+                      const currentDisplayed =
+                        draftText !== undefined
+                          ? draftText
+                          : activeRateHit?.unitCost
+                            ? String(activeRateHit.unitCost)
+                            : '';
+                      const isDirtyRow =
+                        draftText !== undefined &&
+                        draftText.trim() !==
+                          (activeRateHit?.unitCost ? String(activeRateHit.unitCost) : '');
+                      const baselineForSave =
+                        activeRateHit?.unitCost || p.unitCost || 0;
+
+                      return (
+                        <tr key={p.costKey} className="hover:bg-slate-50/70 align-top">
+                          <td className="py-2.5 px-3">
+                            <p className="font-semibold text-slate-900">{p.productName}</p>
+                            <p className="text-[10px] text-slate-400">
+                              {p.isCatalogOnly
+                                ? 'ক্যাটালগ পণ্য (এই রেঞ্জে বিক্রি নেই)'
+                                : `${p.orderCount}টি অর্ডার`}
                             </p>
-                          )}
-                        </td>
-                        <td
-                          className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
-                            !p.hasCost
-                              ? 'text-slate-400'
-                              : p.profit >= 0
-                                ? 'text-emerald-700'
-                                : 'text-rose-600'
-                          }`}
-                        >
-                          {p.hasCost ? (
-                            <>
-                              {fmtTk(p.profit)}
-                              <span className="ml-1 text-[10px] font-medium opacity-80">
-                                ({p.marginPct}%)
-                              </span>
-                            </>
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span
-                            className={`px-2 py-0.5 text-[10px] font-semibold border rounded-md ${tier.className}`}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-100 text-slate-700">
+                              {p.channel === 'mixed'
+                                ? 'রিটেল + হোলসেল'
+                                : p.channel === 'wholesale'
+                                  ? 'হোলসেল'
+                                  : 'রিটেল'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap font-medium text-slate-700">
+                            {p.isCatalogOnly ? '—' : formatOrderItemQty(p.qtySold, p.unit)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap text-slate-700">
+                            {fmtTk(p.avgSoldUnitPrice)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                placeholder={p.unitCost > 0 ? String(p.unitCost) : 'খরচ বসান'}
+                                value={currentDisplayed}
+                                onChange={(e) =>
+                                  setCostDraftInputs((prev) => ({
+                                    ...prev,
+                                    [p.costKey]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && isDirtyRow) {
+                                    e.preventDefault();
+                                    void commitUniversalCost(
+                                      p.costKey,
+                                      draftText ?? '',
+                                      baselineForSave,
+                                      p.productName
+                                    );
+                                  }
+                                }}
+                                className={`w-24 h-8 px-2 text-xs font-semibold bg-white border rounded-lg focus:outline-none focus:border-teal-600 ${
+                                  isDirtyRow ? 'border-teal-500 ring-1 ring-teal-500/20' : 'border-slate-200'
+                                }`}
+                              />
+                              {isDirtyRow && (
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() =>
+                                    void commitUniversalCost(
+                                      p.costKey,
+                                      draftText ?? '',
+                                      baselineForSave,
+                                      p.productName
+                                    )
+                                  }
+                                  title={`${costEffectiveDate} থেকে কার্যকর করুন`}
+                                  className="h-8 px-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  আপডেট
+                                </button>
+                              )}
+                              {historyList.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedHistoryKey(isExpanded ? null : p.costKey)
+                                  }
+                                  className="h-8 px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                                  title="দামের পরিবর্তনের ইতিহাস"
+                                >
+                                  <History className="h-3 w-3" />
+                                  {historyList.length}
+                                </button>
+                              )}
+                            </div>
+                            {isExpanded && historyList.length > 0 && (
+                              <div className="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1 min-w-[200px]">
+                                <p className="text-[10px] font-semibold text-slate-600">
+                                  দাম পরিবর্তনের ইতিহাস
+                                </p>
+                                {historyList.map((entry) => (
+                                  <div
+                                    key={entry.effectiveDate}
+                                    className="flex items-center justify-between gap-2 text-[10px] text-slate-700"
+                                  >
+                                    <span>
+                                      {entry.effectiveDate === '2020-01-01'
+                                        ? 'পূর্বের রেট'
+                                        : `${entry.effectiveDate} থেকে`}
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                                      ৳{entry.unitCost}
+                                      <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={() =>
+                                          void deleteHistoryEntry(
+                                            p.costKey,
+                                            entry.effectiveDate,
+                                            p.productName
+                                          )
+                                        }
+                                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                        title="এই তারিখ মুছুন"
+                                      >
+                                        <Trash2 className="h-2.5 w-2.5" />
+                                      </button>
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {p.isCatalogOnly ? (
+                              <span className="text-slate-400">—</span>
+                            ) : (
+                              <>
+                                <p className="font-medium text-slate-900">{fmtTk(p.revenue)}</p>
+                                {p.discountAllocated > 0 && (
+                                  <p className="text-[10px] text-amber-700">
+                                    ছাড় -{fmtTk(p.discountAllocated)}
+                                  </p>
+                                )}
+                              </>
+                            )}
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
+                              p.isCatalogOnly || !p.hasCost
+                                ? 'text-slate-400'
+                                : p.profit >= 0
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-600'
+                            }`}
                           >
-                            {tier.label}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                            {p.isCatalogOnly || !p.hasCost ? (
+                              '—'
+                            ) : (
+                              <>
+                                {fmtTk(p.profit)}
+                                <span className="ml-1 text-[10px] font-medium opacity-80">
+                                  ({p.marginPct}%)
+                                </span>
+                              </>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 text-[10px] font-semibold border rounded-md ${tier.className}`}
+                            >
+                              {p.isCatalogOnly ? (p.hasCost ? 'রেট সেট আছে' : 'খরচ সেট নেই') : tier.label}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
         </section>
       )}
 

@@ -24,7 +24,7 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="fixed bottom-[72px] left-4 right-36 lg:bottom-6 lg:right-auto z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-sm"
+      className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+76px)] left-3 right-36 lg:bottom-6 lg:left-4 lg:right-auto z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-sm"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
       <span>অফলাইন মোড — সংরক্ষিত তথ্য দেখানো হচ্ছে।</span>

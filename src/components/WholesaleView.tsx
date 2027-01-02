@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type {
   Product,
+  ProfitLossConfig,
   StoreSettings,
   UserRole,
   WholesaleConfig,
@@ -23,6 +24,7 @@ import type {
   WholesalePackType,
   WholesaleProductRule,
 } from '../types';
+import { getUniversalCostAtDate } from '../utils/profitLoss';
 import { apiFetch } from '../utils/api';
 import { formatNumberBn, parseProductMoqSpec, type MoqUnit } from '../utils/productPricing';
 import {
@@ -39,6 +41,7 @@ interface WholesaleViewProps {
   products: Product[];
   settings: StoreSettings;
   wholesaleConfig: WholesaleConfig;
+  financeConfig?: ProfitLossConfig;
   userRole: UserRole;
   onWholesaleSaved: (
     next: WholesaleConfig,
@@ -116,6 +119,7 @@ export function WholesaleView({
   products,
   settings,
   wholesaleConfig,
+  financeConfig,
   userRole,
   onWholesaleSaved,
 }: WholesaleViewProps) {
@@ -1176,6 +1180,15 @@ export function WholesaleView({
                                       packQty: pk.packQty,
                                     });
                                     const uLabel = unitLabelBn(pk.unit);
+                                    const universalUnit = getUniversalCostAtDate(
+                                      financeConfig,
+                                      row.productId,
+                                      row.name
+                                    )?.unitCost;
+                                    const universalPackCost =
+                                      universalUnit && universalUnit > 0
+                                        ? Math.round(universalUnit * pk.packQty * 100) / 100
+                                        : 0;
                                     return (
                                       <div
                                         key={pk.id}
@@ -1285,7 +1298,11 @@ export function WholesaleView({
                                             min="0"
                                             step="any"
                                             disabled={!canEdit}
-                                            placeholder="কেনা/উৎপাদন খরচ"
+                                            placeholder={
+                                              universalPackCost > 0
+                                                ? `সার্বজনীন ৳${universalPackCost}`
+                                                : 'কেনা/উৎপাদন খরচ'
+                                            }
                                             value={pk.costPrice ?? ''}
                                             onChange={(e) =>
                                               updatePack(row, pk.id, {
@@ -1301,8 +1318,23 @@ export function WholesaleView({
                                             <span>
                                               {margin.unitCostPrice !== null
                                                 ? `৳${formatNumberBn(margin.unitCostPrice)}/${uLabel}`
-                                                : 'গোপন'}
+                                                : universalPackCost > 0
+                                                  ? `সার্বজনীন ৳${formatNumberBn(universalUnit!)}/${uLabel}`
+                                                  : 'গোপন'}
                                             </span>
+                                            {canEdit && !pk.costPrice && universalPackCost > 0 && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updatePack(row, pk.id, {
+                                                    costPrice: universalPackCost,
+                                                  })
+                                                }
+                                                className="text-teal-700 hover:underline font-medium cursor-pointer"
+                                              >
+                                                অটো বসান
+                                              </button>
+                                            )}
                                             {canEdit &&
                                               pk.costPrice &&
                                               pk.costPrice > 0 &&

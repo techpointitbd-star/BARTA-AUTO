@@ -5824,7 +5824,8 @@ var DEFAULT_PROFIT_LOSS_CONFIG = {
   courierRules: { ...DEFAULT_PROFIT_LOSS_COURIER_RULES },
   dailyEntries: {},
   orderOverrides: {},
-  productCostOverrides: {}
+  productCostOverrides: {},
+  costHistory: {}
 };
 function clampNonNeg(val, fallback = 0, max = 5e7) {
   const n = Number(val);
@@ -5924,11 +5925,45 @@ function normalizeProfitLossConfig(raw) {
       }
     }
   }
+  const costHistory = {};
+  if (src.costHistory && typeof src.costHistory === "object") {
+    const keys = Object.keys(src.costHistory).slice(-500);
+    for (const k of keys) {
+      const rawList = src.costHistory[k];
+      if (!Array.isArray(rawList)) continue;
+      const byDate = /* @__PURE__ */ new Map();
+      for (const item of rawList.slice(-120)) {
+        if (!item || typeof item !== "object") continue;
+        const dt = typeof item.effectiveDate === "string" ? item.effectiveDate.trim().slice(0, 10) : "";
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) continue;
+        const uc = clampOptionalNonNeg(item.unitCost, 1e7);
+        if (uc === void 0 || uc <= 0) continue;
+        const note = typeof item.note === "string" && item.note.trim() ? item.note.trim().slice(0, 120) : void 0;
+        const updatedAt = typeof item.updatedAt === "string" && item.updatedAt.trim() ? item.updatedAt.trim().slice(0, 60) : `${dt}T00:00:00.000Z`;
+        const prevEntry = byDate.get(dt);
+        if (!prevEntry || updatedAt >= prevEntry.updatedAt) {
+          byDate.set(dt, {
+            effectiveDate: dt,
+            unitCost: Math.round(uc * 100) / 100,
+            ...note ? { note } : {},
+            updatedAt
+          });
+        }
+      }
+      const sorted = Array.from(byDate.values()).sort(
+        (a, b) => a.effectiveDate === b.effectiveDate ? a.updatedAt.localeCompare(b.updatedAt) : a.effectiveDate.localeCompare(b.effectiveDate)
+      );
+      if (sorted.length > 0) {
+        costHistory[String(k).slice(0, 160)] = sorted;
+      }
+    }
+  }
   return {
     courierRules,
     dailyEntries,
     orderOverrides,
     productCostOverrides,
+    costHistory,
     updatedAt: typeof src.updatedAt === "string" ? src.updatedAt.slice(0, 60) : void 0
   };
 }

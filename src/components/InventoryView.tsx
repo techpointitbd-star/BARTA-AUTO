@@ -24,6 +24,7 @@ import type {
   InventoryUnit,
   Order,
   Product,
+  ProfitLossConfig,
   PurchasePaymentStatus,
   UserRole,
 } from '../types';
@@ -51,6 +52,7 @@ interface InventoryViewProps {
   products: Product[];
   orders: Order[];
   inventoryConfig: InventoryConfig;
+  financeConfig?: ProfitLossConfig;
   userRole: UserRole;
   shopName?: string;
   shopPhone?: string;
@@ -82,6 +84,7 @@ export function InventoryView({
   products,
   orders,
   inventoryConfig,
+  financeConfig,
   userRole,
   shopName,
   shopPhone,
@@ -1130,6 +1133,7 @@ export function InventoryView({
           products={products}
           orders={orders}
           inventoryConfig={inventoryConfig}
+          financeConfig={financeConfig}
           canEdit={canEdit}
           busy={busy}
           setBusy={setBusy}

@@ -186,6 +186,9 @@ export function normalizeInventoryConfig(raw: unknown): InventoryConfig {
             lowStockThreshold: Math.max(0, roundQty(it.lowStockThreshold, 0)),
             avgCostPrice: roundMoney(it.avgCostPrice, 0),
             stockMode: sanitizeStockMode(it.stockMode),
+            ...(trimText(it.defaultSupplierId, 80)
+              ? { defaultSupplierId: trimText(it.defaultSupplierId, 80) }
+              : {}),
             markedOutOfStock: Boolean(it.markedOutOfStock),
             updatedAt: trimText(it.updatedAt, 60) || undefined,
           });

@@ -37,6 +37,7 @@ export type OverviewTargetTab =
   | 'escalations'
   | 'simulator'
   | 'catalog'
+  | 'costing'
   | 'wholesale'
   | 'inventory'
   | 'ai-policy'

@@ -4,6 +4,7 @@ import type {
   OrderItem,
   PointCourierCalcMode,
   Product,
+  ProductCostHistoryEntry,
   ProfitLossConfig,
   ProfitLossCourierRules,
   ProfitLossDailyEntry,
@@ -44,6 +45,7 @@ export const DEFAULT_PROFIT_LOSS_CONFIG: ProfitLossConfig = {
   dailyEntries: {},
   orderOverrides: {},
   productCostOverrides: {},
+  costHistory: {},
 };
 
 function clampNonNeg(val: unknown, fallback = 0, max = 50000000): number {
@@ -172,11 +174,54 @@ export function normalizeProfitLossConfig(raw: unknown): ProfitLossConfig {
     }
   }
 
+  const costHistory: Record<string, ProductCostHistoryEntry[]> = {};
+  if (src.costHistory && typeof src.costHistory === 'object') {
+    const keys = Object.keys(src.costHistory).slice(-500);
+    for (const k of keys) {
+      const rawList = src.costHistory[k];
+      if (!Array.isArray(rawList)) continue;
+      const byDate = new Map<string, ProductCostHistoryEntry>();
+      for (const item of rawList.slice(-120)) {
+        if (!item || typeof item !== 'object') continue;
+        const dt = typeof item.effectiveDate === 'string' ? item.effectiveDate.trim().slice(0, 10) : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) continue;
+        const uc = clampOptionalNonNeg(item.unitCost, 10000000);
+        if (uc === undefined || uc <= 0) continue;
+        const note =
+          typeof item.note === 'string' && item.note.trim()
+            ? item.note.trim().slice(0, 120)
+            : undefined;
+        const updatedAt =
+          typeof item.updatedAt === 'string' && item.updatedAt.trim()
+            ? item.updatedAt.trim().slice(0, 60)
+            : `${dt}T00:00:00.000Z`;
+        const prevEntry = byDate.get(dt);
+        if (!prevEntry || updatedAt >= prevEntry.updatedAt) {
+          byDate.set(dt, {
+            effectiveDate: dt,
+            unitCost: Math.round(uc * 100) / 100,
+            ...(note ? { note } : {}),
+            updatedAt,
+          });
+        }
+      }
+      const sorted = Array.from(byDate.values()).sort((a, b) =>
+        a.effectiveDate === b.effectiveDate
+          ? a.updatedAt.localeCompare(b.updatedAt)
+          : a.effectiveDate.localeCompare(b.effectiveDate)
+      );
+      if (sorted.length > 0) {
+        costHistory[String(k).slice(0, 160)] = sorted;
+      }
+    }
+  }
+
   return {
     courierRules,
     dailyEntries,
     orderOverrides,
     productCostOverrides,
+    costHistory,
     updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt.slice(0, 60) : undefined,
   };
 }
@@ -185,6 +230,213 @@ export function getDhakaDateKey(value: string | Date = new Date()): string {
   const ms = typeof value === 'string' ? Date.parse(value) : value.getTime();
   if (!Number.isFinite(ms)) return '';
   return new Date(ms + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+const BASELINE_COST_DATE = '2020-01-01';
+
+/** Returns chronological universal cost history entries for a product. */
+export function getUniversalCostHistory(
+  costHistory: Record<string, ProductCostHistoryEntry[]> | undefined,
+  keys: Array<string | undefined | null>
+): ProductCostHistoryEntry[] {
+  if (!costHistory) return [];
+  for (const rawKey of keys) {
+    if (!rawKey) continue;
+    const list = costHistory[rawKey];
+    if (Array.isArray(list) && list.length > 0) {
+      return [...list].sort((a, b) =>
+        a.effectiveDate === b.effectiveDate
+          ? a.updatedAt.localeCompare(b.updatedAt)
+          : a.effectiveDate.localeCompare(b.effectiveDate)
+      );
+    }
+  }
+  return [];
+}
+
+/**
+ * Resolves the exact universal buying/production cost active on a specific Dhaka date (YYYY-MM-DD).
+ * Picks the latest entry with effectiveDate <= targetDate so future updates NEVER alter past orders.
+ */
+export function getUniversalCostAtDate(
+  config: Pick<ProfitLossConfig, 'costHistory' | 'productCostOverrides'> | null | undefined,
+  productId: string | undefined | null,
+  productName: string | undefined | null,
+  targetDate?: string
+): { unitCost: number; effectiveDate: string; matchedHistory: boolean } | null {
+  if (!config) return null;
+  const cleanName = normKey(productName || '');
+  const lookupKeys = [productId || '', cleanName];
+  const history = getUniversalCostHistory(config.costHistory, lookupKeys);
+  if (history.length > 0) {
+    const cleanTarget =
+      targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate.slice(0, 10))
+        ? targetDate.slice(0, 10)
+        : getDhakaDateKey(new Date());
+    let chosen: ProductCostHistoryEntry | null = null;
+    for (const entry of history) {
+      if (entry.effectiveDate <= cleanTarget) {
+        chosen = entry;
+      } else {
+        break;
+      }
+    }
+    if (chosen) {
+      return {
+        unitCost: chosen.unitCost,
+        effectiveDate: chosen.effectiveDate,
+        matchedHistory: true,
+      };
+    }
+    // Order is strictly older than the earliest recorded entry -> lock to earliest recorded rate
+    return {
+      unitCost: history[0].unitCost,
+      effectiveDate: history[0].effectiveDate,
+      matchedHistory: true,
+    };
+  }
+  for (const k of lookupKeys) {
+    if (!k) continue;
+    const ov = config.productCostOverrides?.[k];
+    if (typeof ov === 'number' && ov > 0) {
+      return { unitCost: ov, effectiveDate: '', matchedHistory: false };
+    }
+  }
+  return null;
+}
+
+/**
+ * Records a new universal buying/production cost starting on effectiveDate (YYYY-MM-DD).
+ * Automatically preserves the previous rate as a baseline entry (2020-01-01) if no history
+ * exists yet so historical orders before effectiveDate remain untouched!
+ */
+export function recordUniversalCostUpdate(
+  rawConfig: ProfitLossConfig | null | undefined,
+  input: {
+    costKey: string;
+    unitCost: number;
+    effectiveDate?: string;
+    baselineCost?: number;
+    note?: string;
+  }
+): ProfitLossConfig {
+  const config = normalizeProfitLossConfig(rawConfig);
+  const key = String(input.costKey || '').trim().slice(0, 160);
+  if (!key) return config;
+
+  const cleanDate =
+    input.effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(input.effectiveDate.trim().slice(0, 10))
+      ? input.effectiveDate.trim().slice(0, 10)
+      : getDhakaDateKey(new Date());
+  const nextCost = Math.round(Math.max(0, Number(input.unitCost) || 0) * 100) / 100;
+  const nowIso = new Date().toISOString();
+
+  const nextOverrides = { ...config.productCostOverrides };
+  const nextHistory: Record<string, ProductCostHistoryEntry[]> = { ...(config.costHistory || {}) };
+
+  if (nextCost <= 0) {
+    // Clearing cost removes active override (history stays intact if already recorded)
+    delete nextOverrides[key];
+    return {
+      ...config,
+      productCostOverrides: nextOverrides,
+      costHistory: nextHistory,
+      updatedAt: nowIso,
+    };
+  }
+
+  const existing = [...(nextHistory[key] || [])].sort((a, b) =>
+    a.effectiveDate.localeCompare(b.effectiveDate)
+  );
+
+  // Protect past orders automatically: seed prior known rate before today's change!
+  if (existing.length === 0) {
+    const prevRate =
+      typeof input.baselineCost === 'number' && input.baselineCost > 0
+        ? Math.round(input.baselineCost * 100) / 100
+        : nextOverrides[key] && nextOverrides[key] > 0
+          ? nextOverrides[key]
+          : 0;
+    if (prevRate > 0 && Math.abs(prevRate - nextCost) > 1e-6 && cleanDate > BASELINE_COST_DATE) {
+      existing.push({
+        effectiveDate: BASELINE_COST_DATE,
+        unitCost: prevRate,
+        note: 'পূর্বের রেট',
+        updatedAt: '2020-01-01T00:00:00.000Z',
+      });
+    }
+  }
+
+  const sameDateIdx = existing.findIndex((e) => e.effectiveDate === cleanDate);
+  const newEntry: ProductCostHistoryEntry = {
+    effectiveDate: cleanDate,
+    unitCost: nextCost,
+    ...(input.note?.trim() ? { note: input.note.trim().slice(0, 120) } : {}),
+    updatedAt: nowIso,
+  };
+  if (sameDateIdx >= 0) {
+    existing[sameDateIdx] = newEntry;
+  } else {
+    existing.push(newEntry);
+  }
+  existing.sort((a, b) =>
+    a.effectiveDate === b.effectiveDate
+      ? a.updatedAt.localeCompare(b.updatedAt)
+      : a.effectiveDate.localeCompare(b.effectiveDate)
+  );
+
+  nextHistory[key] = existing;
+
+  // Keep productCostOverrides synced to the latest rate active today (or latest entry)
+  const today = getDhakaDateKey(new Date());
+  let latestActive = existing[existing.length - 1];
+  for (const e of existing) {
+    if (e.effectiveDate <= today) latestActive = e;
+  }
+  nextOverrides[key] = latestActive.unitCost;
+
+  return {
+    ...config,
+    productCostOverrides: nextOverrides,
+    costHistory: nextHistory,
+    updatedAt: nowIso,
+  };
+}
+
+/** Removes a single cost history entry (e.g. accidental date/typo) and re-syncs current override. */
+export function removeUniversalCostHistoryEntry(
+  rawConfig: ProfitLossConfig | null | undefined,
+  costKey: string,
+  effectiveDate: string
+): ProfitLossConfig {
+  const config = normalizeProfitLossConfig(rawConfig);
+  const key = String(costKey || '').trim();
+  const existing = config.costHistory?.[key];
+  if (!existing || existing.length === 0) return config;
+
+  const remaining = existing.filter((e) => e.effectiveDate !== effectiveDate);
+  const nextHistory = { ...(config.costHistory || {}) };
+  const nextOverrides = { ...config.productCostOverrides };
+
+  if (remaining.length === 0) {
+    delete nextHistory[key];
+    delete nextOverrides[key];
+  } else {
+    nextHistory[key] = remaining;
+    const today = getDhakaDateKey(new Date());
+    let latestActive = remaining[remaining.length - 1];
+    for (const e of remaining) {
+      if (e.effectiveDate <= today) latestActive = e;
+    }
+    nextOverrides[key] = latestActive.unitCost;
+  }
+
+  return {
+    ...config,
+    productCostOverrides: nextOverrides,
+    costHistory: nextHistory,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export type SteadfastZone = 'inside_dhaka' | 'sub_dhaka' | 'outside_dhaka';
@@ -465,8 +717,19 @@ export function resolveItemUnitCost(params: {
   wholesaleConfig?: WholesaleConfig | null;
   inventoryConfig?: InventoryConfig | null;
   costOverrides: Record<string, number>;
+  costHistory?: Record<string, ProductCostHistoryEntry[]>;
+  effectiveDate?: string;
 }): { unitCost: number; source: CostSource; costKey: string } {
-  const { item, channel, products, wholesaleConfig, inventoryConfig, costOverrides } = params;
+  const {
+    item,
+    channel,
+    products,
+    wholesaleConfig,
+    inventoryConfig,
+    costOverrides,
+    costHistory,
+    effectiveDate,
+  } = params;
   const cleanName = normKey(item.productName);
   const prod =
     (item.productId ? products.find((p) => p.id === item.productId) : undefined) ||
@@ -479,7 +742,20 @@ export function resolveItemUnitCost(params: {
 
   const costKey = prod?.id || item.productId || cleanName || 'unknown';
 
-  // 1. Direct P&L override (merchant edited right inside Profit & Loss tab)
+  // 1. Date-effective universal cost history (guarantees past orders stay locked to their period's rate!)
+  if (costHistory) {
+    const histHit = getUniversalCostAtDate(
+      { costHistory, productCostOverrides: {} },
+      prod?.id || item.productId,
+      item.productName,
+      effectiveDate
+    );
+    if (histHit && histHit.unitCost > 0) {
+      return { unitCost: histHit.unitCost, source: 'override', costKey };
+    }
+  }
+
+  // 2. Direct P&L override fallback (merchant edited without history)
   if (prod?.id && costOverrides[prod.id] > 0) {
     return { unitCost: costOverrides[prod.id], source: 'override', costKey };
   }
@@ -1021,6 +1297,8 @@ export function computeProfitLossReport(params: {
           wholesaleConfig,
           inventoryConfig,
           costOverrides: config.productCostOverrides,
+          costHistory: config.costHistory,
+          effectiveDate: dateKey,
         });
 
         let lineCost = 0;

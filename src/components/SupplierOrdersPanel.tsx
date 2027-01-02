@@ -21,8 +21,10 @@ import type {
   OrderReturnDisposition,
   OrderSourcingSource,
   Product,
+  ProfitLossConfig,
   PurchasePaymentStatus,
 } from '../types';
+import { getDhakaDateKey, getUniversalCostAtDate } from '../utils/profitLoss';
 import { apiFetch } from '../utils/api';
 import { getEffectiveOrderItems } from '../utils/contact';
 import { formatNumberBn } from '../utils/productPricing';
@@ -47,6 +49,7 @@ interface SupplierOrdersPanelProps {
   products: Product[];
   orders: Order[];
   inventoryConfig: InventoryConfig;
+  financeConfig?: ProfitLossConfig;
   canEdit: boolean;
   busy: boolean;
   setBusy: (b: boolean) => void;
@@ -109,6 +112,7 @@ export function SupplierOrdersPanel({
   products,
   orders,
   inventoryConfig,
+  financeConfig,
   canEdit,
   busy,
   setBusy,
@@ -196,6 +200,24 @@ export function SupplierOrdersPanel({
     });
   }, [dateScopedOrders, recordByOrderId, filter, search]);
 
+  function resolveSuggestedCost(
+    pid: string,
+    productName: string,
+    supplierId: string,
+    orderDate?: string
+  ): number {
+    const dateKey = orderDate ? getDhakaDateKey(orderDate) : undefined;
+    const universal = getUniversalCostAtDate(financeConfig, pid, productName, dateKey);
+    if (universal && universal.matchedHistory && universal.unitCost > 0) {
+      return universal.unitCost;
+    }
+    const fromSupplier = pid
+      ? suggestProductBuyCost(inventoryConfig, pid, supplierId)
+      : 0;
+    if (fromSupplier > 0) return fromSupplier;
+    return universal?.unitCost || 0;
+  }
+
   function openEditorForOrder(order: Order) {
     const existing = recordByOrderId.get(order.id);
     if (existing) {
@@ -221,9 +243,15 @@ export function SupplierOrdersPanel({
       return;
     }
 
-    const defaultSupplierId = inventoryConfig.suppliers[0]?.id || '';
+    const stateMap = new Map(
+      inventoryConfig.itemStates.map((st) => [st.productId, st])
+    );
+    const validSupplierIds = new Set(inventoryConfig.suppliers.map((s) => s.id));
     const orderItems = getEffectiveOrderItems(order);
-    const items: DraftLineItem[] = orderItems.map((it) => {
+
+    // Pick default supplier from the first supplier-mode item's assigned defaultSupplierId
+    let chosenDefaultSupplierId = inventoryConfig.suppliers[0]?.id || '';
+    const tempDraftMeta = orderItems.map((it) => {
       const matched =
         (it.productId && products.find((p) => p.id === it.productId)) ||
         products.find(
@@ -232,25 +260,49 @@ export function SupplierOrdersPanel({
             (it.productName || '').toLowerCase().includes(p.name.trim().toLowerCase())
         );
       const pid = matched ? matched.id : it.productId || '';
+      const st = pid ? stateMap.get(pid) : undefined;
+      const itemSource: OrderSourcingSource =
+        st && st.stockMode === 'own' ? 'own_stock' : 'supplier';
+      return { it, matched, pid, st, itemSource };
+    });
+
+    const firstWithSupplier = tempDraftMeta.find(
+      (m) =>
+        m.itemSource === 'supplier' &&
+        m.st?.defaultSupplierId &&
+        validSupplierIds.has(m.st.defaultSupplierId)
+    );
+    if (firstWithSupplier?.st?.defaultSupplierId) {
+      chosenDefaultSupplierId = firstWithSupplier.st.defaultSupplierId;
+    }
+
+    const items: DraftLineItem[] = tempDraftMeta.map(({ it, matched, pid, itemSource }) => {
       const unit: InventoryUnit = matched ? inferProductUnit(matched) : 'kg';
-      const suggested = pid
-        ? suggestProductBuyCost(inventoryConfig, pid, defaultSupplierId)
-        : 0;
+      const suggested =
+        itemSource === 'supplier'
+          ? resolveSuggestedCost(
+              pid,
+              matched ? matched.name : it.productName,
+              chosenDefaultSupplierId,
+              order.createdAt
+            )
+          : 0;
       return {
         productId: pid,
         productName: matched ? matched.name : it.productName,
         quantity: String(it.quantity || 1),
         unit,
         unitCost: suggested > 0 ? String(suggested) : '',
-        source: 'supplier',
+        source: itemSource,
       };
     });
 
+    const hasAnySupplierItem = items.some((it) => it.source === 'supplier');
     setEditingOrderId(order.id);
     setDraft({
       orderId: order.id,
-      source: 'supplier',
-      supplierId: defaultSupplierId,
+      source: hasAnySupplierItem ? 'supplier' : 'own_stock',
+      supplierId: chosenDefaultSupplierId,
       items,
       paymentStatus: 'due',
       paidAmount: '',
@@ -263,12 +315,14 @@ export function SupplierOrdersPanel({
   function setAllDraftItemsSource(nextSource: OrderSourcingSource) {
     setDraft((prev) => {
       if (!prev) return prev;
+      const draftOrderDate = orders.find((o) => o.id === prev.orderId)?.createdAt;
       const items = prev.items.map((it) => {
         if (nextSource === 'supplier' && it.productId && !(Number(it.unitCost) > 0)) {
-          const suggested = suggestProductBuyCost(
-            inventoryConfig,
+          const suggested = resolveSuggestedCost(
             it.productId,
-            prev.supplierId
+            it.productName,
+            prev.supplierId,
+            draftOrderDate
           );
           return {
             ...it,
@@ -303,13 +357,15 @@ export function SupplierOrdersPanel({
   function toggleDraftItemSource(idx: number, nextSource: OrderSourcingSource) {
     setDraft((prev) => {
       if (!prev) return prev;
+      const draftOrderDate = orders.find((o) => o.id === prev.orderId)?.createdAt;
       const items = prev.items.map((it, i) => {
         if (i !== idx) return it;
         if (nextSource === 'supplier' && it.productId && !(Number(it.unitCost) > 0)) {
-          const suggested = suggestProductBuyCost(
-            inventoryConfig,
+          const suggested = resolveSuggestedCost(
             it.productId,
-            prev.supplierId
+            it.productName,
+            prev.supplierId,
+            draftOrderDate
           );
           return {
             ...it,
@@ -328,9 +384,15 @@ export function SupplierOrdersPanel({
     setDraft((prev) => {
       if (!prev) return prev;
       // Refresh blank or previously suggested unit costs when switching suppliers (only supplier items)
+      const draftOrderDate = orders.find((o) => o.id === prev.orderId)?.createdAt;
       const updatedItems = prev.items.map((it) => {
         if (it.source !== 'supplier' || !it.productId || Number(it.unitCost) > 0) return it;
-        const suggested = suggestProductBuyCost(inventoryConfig, it.productId, supplierId);
+        const suggested = resolveSuggestedCost(
+          it.productId,
+          it.productName,
+          supplierId,
+          draftOrderDate
+        );
         return suggested > 0 ? { ...it, unitCost: String(suggested) } : it;
       });
       return { ...prev, supplierId, items: updatedItems };

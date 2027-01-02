@@ -471,6 +471,7 @@ export interface InventoryItemState {
   lowStockThreshold: number;
   avgCostPrice: number;
   stockMode?: InventoryStockMode;
+  defaultSupplierId?: string;
   markedOutOfStock?: boolean;
   updatedAt?: string;
 }
@@ -652,11 +653,19 @@ export interface ProfitLossCourierRules {
   codChargePercent: number;
 }
 
+export interface ProductCostHistoryEntry {
+  effectiveDate: string; // YYYY-MM-DD (Dhaka date, inclusive)
+  unitCost: number; // > 0 per base unit
+  note?: string;
+  updatedAt: string; // ISO timestamp tie-breaker
+}
+
 export interface ProfitLossConfig {
   courierRules: ProfitLossCourierRules;
   dailyEntries: Record<string, ProfitLossDailyEntry>;
   orderOverrides: Record<string, ProfitLossOrderOverride>;
   productCostOverrides: Record<string, number>;
+  costHistory?: Record<string, ProductCostHistoryEntry[]>;
   updatedAt?: string;
 }
 
